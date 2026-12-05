@@ -2687,7 +2687,7 @@ run_case "anonymous refusals: a refused key held by the anonymous ceiling" fail 
 
 run_case "anonymous refusals: the own-limit path still capped" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling" \
-	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if event.agent_id == UNIDENTIFIED_CALLER {")')" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if (under_subject_ceiling || true) && event.agent_id == UNIDENTIFIED_CALLER {")')" \
 	"an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling ... FAILED"
 
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
