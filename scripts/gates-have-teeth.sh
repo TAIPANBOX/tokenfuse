@@ -2667,7 +2667,7 @@ run_case "anonymous refusals: no ceiling on the reserved subject, through the ga
 
 run_case "anonymous refusals: the ceiling held against every subject" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
-	"$(py 'edit("crates/core/src/agent_event.rs", "        if event.agent_id == UNIDENTIFIED_CALLER {", "        if true {")')" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if under_subject_ceiling {")')" \
 	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
 
 run_case "anonymous refusals: the ceiling never starts a new minute" fail \
