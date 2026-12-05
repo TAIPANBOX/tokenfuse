@@ -220,6 +220,25 @@ the gateway's `state` module, whose child `taintraise` is, so another module
 that adds a label does not compile. A write that fails is counted and warned
 about and does not fail the call, the rule every event type follows.
 
+**The verdicts are filed the same way.** A `taint_block` or `taint_shadow` for
+a call that names no agent, on the answer path or at
+`/v1/fuse/check-tool-call`, is filed under the same reserved subject. Until
+2026-12-05 the exporter skipped them, so a call refused 403 `taint_blocked`
+left no record of the refusal. The gateway's other refusals and failures for
+such a call (`dlp_block`, `dlp_shadow`, `breaker_tripped`, `breaker_shadow`,
+the over-cap chain's `identity_mismatch`, `dependency_failed`) are filed the
+same way. A `price_fallback` is not a refusal and still waits for the next
+call that names an agent; `call_retained` and `retained_closed` keep the agent
+the retained record carries. Every call that names no agent shares that one
+subject, so the exporter writes at most 60 events under it a minute
+(`UNIDENTIFIED_EVENTS_PER_MINUTE`, the refused-key limiter's figure) and counts
+the rest (`Exporter::unidentified_capped_count`). The ceiling is per process.
+A named agent is never held by it, and neither are the events that carry their
+own limit (`Exporter::emit_with_own_limit`): `taint_raised`, at most one per
+label per run, whose loss would leave a label on a run with no record; a
+refused client key or provider credential, which keep the refused-key
+limiter's own 60 a minute; and `rate_limited`, once per principal a minute.
+
 ### The three enforcement points, and what each is worth
 
 | door | who asks | what it is worth |

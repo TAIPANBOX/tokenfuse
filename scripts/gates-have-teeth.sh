@@ -2627,7 +2627,7 @@ run_case "taint-raised: every label reported new, so a carried one is written ag
 
 run_case "taint-raised: a call that names no agent skipped again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_run_that_names_no_agent_still_has_its_label_on_the_bus" \
-	"$(py 'edit("crates/gateway/src/taintraise.rs", "            crate::refusedkeys::UNIDENTIFIED_CALLER\n        } else {", "            self.agent_id\n        } else {")')" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "crate::refusedkeys::subject_or_unidentified(self.agent_id);", "self.agent_id;")')" \
 	"a_run_that_names_no_agent_still_has_its_label_on_the_bus ... FAILED"
 
 run_case "taint-raised: one label written under two sources" fail \
@@ -2650,8 +2650,115 @@ run_case "taint-raised: the detector's label accepted in a source map" fail \
 	"$(py 'edit("crates/gateway/src/firewall.rs", ".any(|l| l == reserved)", ".any(|l| l == reserved && false)")')" \
 	"a_source_mapped_to_the_detectors_label_is_refused ... FAILED"
 
+run_case "anonymous refusals: a binding mismatch skipped again" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(&event_agent_id),")')" \
+	"a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject, through the gateway" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling held against every subject" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if under_subject_ceiling {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling never starts a new minute" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "                *window = (minute, 0);", "                window.0 = minute;")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
+run_case "anonymous refusals: taint_raised held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "st.events.emit_with_own_limit(", "st.events.emit(")')" \
+	"a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling ... FAILED"
+
+run_case "anonymous refusals: a refused key held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_refused_key_is_on_the_bus_past_the_anonymous_ceiling" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "st.events.emit_with_own_limit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,", "st.events.emit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,")')" \
+	"a_refused_key_is_on_the_bus_past_the_anonymous_ceiling ... FAILED"
+
+run_case "anonymous refusals: the own-limit path still capped" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if (under_subject_ceiling || true) && event.agent_id == UNIDENTIFIED_CALLER {")')" \
+	"an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
+# --- a call that names no agent: its refusals are on the bus too ----------
+#
+# Each emit site that records a refusal, a shadow verdict or a failure files a
+# call naming no agent under refusedkeys::UNIDENTIFIED_CALLER (invariants 6 and
+# 152). Each mutant puts one site back to the raw, possibly empty, subject, which
+# the exporter skips; the last two hold what must not move: a named call keeps
+# its own subject, and price_fallback still waits for a named call.
+run_case "anonymous refusals: a refused tool call skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_refused_tool_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintBlock,\n                now_millis(),\n                Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintBlock,\n                now_millis(),\n                Some(event_agent_id),")')" \
+	"a_refused_tool_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: the claimed-chain test sees the refusal skipped" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_claimed_chain_does_not_file_the_record" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintBlock,\n                now_millis(),\n                Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintBlock,\n                now_millis(),\n                Some(event_agent_id),")')" \
+	"a_claimed_chain_does_not_file_the_record ... FAILED"
+
+run_case "anonymous refusals: a shadow verdict skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_shadow_verdict_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintShadow,\n            now_millis(),\n            Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintShadow,\n            now_millis(),\n            Some(event_agent_id),")')" \
+	"a_shadow_verdict_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a secret refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(&event_agent_id),")')" \
+	"a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a secret let through skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpShadow,\n            now_millis(),\n            Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpShadow,\n            now_millis(),\n            Some(&event_agent_id),")')" \
+	"a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a budget refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_budget_refusal_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    let agent_id = crate::refusedkeys::subject_or_unidentified(agent_id);\n    let outcome = st.events.emit(\n        EventType::BreakerTripped,", "    let outcome = st.events.emit(\n        EventType::BreakerTripped,")')" \
+	"a_budget_refusal_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a budget would-block skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_budget_would_block_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::BreakerShadow,\n        now_millis(),\n        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),", "EventType::BreakerShadow,\n        now_millis(),\n        Some(agent_id),")')" \
+	"a_budget_would_block_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a provider failure skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_provider_failure_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),\n        run_id,", "        (!agent_id.is_empty()).then_some(agent_id),\n        run_id,")')" \
+	"a_provider_failure_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: an over-cap chain skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::an_over_cap_chain_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),\n                Some(&run_id),\n                None,\n                on_behalf_of_over_cap_data(", "Some(&agent_id),\n                Some(&run_id),\n                None,\n                on_behalf_of_over_cap_data(")')" \
+	"an_over_cap_chain_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a tool-check refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_tool_check_refusal_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/toolcheck.rs", "Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),", "Some(&agent_id),")')" \
+	"a_tool_check_refusal_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a named call filed under the reserved subject" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject" \
+	"$(py 'edit("crates/gateway/src/refusedkeys.rs", "    } else {\n        agent_id\n    }\n}", "    } else {\n        UNIDENTIFIED_CALLER\n    }\n}")')" \
+	"a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject ... FAILED"
+
+run_case "anonymous refusals: an unnamed call spends the model's one fallback event" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if event_agent_id.is_empty() {\n        st.note_price_fallback_unreported();", "    if false {\n        st.note_price_fallback_unreported();")')" \
+	"a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

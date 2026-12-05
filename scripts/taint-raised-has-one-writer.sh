@@ -49,10 +49,13 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-mapfile -t files < <(git ls-files 'crates/gateway/src/*.rs')
-python3 -I - "${files[@]}" <<'PY'
+# The file list is read by the Python below, not handed over as a bash array:
+# `mapfile` is bash 4, and macOS still ships bash 3.2, where an empty array
+# under `set -u` is an unbound variable.
+python3 -I - <<'PY'
 import os
 import re
+import subprocess
 import sys
 
 OWNER = "crates/gateway/src/taintraise.rs"
@@ -192,7 +195,15 @@ PUBLIC = re.compile(
     r"\bpub(\([^)]*\))?(taint:Arc<TaintStore>|fnaccumulate_taint\(|fnaccumulate\()"
 )
 
-files = sorted(set(a for a in sys.argv[1:] if a))
+listed = subprocess.run(
+    ["git", "ls-files", "-z", "crates/gateway/src/*.rs"],
+    capture_output=True,
+    check=False,
+)
+if listed.returncode != 0:
+    print("FAIL: git ls-files did not answer, so this gate measured nothing.")
+    sys.exit(1)
+files = sorted(set(a for a in listed.stdout.decode("utf-8").split("\0") if a))
 for must in (OWNER, STATE):
     if must not in files or not os.path.isfile(must):
         print(f"FAIL: {must} is not there, so this gate measured nothing.")

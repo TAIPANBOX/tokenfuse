@@ -249,12 +249,10 @@ impl Raiser<'_> {
             return;
         }
         let carrying: Vec<String> = carrying.iter().cloned().collect();
-        let agent_id = if self.agent_id.is_empty() {
-            crate::refusedkeys::UNIDENTIFIED_CALLER
-        } else {
-            self.agent_id
-        };
-        let outcome = st.events.emit(
+        let agent_id = crate::refusedkeys::subject_or_unidentified(self.agent_id);
+        // Outside the anonymous ceiling: one event per label per run, and a
+        // dropped one leaves the label on the run unrecorded (invariant 152).
+        let outcome = st.events.emit_with_own_limit(
             EventType::TaintRaised,
             crate::sink::now_millis(),
             Some(agent_id),

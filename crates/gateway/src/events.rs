@@ -79,6 +79,25 @@ pub fn log_outcome(event_type: EventType, outcome: EmitOutcome) {
                 "agent-event skipped: no agent_id on the request"
             );
         }
+        EmitOutcome::SkippedOverUnidentifiedCap { capped_total } => {
+            // Past the ceiling every further anonymous event would write a log
+            // line too, which moves the flood from the bus into the log. The
+            // first and every thousandth are warned; the rest go to debug.
+            if capped_total == 1 || capped_total % 1000 == 0 {
+                tracing::warn!(
+                    event = event_type.as_wire_str(),
+                    capped_total,
+                    "agent-event skipped: the reserved subject for calls that name no \
+                     agent is at its ceiling for this minute"
+                );
+            } else {
+                tracing::debug!(
+                    event = event_type.as_wire_str(),
+                    capped_total,
+                    "agent-event skipped: the reserved subject is at its ceiling"
+                );
+            }
+        }
         EmitOutcome::WrittenNonconformingAgentId {
             nonconforming_total,
         } => {
