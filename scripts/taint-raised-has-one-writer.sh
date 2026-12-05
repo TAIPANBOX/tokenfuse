@@ -42,9 +42,13 @@ owner="crates/gateway/src/taintraise.rs"
 state="crates/gateway/src/state.rs"
 constants="crates/gateway/src/constants.rs"
 
-# Product code only: drop the test module and every line comment.
+# Product code only: stop at the first `#[cfg(test)]` that opens a module, and
+# drop every line comment. A `#[cfg(test)]` on a single item is kept, so a
+# product line after it is still read.
 product() {
-	awk '/^#\[cfg\(test\)\]/ { exit } { print NR ":" $0 }' "$1" |
+	awk 'cfg && /^[[:space:]]*(pub(\([a-z]+\))? )?mod / { exit }
+		{ cfg = ($0 ~ /^#\[cfg\(test\)\]/) }
+		{ print NR ":" $0 }' "$1" |
 		sed -E 's#//.*$##'
 }
 
@@ -52,8 +56,9 @@ if [ ! -f "$owner" ]; then
 	printf 'FAIL: %s is not there, so this gate measured nothing.\n' "$owner"
 	exit 1
 fi
-if ! product "$owner" | grep -qF 'EventType::TaintRaised' ||
-	! product "$owner" | grep -qF 'accumulate_taint('; then
+owner_code=$(product "$owner")
+if ! grep -qF 'EventType::TaintRaised' <<<"$owner_code" ||
+	! grep -qF 'accumulate_taint(' <<<"$owner_code"; then
 	printf 'FAIL: %s no longer emits taint_raised or adds a label, so this gate measured nothing.\n' "$owner"
 	exit 1
 fi

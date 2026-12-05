@@ -61,6 +61,7 @@ pub mod sink;
 pub mod sqlq;
 pub mod state;
 pub mod streamgate;
+pub mod taintraise;
 #[cfg(test)]
 pub(crate) mod testlog;
 pub mod tls;

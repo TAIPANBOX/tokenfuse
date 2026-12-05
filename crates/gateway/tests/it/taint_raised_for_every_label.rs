@@ -239,7 +239,11 @@ fn assert_one(ev: &serde_json::Value, run: &str, added: &[&str], from_tools: &[&
     assert_eq!(ev["run_id"], run, "{ev}");
     assert_eq!(ev["agent_id"], AGENT, "{ev}");
     assert_eq!(ev["data"]["added"], serde_json::json!(added), "{ev}");
-    assert_eq!(ev["data"]["from_tools"], serde_json::json!(from_tools), "{ev}");
+    assert_eq!(
+        ev["data"]["from_tools"],
+        serde_json::json!(from_tools),
+        "{ev}"
+    );
     assert_eq!(ev["data"]["stage"], stage, "{ev}");
 }
 
@@ -259,7 +263,11 @@ async fn the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus()
         request(Wire::OpenAi, "lab-3", false, serde_json::json!([]), &[]),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "reading the logs is allowed: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "reading the logs is allowed: {body}"
+    );
     let (status, body) = send(
         &st,
         request(
@@ -271,7 +279,11 @@ async fn the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus()
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "the write is refused: {body}");
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the write is refused: {body}"
+    );
     assert!(body.contains("taint_blocked"), "{body}");
 
     let rows = raised(&path);
@@ -280,14 +292,25 @@ async fn the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus()
         1,
         "the run gained `logs` once and the bus says so once: {rows:?}"
     );
-    assert_one(&rows[0], "lab-3", &["logs"], &["router_logs"], "model_tool_call");
+    assert_one(
+        &rows[0],
+        "lab-3",
+        &["logs"],
+        &["router_logs"],
+        "model_tool_call",
+    );
     assert_eq!(on_bus(&path, "taint_block"), 1);
 }
 
 // --- a tool the model asks for, buffered and streamed, both wires ---
 
 async fn buffered_raises_before_the_answer_leaves(wire: Wire, answer: &'static str, tag: &str) {
-    let (st, path) = gateway(wire, FirewallConfig::defaults(FirewallMode::Enforce), &[answer], tag);
+    let (st, path) = gateway(
+        wire,
+        FirewallConfig::defaults(FirewallMode::Enforce),
+        &[answer],
+        tag,
+    );
     let resp = tokenfuse_gateway::app(st.clone())
         .oneshot(request(wire, "run-b", false, serde_json::json!([]), &[]))
         .await
@@ -296,7 +319,13 @@ async fn buffered_raises_before_the_answer_leaves(wire: Wire, answer: &'static s
     // Read before the body is: the event is written before the answer leaves.
     let rows = raised(&path);
     assert_eq!(rows.len(), 1, "one label, one event: {rows:?}");
-    assert_one(&rows[0], "run-b", &["web"], &["web_search"], "model_tool_call");
+    assert_one(
+        &rows[0],
+        "run-b",
+        &["web"],
+        &["web_search"],
+        "model_tool_call",
+    );
     let _ = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
     assert_eq!(raised(&path).len(), 1);
 }
@@ -313,7 +342,12 @@ async fn a_buffered_openai_tool_call_raises_its_label_before_the_answer_leaves()
 }
 
 async fn streamed_raises_before_the_call_leaves(wire: Wire, answer: &'static str, tag: &str) {
-    let (st, path) = gateway(wire, FirewallConfig::defaults(FirewallMode::Enforce), &[answer], tag);
+    let (st, path) = gateway(
+        wire,
+        FirewallConfig::defaults(FirewallMode::Enforce),
+        &[answer],
+        tag,
+    );
     let resp = tokenfuse_gateway::app(st.clone())
         .oneshot(request(wire, "run-s", true, serde_json::json!([]), &[]))
         .await
@@ -328,8 +362,18 @@ async fn streamed_raises_before_the_call_leaves(wire: Wire, answer: &'static str
             // The held tool call is released only after it was judged, and the
             // label it raises is on the bus by then.
             let rows = raised(&path);
-            assert_eq!(rows.len(), 1, "on the bus before the call reached the agent: {rows:?}");
-            assert_one(&rows[0], "run-s", &["web"], &["web_search"], "model_tool_call");
+            assert_eq!(
+                rows.len(),
+                1,
+                "on the bus before the call reached the agent: {rows:?}"
+            );
+            assert_one(
+                &rows[0],
+                "run-s",
+                &["web"],
+                &["web_search"],
+                "model_tool_call",
+            );
             checked = true;
         }
     }
@@ -364,7 +408,13 @@ async fn a_shadow_week_raises_the_label_as_enforce_does() {
     assert_eq!(status, StatusCode::OK);
     let rows = raised(&path);
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_one(&rows[0], "run-sh", &["web"], &["web_search"], "model_tool_call");
+    assert_one(
+        &rows[0],
+        "run-sh",
+        &["web"],
+        &["web_search"],
+        "model_tool_call",
+    );
 }
 
 // --- a label the run already carries is not written again ---
@@ -374,7 +424,13 @@ async fn the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again
     let (st, path) = gateway(
         Wire::OpenAi,
         FirewallConfig::defaults(FirewallMode::Enforce),
-        &[openai_streams("web_search"), PLAIN_TEXT_OPENAI, PLAIN_TEXT_OPENAI],
+        &[
+            openai_streams("web_search"),
+            // The model asks for the same tool again: the label is already on
+            // the run, so nothing is written for it.
+            openai_asks("web_search"),
+            PLAIN_TEXT_OPENAI,
+        ],
         "again",
     );
     let (status, _) = send(
@@ -399,7 +455,13 @@ async fn the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again
     }
     let rows = raised(&path);
     assert_eq!(rows.len(), 1, "web is new to the run once: {rows:?}");
-    assert_one(&rows[0], "run-again", &["web"], &["web_search"], "model_tool_call");
+    assert_one(
+        &rows[0],
+        "run-again",
+        &["web"],
+        &["web_search"],
+        "model_tool_call",
+    );
 }
 
 #[tokio::test]
@@ -423,9 +485,19 @@ async fn a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new() 
     .await;
     assert_eq!(status, StatusCode::OK);
     let rows = raised(&path);
-    assert_eq!(rows.len(), 2, "the header's label, then the tool's: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        2,
+        "the header's label, then the tool's: {rows:?}"
+    );
     assert_one(&rows[0], "run-new", &["web"], &[], "request_header");
-    assert_one(&rows[1], "run-new", &["file"], &["read_file"], "model_tool_call");
+    assert_one(
+        &rows[1],
+        "run-new",
+        &["file"],
+        &["read_file"],
+        "model_tool_call",
+    );
     assert_eq!(
         rows[1]["data"]["carrying"],
         serde_json::json!(["file", "web"]),
@@ -459,7 +531,13 @@ async fn a_tool_in_the_requests_history_raises_its_label_once() {
     }
     let rows = raised(&path);
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_one(&rows[0], "run-h", &["email"], &["read_email"], "request_history");
+    assert_one(
+        &rows[0],
+        "run-h",
+        &["email"],
+        &["read_email"],
+        "request_history",
+    );
 }
 
 #[tokio::test]
@@ -524,9 +602,19 @@ async fn a_label_inherited_from_the_parent_run_raises_it_once_on_the_child() {
         assert_eq!(status, StatusCode::OK);
     }
     let rows = raised(&path);
-    assert_eq!(rows.len(), 2, "once on the parent, once on the child: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        2,
+        "once on the parent, once on the child: {rows:?}"
+    );
     assert_one(&rows[0], "run-parent", &["web"], &[], "request_header");
-    assert_one(&rows[1], "run-child", &["web"], &["run-parent"], "parent_run");
+    assert_one(
+        &rows[1],
+        "run-child",
+        &["web"],
+        &["run-parent"],
+        "parent_run",
+    );
 }
 
 // --- a bus that cannot be written ---
@@ -554,5 +642,52 @@ async fn a_bus_that_cannot_be_written_is_counted_and_the_call_still_answers() {
         exp.write_error_count(),
         1,
         "the raised label was attempted, failed, and counted"
+    );
+}
+
+#[tokio::test]
+async fn a_carried_label_beside_a_new_one_is_not_written_again() {
+    // A request that brings something new does not write again what the run
+    // already carried: the run declared `web`, and the next request declares it
+    // again beside a history that carries `email`.
+    let (st, path) = gateway(
+        Wire::OpenAi,
+        FirewallConfig::defaults(FirewallMode::Enforce),
+        &[PLAIN_TEXT_OPENAI, PLAIN_TEXT_OPENAI],
+        "beside",
+    );
+    let (status, _) = send(
+        &st,
+        request(
+            Wire::OpenAi,
+            "run-beside",
+            false,
+            serde_json::json!([]),
+            &[("x-fuse-taint", "web")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &st,
+        request(
+            Wire::OpenAi,
+            "run-beside",
+            false,
+            openai_history("read_email", "hello"),
+            &[("x-fuse-taint", "web")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = raised(&path);
+    assert_eq!(rows.len(), 2, "web once, email once: {rows:?}");
+    assert_one(&rows[0], "run-beside", &["web"], &[], "request_header");
+    assert_one(
+        &rows[1],
+        "run-beside",
+        &["email"],
+        &["read_email"],
+        "request_history",
     );
 }

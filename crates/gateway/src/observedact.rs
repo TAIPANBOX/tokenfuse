@@ -35,7 +35,7 @@
 use axum::response::{IntoResponse, Response};
 use axum::{extract::State, http::HeaderMap, Json};
 use serde::Deserialize;
-use tokenfuse_core::agent_event::{taint_raised_data, EventType, TaintStage};
+use tokenfuse_core::agent_event::TaintStage;
 use tokenfuse_core::taint::{FirewallMode, Labels};
 
 use crate::state::AppState;
@@ -66,10 +66,6 @@ pub struct ObservedAct {
     /// Which enforcement point saw it, `mcp:<upstream>`, for the record.
     #[serde(default)]
     pub source: String,
-}
-
-fn now_millis() -> i64 {
-    crate::sink::now_millis()
 }
 
 /// Put what an enforcement point saw on the run it belongs to.
@@ -133,34 +129,28 @@ fn answer(
         return refused("this run was opened under another client key");
     }
 
-    let delta = st.accumulate_taint(&req.run_id, req.labels.iter().cloned().collect::<Labels>());
+    let agent_id = caller.agent_id().unwrap_or_else(|| {
+        crate::proxy::header_str(headers, "x-fuse-agent-id").unwrap_or_default()
+    });
+    // The stage says which door, and `from_tools` names the enforcement point
+    // rather than the tool: the tool's name is the one thing here a caller
+    // chose. No prompt at this door, and no URL ever reaches it. The one
+    // writer of the event is `crate::taintraise` (invariant 152).
+    let delta = crate::taintraise::Raiser {
+        agent_id: &agent_id,
+        run_id: &req.run_id,
+        chain: None,
+        prompt: None,
+        unit: "",
+    }
+    .raise(
+        st,
+        TaintStage::McpToolCall,
+        req.labels.iter().cloned().collect::<Labels>(),
+        std::slice::from_ref(&req.source),
+    );
     let added: Vec<String> = delta.added.iter().cloned().collect();
     let carrying: Vec<String> = delta.carrying.iter().cloned().collect();
-    if !added.is_empty() {
-        let agent_id = caller.agent_id().unwrap_or_else(|| {
-            crate::proxy::header_str(headers, "x-fuse-agent-id").unwrap_or_default()
-        });
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(&agent_id),
-            Some(&req.run_id),
-            None,
-            // The stage says which door, and `from_tools` names the enforcement
-            // point rather than the tool: the tool's name is the one thing here a
-            // caller chose. No prompt at this door, and no URL ever reaches it.
-            taint_raised_data(
-                TaintStage::McpToolCall,
-                &added,
-                std::slice::from_ref(&req.source),
-                &carrying,
-                None,
-                &[],
-                "",
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
     Json(serde_json::json!({
         "recorded": true,
         "governed": true,

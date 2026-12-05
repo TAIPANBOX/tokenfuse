@@ -2537,6 +2537,50 @@ run_case "outbound-tls: the provider default list taken instead of the pin" fail
 	"$(py 'edit("crates/gateway/src/tls.rs", "        kx_groups: KX_GROUPS.to_vec(),\n", "        kx_groups: aws_lc_rs::DEFAULT_KX_GROUPS.to_vec(),\n")')" \
 	"the_groups_are_pinned_in_order ... FAILED"
 
+# --- invariant 152: every label a run gains is one taint_raised ------------
+#
+# ./scripts/taint-raised-has-one-writer.sh holds that only crate::taintraise
+# adds a label or writes the event; the product mutants after it are held by
+# cargo test.
+run_case "taint-raised: a silent label addition planted in the proxy" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    st.name_unclassified(resp_tools);\n    st.accumulate_taint(run_id, taint::labels_for_tools(resp_tools, &st.firewall.sources));\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a second writer of the event planted in observedact" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::{EventType, TaintStage};\npub const SECOND_WRITER: EventType = EventType::TaintRaised;")')" \
+	"WRITES taint_raised"
+
+run_case "taint-raised: a comment naming the event and the call passes" pass \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    // not st.accumulate_taint(run_id, ..) nor EventType::TaintRaised: taintraise owns both\n    st.name_unclassified(resp_tools);\n")')"
+
+run_case "taint-raised: the module deleted, so it measured nothing" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'import os; os.remove("crates/gateway/src/taintraise.rs")')" \
+	"measured nothing"
+
+run_case "taint-raised: the labels of a tool the model asks for added with no event" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        let added: Vec<String> = delta.added.iter().cloned().collect();\n        self.record(st, stage, &added, from_tools, &delta.carrying, &[]);\n", "        let _ = (stage, from_tools);\n")')" \
+	"the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus ... FAILED"
+
+run_case "taint-raised: the carried set written as what was added" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        let added: Vec<String> = delta.added.iter().cloned().collect();\n        self.record(st, stage, &added,", "        let added: Vec<String> = delta.carrying.iter().cloned().collect();\n        self.record(st, stage, &added,")')" \
+	"a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new ... FAILED"
+
+run_case "taint-raised: the header slice taken from the request, so a carried label is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_carried_label_beside_a_new_one_is_not_written_again" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        let by_header: Vec<String> = delta\n            .added\n", "        let by_header: Vec<String> = src\n            .declared\n")')" \
+	"a_carried_label_beside_a_new_one_is_not_written_again ... FAILED"
+
+run_case "taint-raised: every label reported new, so a carried one is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again" \
+	"$(py 'edit("crates/gateway/src/state.rs", "        let added: Labels = new_labels.difference(entry).cloned().collect();", "        let added: Labels = new_labels.clone();")')" \
+	"the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
 if [ -n "$phase" ]; then
