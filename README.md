@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.27.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-2727-brightgreen)
+![tests](https://img.shields.io/badge/tests-2739-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -558,6 +558,8 @@ cannot fail reports zero forever. The endpoint carries no prompt content. It sit
 
 **The protected resource document.** With the agent-token door on, the broker publishes RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource`, and at the path-suffixed twin of its resource's own path, as the MCP authorization specification requires. A refused agent token is answered with a DPoP challenge that names that document. Two configurations refuse to start: an agent audience that is not an absolute https URL, and XAA naming a resource other than the audience. CLAUDE.md invariant 126 holds the rules.
 
+**Post-quantum TLS to your providers.** The gateway's leg to a model provider carries every prompt, completion and provider key, so it is where a recording made today is worth the most to whoever can open it later. Every outbound client offers the hybrid post-quantum group X25519MLKEM768 first, then X25519, then secp256r1, on aws-lc-rs, with the list written out so a dependency bump cannot move it; a provider that supports the hybrid group agrees it, and one that does not is still reached on X25519 or secp256r1. The HA cluster's node server and peer client pin the same three. A provider that offers only secp384r1 is not reached. [docs/28](docs/28-post-quantum-tls.md) has what was measured, including the CNSA 2.0 facts (no SecP384r1MLKEM1024 in this rustls; ML-DSA-65 and ML-DSA-87 certificates verify); CLAUDE.md invariant 151 holds it.
+
 ---
 
 ## 🔍 Scan your MCP servers & gate CI
@@ -929,6 +931,7 @@ make services agree with each other are decided by the local orchestrators
 | [25 · Delegation door](docs/25-the-delegation-door.md) | Who a call is acting for, whether anybody checked, and what happens when the authority is withdrawn |
 | [26 · OpenAI door](docs/26-the-openai-door.md) | The OpenAI-compatible `/v1/chat/completions` door: the same enforcement, a second wire shape |
 | [27 · Governed profile](docs/27-the-governed-profile.md) | `TOKENFUSE_PROFILE`: what an unconfigured gateway does, `governed` or `observe` |
+| [28 · Post-quantum TLS](docs/28-post-quantum-tls.md) | The hybrid X25519MLKEM768 key exchange on every outbound leg, the pinned groups, and the CNSA 2.0 measurements |
 
 ---
 
