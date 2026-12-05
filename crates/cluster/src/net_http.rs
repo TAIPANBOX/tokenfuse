@@ -61,31 +61,46 @@ impl HttpNetwork {
 /// this node present a client certificate on every peer RPC, so an mTLS peer
 /// (`serve_mtls`) accepts it. Missing/unreadable files degrade to no client cert.
 pub fn build_client() -> reqwest::Client {
-    let mut b = reqwest::Client::builder();
-    if let Ok(path) = std::env::var("TOKENFUSE_CLUSTER_CA") {
-        if let Ok(pem) = std::fs::read(&path) {
-            if let Ok(cert) = reqwest::Certificate::from_pem(&pem) {
-                b = b.add_root_certificate(cert);
-            }
-        }
-    }
-    if let (Ok(cert_path), Ok(key_path)) = (
+    let ca = std::env::var("TOKENFUSE_CLUSTER_CA")
+        .ok()
+        .and_then(|path| std::fs::read(path).ok());
+    let identity = match (
         std::env::var("TOKENFUSE_CLUSTER_CLIENT_CERT"),
         std::env::var("TOKENFUSE_CLUSTER_CLIENT_KEY"),
     ) {
-        if !cert_path.is_empty() && !key_path.is_empty() {
+        (Ok(cert_path), Ok(key_path)) if !cert_path.is_empty() && !key_path.is_empty() => {
             match (std::fs::read(&cert_path), std::fs::read(&key_path)) {
                 (Ok(mut cert), Ok(mut key)) => {
-                    // reqwest wants cert + key concatenated in one PEM buffer.
+                    // Cert + key concatenated in one PEM buffer.
                     cert.push(b'\n');
                     cert.append(&mut key);
-                    match reqwest::Identity::from_pem(&cert) {
-                        Ok(id) => b = b.identity(id),
-                        Err(e) => tracing::error!("cluster client identity: {e}"),
-                    }
+                    Some(cert)
                 }
-                _ => tracing::error!("cluster client cert/key unreadable"),
+                _ => {
+                    tracing::error!("cluster client cert/key unreadable");
+                    None
+                }
             }
+        }
+        _ => None,
+    };
+    build_client_from(ca.as_deref(), identity.as_deref())
+}
+
+/// [`build_client`] with its inputs given rather than read from the environment:
+/// `ca_pem` is an extra trust anchor, `identity_pem` a client certificate chain
+/// followed by its key.
+pub fn build_client_from(ca_pem: Option<&[u8]>, identity_pem: Option<&[u8]>) -> reqwest::Client {
+    let mut b = reqwest::Client::builder();
+    if let Some(pem) = ca_pem {
+        if let Ok(cert) = reqwest::Certificate::from_pem(pem) {
+            b = b.add_root_certificate(cert);
+        }
+    }
+    if let Some(pem) = identity_pem {
+        match reqwest::Identity::from_pem(pem) {
+            Ok(id) => b = b.identity(id),
+            Err(e) => tracing::error!("cluster client identity: {e}"),
         }
     }
     b.build().unwrap_or_else(|_| reqwest::Client::new())

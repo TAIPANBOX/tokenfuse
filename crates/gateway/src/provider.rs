@@ -879,6 +879,12 @@ impl HttpProvider {
     }
 
     pub fn new(endpoint: impl Into<String>) -> Self {
+        Self::with_tls_roots(endpoint, &crate::tls::Roots::Public)
+    }
+
+    /// `new`, verifying the provider's certificate against `roots`. Production passes
+    /// [`crate::tls::Roots::Public`]; a test passes its own CA so it can stand a provider up.
+    pub fn with_tls_roots(endpoint: impl Into<String>, roots: &crate::tls::Roots) -> Self {
         // A connect timeout bounds how long a stalled upstream can tie up a
         // request during the TCP+TLS handshake. We deliberately set *no* overall
         // request timeout: responses stream (SSE) and may legitimately stay open
@@ -897,7 +903,7 @@ impl HttpProvider {
         // process (see HttpProvider::send): a followed redirect would leave a
         // connect error ambiguous between the first hop and the second. Same
         // posture as mcpclient.rs's scanner client.
-        let client = reqwest::Client::builder()
+        let client = crate::tls::client_builder(roots)
             .connect_timeout(std::time::Duration::from_secs(connect_secs))
             .redirect(reqwest::redirect::Policy::none())
             .build()
