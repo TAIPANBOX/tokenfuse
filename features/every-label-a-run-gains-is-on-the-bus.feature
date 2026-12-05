@@ -67,3 +67,36 @@ Feature: Every label a run gains is one taint_raised on the bus
     Given an exporter whose every write fails
     When the model asks for web_search
     Then the call is answered and the failed write is counted, as for every event type
+
+  # @test:a_run_that_names_no_agent_still_has_its_label_on_the_bus
+  # @test:an_act_that_names_no_agent_is_still_on_the_bus
+  Scenario: A call that names no agent still has its label on the bus
+    Given a call with no x-fuse-agent-id and no proven chain
+    When it gains a label, from a tool the model asks for or from an observed act
+    Then one taint_raised names the run and the label under agent://unidentified.invalid/caller
+    And a later call that names an agent and is refused for that label has its beginning on the bus
+
+  # @test:an_injection_on_a_child_whose_parent_carries_the_signal_is_written_once
+  # @test:an_injection_the_caller_also_declares_is_written_once
+  Scenario: suspected_injection supplied by two sources is written once
+    Given a parent run carrying suspected_injection, or a caller declaring it in x-fuse-taint
+    When the request's own tool result carries an injection signal
+    Then exactly one taint_raised names suspected_injection, at stage tool_result
+
+  # @test:a_label_is_credited_to_the_tool_that_brought_it
+  Scenario: A label is credited to the tool that brought it
+    Given a run carrying web
+    When the model asks for web_search and read_file in one answer
+    Then the taint_raised for file names read_file alone
+
+  # @test:an_answer_nobody_could_read_names_no_tool
+  Scenario: An answer nobody could read names no tool
+    Given a 2xx answer the gateway cannot parse
+    When it is judged as a call nobody named
+    Then the taint_raised for unclassified names no tool, not an empty name
+
+  # @test:a_source_mapped_to_the_detectors_label_is_refused
+  Scenario: A policy that gives a tool the detector's label refuses to load
+    Given a policy file whose source map gives read_ticket suspected_injection
+    When the firewall loads it
+    Then the load fails naming read_ticket and suspected_injection

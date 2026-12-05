@@ -206,8 +206,19 @@ streams, stopped producing the event. Every addition now goes through
 header, parent and injection labels; the labels of a tool the model asks for,
 written before the answer (or the held part of a stream) leaves; a tool the
 provider ran; and an MCP broker's observed act. A label the run already
-carries is not written again. A write that fails is counted and warned about
-and does not fail the call, the rule every event type follows.
+carries is not written again, and a label two sources of one request supply
+is written once, under the first of: an injection signal in a tool result, the
+parent run, a tool in the history, the caller's header. The event credits the
+tools that brought the label, never every tool asked for and never an empty
+name. A call that names no agent is filed under
+`agent://unidentified.invalid/caller`, the subject reserved for the absence,
+rather than skipped: the label lands on the run either way, and a skipped
+record left the next call that named an agent nothing new to write. A policy
+whose source map gives a tool `suspected_injection` refuses to load, since that
+label is the detector's to give. The taint store and its adder are private to
+the gateway's `state` module, whose child `taintraise` is, so another module
+that adds a label does not compile. A write that fails is counted and warned
+about and does not fail the call, the rule every event type follows.
 
 ### The three enforcement points, and what each is worth
 
