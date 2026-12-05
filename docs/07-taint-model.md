@@ -229,7 +229,11 @@ such a call (`dlp_block`, `dlp_shadow`, `breaker_tripped`, `breaker_shadow`,
 the over-cap chain's `identity_mismatch`, `dependency_failed`) are filed the
 same way. A `price_fallback` is not a refusal and still waits for the next
 call that names an agent; `call_retained` and `retained_closed` keep the agent
-the retained record carries.
+the retained record carries. Every call that names no agent shares that one
+subject, so the exporter writes at most 60 events under it a minute
+(`UNIDENTIFIED_EVENTS_PER_MINUTE`, the refused-key limiter's figure) and counts
+the rest (`Exporter::unidentified_capped_count`); a named agent is never held
+by that ceiling.
 
 ### The three enforcement points, and what each is worth
 

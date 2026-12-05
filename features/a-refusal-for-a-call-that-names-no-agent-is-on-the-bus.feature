@@ -78,3 +78,18 @@ Feature: A refusal for a call that names no agent is on the bus
     When a call naming no agent uses it, then a call naming an agent
     Then no price_fallback is written for the first call
     And one price_fallback is written for the second, under its agent
+
+  # @test:a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus
+  Scenario: A key the identity map does not bind, used by a call that names no agent, is on the bus
+    Given strict identity in enforce and a client key no unit binds
+    When a call presenting that key names no agent
+    Then it is refused with 403
+    And one identity_mismatch naming the key is filed under the reserved subject
+
+  # @test:the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not
+  # @test:the_reserved_subject_carries_at_most_sixty_events_a_minute
+  Scenario: The reserved subject carries at most sixty events a minute
+    Given many calls that name no agent, each refused
+    When they arrive within one minute
+    Then at most sixty refusals are written under the reserved subject and the rest are counted
+    And a named agent's refusal in the same minute is still written

@@ -1336,6 +1336,19 @@ pub fn to_ndjson_line(event: &AgentEvent) -> Option<String> {
 /// exporter (absent/empty ⇒ disabled, zero per-request cost).
 pub const EVENTS_PATH_ENV: &str = "TOKENFUSE_EVENTS_PATH";
 
+/// The subject a record is filed under when the call it is about named no
+/// agent and proved no chain (SPEC 6.1 needs a subject, and none may be
+/// invented). The trust domain is under `.invalid` (RFC 2606), so it can never
+/// be an agent anybody issued.
+pub const UNIDENTIFIED_CALLER: &str = "agent://unidentified.invalid/caller";
+
+/// At most this many events a minute are written under [`UNIDENTIFIED_CALLER`].
+/// Every call that names no agent shares that one subject, so without a ceiling
+/// a consumer that keys anything on `agent_id` sees one agent as loud as all
+/// the anonymous traffic together. The same figure as the refused-key
+/// limiter's, whose events are filed under the same subject.
+pub const UNIDENTIFIED_EVENTS_PER_MINUTE: u32 = 60;
+
 /// Fail-open NDJSON append-only exporter. `disabled()` is the zero-cost
 /// default (no file handle, `emit` returns immediately); `from_env` opens
 /// `TOKENFUSE_EVENTS_PATH` once and keeps the handle for the process
@@ -1352,6 +1365,11 @@ pub struct Exporter {
     /// A `Mutex<BTreeSet>` rather than anything cleverer: this is touched only
     /// on the failure path, which on a healthy gateway is never.
     nonconforming_ids: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// The minute (by the event's own timestamp) and how many events under
+    /// [`UNIDENTIFIED_CALLER`] it has written.
+    unidentified_window: std::sync::Mutex<(i64, u32)>,
+    /// Events under [`UNIDENTIFIED_CALLER`] past the ceiling, never written.
+    unidentified_capped: std::sync::atomic::AtomicU64,
 }
 
 /// The open file plus the chain state that must advance in lockstep with it
@@ -1380,6 +1398,10 @@ pub enum EmitOutcome {
     Written,
     /// Skipped: no `agent_id` was available. Carries the running total.
     SkippedNoAgentId { skipped_total: u64 },
+    /// Skipped: filed under [`UNIDENTIFIED_CALLER`] in a minute that has
+    /// already written [`UNIDENTIFIED_EVENTS_PER_MINUTE`] such events. Carries
+    /// the running total of events skipped this way.
+    SkippedOverUnidentifiedCap { capped_total: u64 },
     /// Wrote one NDJSON line whose `agent_id` does not match SPEC.md §3.1's
     /// grammar, so a consumer validating the envelope will reject it. Carries
     /// the running total.
@@ -1470,6 +1492,8 @@ impl Exporter {
             write_errors: std::sync::atomic::AtomicU64::new(0),
             nonconforming: std::sync::atomic::AtomicU64::new(0),
             nonconforming_ids: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            unidentified_window: std::sync::Mutex::new((i64::MIN, 0)),
+            unidentified_capped: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -1510,6 +1534,8 @@ impl Exporter {
             write_errors: std::sync::atomic::AtomicU64::new(0),
             nonconforming: std::sync::atomic::AtomicU64::new(0),
             nonconforming_ids: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            unidentified_window: std::sync::Mutex::new((i64::MIN, 0)),
+            unidentified_capped: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -1591,6 +1617,24 @@ impl Exporter {
                 + 1;
             return EmitOutcome::SkippedNoAgentId { skipped_total: n };
         };
+
+        // One ceiling for the subject every anonymous call shares. By the
+        // event's own minute, so this crate needs no clock of its own.
+        if event.agent_id == UNIDENTIFIED_CALLER {
+            let minute = ts_millis.div_euclid(60_000);
+            let mut window = self.unidentified_window.lock().unwrap();
+            if window.0 != minute {
+                *window = (minute, 0);
+            }
+            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {
+                let n = self
+                    .unidentified_capped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
+                return EmitOutcome::SkippedOverUnidentifiedCap { capped_total: n };
+            }
+            window.1 += 1;
+        }
 
         // Checked here rather than in `build`: an id the envelope rejects is
         // still a real event about a real agent, and refusing to build it would
@@ -1735,6 +1779,13 @@ impl Exporter {
 
     pub fn skipped_count(&self) -> u64 {
         self.skipped.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How many events under [`UNIDENTIFIED_CALLER`] were skipped because their
+    /// minute had already written [`UNIDENTIFIED_EVENTS_PER_MINUTE`].
+    pub fn unidentified_capped_count(&self) -> u64 {
+        self.unidentified_capped
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How many emitted events carried an `agent_id` the envelope rejects.
@@ -2370,6 +2421,55 @@ mod tests {
         let contents = std::fs::read_to_string(&path).unwrap_or_default();
         assert_eq!(contents, "");
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The subject every anonymous call shares carries at most
+    /// `UNIDENTIFIED_EVENTS_PER_MINUTE` events a minute; the rest are counted,
+    /// a named agent is never held by it, and the next minute starts again.
+    #[test]
+    fn the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not() {
+        let dir = std::env::temp_dir().join(format!("tf-agent-event-{}-cap", std::process::id()));
+        let path = dir.join("events.ndjson");
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let exp = Exporter::open(path.to_str().unwrap()).unwrap();
+        let minute = 1_764_000_000_000_i64.div_euclid(60_000) * 60_000;
+        let emit = |ts: i64, agent: &str| {
+            exp.emit(
+                EventType::DlpBlock,
+                ts,
+                Some(agent),
+                Some("run-cap"),
+                None,
+                serde_json::Value::Null,
+            )
+        };
+        for i in 0..UNIDENTIFIED_EVENTS_PER_MINUTE {
+            assert_eq!(
+                emit(minute + i64::from(i), UNIDENTIFIED_CALLER),
+                EmitOutcome::Written
+            );
+        }
+        assert_eq!(
+            emit(minute + 59_999, UNIDENTIFIED_CALLER),
+            EmitOutcome::SkippedOverUnidentifiedCap { capped_total: 1 }
+        );
+        assert_eq!(
+            emit(minute + 59_999, UNIDENTIFIED_CALLER),
+            EmitOutcome::SkippedOverUnidentifiedCap { capped_total: 2 }
+        );
+        assert_eq!(
+            emit(minute + 59_999, "agent://acme/named"),
+            EmitOutcome::Written
+        );
+        assert_eq!(
+            emit(minute + 60_000, UNIDENTIFIED_CALLER),
+            EmitOutcome::Written
+        );
+        assert_eq!(exp.unidentified_capped_count(), 2);
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert_eq!(lines, UNIDENTIFIED_EVENTS_PER_MINUTE as usize + 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 

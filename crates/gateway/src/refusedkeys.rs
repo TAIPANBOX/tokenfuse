@@ -39,7 +39,10 @@ use sha2::{Digest, Sha256};
 /// key scan names none, and an event must name an agent (SPEC 6.1). The
 /// trust domain is under `.invalid` (RFC 2606), so it can never be an agent
 /// anybody issued; the agent-passport registry is asked to reserve it.
-pub const UNIDENTIFIED_CALLER: &str = "agent://unidentified.invalid/caller";
+/// Defined in core, whose exporter holds the one ceiling on how many events a
+/// minute the subject carries
+/// ([`tokenfuse_core::agent_event::UNIDENTIFIED_EVENTS_PER_MINUTE`]).
+pub use tokenfuse_core::agent_event::UNIDENTIFIED_CALLER;
 
 /// The subject a record of a refusal, a shadow verdict or a failure is filed
 /// under: the agent the call named, or [`UNIDENTIFIED_CALLER`] when it named

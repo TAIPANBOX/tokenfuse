@@ -2650,6 +2650,31 @@ run_case "taint-raised: the detector's label accepted in a source map" fail \
 	"$(py 'edit("crates/gateway/src/firewall.rs", ".any(|l| l == reserved)", ".any(|l| l == reserved && false)")')" \
 	"a_source_mapped_to_the_detectors_label_is_refused ... FAILED"
 
+run_case "anonymous refusals: a binding mismatch skipped again" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(&event_agent_id),")')" \
+	"a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject, through the gateway" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling held against every subject" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if event.agent_id == UNIDENTIFIED_CALLER {", "        if true {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling never starts a new minute" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "                *window = (minute, 0);", "                window.0 = minute;")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
 # --- a call that names no agent: its refusals are on the bus too ----------

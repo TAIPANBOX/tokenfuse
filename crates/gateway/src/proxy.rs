@@ -3563,7 +3563,8 @@ pub(crate) fn identity_required() -> Response {
 
 /// Invariant 103: one `dependency_failed` per run, and one warning, while the
 /// seed gate is closed. The bus carries it under the caller's own
-/// `x-fuse-agent-id` (an event names an agent or is not written, invariant 6);
+/// `x-fuse-agent-id`, or under `refusedkeys::UNIDENTIFIED_CALLER` when the call
+/// names none (invariant 6: never an invented agent, and never no record);
 /// `effect` says what the gate did: `denied_unasked` in enforce, nothing having
 /// decided against the call, `allowed_ungoverned` in shadow and warn, nothing
 /// having checked it.
@@ -9209,6 +9210,51 @@ pub(crate) mod tests {
         // Nothing matched, so there is no unit to attribute it to. That is the
         // fault, recorded rather than hidden.
         assert_eq!(records[0].unit, "");
+    }
+
+    /// The binding mismatch for a call that names no agent and proves no chain
+    /// is on the bus under the reserved subject, as the over-cap chain's is.
+    /// Until 2026-12-05 the refusal reached the exporter with an empty subject
+    /// and was skipped: 403 to the caller, no record on the bus.
+    #[tokio::test]
+    async fn a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus() {
+        let (events, path) = recording_exporter("binding-mismatch-anonymous");
+        let st = unbound_key_state(Mode::Enforce, crate::identitymap::StrictMode::Enforce)
+            .with_events(events);
+        let req = Request::post("/v1/messages")
+            .header("x-fuse-key", "sk-x")
+            .header("x-fuse-run-id", "unbound-anonymous")
+            .header("x-fuse-budget-usd", "5.0")
+            .body(Body::from(body(100)))
+            .unwrap();
+        let resp = call(st, req).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let refusals: Vec<_> = events_at(&path)
+            .into_iter()
+            .filter(|e| e["type"] == "identity_mismatch")
+            .collect();
+        assert_eq!(
+            refusals.len(),
+            1,
+            "one identity_mismatch for a binding refusal that names no agent: {refusals:?}"
+        );
+        assert_eq!(
+            refusals[0]["agent_id"],
+            crate::refusedkeys::UNIDENTIFIED_CALLER,
+            "{}",
+            refusals[0]
+        );
+        assert_eq!(
+            refusals[0]["run_id"], "unbound-anonymous",
+            "{}",
+            refusals[0]
+        );
+        assert_eq!(
+            refusals[0]["data"]["key_id"], "unmapped-bot",
+            "{}",
+            refusals[0]
+        );
+        std::fs::remove_dir_all(path.parent().expect("a temp dir")).ok();
     }
 
     #[tokio::test]

@@ -379,3 +379,47 @@ async fn a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_cal
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["agent_id"], AGENT, "{}", found[0]);
 }
+
+/// Every call that names no agent shares one subject, so the bus carries at
+/// most `UNIDENTIFIED_EVENTS_PER_MINUTE` of them a minute and counts the rest,
+/// the ceiling the refused-key events on the same subject already had. A
+/// named agent's refusal in the same minute is still written.
+#[tokio::test]
+async fn the_reserved_subject_carries_at_most_sixty_events_a_minute() {
+    let (exp, path) = bus("ceiling");
+    let st = gateway(Mode::Enforce, LAB_POLICY, &[], "ceiling-unused")
+        .0
+        .with_events(Arc::clone(&exp));
+    let prompt = format!("the key is {SECRET}");
+    let cap = tokenfuse_core::agent_event::UNIDENTIFIED_EVENTS_PER_MINUTE as usize;
+    let sent = 2 * cap + 10;
+    for i in 0..sent {
+        let run = format!("anon-flood-{i}");
+        let mut call = Call::new(&run);
+        call.prompt = &prompt;
+        assert_eq!(send(&st, call.request()).await, StatusCode::FORBIDDEN);
+    }
+    let mut named = Call::new("named-in-the-flood");
+    named.prompt = &prompt;
+    named.agent = Some(AGENT);
+    assert_eq!(send(&st, named.request()).await, StatusCode::FORBIDDEN);
+
+    let blocks = of_type(&path, "dlp_block");
+    let anonymous = blocks
+        .iter()
+        .filter(|e| e["agent_id"] == UNIDENTIFIED_CALLER)
+        .count();
+    let by_name = blocks.iter().filter(|e| e["agent_id"] == AGENT).count();
+    // The calls take well under a minute, but may cross one minute boundary,
+    // which opens a second window: at most two minutes' worth is ever written.
+    assert!(
+        anonymous >= cap && anonymous <= 2 * cap,
+        "the reserved subject carries the ceiling and no more: {anonymous} of {sent}"
+    );
+    assert_eq!(
+        exp.unidentified_capped_count() as usize,
+        sent - anonymous,
+        "every refusal past the ceiling is counted"
+    );
+    assert_eq!(by_name, 1, "a named agent is never held by the ceiling");
+}
