@@ -1606,6 +1606,55 @@ impl Exporter {
         on_behalf_of: Option<ChainOnRecord<'_>>,
         data: serde_json::Value,
     ) -> EmitOutcome {
+        self.emit_inner(
+            event_type,
+            ts_millis,
+            agent_id,
+            run_id,
+            on_behalf_of,
+            data,
+            true,
+        )
+    }
+
+    /// [`Self::emit`] for an event that carries its own limit, so the shared
+    /// ceiling on [`UNIDENTIFIED_CALLER`] never holds it: `taint_raised`, at
+    /// most one per label per run, whose loss would leave a label on a run with
+    /// no record of it; and the refusals whose call sites already limit
+    /// themselves (a refused client key or provider credential, `rate_limited`),
+    /// whose budget the anonymous traffic must not be able to spend. Every
+    /// other path is [`Self::emit`].
+    pub fn emit_with_own_limit(
+        &self,
+        event_type: EventType,
+        ts_millis: i64,
+        agent_id: Option<&str>,
+        run_id: Option<&str>,
+        on_behalf_of: Option<ChainOnRecord<'_>>,
+        data: serde_json::Value,
+    ) -> EmitOutcome {
+        self.emit_inner(
+            event_type,
+            ts_millis,
+            agent_id,
+            run_id,
+            on_behalf_of,
+            data,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_inner(
+        &self,
+        event_type: EventType,
+        ts_millis: i64,
+        agent_id: Option<&str>,
+        run_id: Option<&str>,
+        on_behalf_of: Option<ChainOnRecord<'_>>,
+        data: serde_json::Value,
+        under_subject_ceiling: bool,
+    ) -> EmitOutcome {
         let Some(sink) = &self.sink else {
             return EmitOutcome::Disabled;
         };
@@ -1620,7 +1669,7 @@ impl Exporter {
 
         // One ceiling for the subject every anonymous call shares. By the
         // event's own minute, so this crate needs no clock of its own.
-        if event.agent_id == UNIDENTIFIED_CALLER {
+        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {
             let minute = ts_millis.div_euclid(60_000);
             let mut window = self.unidentified_window.lock().unwrap();
             if window.0 != minute {
@@ -2470,6 +2519,42 @@ mod tests {
         assert_eq!(exp.unidentified_capped_count(), 2);
         let lines = std::fs::read_to_string(&path).unwrap().lines().count();
         assert_eq!(lines, UNIDENTIFIED_EVENTS_PER_MINUTE as usize + 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An event that carries its own limit is written under the reserved
+    /// subject even in a minute the ceiling has closed, and is not counted
+    /// as capped.
+    #[test]
+    fn an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling() {
+        let dir = std::env::temp_dir().join(format!("tf-agent-event-{}-own", std::process::id()));
+        let path = dir.join("events.ndjson");
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let exp = Exporter::open(path.to_str().unwrap()).unwrap();
+        let ts = 1_764_000_000_000_i64;
+        for _ in 0..UNIDENTIFIED_EVENTS_PER_MINUTE {
+            exp.emit(
+                EventType::DlpBlock,
+                ts,
+                Some(UNIDENTIFIED_CALLER),
+                Some("run-own"),
+                None,
+                serde_json::Value::Null,
+            );
+        }
+        assert_eq!(
+            exp.emit_with_own_limit(
+                EventType::TaintRaised,
+                ts,
+                Some(UNIDENTIFIED_CALLER),
+                Some("run-own"),
+                None,
+                serde_json::Value::Null,
+            ),
+            EmitOutcome::Written
+        );
+        assert_eq!(exp.unidentified_capped_count(), 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

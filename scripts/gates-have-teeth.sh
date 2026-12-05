@@ -2675,6 +2675,21 @@ run_case "anonymous refusals: the ceiling never starts a new minute" fail \
 	"$(py 'edit("crates/core/src/agent_event.rs", "                *window = (minute, 0);", "                window.0 = minute;")')" \
 	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
 
+run_case "anonymous refusals: taint_raised held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "st.events.emit_with_own_limit(", "st.events.emit(")')" \
+	"a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling ... FAILED"
+
+run_case "anonymous refusals: a refused key held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_refused_key_is_on_the_bus_past_the_anonymous_ceiling" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "st.events.emit_with_own_limit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,", "st.events.emit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,")')" \
+	"a_refused_key_is_on_the_bus_past_the_anonymous_ceiling ... FAILED"
+
+run_case "anonymous refusals: the own-limit path still capped" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if event.agent_id == UNIDENTIFIED_CALLER {")')" \
+	"an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
 # --- a call that names no agent: its refusals are on the bus too ----------

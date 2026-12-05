@@ -423,3 +423,82 @@ async fn the_reserved_subject_carries_at_most_sixty_events_a_minute() {
     );
     assert_eq!(by_name, 1, "a named agent is never held by the ceiling");
 }
+
+/// Fill the reserved subject's minute with anonymous secret refusals.
+async fn fill_the_ceiling(st: &AppState, key: Option<&str>) {
+    let prompt = format!("the key is {SECRET}");
+    for i in 0..tokenfuse_core::agent_event::UNIDENTIFIED_EVENTS_PER_MINUTE {
+        let run = format!("anon-fill-{i}");
+        let mut call = Call::new(&run);
+        call.prompt = &prompt;
+        if let Some(k) = key {
+            call.headers.push(("x-fuse-key", k.to_string()));
+        }
+        assert_eq!(send(st, call.request()).await, StatusCode::FORBIDDEN);
+    }
+}
+
+/// A label a run gains is on the bus even when the anonymous minute is full
+/// (invariant 152). Dropping it would leave the label on the run with no
+/// record, and the next call that names an agent finds nothing new to write:
+/// the fault #556 closed, reopened by anyone who sends sixty refusals first.
+#[tokio::test]
+async fn a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling() {
+    let (st, path) = gateway(
+        Mode::Enforce,
+        LAB_POLICY,
+        &[Reply::Body(PLAIN)],
+        "raised-past-cap",
+    );
+    fill_the_ceiling(&st, None).await;
+    let mut call = Call::new("anon-label-past-cap");
+    call.history = true;
+    assert_eq!(send(&st, call.request()).await, StatusCode::OK);
+    let raised: Vec<_> = of_type(&path, "taint_raised")
+        .into_iter()
+        .filter(|e| e["run_id"] == "anon-label-past-cap")
+        .collect();
+    assert_eq!(
+        raised.len(),
+        1,
+        "the label is on the bus however full the anonymous minute is: {raised:?}"
+    );
+    assert_eq!(
+        raised[0]["data"]["added"],
+        serde_json::json!(["logs"]),
+        "{}",
+        raised[0]
+    );
+}
+
+/// A refused client key keeps its own budget (invariant 105): the shared
+/// anonymous ceiling never eats it, so sixty small refusals cannot hide a key
+/// scan.
+#[tokio::test]
+async fn a_refused_key_is_on_the_bus_past_the_anonymous_ceiling() {
+    const GOOD: &str = "sk-good-key-for-the-ceiling";
+    let (st, path) = gateway(Mode::Enforce, LAB_POLICY, &[], "refused-key-past-cap");
+    let st = st.with_client_keys(Arc::new(
+        tokenfuse_gateway::clientkeys::ClientKeys::from_spec(&format!("{GOOD}:billing")).unwrap(),
+    ));
+    fill_the_ceiling(&st, Some(GOOD)).await;
+    let mut probe = Call::new("anon-key-probe");
+    probe
+        .headers
+        .push(("x-fuse-key", "sk-somebody-elses-guess".to_string()));
+    assert_eq!(send(&st, probe.request()).await, StatusCode::UNAUTHORIZED);
+    let refused: Vec<_> = of_type(&path, "identity_mismatch")
+        .into_iter()
+        .filter(|e| e["data"]["reason"] == "unknown_key")
+        .collect();
+    assert_eq!(
+        refused.len(),
+        1,
+        "the key scan keeps its own budget: {refused:?}"
+    );
+    assert_eq!(
+        refused[0]["agent_id"], UNIDENTIFIED_CALLER,
+        "{}",
+        refused[0]
+    );
+}

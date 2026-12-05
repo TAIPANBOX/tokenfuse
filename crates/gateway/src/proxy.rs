@@ -3348,7 +3348,7 @@ pub(crate) fn report_caller_provider_credential(st: &AppState, headers: &HeaderM
         unreported,
     );
     data["header"] = serde_json::json!(header);
-    let outcome = st.events.emit(
+    let outcome = st.events.emit_with_own_limit(
         EventType::IdentityMismatch,
         now_millis(),
         Some(subject),
@@ -3422,7 +3422,7 @@ pub(crate) fn report_refused_key(st: &AppState, headers: &HeaderMap) {
     } else {
         claimed_agent.as_str()
     };
-    let outcome = st.events.emit(
+    let outcome = st.events.emit_with_own_limit(
         EventType::IdentityMismatch,
         now_millis(),
         Some(subject),
@@ -3861,7 +3861,7 @@ fn report_rate_limited(
         .unwrap_or(crate::refusedkeys::UNIDENTIFIED_CALLER);
     // No run: the call was refused before its run was claimed (invariant 120),
     // so a run id the caller wrote names nothing this caller was shown to own.
-    let outcome = st.events.emit(
+    let outcome = st.events.emit_with_own_limit(
         EventType::RateLimited,
         now_millis(),
         Some(subject),

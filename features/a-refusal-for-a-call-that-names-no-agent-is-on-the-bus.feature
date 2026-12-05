@@ -93,3 +93,16 @@ Feature: A refusal for a call that names no agent is on the bus
     When they arrive within one minute
     Then at most sixty refusals are written under the reserved subject and the rest are counted
     And a named agent's refusal in the same minute is still written
+
+  # @test:a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling
+  # @test:an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling
+  Scenario: A label an anonymous run gains is on the bus however full the anonymous minute is
+    Given sixty refusals for calls that name no agent in this minute
+    When a call that names no agent brings a label onto its run
+    Then one taint_raised names that label
+
+  # @test:a_refused_key_is_on_the_bus_past_the_anonymous_ceiling
+  Scenario: A refused client key keeps its own budget past the anonymous ceiling
+    Given sixty refusals for calls that name no agent in this minute
+    When a call presents a client key the gateway does not know
+    Then one identity_mismatch with reason unknown_key is on the bus

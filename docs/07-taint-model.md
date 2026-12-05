@@ -232,8 +232,12 @@ call that names an agent; `call_retained` and `retained_closed` keep the agent
 the retained record carries. Every call that names no agent shares that one
 subject, so the exporter writes at most 60 events under it a minute
 (`UNIDENTIFIED_EVENTS_PER_MINUTE`, the refused-key limiter's figure) and counts
-the rest (`Exporter::unidentified_capped_count`); a named agent is never held
-by that ceiling.
+the rest (`Exporter::unidentified_capped_count`). The ceiling is per process.
+A named agent is never held by it, and neither are the events that carry their
+own limit (`Exporter::emit_with_own_limit`): `taint_raised`, at most one per
+label per run, whose loss would leave a label on a run with no record; a
+refused client key or provider credential, which keep the refused-key
+limiter's own 60 a minute; and `rate_limited`, once per principal a minute.
 
 ### The three enforcement points, and what each is worth
 
