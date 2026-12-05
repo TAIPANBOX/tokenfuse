@@ -78,6 +78,7 @@ mod seed_before_admit;
 mod send_failure_retention;
 mod shadow_tool_pruning;
 mod streamed_tool_calls_are_judged;
+mod taint_raised_for_every_label;
 
 mod delegation_origins;
 mod observed_act;
