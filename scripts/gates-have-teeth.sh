@@ -1906,12 +1906,12 @@ run_case "act-label: the route left open to members it does not read" fail \
 
 run_case "act-label: the route reads the name map" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = st.accumulate_taint(")')" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = crate::taintraise::Raiser {")')" \
 	"reads a name"
 
 run_case "act-label: a comment naming the name map is not reading it" pass \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    // labels_for_tools has no part in this.\n    let delta = st.accumulate_taint(")')"
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    // labels_for_tools has no part in this.\n    let delta = crate::taintraise::Raiser {")')"
 
 run_case "act-label: the report takes the tool" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
