@@ -797,7 +797,7 @@ pub fn carries_hidden_text(tool: &McpTool) -> bool {
 /// a hidden character is the one thing they could not. The scanner itself is
 /// unchanged; this only decides which of its findings a pin may answer.
 pub fn pin_may_acknowledge(tool: &McpTool, f: &ScanFinding) -> bool {
-    f.severity < Severity::Critical && !carries_hidden_text(tool)
+    f.severity < Severity::Critical && f.kind != KIND_HIDDEN && !carries_hidden_text(tool)
 }
 
 /// A pinned fingerprint as it appears in a lockfile.
