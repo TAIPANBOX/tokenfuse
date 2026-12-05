@@ -925,6 +925,30 @@ async fn serve() {
         }
     }
 
+    // process-local: the MCP broker scans no declared tools; only the LLM
+    // proxy reads a request's `tools[]` (invariant 93). An operator's reviewed
+    // pins (invariant 154); a set but unusable file stops the process.
+    let declared_pins = match tokenfuse_gateway::declaredpins::DeclaredPins::from_vars(
+        std::env::var(tokenfuse_gateway::declaredpins::ENV)
+            .ok()
+            .as_deref(),
+    ) {
+        Ok(pins) => {
+            if !pins.is_empty() {
+                tracing::info!(
+                    tools = pins.len(),
+                    "declared tool pins: findings on these exact tool texts are acknowledged, \
+                     not labelled (TOKENFUSE_DECLARED_TOOL_PINS)"
+                );
+            }
+            pins
+        }
+        Err(e) => {
+            eprintln!("tokenfuse: {e}");
+            std::process::exit(2);
+        }
+    };
+
     // Provider selection, and the one place this binary refuses to start.
     //
     // With no upstream the stub answers every call itself and reports a fixed
@@ -1252,6 +1276,7 @@ async fn serve() {
     .with_client_keys(Arc::new(client_keys))
     .with_bind_addr(&addr)
     .with_price_book_source(price_book_source)
+    .with_declared_tool_pins(declared_pins)
     .with_identity(Arc::new(identity_map), identity_strict, units.clone())
     .with_agent_id_mode(agent_id_mode)
     .with_wire(wire)

@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.27.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-2776-brightgreen)
+![tests](https://img.shields.io/badge/tests-2793-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -760,6 +760,12 @@ Request header `x-fuse-task-type` names the task class (e.g. `cheap`, `hard`). R
 | `TOKENFUSE_WARDRYX_CACHE_TTL_MS` | default `3000` (`0` disables) | Short-TTL decision cache; only decisions the PDP marks `cacheable` are ever cached (a `hold` never is). |
 
 The `attestation_method` the PDP is told comes from the door that authenticated the call, in agent-passport's words: `dpop-key` when the request proved possession of a key (a DPoP-bound delegation, or the MCP broker's proof door), `none` otherwise, a client key and an XAA bearer token included. A caller's `x-fuse-attestation-method` header is ignored, and the gateway says so once per process, so a `deny_if_unattested` policy cannot be satisfied by a string the caller wrote.
+
+**Reviewed tool descriptions** (a pin that acknowledges the declared-tools scan's findings on one exact text, invariant 154):
+
+| Env var | Values / default | Meaning |
+|---|---|---|
+| `TOKENFUSE_DECLARED_TOOL_PINS` | unset (default) · path to a lockfile | The file `tokenfuse mcp-scan <tools.json> --lock <file> --write-lock` writes over a listing an operator reviewed. A tool a request declares whose name, description and schema match its pin exactly does not raise `suspected_injection` for the scanner's `high` findings; the answer carries `x-fuse-taint: acknowledged: by pin [...]` and the log names the tool once. A credential in metadata and hidden text (zero-width, tag or bidirectional characters, an HTML comment) are never acknowledged, and any change to the text or the schema is unpinned again. A set but unusable file stops the gateway at start. |
 
 **Shadow tool-pruning measurement** (how many input tokens go to schemas of tools the wardryx policy would deny, measured, never enforced):
 

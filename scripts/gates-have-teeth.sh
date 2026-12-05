@@ -2690,6 +2690,58 @@ run_case "anonymous refusals: the own-limit path still capped" fail \
 	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if (under_subject_ceiling || true) && event.agent_id == UNIDENTIFIED_CALLER {")')" \
 	"an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling ... FAILED"
 
+# --- an operator's pin of a reviewed tool description (invariant 154) -------
+#
+# A pin acknowledges the declared-tools scan's findings on one exact text. Each
+# mutant widens what a pin answers in the silent direction: a rug pull, hidden
+# text or a credential acknowledged, a second tool borrowing the pin, a memo
+# answering for another pin set, or an unusable file ignored.
+
+run_case "declared pins: matched by name, not by fingerprint" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_changed_description_or_schema_loses_its_pin" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f)", "pins.len() > 0 && mcp::pin_may_acknowledge(t, &f)")')" \
+	"a_changed_description_or_schema_loses_its_pin ... FAILED"
+
+run_case "declared pins: hidden text acknowledged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && !carries_hidden_text(tool)", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && (!carries_hidden_text(tool) || true)")')" \
+	"hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned ... FAILED"
+
+run_case "declared pins: a credential acknowledged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN", "f.severity <= Severity::Critical && f.kind != KIND_HIDDEN")')" \
+	"hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned ... FAILED"
+
+run_case "declared pins: a hidden-text finding acknowledged" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_pin_never_acknowledges_hidden_text_or_a_critical_finding" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && ", "f.severity < Severity::Critical && ")')" \
+	"a_pin_never_acknowledges_hidden_text_or_a_critical_finding ... FAILED"
+
+run_case "declared pins: a parameter's hidden text not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_pin_never_acknowledges_hidden_text_or_a_critical_finding" \
+	"$(py 'edit("crates/core/src/mcp.rs", "        || tool.param_descriptions.iter().any(|(_, d)| hidden(d))\n", "\n")')" \
+	"a_pin_never_acknowledges_hidden_text_or_a_critical_finding ... FAILED"
+
+run_case "declared pins: one tool of a shared name enough" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_second_tool_of_the_same_name_does_not_borrow_the_pin" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "&& named.iter().all(|t| {", "&& named.iter().any(|t| {")')" \
+	"a_second_tool_of_the_same_name_does_not_borrow_the_pin ... FAILED"
+
+run_case "declared pins: the memo ignores the pins" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pin_set_never_answers_from_another_pin_sets_memo" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "    h.update(pins.digest());\n", "")')" \
+	"a_pin_set_never_answers_from_another_pin_sets_memo ... FAILED"
+
+run_case "declared pins: a declared tool carries no fingerprint" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_declared_tool_carries_the_fingerprint_mcp_scan_pins" \
+	"$(py 'edit("crates/core/src/mcp.rs", "            fingerprint: fingerprint(name, &description, &schema_text),", "            fingerprint: { let _ = &schema_text; String::new() },")')" \
+	"a_declared_tool_carries_the_fingerprint_mcp_scan_pins ... FAILED"
+
+run_case "declared pins: an unusable file ignored" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::an_unusable_pin_file_stops_the_gateway_naming_the_variable" \
+	"$(py 'edit("crates/gateway/src/declaredpins.rs", "            Some(path) => Self::load(path).map_err(|e| format!(\"{ENV}={path}: {e}\")),", "            Some(path) => Ok(Self::load(path).unwrap_or_default()),")')" \
+	"an_unusable_pin_file_stops_the_gateway_naming_the_variable ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
 # --- a call that names no agent: its refusals are on the bus too ----------

@@ -168,6 +168,13 @@ pub struct AppState {
     /// handed as the whole built-in book; `serve` names the operator's rows
     /// with [`AppState::with_price_book_source`].
     pub price_book_source: Arc<crate::pricebookreport::PriceBookSource>,
+    /// Tool descriptions an operator reviewed, by fingerprint
+    /// (`TOKENFUSE_DECLARED_TOOL_PINS`, invariant 154). Empty unless `serve`
+    /// sets them with [`AppState::with_declared_tool_pins`].
+    pub declared_pins: Arc<crate::declaredpins::DeclaredPins>,
+    /// The (tool, fingerprint) pairs whose acknowledgement has been logged,
+    /// once per process. Bounded at [`CLAMP_LOG_CAP`], emptied when full.
+    pin_acknowledged_logged: Arc<Mutex<HashSet<(String, String)>>>,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled
     /// (zero per-request cost) unless `TOKENFUSE_EVENTS_PATH` is set at
     /// startup — see `crate::events`.
@@ -733,6 +740,8 @@ impl AppState {
                 built_in_rows,
                 operator: None,
             }),
+            declared_pins: Arc::new(crate::declaredpins::DeclaredPins::none()),
+            pin_acknowledged_logged: Arc::new(Mutex::new(HashSet::new())),
             events: Arc::new(EventExporter::disabled()),
             agent_id_mode: crate::agentids::AgentIdMode::default(),
             client_keys: Arc::new(ClientKeys::default()),
@@ -834,6 +843,24 @@ impl AppState {
     ) -> Self {
         self.price_book_source = Arc::new(source);
         self
+    }
+
+    /// The operator's reviewed tool pins (invariant 154).
+    pub fn with_declared_tool_pins(mut self, pins: crate::declaredpins::DeclaredPins) -> Self {
+        self.declared_pins = Arc::new(pins);
+        self
+    }
+
+    /// Whether this (tool, fingerprint) acknowledgement is new to the log,
+    /// remembering it. Bounded: the set starts over past `CLAMP_LOG_CAP`.
+    pub fn note_pin_acknowledged(&self, tool: &str, fingerprint: &str) -> bool {
+        let Ok(mut seen) = self.pin_acknowledged_logged.lock() else {
+            return false;
+        };
+        if seen.len() >= CLAMP_LOG_CAP {
+            seen.clear();
+        }
+        seen.insert((tool.to_string(), fingerprint.to_string()))
     }
 
     /// The model ids the fallback rate has priced since this process started
