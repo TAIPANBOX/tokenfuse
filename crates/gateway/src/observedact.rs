@@ -228,6 +228,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_act_that_names_no_agent_is_still_on_the_bus() {
+        // The label lands on the run either way, so the event must too, filed
+        // under the reserved subject rather than skipped (invariant 152).
+        let dir = std::env::temp_dir().join(format!("tf-act-anon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.ndjson");
+        let _ = std::fs::remove_file(&path);
+        let exp = crate::events::EventExporter::open(path.to_str().unwrap()).unwrap();
+        let st = enforcing().with_events(Arc::new(exp));
+        let req = Request::post(OBSERVED_ACT_PATH)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"run_id":"r-anon","labels":["web"],"source":"mcp:scopyx"}"#,
+            ))
+            .unwrap();
+        let resp = crate::app(st.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(st.taint.judged_against("r-anon").contains("web"));
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .filter(|e: &serde_json::Value| e["type"] == "taint_raised")
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["agent_id"], crate::refusedkeys::UNIDENTIFIED_CALLER);
+        assert_eq!(rows[0]["run_id"], "r-anon");
+    }
+
+    #[tokio::test]
     async fn this_route_cannot_be_told_a_tool_name() {
         // Closed, so a name sent here is a refusal and not a member that was
         // quietly read or quietly dropped.

@@ -584,6 +584,23 @@ mod config_tests {
         FirewallConfig::from_json(json).expect("a valid config")
     }
 
+    /// The detector's label is the detector's to give (invariant 27). A source
+    /// map that hands it to a tool by name would let a name forge the signal,
+    /// and the label would reach a run through the history with no signal to
+    /// record it by, so a policy that does it is refused at load.
+    #[test]
+    fn a_source_mapped_to_the_detectors_label_is_refused() {
+        let err = FirewallConfig::from_json(
+            r#"{"mode":"enforce","sources":{"read_ticket":["internal","suspected_injection"]}}"#,
+        )
+        .expect_err("a tool cannot be a source of the detector's label");
+        let text = err.to_string();
+        assert!(
+            text.contains("read_ticket") && text.contains("suspected_injection"),
+            "{text}"
+        );
+    }
+
     /// Both floors answer to the mode IN EFFECT, not to how the config got there.
     ///
     /// `from_env` re-inserted the anti-exfiltration floor after the env var
