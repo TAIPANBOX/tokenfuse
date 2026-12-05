@@ -240,7 +240,7 @@ fn answer(
     let outcome = st.events.emit(
         event,
         now_millis(),
-        Some(&agent_id),
+        Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),
         Some(&req.run_id),
         None,
         taint_verdict_data(

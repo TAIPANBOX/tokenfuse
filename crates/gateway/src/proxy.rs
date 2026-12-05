@@ -172,13 +172,13 @@ fn specific_event_for(reason: Option<BreakerReason>) -> Option<EventType> {
 /// four chances for one of them to be spelled differently on a bus three other
 /// repositories parse.
 ///
-/// Emits nothing when there is no `agent_id`, which is `build`'s rule and not
-/// a decision taken here: the envelope requires a subject, SPEC.md §6.1
-/// forbids inventing one, and `Exporter::emit` counts the skip. The unmanaged
-/// pass-through is the path where that bites, and it bites correctly: it
-/// reaches the provider before either identifier is resolved, so the honest
-/// answer about whose call the outage broke is that this gateway does not
-/// know.
+/// A call that named no agent is filed under
+/// [`crate::refusedkeys::UNIDENTIFIED_CALLER`], the subject reserved for the
+/// absence, rather than skipped: the failure happened to a call whether or not
+/// it named an agent, and SPEC.md §6.1's rule against inventing a subject is
+/// kept by naming nobody. The unmanaged pass-through, which reaches the
+/// provider before either identifier is resolved, is recorded the same way:
+/// this gateway does not know whose call the outage broke, and says so.
 #[allow(clippy::too_many_arguments)]
 fn emit_dependency_failed(
     st: &AppState,
@@ -239,7 +239,7 @@ fn emit_dependency_failed_via(
     let outcome = events.emit(
         EventType::DependencyFailed,
         now_millis(),
-        (!agent_id.is_empty()).then_some(agent_id),
+        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),
         run_id,
         on_behalf_of,
         dependency_failed_data(dependency, stage, effect, detail),
@@ -347,7 +347,7 @@ fn emit_breaker_shadow(
     let outcome = st.events.emit(
         EventType::BreakerShadow,
         now_millis(),
-        Some(agent_id),
+        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),
         Some(run_id),
         on_behalf_of,
         serde_json::json!({
@@ -371,6 +371,7 @@ fn emit_breaker_event(
     verdict: &BreakerVerdict,
     unit: &str,
 ) {
+    let agent_id = crate::refusedkeys::subject_or_unidentified(agent_id);
     let outcome = st.events.emit(
         EventType::BreakerTripped,
         now_millis(),
@@ -749,7 +750,7 @@ async fn handle_call(
             let outcome = st.events.emit(
                 EventType::IdentityMismatch,
                 now_millis(),
-                Some(&agent_id),
+                Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),
                 Some(&run_id),
                 None,
                 on_behalf_of_over_cap_data(&key_id, &agent_id, over.entries),
@@ -1154,7 +1155,7 @@ async fn handle_call(
                 let outcome = st.events.emit(
                     EventType::IdentityMismatch,
                     now_millis(),
-                    Some(&event_agent_id),
+                    Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),
                     Some(&run_id),
                     chain_on_record,
                     serde_json::json!({
@@ -1346,7 +1347,7 @@ async fn handle_call(
                     let outcome = st.events.emit(
                         EventType::DlpBlock,
                         now_millis(),
-                        Some(&event_agent_id),
+                        Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),
                         Some(&run_id),
                         chain_on_record,
                         serde_json::json!({
@@ -1445,7 +1446,7 @@ async fn handle_call(
         let outcome = st.events.emit(
             EventType::DlpShadow,
             now_millis(),
-            Some(&event_agent_id),
+            Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),
             Some(&run_id),
             chain_on_record,
             data,
@@ -2633,7 +2634,7 @@ fn judge_model_tool_calls(
             let outcome = st.events.emit(
                 EventType::TaintBlock,
                 now_millis(),
-                Some(event_agent_id),
+                Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),
                 Some(run_id),
                 chain_on_record,
                 taint_verdict_data(
@@ -2655,7 +2656,7 @@ fn judge_model_tool_calls(
         let outcome = st.events.emit(
             EventType::TaintShadow,
             now_millis(),
-            Some(event_agent_id),
+            Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),
             Some(run_id),
             chain_on_record,
             taint_verdict_data(
@@ -11310,10 +11311,17 @@ pub(crate) mod tests {
 
         let _ = messages(State(st), headers, injected_bytes()).await;
 
-        // Since invariant 152 the labels this call put on the run are on the
-        // bus, under the subject reserved for a call that names no agent: the
-        // absence, never the chain's leaf.
+        // The labels this call put on the run (invariant 152) and the refusal of
+        // the tool call it asked for are both on the bus, under the subject
+        // reserved for a call that names no agent: the absence, never the
+        // chain's leaf. Asserted present first: a loop over no events passes,
+        // and this test passed that way while the refusal was being skipped.
         let recorded = firewall_events(&path);
+        let kinds: Vec<&str> = recorded.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert!(
+            kinds.contains(&"taint_raised") && kinds.contains(&"taint_block"),
+            "the labels and the refusal must both be on the bus: {recorded:?}"
+        );
         for e in &recorded {
             assert_eq!(
                 e["agent_id"],
@@ -11321,7 +11329,6 @@ pub(crate) mod tests {
                 "a chain nobody proved filed a record under its leaf, which is \
                  the header's own weakness with extra steps: {e}"
             );
-            assert_eq!(e["type"], "taint_raised", "{e}");
         }
         std::fs::remove_dir_all(path.parent().expect("a temp dir")).ok();
     }

@@ -1,0 +1,80 @@
+Feature: A refusal for a call that names no agent is on the bus
+
+  A call with no x-fuse-agent-id and no proven chain was refused 403
+  taint_blocked and the bus held nothing: the refusal was handed an empty
+  subject and the exporter skipped it. The mirror of the fault invariant 152
+  closed for taint_raised.
+
+  @claude 2026-12-05, the change as the session supervising this work asked
+  for it: a refusal for a call that names no agent goes on the bus as a refusal
+  for a named call does, under the subject the gateway already reserves for a
+  call that names none.
+
+  @claude 2026-12-05, the reading for each other event type: the shadow
+  findings beside each refusal and dependency_failed are written the same way;
+  price_fallback still waits for a named call; call_retained and
+  retained_closed still take the agent the retained record carries.
+
+  # @test:a_refused_tool_call_that_names_no_agent_is_on_the_bus
+  # @test:a_claimed_chain_does_not_file_the_record
+  Scenario: A tool call the taint refuses, for a call that names no agent, is on the bus
+    Given a run that read router_logs and a policy that denies a write after logs
+    When a call naming no agent gets an answer asking for write_file
+    Then the call is refused with 403
+    And one taint_block names the run under agent://unidentified.invalid/caller
+
+  # @test:a_shadow_verdict_that_names_no_agent_is_on_the_bus
+  Scenario: A shadow verdict for a call that names no agent is on the bus
+    Given the same run with the firewall in shadow
+    When a call naming no agent gets an answer asking for write_file
+    Then the answer is forwarded
+    And one taint_shadow names the run under the reserved subject
+
+  # @test:a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus
+  # @test:a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus
+  Scenario: A secret refused or let through, for a call that names no agent, is on the bus
+    Given a prompt carrying an AWS access key
+    When a call naming no agent sends it with the secret scan blocking, then in shadow
+    Then one dlp_block, then one dlp_shadow, is filed under the reserved subject
+    And neither carries the secret
+
+  # @test:a_budget_refusal_that_names_no_agent_is_on_the_bus
+  # @test:a_budget_would_block_that_names_no_agent_is_on_the_bus
+  Scenario: A budget refusal or would-block, for a call that names no agent, is on the bus
+    Given a run whose budget is smaller than the call's estimate
+    When a call naming no agent is sent in enforce, then in shadow
+    Then one breaker_tripped, then one breaker_shadow, is filed under the reserved subject
+
+  # @test:a_provider_failure_for_a_call_that_names_no_agent_is_on_the_bus
+  Scenario: A provider failure for a call that names no agent is on the bus
+    Given a provider that cannot be reached
+    When a call naming no agent is sent
+    Then it is answered 502
+    And one dependency_failed naming the provider is filed under the reserved subject
+
+  # @test:an_over_cap_chain_that_names_no_agent_is_on_the_bus
+  Scenario: A chain longer than the record holds, sent by a call that names no agent, is on the bus
+    Given a declared chain of forty entries
+    When a call naming no agent sends it
+    Then it is refused with 400
+    And one identity_mismatch carrying the count is filed under the reserved subject
+
+  # @test:a_tool_check_refusal_that_names_no_agent_is_on_the_bus
+  Scenario: A tool check the taint refuses, asked without an agent, is on the bus
+    Given a run that read router_logs
+    When an executor naming no agent asks whether write_file may run
+    Then the answer is deny
+    And one taint_block is filed under the reserved subject
+
+  # @test:a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject
+  Scenario: A call that names its agent keeps its own subject
+    Given the run that read router_logs
+    When a call naming its agent gets an answer asking for write_file
+    Then the taint_block is filed under that agent and never the reserved subject
+
+  # @test:a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call
+  Scenario: A fallback price is not a refusal, and waits for a named call
+    Given a model the price book does not know
+    When a call naming no agent uses it, then a call naming an agent
+    Then no price_fallback is written for the first call
+    And one price_fallback is written for the second, under its agent

@@ -249,11 +249,7 @@ impl Raiser<'_> {
             return;
         }
         let carrying: Vec<String> = carrying.iter().cloned().collect();
-        let agent_id = if self.agent_id.is_empty() {
-            crate::refusedkeys::UNIDENTIFIED_CALLER
-        } else {
-            self.agent_id
-        };
+        let agent_id = crate::refusedkeys::subject_or_unidentified(self.agent_id);
         let outcome = st.events.emit(
             EventType::TaintRaised,
             crate::sink::now_millis(),
