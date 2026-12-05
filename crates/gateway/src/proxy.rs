@@ -29,9 +29,7 @@ use tokenfuse_core::agent_event::EventType;
 use tokenfuse_core::agent_event::{
     dependency_failed_data, dlp_shadow_data, Dependency, DependencyEffect, DependencyStage,
 };
-use tokenfuse_core::agent_event::{
-    taint_raised_data, taint_verdict_data, TaintEnforcement, TaintStage,
-};
+use tokenfuse_core::agent_event::{taint_verdict_data, TaintEnforcement, TaintStage};
 use tokenfuse_core::cache::{CacheMode, Lookup};
 use tokenfuse_core::injection::{self, SUSPECTED_INJECTION};
 use tokenfuse_core::taint::{self, FirewallMode, Labels};
@@ -325,167 +323,6 @@ fn emit_upstream_refused_via(
             status.as_u16()
         ),
     );
-}
-
-/// Record that a run picked up taint it did not have before.
-///
-/// Emits ONE event per source that contributed something new, so the record
-/// says where a label came from rather than only that it arrived. A label
-/// supplied by both a tool and the caller's header is attributed to the tool:
-/// the tool name is the more specific evidence, and counting it twice would
-/// make "how did runs become untrusted this week" add up to more than the
-/// number of runs.
-///
-/// Silent when nothing is new, which is the common case: taint is monotonic,
-/// so a run that reads the web on forty turns passes through here forty times
-/// and writes once.
-#[allow(clippy::too_many_arguments)]
-fn emit_taint_raised(
-    st: &AppState,
-    run_id: &str,
-    agent_id: &str,
-    on_behalf_of: Option<tokenfuse_core::agent_event::ChainOnRecord<'_>>,
-    delta: &crate::state::TaintDelta,
-    from_history: &Labels,
-    history_tools: &[String],
-    declared: &Labels,
-    inherited: &Labels,
-    parent_run_id: &str,
-    prompt: Option<&str>,
-    signals: &[&str],
-    suspect_tools: &[String],
-    unit: &str,
-) {
-    if delta.added.is_empty() {
-        return;
-    }
-    let carrying: Vec<String> = delta.carrying.iter().cloned().collect();
-
-    let by_tools: Vec<String> = delta
-        .added
-        .iter()
-        .filter(|l| {
-            from_history.contains(*l) && !inherited.contains(*l) && *l != SUSPECTED_INJECTION
-        })
-        .cloned()
-        .collect();
-    if !by_tools.is_empty() {
-        // The tools that actually carried these labels in, not every tool in
-        // the history: an operator reading this is looking for the one to
-        // stop calling. Unknown tools map to `unclassified` exactly as
-        // `labels_for_tools` decides it, so the two never disagree.
-        let culprits: Vec<String> = history_tools
-            .iter()
-            .filter(|t| match st.firewall.sources.get(*t) {
-                Some(mapped) if !mapped.is_empty() => mapped.iter().any(|l| by_tools.contains(l)),
-                // Same reading as `labels_for_tools`: unmapped, or mapped to
-                // nothing, means `unclassified`. The two must not disagree, or
-                // a record names labels no tool is credited with.
-                _ => by_tools.iter().any(|l| l == "unclassified"),
-            })
-            .cloned()
-            .collect();
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(agent_id),
-            Some(run_id),
-            on_behalf_of,
-            taint_raised_data(
-                TaintStage::RequestHistory,
-                &by_tools,
-                &culprits,
-                &carrying,
-                prompt,
-                &[],
-                unit,
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
-
-    // Attributed BEFORE the header, and before the tools, because inheritance
-    // is the answer a reader most needs and least expects: a label on a child
-    // that came from its parent was never about anything the child did, and
-    // filing it under "a tool carried it in" would send somebody looking
-    // through the child's history for a tool that is not there.
-    let by_parent: Vec<String> = delta
-        .added
-        .iter()
-        .filter(|l| inherited.contains(*l))
-        .cloned()
-        .collect();
-    if !by_parent.is_empty() {
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(agent_id),
-            Some(run_id),
-            on_behalf_of,
-            taint_raised_data(
-                TaintStage::ParentRun,
-                &by_parent,
-                // No tool carried these in on THIS run. The ancestor that did
-                // is named instead, so the trail is walkable one hop up.
-                std::slice::from_ref(&parent_run_id.to_string()),
-                &carrying,
-                prompt,
-                &[],
-                unit,
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
-
-    // What a tool PUT IN the context, as opposed to which tool was called.
-    // Emitted before the header branch and after the parent one for the same
-    // reason the others are ordered: a reader wants the most specific
-    // provenance, and "this document said this" is the most specific there is.
-    if !signals.is_empty() && delta.added.contains(SUSPECTED_INJECTION) {
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(agent_id),
-            Some(run_id),
-            on_behalf_of,
-            taint_raised_data(
-                TaintStage::ToolResult,
-                &[SUSPECTED_INJECTION.to_string()],
-                suspect_tools,
-                &carrying,
-                prompt,
-                signals,
-                unit,
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
-
-    let by_header: Vec<String> = delta
-        .added
-        .iter()
-        .filter(|l| declared.contains(*l) && !from_history.contains(*l) && !inherited.contains(*l))
-        .cloned()
-        .collect();
-    if !by_header.is_empty() {
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(agent_id),
-            Some(run_id),
-            on_behalf_of,
-            taint_raised_data(
-                TaintStage::RequestHeader,
-                &by_header,
-                &[],
-                &carrying,
-                prompt,
-                &[],
-                unit,
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
 }
 
 /// One `breaker_shadow` event: the Breaker's finding in shadow or warn mode.
@@ -1048,7 +885,7 @@ async fn handle_call(
     // Recording is not signing: nothing here marks anything reviewed, so a
     // block noted now is still judged on this very request.
     if st.firewall.mode != FirewallMode::Off {
-        st.taint
+        st.taint()
             .note_blocks(&run_id, &taint::tool_uses_in(&request));
     }
 
@@ -1859,7 +1696,7 @@ async fn handle_call(
             // read a refusal from one subsystem and a permission from the
             // other with no way to tell which was right.
             let seen = st
-                .taint
+                .taint()
                 .split_history(&run_id, &taint::tool_uses_in(&request));
             taint::labels_for_tools(&seen.unreviewed, &st.firewall.sources)
                 .iter()
@@ -2385,7 +2222,7 @@ async fn handle_call(
         // marks one reviewed. So a block arriving on this very request is
         // judged on it.
         let split = st
-            .taint
+            .taint()
             .split_history(&run_id, &taint::tool_uses_in(&request));
         let history_tools = split.unreviewed;
         st.name_unclassified(&history_tools);
@@ -2466,33 +2303,30 @@ async fn handle_call(
         signals.sort_unstable();
         st.note_taint_parent(&run_id, &parent_run_id);
         let inherited = st.inherited_taint(&run_id);
-        let mut labels = declared.clone();
-        labels.extend(from_history.clone());
-        labels.extend(inherited.clone());
-        if !signals.is_empty() {
-            labels.insert(SUSPECTED_INJECTION.to_string());
+        // Record the ACQUISITION, not only the eventual refusal (invariant 152).
+        // A label is new to a run exactly once, so this is bounded and quiet,
+        // and without it a block reading "context was [web, file]" has no
+        // beginning: by the time anything is denied the tool that carried it
+        // in is many calls back.
+        let delta = crate::taintraise::Raiser {
+            agent_id: &event_agent_id,
+            run_id: &run_id,
+            chain: chain_on_record,
+            prompt: prompt.as_deref(),
+            unit: &unit,
         }
-        let delta = st.accumulate_taint(&run_id, labels);
-        // Record the ACQUISITION, not only the eventual refusal. A label is
-        // new to a run exactly once, so this is bounded and quiet, and without
-        // it a block reading "context was [web, file]" has no beginning: taint
-        // accumulates monotonically across a whole run, so by the time
-        // anything is denied the tool that carried it in is many calls back.
-        emit_taint_raised(
+        .raise_request(
             &st,
-            &run_id,
-            &event_agent_id,
-            chain_on_record,
-            &delta,
-            &from_history,
-            &history_tools,
-            &declared,
-            &inherited,
-            &parent_run_id,
-            prompt.as_deref(),
-            &signals,
-            &suspect_tools,
-            &unit,
+            &crate::taintraise::RequestSources {
+                declared: &declared,
+                from_history: &from_history,
+                history_tools: &history_tools,
+                inherited: &inherited,
+                parent_run_id: &parent_run_id,
+                signals: &signals,
+                suspect_tools: &suspect_tools,
+                sources: &st.firewall.sources,
+            },
         );
         firewall_prompt = prompt;
         delta.carrying
@@ -2722,31 +2556,19 @@ fn record_provider_tools(
         return Labels::new();
     }
     st.name_unclassified(provider_tools);
-    let delta = st.accumulate_taint(
+    let delta = crate::taintraise::Raiser {
+        agent_id: event_agent_id,
         run_id,
-        taint::labels_for_tools(provider_tools, &st.firewall.sources),
-    );
-    if !delta.added.is_empty() {
-        let added: Vec<String> = delta.added.iter().cloned().collect();
-        let carrying: Vec<String> = delta.carrying.iter().cloned().collect();
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(event_agent_id),
-            Some(run_id),
-            chain_on_record,
-            taint_raised_data(
-                TaintStage::ModelToolCall,
-                &added,
-                provider_tools,
-                &carrying,
-                firewall_prompt,
-                &[],
-                unit,
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
+        chain: chain_on_record,
+        prompt: firewall_prompt,
+        unit,
     }
+    .raise_tools(
+        st,
+        TaintStage::ModelToolCall,
+        provider_tools,
+        &st.firewall.sources,
+    );
     delta.carrying
 }
 
@@ -2848,11 +2670,23 @@ fn judge_model_tool_calls(
         crate::events::log_outcome(EventType::TaintShadow, outcome);
         out = ToolCallVerdict::WouldBlock(reason);
     }
-    // Executing these tools will taint future turns — record their labels now.
+    // Executing these tools will taint future turns: add their labels now, and
+    // say so now (invariant 152). Silent here until 2026-12-05, which left the
+    // next turn's history nothing new to report, so a run could be refused for
+    // a label no reader of the bus was ever told about.
     st.name_unclassified(resp_tools);
-    st.accumulate_taint(
+    crate::taintraise::Raiser {
+        agent_id: event_agent_id,
         run_id,
-        taint::labels_for_tools(resp_tools, &st.firewall.sources),
+        chain: chain_on_record,
+        prompt: firewall_prompt,
+        unit,
+    }
+    .raise_tools(
+        st,
+        TaintStage::ModelToolCall,
+        resp_tools,
+        &st.firewall.sources,
     );
     out
 }
@@ -7305,7 +7139,7 @@ pub(crate) mod tests {
 
         // The quarantine reads the web and becomes untrusted.
         st.note_taint_parent("q-child", "q-clean");
-        st.accumulate_taint("q-child", ["web".to_string()].into_iter().collect());
+        st.seed_taint("q-child", ["web".to_string()].into_iter().collect());
 
         // The parent, which only ever saw the extracted value, is not.
         let req = Request::post("/v1/messages")
@@ -7344,7 +7178,7 @@ pub(crate) mod tests {
         // operator whose fleet is refused all day turns the firewall off.
         let (events, path) = recording_exporter("declassify");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-reviewed", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-reviewed", ["web".to_string()].into_iter().collect());
 
         let cleared = declassify(
             st.clone(),
@@ -7706,7 +7540,7 @@ pub(crate) mod tests {
         // permanent exemption, which is worse than no valve at all.
         let (events, _path) = recording_exporter("declassify-spent");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-again", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-again", ["web".to_string()].into_iter().collect());
         declassify(
             st.clone(),
             r#"{"run_id":"run-again","agent_id":"agent://test.local/rehearsal","labels":["web"],
@@ -7740,9 +7574,9 @@ pub(crate) mod tests {
         // by making inheritance quieter, it is a fact to report.
         let (events, _path) = recording_exporter("declassify-child");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("dc-parent", ["web".to_string()].into_iter().collect());
+        st.seed_taint("dc-parent", ["web".to_string()].into_iter().collect());
         st.note_taint_parent("dc-child", "dc-parent");
-        st.accumulate_taint("dc-child", ["web".to_string()].into_iter().collect());
+        st.seed_taint("dc-child", ["web".to_string()].into_iter().collect());
 
         let answer = declassify(
             st,
@@ -7765,7 +7599,7 @@ pub(crate) mod tests {
         // disabling it by another door, and a door is what somebody finds.
         let (events, _path) = recording_exporter("declassify-secrets");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-vault", ["secrets".to_string()].into_iter().collect());
+        st.seed_taint("run-vault", ["secrets".to_string()].into_iter().collect());
         let answer = declassify(
             st,
             r#"{"run_id":"run-vault","agent_id":"agent://test.local/rehearsal","labels":["secrets"],
@@ -7788,7 +7622,7 @@ pub(crate) mod tests {
         // is the bypass this whole endpoint has to not be.
         let (events, _path) = recording_exporter("declassify-bad");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-bad", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-bad", ["web".to_string()].into_iter().collect());
 
         for body_json in [
             r#"{"run_id":"run-bad","agent_id":"agent://test.local/rehearsal","labels":["web"],"actor":"agent://test.local/rehearsal","reason":"trust me"}"#,
@@ -11476,11 +11310,19 @@ pub(crate) mod tests {
 
         let _ = messages(State(st), headers, injected_bytes()).await;
 
-        assert!(
-            firewall_events(&path).is_empty(),
-            "a chain nobody proved filed a record, which is the header's own \
-             weakness with extra steps"
-        );
+        // Since invariant 152 the labels this call put on the run are on the
+        // bus, under the subject reserved for a call that names no agent: the
+        // absence, never the chain's leaf.
+        let recorded = firewall_events(&path);
+        for e in &recorded {
+            assert_eq!(
+                e["agent_id"],
+                crate::refusedkeys::UNIDENTIFIED_CALLER,
+                "a chain nobody proved filed a record under its leaf, which is \
+                 the header's own weakness with extra steps: {e}"
+            );
+            assert_eq!(e["type"], "taint_raised", "{e}");
+        }
         std::fs::remove_dir_all(path.parent().expect("a temp dir")).ok();
     }
 

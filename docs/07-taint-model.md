@@ -182,7 +182,7 @@ shadow mode wrote nothing at all.
 | type | band | when |
 |---|---|---|
 | `taint_cleared` | `high` | a human reviewed the content and let a label go (B.4 gate 1). `data` carries `{labels, actor, reason, authenticated, still_inherited}`. |
-| `taint_raised` | `low` | a run acquired a label it did not have. Fires once per label per run, since taint is monotonic. `data.stage` says where from: `request_history` (a tool was called), `request_header` (the caller declared it), `parent_run` (an ancestor carried it), `tool_result` (a document said something instruction-shaped, with `data.signals` naming which patterns). |
+| `taint_raised` | `low` | a run acquired a label it did not have. Fires once per label per run, since taint is monotonic. `data.stage` says where from: `request_history` (a tool was called), `request_header` (the caller declared it), `parent_run` (an ancestor carried it), `tool_result` (a document said something instruction-shaped, with `data.signals` naming which patterns), `model_tool_call` (a tool the model asked for, whose output will carry the label, or a tool the provider ran), `mcp_tool_call` (an MCP broker saw a classified upstream answer). |
 | `taint_shadow` | `medium` | the filter would have refused and did not, because the mode is shadow. The action was PERMITTED. |
 | `taint_block` | `high` | the filter refused. |
 
@@ -190,6 +190,35 @@ Both verdict types carry the same `data`: `stage`, `mode`, `rule`, `labels`,
 `requested`, `denied`, `tools`. `denied` says a category was refused; `tools`
 says which door was tried. `taint_raised` carries `stage`, `added`,
 `from_tools`, `carrying`.
+
+**Every label a run gains is written, whichever path added it (invariant
+152).** Until 2026-12-05 the labels of a tool the model asked for were added
+to the run silently: the next turn's history then found nothing new, so the
+bus never named them, while the firewall went on refusing on them. A live
+home-lab run found it: a router agent read `router_logs`, its later write was
+refused 403 `taint_blocked`, and no `taint_raised` named the label, so every
+reader of the bus (the lab's cross-agent gate, an audit, an export) saw a
+refusal with no beginning. Buffered answers had been on that path since the
+firewall shipped; streamed answers joined it when invariant 104 began judging
+them (`b9a1394`, v1.14.0), which is when the lab's router agent, which
+streams, stopped producing the event. Every addition now goes through
+`crate::taintraise`, the one writer of the event: the request's history,
+header, parent and injection labels; the labels of a tool the model asks for,
+written before the answer (or the held part of a stream) leaves; a tool the
+provider ran; and an MCP broker's observed act. A label the run already
+carries is not written again, and a label two sources of one request supply
+is written once, under the first of: an injection signal in a tool result, the
+parent run, a tool in the history, the caller's header. The event credits the
+tools that brought the label, never every tool asked for and never an empty
+name. A call that names no agent is filed under
+`agent://unidentified.invalid/caller`, the subject reserved for the absence,
+rather than skipped: the label lands on the run either way, and a skipped
+record left the next call that named an agent nothing new to write. A policy
+whose source map gives a tool `suspected_injection` refuses to load, since that
+label is the detector's to give. The taint store and its adder are private to
+the gateway's `state` module, whose child `taintraise` is, so another module
+that adds a label does not compile. A write that fails is counted and warned
+about and does not fail the call, the rule every event type follows.
 
 ### The three enforcement points, and what each is worth
 

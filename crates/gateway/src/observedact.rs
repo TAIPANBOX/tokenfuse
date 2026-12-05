@@ -35,7 +35,7 @@
 use axum::response::{IntoResponse, Response};
 use axum::{extract::State, http::HeaderMap, Json};
 use serde::Deserialize;
-use tokenfuse_core::agent_event::{taint_raised_data, EventType, TaintStage};
+use tokenfuse_core::agent_event::TaintStage;
 use tokenfuse_core::taint::{FirewallMode, Labels};
 
 use crate::state::AppState;
@@ -66,10 +66,6 @@ pub struct ObservedAct {
     /// Which enforcement point saw it, `mcp:<upstream>`, for the record.
     #[serde(default)]
     pub source: String,
-}
-
-fn now_millis() -> i64 {
-    crate::sink::now_millis()
 }
 
 /// Put what an enforcement point saw on the run it belongs to.
@@ -133,34 +129,28 @@ fn answer(
         return refused("this run was opened under another client key");
     }
 
-    let delta = st.accumulate_taint(&req.run_id, req.labels.iter().cloned().collect::<Labels>());
+    let agent_id = caller.agent_id().unwrap_or_else(|| {
+        crate::proxy::header_str(headers, "x-fuse-agent-id").unwrap_or_default()
+    });
+    // The stage says which door, and `from_tools` names the enforcement point
+    // rather than the tool: the tool's name is the one thing here a caller
+    // chose. No prompt at this door, and no URL ever reaches it. The one
+    // writer of the event is `crate::taintraise` (invariant 152).
+    let delta = crate::taintraise::Raiser {
+        agent_id: &agent_id,
+        run_id: &req.run_id,
+        chain: None,
+        prompt: None,
+        unit: "",
+    }
+    .raise(
+        st,
+        TaintStage::McpToolCall,
+        req.labels.iter().cloned().collect::<Labels>(),
+        std::slice::from_ref(&req.source),
+    );
     let added: Vec<String> = delta.added.iter().cloned().collect();
     let carrying: Vec<String> = delta.carrying.iter().cloned().collect();
-    if !added.is_empty() {
-        let agent_id = caller.agent_id().unwrap_or_else(|| {
-            crate::proxy::header_str(headers, "x-fuse-agent-id").unwrap_or_default()
-        });
-        let outcome = st.events.emit(
-            EventType::TaintRaised,
-            now_millis(),
-            Some(&agent_id),
-            Some(&req.run_id),
-            None,
-            // The stage says which door, and `from_tools` names the enforcement
-            // point rather than the tool: the tool's name is the one thing here a
-            // caller chose. No prompt at this door, and no URL ever reaches it.
-            taint_raised_data(
-                TaintStage::McpToolCall,
-                &added,
-                std::slice::from_ref(&req.source),
-                &carrying,
-                None,
-                &[],
-                "",
-            ),
-        );
-        crate::events::log_outcome(EventType::TaintRaised, outcome);
-    }
     Json(serde_json::json!({
         "recorded": true,
         "governed": true,
@@ -234,7 +224,37 @@ mod tests {
         let body = body.unwrap();
         assert_eq!(body["recorded"], true, "{body}");
         assert_eq!(body["added"], serde_json::json!(["web"]));
-        assert!(st.taint.judged_against("r1").contains("web"));
+        assert!(st.taint().judged_against("r1").contains("web"));
+    }
+
+    #[tokio::test]
+    async fn an_act_that_names_no_agent_is_still_on_the_bus() {
+        // The label lands on the run either way, so the event must too, filed
+        // under the reserved subject rather than skipped (invariant 152).
+        let dir = std::env::temp_dir().join(format!("tf-act-anon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.ndjson");
+        let _ = std::fs::remove_file(&path);
+        let exp = crate::events::EventExporter::open(path.to_str().unwrap()).unwrap();
+        let st = enforcing().with_events(Arc::new(exp));
+        let req = Request::post(OBSERVED_ACT_PATH)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"run_id":"r-anon","labels":["web"],"source":"mcp:scopyx"}"#,
+            ))
+            .unwrap();
+        let resp = crate::app(st.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(st.taint().judged_against("r-anon").contains("web"));
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .filter(|e: &serde_json::Value| e["type"] == "taint_raised")
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["agent_id"], crate::refusedkeys::UNIDENTIFIED_CALLER);
+        assert_eq!(rows[0]["run_id"], "r-anon");
     }
 
     #[tokio::test]
@@ -248,7 +268,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(st.taint.judged_against("r2").is_empty());
+        assert!(st.taint().judged_against("r2").is_empty());
     }
 
     #[tokio::test]
@@ -263,7 +283,7 @@ mod tests {
             let (status, answer) = post(st.clone(), body).await;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(answer.unwrap()["recorded"], false, "{body}");
-            assert!(st.taint.judged_against("r3").is_empty(), "{body}");
+            assert!(st.taint().judged_against("r3").is_empty(), "{body}");
         }
     }
 
@@ -291,7 +311,7 @@ mod tests {
             let (_, answer) = post(st.clone(), &body.to_string()).await;
             assert_eq!(answer.unwrap()["recorded"], expect, "case {case}");
             assert_eq!(
-                !st.taint.judged_against("r4").is_empty(),
+                !st.taint().judged_against("r4").is_empty(),
                 expect,
                 "case {case}"
             );
@@ -305,6 +325,6 @@ mod tests {
         let body = body.unwrap();
         assert_eq!(body["recorded"], false);
         assert_eq!(body["governed"], false);
-        assert!(st.taint.judged_against("r5").is_empty());
+        assert!(st.taint().judged_against("r5").is_empty());
     }
 }

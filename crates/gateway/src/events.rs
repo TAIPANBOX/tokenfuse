@@ -18,6 +18,8 @@
 //!   - `crate::settle`: `call_retained`, once per reservation a guard retains
 //!     (D10, invariant 90).
 //!   - `crate::closure`: `retained_closed`, once per closure applied (D10).
+//!   - `crate::taintraise`: `taint_raised`, once per label a run gains,
+//!     whichever path added it (invariant 152). The one writer of that type.
 //!
 //! `crates/cloud/src/store.rs` wires its own four incident kinds directly
 //! against `tokenfuse_core::agent_event::Exporter`, reading the SAME

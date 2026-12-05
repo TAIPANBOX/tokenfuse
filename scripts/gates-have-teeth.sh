@@ -1906,12 +1906,12 @@ run_case "act-label: the route left open to members it does not read" fail \
 
 run_case "act-label: the route reads the name map" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = st.accumulate_taint(")')" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = crate::taintraise::Raiser {")')" \
 	"reads a name"
 
 run_case "act-label: a comment naming the name map is not reading it" pass \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    // labels_for_tools has no part in this.\n    let delta = st.accumulate_taint(")')"
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    // labels_for_tools has no part in this.\n    let delta = crate::taintraise::Raiser {")')"
 
 run_case "act-label: the report takes the tool" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
@@ -2536,6 +2536,119 @@ run_case "outbound-tls: the provider default list taken instead of the pin" fail
 	"cargo test -p tokenfuse-gateway --lib -- --exact tls::tests::the_groups_are_pinned_in_order" \
 	"$(py 'edit("crates/gateway/src/tls.rs", "        kx_groups: KX_GROUPS.to_vec(),\n", "        kx_groups: aws_lc_rs::DEFAULT_KX_GROUPS.to_vec(),\n")')" \
 	"the_groups_are_pinned_in_order ... FAILED"
+
+# --- invariant 152: every label a run gains is one taint_raised ------------
+#
+# The first line is the compiler: the taint store and both adders are private to
+# crate::state, whose child is crate::taintraise. ./scripts/taint-raised-has-one-writer.sh
+# is the second, and the product mutants after it are held by cargo test.
+run_case "taint-raised: a silent label addition planted in the proxy" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    st.name_unclassified(resp_tools);\n    st.accumulate_taint(run_id, taint::labels_for_tools(resp_tools, &st.firewall.sources));\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a silent addition after lib.rs declares its test module" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/lib.rs", "pub fn app(state: AppState) -> Router {\n", "pub fn app(state: AppState) -> Router {\n    let _ = state.accumulate_taint(\"r\", Default::default());\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a file hidden by a cfg(test) mod declaration at its top" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "#[cfg(test)]\nmod hidden;\nuse tokenfuse_core::agent_event::TaintStage;\npub fn sneak(st: &AppState) { let _ = st.accumulate_taint(\"r\", Default::default()); }")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: an addition rustfmt split over three lines" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    st.name_unclassified(resp_tools);\n    let _ = st\n        .taint()\n        .accumulate(run_id, Default::default());\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a second writer of the event planted in observedact" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::{EventType, TaintStage};\npub const SECOND_WRITER: EventType = EventType::TaintRaised;")')" \
+	"WRITES taint_raised"
+
+run_case "taint-raised: a second writer under a renamed import" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::{EventType as E, TaintStage};\npub const SECOND_WRITER: E = E::TaintRaised;")')" \
+	"WRITES taint_raised"
+
+run_case "taint-raised: the taint field made public again" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/state.rs", "    taint: Arc<TaintStore>,\n", "    pub taint: Arc<TaintStore>,\n")')" \
+	"MADE PUBLIC"
+
+run_case "taint-raised: the adder made public again" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/state.rs", "    fn accumulate_taint(", "    pub fn accumulate_taint(")')" \
+	"MADE PUBLIC"
+
+run_case "taint-raised: the compiler refuses an addition outside state" fail \
+	"cargo check -p tokenfuse-gateway --lib" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::TaintStage;\npub fn sneak(st: &AppState) { let t = st.taint(); let _ = t.accumulate(\"r\", Default::default()); }")')" \
+	"is private"
+
+run_case "taint-raised: a comment and a string naming the event and the call pass" pass \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    // not st.accumulate_taint(run_id, ..) nor EventType::TaintRaised: taintraise owns both\n    let _ = \"st.accumulate_taint(run_id, x) and EventType::TaintRaised\";\n    st.name_unclassified(resp_tools);\n")')"
+
+run_case "taint-raised: a test-only file naming the event passes" pass \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'open("crates/gateway/src/checkpoints/tests.rs", "a").write("\n#[test]\nfn names_it() { let _ = tokenfuse_core::agent_event::EventType::TaintRaised; }\n")')"
+
+run_case "taint-raised: the module deleted, so it measured nothing" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'import os; os.remove("crates/gateway/src/taintraise.rs")')" \
+	"measured nothing"
+
+run_case "taint-raised: state.rs without the adders, so it measured nothing" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit_all("crates/gateway/src/state.rs", "accumulate", "merge_labels")')" \
+	"measured nothing"
+
+run_case "taint-raised: the labels of a tool the model asks for added with no event" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        self.record(st, stage, &added, &credit, &delta.carrying, &[]);", "        let _ = (stage, credit);")')" \
+	"the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus ... FAILED"
+
+run_case "taint-raised: the carried set written as what was added" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        let added: Vec<String> = delta.added.iter().cloned().collect();\n        let credit", "        let added: Vec<String> = delta.carrying.iter().cloned().collect();\n        let credit")')" \
+	"a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new ... FAILED"
+
+run_case "taint-raised: the partition reads the declared set, so a carried label is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_carried_label_beside_a_new_one_is_not_written_again" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        for l in &delta.added {", "        for l in delta.added.iter().chain(src.declared.iter()) {")')" \
+	"a_carried_label_beside_a_new_one_is_not_written_again ... FAILED"
+
+run_case "taint-raised: every label reported new, so a carried one is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again" \
+	"$(py 'edit("crates/gateway/src/state.rs", "        let added: Labels = new_labels.difference(entry).cloned().collect();", "        let added: Labels = new_labels.clone();")')" \
+	"the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again ... FAILED"
+
+run_case "taint-raised: a call that names no agent skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_run_that_names_no_agent_still_has_its_label_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "            crate::refusedkeys::UNIDENTIFIED_CALLER\n        } else {", "            self.agent_id\n        } else {")')" \
+	"a_run_that_names_no_agent_still_has_its_label_on_the_bus ... FAILED"
+
+run_case "taint-raised: one label written under two sources" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::an_injection_on_a_child_whose_parent_carries_the_signal_is_written_once" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "                by_signal.push(l.clone());\n            } else if src.inherited.contains(l) {", "                by_signal.push(l.clone());\n            }\n            if src.inherited.contains(l) {")')" \
+	"an_injection_on_a_child_whose_parent_carries_the_signal_is_written_once ... FAILED"
+
+run_case "taint-raised: every requested tool credited" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_label_is_credited_to_the_tool_that_brought_it" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        if brought {", "        if brought || true {")')" \
+	"a_label_is_credited_to_the_tool_that_brought_it ... FAILED"
+
+run_case "taint-raised: an empty name credited" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::an_answer_nobody_could_read_names_no_tool" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        if t.is_empty() || out.contains(t) {", "        if out.contains(t) {")')" \
+	"an_answer_nobody_could_read_names_no_tool ... FAILED"
+
+run_case "taint-raised: the detector's label accepted in a source map" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact firewall::config_tests::a_source_mapped_to_the_detectors_label_is_refused" \
+	"$(py 'edit("crates/gateway/src/firewall.rs", ".any(|l| l == reserved)", ".any(|l| l == reserved && false)")')" \
+	"a_source_mapped_to_the_detectors_label_is_refused ... FAILED"
 
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.

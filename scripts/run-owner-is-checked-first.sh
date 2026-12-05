@@ -21,16 +21,18 @@
 # masked: `run_owners.claim(` is present, and its first line comes before the
 # first line of every call that touches the run (`.note_blocks(`,
 # `.pending_reason(`, `.open_run(`, `.snapshot(`, `accumulate_taint(`,
-# `note_taint_parent(`, `inherited_taint(`, `cloud_budget(`); and the first
+# `raise_request(`, `carried_taint(`, `note_taint_parent(`, `inherited_taint(`,
+# `cloud_budget(`); and the first
 # `foreign_parent_refusal(` comes before the first `.open_run(`. In
 # `fn answer(` (crates/gateway/src/toolcheck.rs), the owner is read
-# (`run_owner(`) before the run's taint is (`accumulate_taint(`,
-# `inherited_taint(`).
+# (`run_owner(`) before the run's taint is (`carried_taint(`,
+# `accumulate_taint(`, `inherited_taint(`). Since invariant 152 the check reads
+# the taint with `carried_taint(`: the adder is private to `crate::state`.
 #
 # WHAT IT REFUSES TO PASS ON
 #
 # Either function gone, renamed, or no longer containing the call that anchors
-# it (`.open_run(`, `accumulate_taint(`): the scan measured nothing. Exit 1 and
+# it (`.open_run(`, `carried_taint(`): the scan measured nothing. Exit 1 and
 # say so.
 #
 # WHAT IT DOES NOT CHECK
@@ -78,7 +80,7 @@ if [ -z "$handle" ] || [ -z "$(first "$handle" ".open_run(")" ]; then
 	exit 1
 fi
 answer=$(body "$check" "fn answer(")
-if [ -z "$answer" ] || [ -z "$(first "$answer" "accumulate_taint(")" ]; then
+if [ -z "$answer" ] || [ -z "$(first "$answer" "carried_taint(")" ]; then
 	printf 'FAIL: %s has no `fn answer(` that reads a run'"'"'s taint, so this gate measured nothing.\n' "$check"
 	exit 1
 fi
@@ -89,7 +91,8 @@ if [ -z "$claim" ]; then
 	fail=$((fail + 1))
 else
 	for needle in ".note_blocks(" ".pending_reason(" ".open_run(" ".snapshot(" \
-		"accumulate_taint(" "note_taint_parent(" "inherited_taint(" "cloud_budget("; do
+		"accumulate_taint(" "raise_request(" "carried_taint(" "note_taint_parent(" \
+		"inherited_taint(" "cloud_budget("; do
 		at=$(first "$handle" "$needle")
 		if [ -n "$at" ] && [ "$at" -lt "$claim" ]; then
 			printf 'TOUCHES THE RUN BEFORE ITS OWNER  %s:%s calls %s before the claim at line %s\n' \
@@ -112,7 +115,7 @@ if [ -z "$owner" ]; then
 	printf 'NEVER CLAIMS  %s: the tool-call check never reads the run'"'"'s owner\n' "$check"
 	fail=$((fail + 1))
 else
-	for needle in "accumulate_taint(" "inherited_taint("; do
+	for needle in "carried_taint(" "accumulate_taint(" "inherited_taint("; do
 		at=$(first "$answer" "$needle")
 		if [ -n "$at" ] && [ "$at" -lt "$owner" ]; then
 			printf 'TOUCHES THE RUN BEFORE ITS OWNER  %s:%s calls %s before the owner is read at line %s\n' \

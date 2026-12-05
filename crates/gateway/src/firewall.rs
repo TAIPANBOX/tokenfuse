@@ -231,6 +231,8 @@ pub enum FirewallConfigError {
     EmptyRuleField(String, &'static str),
     #[error("firewall policy at {0} could not be read: {1}")]
     Unreadable(String, String),
+    #[error("firewall policy source `{0}` is mapped to `{1}`, the injection detector's own label; a tool's name cannot give it, so the policy is not accepted")]
+    ReservedLabel(String, String),
 }
 
 /// The wire shape of a policy file. Mirrors docs/07 B.2/B.5/B.6.
@@ -312,6 +314,21 @@ fn from_json_absent_mode(
         Some("enforce") => FirewallMode::Enforce,
         Some(other) => return Err(FirewallConfigError::BadMode(other.to_string())),
     };
+
+    // The detector's label is the detector's to give (invariant 27): a tool's
+    // name cannot forge the signal, and a label that arrived through the
+    // history with no signal behind it would be recorded under the wrong source.
+    let reserved = tokenfuse_core::injection::SUSPECTED_INJECTION;
+    let mut names: Vec<&String> = file.sources.keys().collect();
+    names.sort();
+    for name in names {
+        if file.sources[name].iter().any(|l| l == reserved) {
+            return Err(FirewallConfigError::ReservedLabel(
+                name.clone(),
+                reserved.to_string(),
+            ));
+        }
+    }
 
     let mut rules = Vec::with_capacity(file.rules.len() + 1);
     for (i, r) in file.rules.into_iter().enumerate() {
@@ -582,6 +599,23 @@ mod config_tests {
 
     fn cfg(json: &str) -> FirewallConfig {
         FirewallConfig::from_json(json).expect("a valid config")
+    }
+
+    /// The detector's label is the detector's to give (invariant 27). A source
+    /// map that hands it to a tool by name would let a name forge the signal,
+    /// and the label would reach a run through the history with no signal to
+    /// record it by, so a policy that does it is refused at load.
+    #[test]
+    fn a_source_mapped_to_the_detectors_label_is_refused() {
+        let err = FirewallConfig::from_json(
+            r#"{"mode":"enforce","sources":{"read_ticket":["internal","suspected_injection"]}}"#,
+        )
+        .expect_err("a tool cannot be a source of the detector's label");
+        let text = err.to_string();
+        assert!(
+            text.contains("read_ticket") && text.contains("suspected_injection"),
+            "{text}"
+        );
     }
 
     /// Both floors answer to the mode IN EFFECT, not to how the config got there.
