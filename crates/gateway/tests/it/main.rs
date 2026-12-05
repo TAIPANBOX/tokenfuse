@@ -63,6 +63,7 @@ mod policy_plane;
 mod price_book_startup;
 mod protected_resource_metadata;
 mod reasoning_tokens_are_output;
+mod refusals_without_an_agent_on_the_bus;
 mod refused_key_on_the_bus;
 mod require_run_id;
 mod retained_closure;
