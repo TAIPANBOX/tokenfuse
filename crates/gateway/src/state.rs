@@ -172,9 +172,10 @@ pub struct AppState {
     /// (`TOKENFUSE_DECLARED_TOOL_PINS`, invariant 154). Empty unless `serve`
     /// sets them with [`AppState::with_declared_tool_pins`].
     pub declared_pins: Arc<crate::declaredpins::DeclaredPins>,
-    /// The (tool, fingerprint) pairs whose acknowledgement has been logged,
-    /// once per process. Bounded at [`CLAMP_LOG_CAP`], emptied when full.
-    pin_acknowledged_logged: Arc<Mutex<HashSet<(String, String)>>>,
+    /// The (what, tool, fingerprint) lines invariant 154 has logged (an
+    /// acknowledgement, a changed pinned tool, a pin on offer), once per
+    /// process. Bounded at [`CLAMP_LOG_CAP`], emptied when full.
+    pin_logged: Arc<Mutex<HashSet<PinLogged>>>,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled
     /// (zero per-request cost) unless `TOKENFUSE_EVENTS_PATH` is set at
     /// startup — see `crate::events`.
@@ -263,6 +264,10 @@ pub enum FallbackEvent {
 /// How many runs the once-per-run clamp log remembers before it starts over.
 /// Run ids are caller-chosen, so the set cannot be allowed to grow with them.
 pub const CLAMP_LOG_CAP: usize = 8192;
+
+/// One invariant 154 log line remembered: what was logged, the tool, the
+/// fingerprint.
+type PinLogged = (&'static str, String, String);
 
 /// The one label no review can take off a run.
 ///
@@ -741,7 +746,7 @@ impl AppState {
                 operator: None,
             }),
             declared_pins: Arc::new(crate::declaredpins::DeclaredPins::none()),
-            pin_acknowledged_logged: Arc::new(Mutex::new(HashSet::new())),
+            pin_logged: Arc::new(Mutex::new(HashSet::new())),
             events: Arc::new(EventExporter::disabled()),
             agent_id_mode: crate::agentids::AgentIdMode::default(),
             client_keys: Arc::new(ClientKeys::default()),
@@ -851,16 +856,17 @@ impl AppState {
         self
     }
 
-    /// Whether this (tool, fingerprint) acknowledgement is new to the log,
-    /// remembering it. Bounded: the set starts over past `CLAMP_LOG_CAP`.
-    pub fn note_pin_acknowledged(&self, tool: &str, fingerprint: &str) -> bool {
-        let Ok(mut seen) = self.pin_acknowledged_logged.lock() else {
+    /// Whether this (what, tool, fingerprint) line is new to the log,
+    /// remembering it. `what` is `acknowledged`, `changed` or `offered`.
+    /// Bounded: the set starts over past `CLAMP_LOG_CAP`.
+    pub fn note_pin_logged(&self, what: &'static str, tool: &str, fingerprint: &str) -> bool {
+        let Ok(mut seen) = self.pin_logged.lock() else {
             return false;
         };
         if seen.len() >= CLAMP_LOG_CAP {
             seen.clear();
         }
-        seen.insert((tool.to_string(), fingerprint.to_string()))
+        seen.insert((what, tool.to_string(), fingerprint.to_string()))
     }
 
     /// The model ids the fallback rate has priced since this process started

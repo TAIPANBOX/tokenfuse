@@ -57,12 +57,36 @@ pub struct Acknowledged {
     pub fingerprint: String,
 }
 
-/// What a scan found: the findings that label the run, and the ones a pin
-/// acknowledged.
+/// A declared tool whose name is pinned at another fingerprint: its text or
+/// schema changed since the operator reviewed it (a rug pull, or a vendor's
+/// update). Reported whether or not the new text raises anything, because a
+/// clean change is still a change nobody reviewed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub tool: String,
+    pub pinned: String,
+    pub declared: String,
+}
+
+/// An unpinned tool whose labelling findings a pin could answer, with the
+/// fingerprint the gateway computed from the request: the pair an operator
+/// pastes into the pin file after reading the text. The name is the one the
+/// client declared, which may not be the server's (a client may prefix it),
+/// so a lock written from the server's listing would not match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub tool: String,
+    pub fingerprint: String,
+}
+
+/// What a scan found: the findings that label the run, the ones a pin
+/// acknowledged, the pinned tools that changed, and the pins on offer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
     pub hits: Vec<Hit>,
     pub acknowledged: Vec<Acknowledged>,
+    pub changed: Vec<Changed>,
+    pub offers: Vec<Offer>,
 }
 
 type Memo = Mutex<HashMap<[u8; 32], Arc<Scan>>>;
@@ -90,7 +114,23 @@ pub fn scan(request: &serde_json::Value, pins: &DeclaredPins) -> Arc<Scan> {
     }
     let declared = mcp::declared_tools(request);
     let mut out = Scan::default();
-    for f in mcp::scan_injection(&declared) {
+    for t in &declared {
+        if let Some(p) = pins.pinned(&t.name) {
+            if p != t.fingerprint {
+                let c = Changed {
+                    tool: t.name.clone(),
+                    pinned: p.to_string(),
+                    declared: t.fingerprint.clone(),
+                };
+                if !out.changed.contains(&c) {
+                    out.changed.push(c);
+                }
+            }
+        }
+    }
+    let findings = mcp::scan_injection(&declared);
+    for f in &findings {
+        let f = f.clone();
         if f.severity < Severity::High {
             continue;
         }
@@ -118,6 +158,30 @@ pub fn scan(request: &serde_json::Value, pins: &DeclaredPins) -> Arc<Scan> {
         };
         if !out.hits.contains(&h) {
             out.hits.push(h);
+        }
+    }
+    // A pin is offered only for a tool declared once, not pinned at all,
+    // whose every labelling finding a pin may answer, and whose name a pin
+    // file accepts. Never for hidden text or a credential: no pin would take.
+    for h in &out.hits {
+        if out.offers.iter().any(|o| o.tool == h.tool) || pins.pinned(&h.tool).is_some() {
+            continue;
+        }
+        let named: Vec<&mcp::McpTool> = declared.iter().filter(|t| t.name == h.tool).collect();
+        let [t] = named.as_slice() else {
+            continue;
+        };
+        let pinnable = !t.name.is_empty()
+            && t.name.len() <= crate::declaredpins::MAX_NAME_BYTES
+            && findings
+                .iter()
+                .filter(|f| f.tool == t.name && f.severity >= Severity::High)
+                .all(|f| mcp::pin_may_acknowledge(t, f));
+        if pinnable {
+            out.offers.push(Offer {
+                tool: t.name.clone(),
+                fingerprint: t.fingerprint.clone(),
+            });
         }
     }
     let out = Arc::new(out);

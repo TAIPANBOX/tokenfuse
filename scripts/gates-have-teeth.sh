@@ -2724,7 +2724,7 @@ run_case "declared pins: a parameter's hidden text not read" fail \
 
 run_case "declared pins: one tool of a shared name enough" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_second_tool_of_the_same_name_does_not_borrow_the_pin" \
-	"$(py 'edit("crates/gateway/src/declaredscan.rs", "&& named.iter().all(|t| {", "&& named.iter().any(|t| {")')" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "                .all(|t| pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f));", "                .any(|t| pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f));")')" \
 	"a_second_tool_of_the_same_name_does_not_borrow_the_pin ... FAILED"
 
 run_case "declared pins: the memo ignores the pins" fail \
@@ -2741,6 +2741,31 @@ run_case "declared pins: an unusable file ignored" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::an_unusable_pin_file_stops_the_gateway_naming_the_variable" \
 	"$(py 'edit("crates/gateway/src/declaredpins.rs", "            Some(path) => Self::load(path).map_err(|e| format!(\"{ENV}={path}: {e}\")),", "            Some(path) => Ok(Self::load(path).unwrap_or_default()),")')" \
 	"an_unusable_pin_file_stops_the_gateway_naming_the_variable ... FAILED"
+
+run_case "declared pins: the schema not read for hidden text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged" \
+	"$(py 'edit("crates/core/src/mcp.rs", "        || hidden(&tool.schema)\n", "\n")')" \
+	"hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged ... FAILED"
+
+run_case "declared pins: a changed pinned tool not reported" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "            if p != t.fingerprint {", "            if p != t.fingerprint && t.name.is_empty() {")')" \
+	"a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned ... FAILED"
+
+run_case "declared pins: a change warned on every call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if st.note_pin_logged(\"changed\", &c.tool, &c.declared) {", "if st.note_pin_logged(\"changed\", &c.tool, &c.declared) || c.tool.len() < 4096 {")')" \
+	"a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned ... FAILED"
+
+run_case "declared pins: a pin offered for text no pin may answer" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_finding_no_pin_may_answer_offers_no_pin_line" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", ".all(|f| mcp::pin_may_acknowledge(t, f));", ".all(|f| mcp::pin_may_acknowledge(t, f) || f.severity >= Severity::High);")')" \
+	"a_finding_no_pin_may_answer_offers_no_pin_line ... FAILED"
+
+run_case "declared pins: no pin line offered" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if st.note_pin_logged(\"offered\", &o.tool, &o.fingerprint) {", "if st.note_pin_logged(\"offered\", &o.tool, &o.fingerprint) && o.tool.is_empty() {")')" \
+	"an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees ... FAILED"
 
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.

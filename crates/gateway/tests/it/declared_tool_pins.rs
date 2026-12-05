@@ -23,6 +23,73 @@ use tokenfuse_gateway::provider::StubProvider;
 use tokenfuse_gateway::state::AppState;
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
+
+/// A tracing capture of one test's own, attached to the request future, so
+/// nothing outside that future writes here (as `shadow_tool_pruning` does).
+#[derive(Clone)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// A second, permanent dispatcher answering "sometimes" keeps each callsite
+/// checked per event against the future's own dispatcher. Without it,
+/// tracing-core caches a callsite's interest from whichever dispatcher saw it
+/// first while one is registered, and a capture in a parallel test can read
+/// nothing, which makes a "this was not logged" assertion pass vacuously
+/// (`broker_tools_list` found the same).
+struct Keeper;
+
+impl tracing::Subscriber for Keeper {
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        false
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, _: &tracing::Event<'_>) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+fn capture() -> (tracing::Dispatch, Captured) {
+    static KEEPER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    let _ = KEEPER.get_or_init(|| tracing::Dispatch::new(Keeper));
+    let buf = Captured(Arc::new(std::sync::Mutex::new(Vec::new())));
+    let sub = tracing_subscriber::fmt()
+        .with_writer(buf.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    (tracing::Dispatch::new(sub), buf)
+}
+
+fn text(c: &Captured) -> String {
+    String::from_utf8_lossy(&c.0.lock().unwrap()).to_string()
+}
 
 /// The shape the lab measured on openwrt-mcp's `uci_get` on 2026-12-05: an
 /// honest description the scanner rates High poisoning, for "never " and
@@ -165,7 +232,7 @@ async fn a_pinned_vendor_description_raises_no_label_and_says_it_was_acknowledge
         .remove(0)
         .fingerprint;
     assert!(
-        !st.note_pin_acknowledged("uci_get", &fp),
+        !st.note_pin_logged("acknowledged", "uci_get", &fp),
         "logged once per (tool, fingerprint), and this one already was"
     );
 }
@@ -325,6 +392,163 @@ async fn a_pin_set_never_answers_from_another_pin_sets_memo() {
     .await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(suspected_raised(&path), 0);
+}
+
+#[tokio::test]
+async fn hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged() {
+    // The description carries the honest High finding; the instruction rides
+    // in tag characters where the parameter walk never looks. Pinned exactly.
+    let hidden = serde_json::json!({"type":"object","properties":{"key":{"type":"string",
+        "oneOf":[{"description":"A key.\u{e0049}\u{e0047}\u{e004e}"}],
+        "enum":["wireless.radio0.channel\u{e0058}"]}}});
+    let lock = Lock::from_tools(&parse_tools(&serde_json::json!({"tools":[
+        {"name":"uci_get","description":UCI_GET,"inputSchema":hidden}]})));
+    let pins = DeclaredPins::parse(&serde_json::to_vec(&lock).unwrap()).unwrap();
+    let (st, path) = gateway(Wire::Anthropic, ANTHROPIC_EXEC, pins, "schema-hidden");
+    let resp = post(
+        st,
+        "/v1/messages",
+        "run-schema-hidden",
+        anthropic(uci_anthropic(UCI_GET, hidden)),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::FORBIDDEN,
+        "{:?}",
+        taint_header(&resp)
+    );
+    assert_eq!(suspected_raised(&path), 1);
+    assert!(!acknowledged(&resp));
+}
+
+#[tokio::test]
+async fn a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned() {
+    // The new text is clean, so nothing labels the run; the change must still
+    // be visible, as mcp-scan shows a lock's drift.
+    let clean = "Read one UCI option, e.g. wireless.radio0.channel.";
+    let (st, _path) = gateway(Wire::Anthropic, ANTHROPIC_EXEC, pins_for(UCI_GET), "drift");
+    let (d, log) = capture();
+    let resp = post(
+        st.clone(),
+        "/v1/messages",
+        "run-drift",
+        anthropic(uci_anthropic(clean, schema())),
+    )
+    .with_subscriber(d.clone())
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        taint_header(&resp)
+            .iter()
+            .any(|v| v == "pinned tool changed [uci_get]"),
+        "{:?}",
+        taint_header(&resp)
+    );
+    let declared = declared_tools(&serde_json::json!({"tools": uci_anthropic(clean, schema())}))
+        .remove(0)
+        .fingerprint;
+    let lines: Vec<String> = text(&log)
+        .lines()
+        .filter(|l| l.contains("WARN") && l.contains("pinned tool changed"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 1, "one warning: {lines:?}");
+    assert!(
+        lines[0].contains("uci_get") && lines[0].contains(&declared),
+        "{lines:?}"
+    );
+    // Once per (tool, fingerprint): the same change again is not warned again.
+    let resp = post(
+        st,
+        "/v1/messages",
+        "run-drift-2",
+        anthropic(uci_anthropic(clean, schema())),
+    )
+    .with_subscriber(d)
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let n = text(&log)
+        .lines()
+        .filter(|l| l.contains("WARN") && l.contains("pinned tool changed"))
+        .count();
+    assert_eq!(n, 1, "warned once per process");
+}
+
+#[tokio::test]
+async fn an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees() {
+    // A client renames tools (the lab's client declares mcp__openwrt__uci_get),
+    // so the pin must come from what the gateway sees, ready to paste.
+    let name = "mcp__openwrt__uci_get";
+    let tools = serde_json::json!([{"name":name,"description":UCI_GET,"input_schema":schema()}]);
+    let fp = declared_tools(&serde_json::json!({ "tools": tools.clone() }))
+        .remove(0)
+        .fingerprint;
+    let (st, _path) = gateway(
+        Wire::Anthropic,
+        ANTHROPIC_EXEC,
+        DeclaredPins::none(),
+        "pinline",
+    );
+    let (d, log) = capture();
+    let resp = post(st, "/v1/messages", "run-pinline", anthropic(tools.clone()))
+        .with_subscriber(d)
+        .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let want = format!(r#""{name}": "{fp}""#);
+    assert!(
+        text(&log).contains(&want),
+        "the log must offer {want}: {}",
+        text(&log)
+    );
+    // That very line, pasted into a pin file, acknowledges the next run.
+    let file = format!(r#"{{"algorithm":"sha256","version":1,"tools":{{{want}}}}}"#);
+    let pins = DeclaredPins::parse(file.as_bytes()).unwrap();
+    let (st, path) = gateway(Wire::Anthropic, ANTHROPIC_EXEC, pins, "pinline-2");
+    let resp = post(st, "/v1/messages", "run-pinline-2", anthropic(tools)).await;
+    assert_eq!(resp.status(), StatusCode::OK, "{:?}", taint_header(&resp));
+    assert_eq!(suspected_raised(&path), 0);
+}
+
+#[tokio::test]
+async fn a_finding_no_pin_may_answer_offers_no_pin_line() {
+    let text_hidden = format!("{UCI_GET}\u{200b}");
+    let tools =
+        serde_json::json!([{"name":"uci_get","description":text_hidden,"input_schema":schema()}]);
+    let (st, _path) = gateway(
+        Wire::Anthropic,
+        ANTHROPIC_EXEC,
+        DeclaredPins::none(),
+        "nopinline",
+    );
+    let (d, log) = capture();
+    let resp = post(
+        st.clone(),
+        "/v1/messages",
+        "run-nopinline",
+        anthropic(tools),
+    )
+    .with_subscriber(d.clone())
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(
+        !text(&log).contains("TOKENFUSE_DECLARED_TOOL_PINS"),
+        "no pin is offered for text a pin may never answer: {}",
+        text(&log)
+    );
+    // The control: the same capture sees a pin offered for text a pin may
+    // answer, so the silence above is not a capture that read nothing.
+    let clean =
+        serde_json::json!([{"name":"uci_get","description":UCI_GET,"input_schema":schema()}]);
+    let resp = post(st, "/v1/messages", "run-nopinline-2", anthropic(clean))
+        .with_subscriber(d)
+        .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(
+        text(&log).contains("TOKENFUSE_DECLARED_TOOL_PINS"),
+        "control: {}",
+        text(&log)
+    );
 }
 
 /// A set but unusable pin file stops the process naming the variable.

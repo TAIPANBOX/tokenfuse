@@ -403,19 +403,35 @@ acknowledged instead of labelled: no `suspected_injection`, one log line per
 tool and fingerprint per process, and `x-fuse-taint: acknowledged: by pin
 [...]` on the answer. What a pin never answers: a `critical` finding (a
 credential in metadata), a `hidden_text` finding, and anything at all on a tool
-whose name, description or any parameter description carries a zero-width
-character, a Unicode tag character, a bidirectional control or an HTML comment.
-Any change to the name, the description or the schema is a different
-fingerprint, so the tool is unpinned again, and every declared tool sharing a
-pinned name must match, so a second element cannot borrow the pin. The scanner
-is unchanged and `tokenfuse mcp-scan` still reports what it always did.
+whose name, description, parameter descriptions or WHOLE serialized schema
+carries a zero-width character, a Unicode tag character, a bidirectional
+control or an HTML comment. The whole schema matters because the parameter walk
+reads only `properties` and `items` to depth 8, while a model reads the root
+description, `oneOf`, enum values, titles, defaults, property names and
+everything deeper. Any change to the name, the description or the schema is a
+different fingerprint, so the tool is unpinned again, and every declared tool
+sharing a pinned name must match, so a second element cannot borrow the pin.
+The scanner is unchanged and `tokenfuse mcp-scan` still reports what it always
+did.
 
-The schema is fingerprinted as declared (`input_schema` or `parameters`), so a
-framework that passes the server's `inputSchema` through unchanged matches the
-pin, and one that rewrites the schema does not match and labels as before. A
-set but unusable file stops the gateway (exit 2, the variable named), and only
-the current fingerprint algorithm and lockfile version are accepted. The MCP
-broker's own listing scan (invariant 92) does not read the pins.
+A pinned name that arrives with another fingerprint is reported whether or not
+the new text raises anything: the answer carries `x-fuse-taint: pinned tool
+changed [...]` and the log warns once per tool and new fingerprint, naming both,
+as `mcp-scan` shows a lock's drift. A clean change is still a change nobody
+reviewed.
+
+The pin is keyed on the name the client declared, which may not be the
+server's (a client may prefix it). So when an unpinned declared tool labels a
+run and a pin could answer every one of its findings, the log carries the
+`"<name>": "<fingerprint>"` pair once, ready for the pin file; no pair is
+offered for hidden text or a credential. The schema is fingerprinted as
+declared (`input_schema` or `parameters`), so a lock `mcp-scan --write-lock`
+writes over the server's listing matches only a client that keeps the server's
+names and schemas. A set but unusable file stops the gateway (exit 2, the
+variable named), and only the current fingerprint algorithm and lockfile
+version are accepted. The file is read at start, never reloaded. The MCP
+broker's own listing scan (invariant 92) does not read the pins, and an
+acknowledgement writes no agent event.
 
 ### A third taint source: memory
 

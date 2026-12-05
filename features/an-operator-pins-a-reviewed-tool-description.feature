@@ -43,6 +43,29 @@ Feature: An operator pins a reviewed tool description
     When a run declares exactly that text
     Then the run is still labelled
 
+  # @test:hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged
+  # @test:a_pin_never_acknowledges_hidden_text_anywhere_in_the_schema
+  Scenario: Hidden text anywhere in the schema is never acknowledged
+    Given the operator pinned a tool whose schema hides an instruction in tag characters inside oneOf, an enum value, a title or a property name
+    When a run declares exactly that tool
+    Then the run is still labelled
+
+  # @test:a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned
+  Scenario: A pinned tool whose text changed is reported even when the new text is clean
+    Given the operator pinned uci_get's reviewed listing
+    When a run declares uci_get with a different, clean description
+    Then the answer says the pinned tool changed
+    And one warning names the tool and both fingerprints, once per process
+
+  # @test:an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees
+  # @test:a_finding_no_pin_may_answer_offers_no_pin_line
+  Scenario: The gateway offers the pin line under the name it sees
+    Given a client that declares the tool as mcp__openwrt__uci_get
+    When the run is labelled for that tool's description
+    Then the log carries the name and fingerprint ready to paste into the pin file
+    And that pasted line acknowledges the next run
+    And no pin line is offered for text a pin may never answer
+
   # @test:a_second_tool_of_the_same_name_does_not_borrow_the_pin
   Scenario: A second tool of the same name does not borrow the pin
     Given the operator pinned uci_get's reviewed listing

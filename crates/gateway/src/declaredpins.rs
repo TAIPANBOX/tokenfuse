@@ -154,6 +154,11 @@ impl DeclaredPins {
         }
     }
 
+    /// The fingerprint `name` is pinned at, if it is pinned.
+    pub fn pinned(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
     /// Whether `name` is pinned at exactly `fingerprint`.
     pub fn matches(&self, name: &str, fingerprint: &str) -> bool {
         self.by_name.get(name).is_some_and(|p| p == fingerprint)
