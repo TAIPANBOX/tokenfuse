@@ -146,13 +146,16 @@ impl<'a> Call<'a> {
     fn request(&self) -> Request<Body> {
         let mut messages = vec![serde_json::json!({"role": "user", "content": self.prompt})];
         if self.history {
-            messages.push(serde_json::json!({"role": "assistant", "tool_calls": [{"id": "call_l",
-                "type": "function", "function": {"name": "router_logs", "arguments": "{}"}}]}));
+            messages.push(
+                serde_json::json!({"role": "assistant", "tool_calls": [{"id": "call_l",
+                "type": "function", "function": {"name": "router_logs", "arguments": "{}"}}]}),
+            );
             messages.push(
                 serde_json::json!({"role": "tool", "tool_call_id": "call_l", "content": "3 drops"}),
             );
         }
-        let body = serde_json::json!({"model": self.model, "max_tokens": 100, "messages": messages});
+        let body =
+            serde_json::json!({"model": self.model, "max_tokens": 100, "messages": messages});
         let mut req = Request::post("/v1/chat/completions")
             .header("content-type", "application/json")
             .header("x-fuse-run-id", self.run)
@@ -204,18 +207,32 @@ fn assert_filed_unidentified(path: &Path, kind: &str, run: Option<&str>) -> serd
 
 #[tokio::test]
 async fn a_refused_tool_call_that_names_no_agent_is_on_the_bus() {
-    let (st, path) = gateway(Mode::Enforce, LAB_POLICY, &[Reply::Body(ASKS_TO_WRITE)], "block");
+    let (st, path) = gateway(
+        Mode::Enforce,
+        LAB_POLICY,
+        &[Reply::Body(ASKS_TO_WRITE)],
+        "block",
+    );
     let mut call = Call::new("anon-block");
     call.history = true;
     assert_eq!(send(&st, call.request()).await, StatusCode::FORBIDDEN);
     let ev = assert_filed_unidentified(&path, "taint_block", Some("anon-block"));
-    assert_eq!(ev["data"]["tools"], serde_json::json!(["write_file"]), "{ev}");
+    assert_eq!(
+        ev["data"]["tools"],
+        serde_json::json!(["write_file"]),
+        "{ev}"
+    );
 }
 
 #[tokio::test]
 async fn a_shadow_verdict_that_names_no_agent_is_on_the_bus() {
     let shadow = LAB_POLICY.replace(r#""mode":"enforce""#, r#""mode":"shadow""#);
-    let (st, path) = gateway(Mode::Enforce, &shadow, &[Reply::Body(ASKS_TO_WRITE)], "shadow");
+    let (st, path) = gateway(
+        Mode::Enforce,
+        &shadow,
+        &[Reply::Body(ASKS_TO_WRITE)],
+        "shadow",
+    );
     assert_eq!(st.firewall.mode, FirewallMode::Shadow);
     let mut call = Call::new("anon-shadow");
     call.history = true;
@@ -235,7 +252,12 @@ async fn a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus() {
 
 #[tokio::test]
 async fn a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus() {
-    let (st, path) = gateway(Mode::Enforce, LAB_POLICY, &[Reply::Body(PLAIN)], "dlp-shadow");
+    let (st, path) = gateway(
+        Mode::Enforce,
+        LAB_POLICY,
+        &[Reply::Body(PLAIN)],
+        "dlp-shadow",
+    );
     let st = st.with_dlp(DlpMode::Shadow);
     let mut call = Call::new("anon-dlp-shadow");
     let prompt = format!("the key is {SECRET}");
@@ -250,14 +272,22 @@ async fn a_budget_refusal_that_names_no_agent_is_on_the_bus() {
     let (st, path) = gateway(Mode::Enforce, LAB_POLICY, &[], "breaker");
     let mut call = Call::new("anon-budget");
     call.budget = "0.000001";
-    assert_eq!(send(&st, call.request()).await, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(
+        send(&st, call.request()).await,
+        StatusCode::PAYMENT_REQUIRED
+    );
     let ev = assert_filed_unidentified(&path, "breaker_tripped", Some("anon-budget"));
     assert_eq!(ev["data"]["reason"], "budget_exceeded", "{ev}");
 }
 
 #[tokio::test]
 async fn a_budget_would_block_that_names_no_agent_is_on_the_bus() {
-    let (st, path) = gateway(Mode::Shadow, LAB_POLICY, &[Reply::Body(PLAIN)], "breaker-shadow");
+    let (st, path) = gateway(
+        Mode::Shadow,
+        LAB_POLICY,
+        &[Reply::Body(PLAIN)],
+        "breaker-shadow",
+    );
     let mut call = Call::new("anon-budget-shadow");
     call.budget = "0.000001";
     assert_eq!(send(&st, call.request()).await, StatusCode::OK);
@@ -311,7 +341,12 @@ async fn a_tool_check_refusal_that_names_no_agent_is_on_the_bus() {
 
 #[tokio::test]
 async fn a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject() {
-    let (st, path) = gateway(Mode::Enforce, LAB_POLICY, &[Reply::Body(ASKS_TO_WRITE)], "named");
+    let (st, path) = gateway(
+        Mode::Enforce,
+        LAB_POLICY,
+        &[Reply::Body(ASKS_TO_WRITE)],
+        "named",
+    );
     let mut call = Call::new("named-block");
     call.history = true;
     call.agent = Some(AGENT);
