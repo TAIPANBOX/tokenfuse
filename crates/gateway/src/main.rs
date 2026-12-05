@@ -19,6 +19,16 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    // Every outbound client is handed its TLS configuration by crate::tls; the
+    // process default is the second line, for a library that builds its own
+    // rustls configuration from the default (invariant 151).
+    if !tokenfuse_gateway::tls::install_process_default() {
+        eprintln!(
+            "tokenfuse: another rustls provider was installed before this process could install \
+             its own; clients built from the process default may not offer the pinned key \
+             exchange groups"
+        );
+    }
     // `--version`/`-V` and `--help`/`-h` answer before anything else,
     // including the TOKENFUSE_UPSTREAM precondition `serve()` enforces below
     // (plan item A12): a downloaded binary should be able to say what it is
@@ -1466,12 +1476,13 @@ async fn serve() {
     // chain reaching the PDP from the LLM proxy was a claim while the code at
     // the door read as though it were verified. `scripts/both-processes-
     // configure-the-same-doors.sh` is what now says so.
-    let chain_proof = tokenfuse_gateway::chainproof::from_env(&reqwest::Client::new()).await;
+    let chain_proof =
+        tokenfuse_gateway::chainproof::from_env(&tokenfuse_gateway::tls::client()).await;
     if chain_proof.is_some() {
         tracing::info!("delegation door: ON, chains reaching the PDP are verified here");
     }
     let revocations = tokenfuse_gateway::revocations::from_env(
-        &reqwest::Client::new(),
+        &tokenfuse_gateway::tls::client(),
         chain_proof.is_some(),
         tokenfuse_gateway::sink::now_millis() / 1000,
     )

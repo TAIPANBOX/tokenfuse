@@ -181,3 +181,82 @@ async fn the_cluster_server_offers_no_group_outside_the_pin() {
         "secp384r1 is not in the pinned list, so a client offering only it must not complete a handshake; it agreed {group:?}"
     );
 }
+
+/// A CA, a server certificate for localhost and a client certificate, all
+/// signed by the CA, as PEM.
+struct Mesh {
+    ca_pem: String,
+    server_pem: String,
+    server_key_pem: String,
+    client_identity_pem: String,
+}
+
+fn mesh() -> Mesh {
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let server_key = rcgen::KeyPair::generate().unwrap();
+    let server = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+        .unwrap()
+        .signed_by(&server_key, &ca, &ca_key)
+        .unwrap();
+    let client_key = rcgen::KeyPair::generate().unwrap();
+    let client = rcgen::CertificateParams::new(vec!["node-2".to_string()])
+        .unwrap()
+        .signed_by(&client_key, &ca, &ca_key)
+        .unwrap();
+    Mesh {
+        ca_pem: ca.pem(),
+        server_pem: server.pem(),
+        server_key_pem: server_key.serialize_pem(),
+        client_identity_pem: format!("{}\n{}", client.pem(), client_key.serialize_pem()),
+    }
+}
+
+/// `serve_mtls` on a free port; returns its address once it listens.
+async fn start_mtls(m: &Mesh) -> std::net::SocketAddr {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+    let peers: Peers = Arc::new(BTreeMap::from([(1, format!("https://{addr}"))]));
+    let node = HttpNode::build(1, peers, None).await.unwrap();
+    let (cert, key, ca) = (
+        m.server_pem.clone().into_bytes(),
+        m.server_key_pem.clone().into_bytes(),
+        m.ca_pem.clone().into_bytes(),
+    );
+    tokio::spawn(async move {
+        let _ = server::serve_mtls(node, addr, cert, key, ca).await;
+    });
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(addr).await.is_ok() {
+            return addr;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("serve_mtls never listened");
+}
+
+#[tokio::test]
+async fn an_mtls_peer_with_its_certificate_is_answered_and_one_without_is_refused() {
+    let m = mesh();
+    let addr = start_mtls(&m).await;
+    let url = format!("https://localhost:{}/metrics", addr.port());
+
+    let with = build_client_from(
+        Some(m.ca_pem.as_bytes()),
+        Some(m.client_identity_pem.as_bytes()),
+    );
+    let answered = with.get(&url).send().await;
+    assert!(
+        answered.is_ok(),
+        "a peer presenting a certificate the CA signed completes the handshake: {answered:?}"
+    );
+
+    let without = build_client_from(Some(m.ca_pem.as_bytes()), None);
+    assert!(
+        without.get(&url).send().await.is_err(),
+        "a peer with no client certificate must not be answered"
+    );
+}

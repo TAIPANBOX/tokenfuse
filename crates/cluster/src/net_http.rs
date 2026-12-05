@@ -90,20 +90,14 @@ pub fn build_client() -> reqwest::Client {
 /// [`build_client`] with its inputs given rather than read from the environment:
 /// `ca_pem` is an extra trust anchor, `identity_pem` a client certificate chain
 /// followed by its key.
+///
+/// The TLS configuration is [`crate::tls::client_config`]: aws-lc-rs with the
+/// key exchange groups pinned, handed to reqwest so it never builds its own.
 pub fn build_client_from(ca_pem: Option<&[u8]>, identity_pem: Option<&[u8]>) -> reqwest::Client {
-    let mut b = reqwest::Client::builder();
-    if let Some(pem) = ca_pem {
-        if let Ok(cert) = reqwest::Certificate::from_pem(pem) {
-            b = b.add_root_certificate(cert);
-        }
-    }
-    if let Some(pem) = identity_pem {
-        match reqwest::Identity::from_pem(pem) {
-            Ok(id) => b = b.identity(id),
-            Err(e) => tracing::error!("cluster client identity: {e}"),
-        }
-    }
-    b.build().unwrap_or_else(|_| reqwest::Client::new())
+    reqwest::Client::builder()
+        .use_preconfigured_tls(crate::tls::client_config(ca_pem, identity_pem))
+        .build()
+        .expect("a client with only its TLS configured builds")
 }
 
 impl RaftNetworkFactory<TypeConfig> for HttpNetwork {

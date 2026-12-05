@@ -6265,6 +6265,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
@@ -6338,6 +6339,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wasmtime",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]

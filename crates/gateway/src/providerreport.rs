@@ -75,10 +75,10 @@ impl ProviderFailureReporter {
     /// `base` is the Cloud's base URL, `key` the org key, `provider` the label
     /// failures are filed under (see [`provider_label`]).
     pub fn new(base: &str, key: &str, provider: &str) -> Self {
-        let client = reqwest::Client::builder()
+        let client = crate::tls::client_builder(&crate::tls::Roots::Public)
             .timeout(POST_TIMEOUT)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_else(|_| crate::tls::client());
         Self {
             url: format!("{}/v1/provider-failures", base.trim_end_matches('/')),
             key: key.to_string(),

@@ -2569,6 +2569,39 @@ run_case "streamed-args: the broker sends no arguments" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            payload[\"arguments\"] = args.clone();", "            let _ = args;")')" \
 	"the_broker_sends_arguments_to_the_check_and_oversized_ones_as_truncated ... FAILED"
 
+# --- invariant 151: outbound TLS is hybrid post-quantum, groups pinned -------
+#
+# ./scripts/outbound-tls-is-pinned.sh holds that every client is handed the
+# pinned configuration; the product mutants after it are held by cargo test.
+run_case "outbound-tls: a client built with reqwest::Client::new" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "client: crate::tls::client(),", "client: reqwest::Client::new(),")')" \
+	"BUILDS ITS OWN TLS"
+
+run_case "outbound-tls: a builder not handed the pinned configuration" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/cluster/src/net_http.rs", "        .use_preconfigured_tls(crate::tls::client_config(ca_pem, identity_pem))\n", "")')" \
+	"NOT HANDED THE PINNED TLS"
+
+run_case "outbound-tls: a comment naming reqwest::Client::new passes" pass \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "            client: crate::tls::client(),", "            // not reqwest::Client::new(): it would build its own TLS\n            client: crate::tls::client(),")')"
+
+run_case "outbound-tls: the module deleted, so it measured nothing" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'import os; os.remove("crates/gateway/src/tls.rs")')" \
+	"measured nothing"
+
+run_case "outbound-tls: the hybrid group dropped from the gateway's pin" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact upstream_tls_is_hybrid_pq::the_gateways_provider_client_negotiates_x25519mlkem768" \
+	"$(py 'edit("crates/gateway/src/tls.rs", "pub static KX_GROUPS: [&dyn SupportedKxGroup; 3] = [\n    kx_group::X25519MLKEM768,\n    kx_group::X25519,\n", "pub static KX_GROUPS: [&dyn SupportedKxGroup; 3] = [\n    kx_group::X25519,\n    kx_group::SECP384R1,\n")')" \
+	"the_gateways_provider_client_negotiates_x25519mlkem768 ... FAILED"
+
+run_case "outbound-tls: the provider default list taken instead of the pin" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact tls::tests::the_groups_are_pinned_in_order" \
+	"$(py 'edit("crates/gateway/src/tls.rs", "        kx_groups: KX_GROUPS.to_vec(),\n", "        kx_groups: aws_lc_rs::DEFAULT_KX_GROUPS.to_vec(),\n")')" \
+	"the_groups_are_pinned_in_order ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
 if [ -n "$phase" ]; then

@@ -907,9 +907,7 @@ impl HttpProvider {
             .connect_timeout(std::time::Duration::from_secs(connect_secs))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .expect(
-                "the provider HTTP client builds; reqwest::Client::new() panics on the same failure",
-            );
+            .expect("the provider HTTP client builds: only its TLS, timeout and redirects are set");
         HttpProvider {
             client,
             endpoint: endpoint.into(),
