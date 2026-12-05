@@ -773,7 +773,7 @@ Getting a pin. The name and fingerprint must be the ones the gateway sees, and a
 INFO ... pin="mcp__openwrt__uci_get": "60ed166e..." declared tool raised suspected_injection; after reading its text, it can be pinned by adding this pair under "tools" in the file TOKENFUSE_DECLARED_TOOL_PINS names
 ```
 
-Read the tool's text first: the pair pins whatever the client declared. Where a client passes a server's tools through unchanged, `tokenfuse mcp-scan <tools.json> --lock pins.json --write-lock` over the server's listing writes the same file. The file is read at start, so a new pin takes a restart.
+Read the tool's text first: the pair pins whatever the client declared, and the log line does not carry that text. Before pasting, save the tool as the client declares it (name, description, schema) and run `tokenfuse mcp-scan <that.json> --lock check.json --write-lock`: the fingerprint it writes must equal the logged one, or the text you read is not the text being pinned. Where a client passes a server's tools through unchanged, `tokenfuse mcp-scan <tools.json> --lock pins.json --write-lock` over the server's listing writes the same file. The file is read at start, so a new pin takes a restart.
 
 **Shadow tool-pruning measurement** (how many input tokens go to schemas of tools the wardryx policy would deny, measured, never enforced):
 
