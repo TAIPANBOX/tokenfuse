@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.27.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-2776-brightgreen)
+![tests](https://img.shields.io/badge/tests-2798-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -760,6 +760,20 @@ Request header `x-fuse-task-type` names the task class (e.g. `cheap`, `hard`). R
 | `TOKENFUSE_WARDRYX_CACHE_TTL_MS` | default `3000` (`0` disables) | Short-TTL decision cache; only decisions the PDP marks `cacheable` are ever cached (a `hold` never is). |
 
 The `attestation_method` the PDP is told comes from the door that authenticated the call, in agent-passport's words: `dpop-key` when the request proved possession of a key (a DPoP-bound delegation, or the MCP broker's proof door), `none` otherwise, a client key and an XAA bearer token included. A caller's `x-fuse-attestation-method` header is ignored, and the gateway says so once per process, so a `deny_if_unattested` policy cannot be satisfied by a string the caller wrote.
+
+**Reviewed tool descriptions** (a pin that acknowledges the declared-tools scan's findings on one exact text, invariant 154):
+
+| Env var | Values / default | Meaning |
+|---|---|---|
+| `TOKENFUSE_DECLARED_TOOL_PINS` | unset (default) · path to a lockfile | A lockfile of tools an operator reviewed: `{"algorithm": "sha256", "version": 1, "tools": {"<name>": "<fingerprint>"}}`. A tool a request declares whose name, description and schema match its pin exactly does not raise `suspected_injection` for the scanner's `high` findings; the answer carries `x-fuse-taint: acknowledged: by pin [...]` and the log names the tool once. A credential in metadata and hidden text anywhere in the tool (zero-width, tag or bidirectional characters, an HTML comment, in the name, the description or any part of the schema) are never acknowledged. Any change to the text or the schema is unpinned again, and the answer carries `x-fuse-taint: pinned tool changed [...]` with one warning in the log naming both fingerprints. A set but unusable file stops the gateway at start. |
+
+Getting a pin. The name and fingerprint must be the ones the gateway sees, and a client may rename a server's tools (one declares `mcp__openwrt__uci_get` for a server's `uci_get`), so a lock written from the server's own listing may not match. When a declared tool labels a run, and a pin could answer its findings, the gateway logs the pair once, ready to paste:
+
+```
+INFO ... pin="mcp__openwrt__uci_get": "60ed166e..." declared tool raised suspected_injection; after reading its text, it can be pinned by adding this pair under "tools" in the file TOKENFUSE_DECLARED_TOOL_PINS names
+```
+
+Read the tool's text first: the pair pins whatever the client declared, and the log line does not carry that text. Before pasting, save the tool as the client declares it (name, description, schema) and run `tokenfuse mcp-scan <that.json> --lock check.json --write-lock`: the fingerprint it writes must equal the logged one, or the text you read is not the text being pinned. Where a client passes a server's tools through unchanged, `tokenfuse mcp-scan <tools.json> --lock pins.json --write-lock` over the server's listing writes the same file. The file is read at start, so a new pin takes a restart.
 
 **Shadow tool-pruning measurement** (how many input tokens go to schemas of tools the wardryx policy would deny, measured, never enforced):
 

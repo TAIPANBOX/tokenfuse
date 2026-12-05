@@ -383,10 +383,55 @@ not label: honest documentation produces them. Firewall off, or
 once per process.
 
 Named limits: a calm instruction to fabricate an answer carries no shape and is
-not caught; nothing pins a declared set across turns (no lockfile, unlike the
-broker's rug-pull pin); a human clearance of the label does not outlast the
-next turn while the poisoned tool is still declared, because the declaration
-is resent and is not a block with an id.
+not caught; a human clearance of the label does not outlast the next turn while
+the poisoned tool is still declared, because the declaration is resent and is
+not a block with an id.
+
+#### An operator's pin of a reviewed description
+
+Built 2026-12-05 (CLAUDE.md invariant 154). Measured the same day in a lab on
+v1.27.0: an MCP server's honest description of a configuration read ("Secrets
+are never returned... RADIUS secret") was rated `high` for the words `never` and
+`secret`, so every run that declared it was labelled, and every write the agent
+then asked for was refused. The operator cannot edit a vendor's text.
+
+`TOKENFUSE_DECLARED_TOOL_PINS` names a lockfile of reviewed tools, the file
+`tokenfuse mcp-scan <tools.json> --lock <file> --write-lock` writes over the
+listing that was read. A declared tool whose fingerprint (length-framed SHA-256
+of its name, description and schema) equals its pin has its findings
+acknowledged instead of labelled: no `suspected_injection`, one log line per
+tool and fingerprint per process, and `x-fuse-taint: acknowledged: by pin
+[...]` on the answer. What a pin never answers: a `critical` finding (a
+credential in metadata), a `hidden_text` finding, and anything at all on a tool
+whose name, description, parameter descriptions or WHOLE serialized schema
+carries a zero-width character, a Unicode tag character, a bidirectional
+control or an HTML comment. The whole schema matters because the parameter walk
+reads only `properties` and `items` to depth 8, while a model reads the root
+description, `oneOf`, enum values, titles, defaults, property names and
+everything deeper. Any change to the name, the description or the schema is a
+different fingerprint, so the tool is unpinned again, and every declared tool
+sharing a pinned name must match, so a second element cannot borrow the pin.
+The scanner is unchanged and `tokenfuse mcp-scan` still reports what it always
+did.
+
+A pinned name that arrives with another fingerprint is reported whether or not
+the new text raises anything: the answer carries `x-fuse-taint: pinned tool
+changed [...]` and the log warns once per tool and new fingerprint, naming both,
+as `mcp-scan` shows a lock's drift. A clean change is still a change nobody
+reviewed.
+
+The pin is keyed on the name the client declared, which may not be the
+server's (a client may prefix it). So when an unpinned declared tool labels a
+run and a pin could answer every one of its findings, the log carries the
+`"<name>": "<fingerprint>"` pair once, ready for the pin file; no pair is
+offered for hidden text or a credential. The schema is fingerprinted as
+declared (`input_schema` or `parameters`), so a lock `mcp-scan --write-lock`
+writes over the server's listing matches only a client that keeps the server's
+names and schemas. A set but unusable file stops the gateway (exit 2, the
+variable named), and only the current fingerprint algorithm and lockfile
+version are accepted. The file is read at start, never reloaded. The MCP
+broker's own listing scan (invariant 92) does not read the pins, and an
+acknowledgement writes no agent event.
 
 ### A third taint source: memory
 

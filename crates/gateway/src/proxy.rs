@@ -2208,6 +2208,10 @@ async fn handle_call(
     let mut firewall_prompt: Option<String> = None;
     // Invariant 93: set when a declared tool's own text raised the label.
     let mut declared_tools_note: Option<String> = None;
+    // Invariant 154: set when an operator's pin acknowledged a finding, and
+    // when a pinned tool arrived with another fingerprint.
+    let mut pinned_tools_note: Option<String> = None;
+    let mut pin_changed_note: Option<String> = None;
     let firewall_labels = if st.firewall.mode != FirewallMode::Off {
         let declared = taint_header_labels(&headers);
         // docs/07 B.4 gate 1, the half that makes the valve release. Taint is
@@ -2278,7 +2282,72 @@ async fn handle_call(
         // adds the label, and the capability gate judges later tool calls.
         // The request itself is never refused for what a description says.
         if st.firewall.detect_injection {
-            let declared_hits = crate::declaredscan::scan(&request);
+            let declared_scan = crate::declaredscan::scan(&request, &st.declared_pins);
+            // Invariant 154: a finding on a tool the operator pinned at this
+            // exact text is acknowledged, never labelled. Logged once per
+            // (tool, fingerprint) per process and named on the answer.
+            if !declared_scan.acknowledged.is_empty() {
+                let mut names: Vec<&str> = Vec::new();
+                for a in &declared_scan.acknowledged {
+                    if st.note_pin_logged("acknowledged", &a.tool, &a.fingerprint) {
+                        let kinds: Vec<&str> = declared_scan
+                            .acknowledged
+                            .iter()
+                            .filter(|b| b.tool == a.tool)
+                            .map(|b| b.kind)
+                            .collect();
+                        tracing::info!(
+                            tool = %a.tool.chars().take(128).collect::<String>(),
+                            fingerprint = %a.fingerprint,
+                            kinds = ?kinds,
+                            "declared tool's findings acknowledged by an operator pin \
+                             (TOKENFUSE_DECLARED_TOOL_PINS); no label raised"
+                        );
+                    }
+                    if !names.contains(&a.tool.as_str()) {
+                        names.push(a.tool.as_str());
+                    }
+                }
+                names.truncate(5);
+                pinned_tools_note = Some(format!("acknowledged: by pin [{}]", names.join(",")));
+            }
+            // A pinned name with another fingerprint: the reviewed text changed.
+            // Said whether or not the new text raises anything, as mcp-scan
+            // shows a lock's drift; the pin no longer applies to it.
+            if !declared_scan.changed.is_empty() {
+                let mut names: Vec<&str> = Vec::new();
+                for c in &declared_scan.changed {
+                    if st.note_pin_logged("changed", &c.tool, &c.declared) {
+                        tracing::warn!(
+                            tool = %c.tool.chars().take(128).collect::<String>(),
+                            pinned = %c.pinned,
+                            declared = %c.declared,
+                            "pinned tool changed: its name is pinned in \
+                             TOKENFUSE_DECLARED_TOOL_PINS at another fingerprint, so the pin \
+                             does not apply; review the new text before pinning it again"
+                        );
+                    }
+                    if !names.contains(&c.tool.as_str()) {
+                        names.push(c.tool.as_str());
+                    }
+                }
+                names.truncate(5);
+                pin_changed_note = Some(format!("pinned tool changed [{}]", names.join(",")));
+            }
+            // The pair an operator pastes after reading the text, under the
+            // name this gateway saw (a client may rename a server's tools).
+            for o in &declared_scan.offers {
+                if st.note_pin_logged("offered", &o.tool, &o.fingerprint) {
+                    let name = serde_json::to_string(&o.tool).unwrap_or_default();
+                    tracing::info!(
+                        pin = %format!("{name}: \"{}\"", o.fingerprint),
+                        "declared tool raised suspected_injection; after reading its text, \
+                         it can be pinned by adding this pair under \"tools\" in the file \
+                         TOKENFUSE_DECLARED_TOOL_PINS names"
+                    );
+                }
+            }
+            let declared_hits = &declared_scan.hits;
             if !declared_hits.is_empty() {
                 let mut names: Vec<&str> = Vec::new();
                 for h in declared_hits.iter() {
@@ -2467,7 +2536,10 @@ async fn handle_call(
     // and enforce alike. Appended beside any verdict note, never in place of
     // it. A tool name is the caller's, so a value a header cannot carry is
     // dropped rather than trusted.
-    if let Some(note) = declared_tools_note {
+    for note in [declared_tools_note, pinned_tools_note, pin_changed_note]
+        .into_iter()
+        .flatten()
+    {
         if let Ok(v) = axum::http::HeaderValue::from_str(&note) {
             response.headers_mut().append("x-fuse-taint", v);
         }

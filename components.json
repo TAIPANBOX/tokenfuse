@@ -125,6 +125,9 @@
           "TOKENFUSE_DATA_DIR": {
             "required": false
           },
+          "TOKENFUSE_DECLARED_TOOL_PINS": {
+            "required": false
+          },
           "TOKENFUSE_DECLASSIFY_KEY": {
             "required": false
           },
