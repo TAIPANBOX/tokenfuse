@@ -19,6 +19,33 @@
 //! nowhere else. `scripts/taint-raised-has-one-writer.sh` holds that no other
 //! product file in the gateway emits `taint_raised` or adds a label.
 //!
+//! # Who an event is filed under
+//!
+//! The label lands on the run whether or not the call names an agent, so the
+//! event has to land too. A call that names none (no `x-fuse-agent-id` and no
+//! proven chain) is filed under [`crate::refusedkeys::UNIDENTIFIED_CALLER`],
+//! the subject invariant 105 reserved for exactly this: it names the absence
+//! and no agent anybody issued. Skipping it, as the exporter does for a record
+//! with no subject, left the next call that did name an agent with nothing new
+//! to report, and its refusal with no beginning. Not adding the label until it
+//! can be recorded was the other way out, and it would let a run escape its
+//! taint by leaving one header out.
+//!
+//! # One label, one event
+//!
+//! The request attributes each new label to exactly one source, in a fixed
+//! order: an injection signal in a tool result, then the parent run, then a
+//! tool in the history, then the caller's header. A label two sources supply is
+//! written once, under the first.
+//!
+//! # Why the compiler holds it
+//!
+//! This module is a child of `crate::state` (re-exported as
+//! `crate::taintraise`), because the run's taint store and the one method that
+//! adds to it are private to `state`: only `state` and this module can call
+//! them, so another file that adds a label does not compile. The gate reads the
+//! source as a second line.
+//!
 //! # What a failed write does
 //!
 //! The same as for every event type (invariants 6 and 90): the exporter counts
@@ -27,9 +54,38 @@
 //! event would have described is still made.
 
 use crate::state::{AppState, TaintDelta};
+use std::collections::HashMap;
 use tokenfuse_core::agent_event::{taint_raised_data, ChainOnRecord, EventType, TaintStage};
 use tokenfuse_core::injection::SUSPECTED_INJECTION;
-use tokenfuse_core::taint::Labels;
+use tokenfuse_core::taint::{is_unclassified, labels_for_tools, Labels};
+
+/// The tools among `tools` that brought one of `added`: a tool's mapped labels,
+/// or `unclassified` for a tool the map does not name, exactly as
+/// [`labels_for_tools`] decides it. An empty name names no tool and is never
+/// credited (invariant 121's unread answer is judged under it).
+fn culprits(
+    tools: &[String],
+    added: &[String],
+    sources: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tools {
+        if t.is_empty() || out.contains(t) {
+            continue;
+        }
+        let brought = if is_unclassified(t, sources) {
+            added.iter().any(|l| l == "unclassified")
+        } else {
+            sources
+                .get(t)
+                .is_some_and(|mapped| mapped.iter().any(|l| added.contains(l)))
+        };
+        if brought {
+            out.push(t.clone());
+        }
+    }
+    out
+}
 
 /// The envelope every `taint_raised` of one call shares: who, which run, the
 /// chain they act for, the instruction hash and the unit.
@@ -63,8 +119,26 @@ pub struct RequestSources<'a> {
 }
 
 impl Raiser<'_> {
+    /// Add the labels `tools` carry under the source map and write one
+    /// `taint_raised` naming what was new, credited to the tools that brought
+    /// it. Nothing is written when nothing is new.
+    pub fn raise_tools(
+        &self,
+        st: &AppState,
+        stage: TaintStage,
+        tools: &[String],
+        sources: &HashMap<String, Vec<String>>,
+    ) -> TaintDelta {
+        let delta = st.accumulate_taint(self.run_id, labels_for_tools(tools, sources));
+        let added: Vec<String> = delta.added.iter().cloned().collect();
+        let credit = culprits(tools, &added, sources);
+        self.record(st, stage, &added, &credit, &delta.carrying, &[]);
+        delta
+    }
+
     /// Add `labels` to the run and write one `taint_raised` naming what was
-    /// new, credited to `from_tools`. Nothing is written when nothing is new.
+    /// new, credited to `from_tools`, which brought all of them (an act a
+    /// control point saw, invariant 143). Nothing is written when nothing is new.
     pub fn raise(
         &self,
         st: &AppState,
@@ -97,46 +171,39 @@ impl Raiser<'_> {
             return delta;
         }
 
-        let by_tools: Vec<String> = delta
-            .added
-            .iter()
-            .filter(|l| {
-                src.from_history.contains(*l)
-                    && !src.inherited.contains(*l)
-                    && *l != SUSPECTED_INJECTION
-            })
-            .cloned()
-            .collect();
+        // Each new label to exactly one source, first match wins.
+        let injected = !src.signals.is_empty();
+        let mut by_signal: Vec<String> = Vec::new();
+        let mut by_parent: Vec<String> = Vec::new();
+        let mut by_tools: Vec<String> = Vec::new();
+        let mut by_header: Vec<String> = Vec::new();
+        for l in &delta.added {
+            if injected && l == SUSPECTED_INJECTION {
+                by_signal.push(l.clone());
+            } else if src.inherited.contains(l) {
+                by_parent.push(l.clone());
+            } else if src.from_history.contains(l) {
+                by_tools.push(l.clone());
+            } else {
+                by_header.push(l.clone());
+            }
+        }
+
         // The tools that carried these labels in, not every tool in the
         // history: an operator reading this is looking for the one to stop
-        // calling. Unmapped, or mapped to nothing, means `unclassified`, exactly
-        // as `labels_for_tools` decides it, so the two never disagree.
-        let culprits: Vec<String> = src
-            .history_tools
-            .iter()
-            .filter(|t| match src.sources.get(*t) {
-                Some(mapped) if !mapped.is_empty() => mapped.iter().any(|l| by_tools.contains(l)),
-                _ => by_tools.iter().any(|l| l == "unclassified"),
-            })
-            .cloned()
-            .collect();
+        // calling.
+        let credit = culprits(src.history_tools, &by_tools, src.sources);
         self.record(
             st,
             TaintStage::RequestHistory,
             &by_tools,
-            &culprits,
+            &credit,
             &delta.carrying,
             &[],
         );
 
         // A label on a child that came from its parent was never about anything
         // the child did; the ancestor is named so the trail walks one hop up.
-        let by_parent: Vec<String> = delta
-            .added
-            .iter()
-            .filter(|l| src.inherited.contains(*l))
-            .cloned()
-            .collect();
         self.record(
             st,
             TaintStage::ParentRun,
@@ -147,27 +214,15 @@ impl Raiser<'_> {
         );
 
         // What a tool PUT IN the context, as opposed to which tool was called.
-        if !src.signals.is_empty() && delta.added.contains(SUSPECTED_INJECTION) {
-            self.record(
-                st,
-                TaintStage::ToolResult,
-                &[SUSPECTED_INJECTION.to_string()],
-                src.suspect_tools,
-                &delta.carrying,
-                src.signals,
-            );
-        }
+        self.record(
+            st,
+            TaintStage::ToolResult,
+            &by_signal,
+            src.suspect_tools,
+            &delta.carrying,
+            src.signals,
+        );
 
-        let by_header: Vec<String> = delta
-            .added
-            .iter()
-            .filter(|l| {
-                src.declared.contains(*l)
-                    && !src.from_history.contains(*l)
-                    && !src.inherited.contains(*l)
-            })
-            .cloned()
-            .collect();
         self.record(
             st,
             TaintStage::RequestHeader,
@@ -194,10 +249,15 @@ impl Raiser<'_> {
             return;
         }
         let carrying: Vec<String> = carrying.iter().cloned().collect();
+        let agent_id = if self.agent_id.is_empty() {
+            crate::refusedkeys::UNIDENTIFIED_CALLER
+        } else {
+            self.agent_id
+        };
         let outcome = st.events.emit(
             EventType::TaintRaised,
             crate::sink::now_millis(),
-            Some(self.agent_id),
+            Some(agent_id),
             Some(self.run_id),
             self.chain,
             taint_raised_data(

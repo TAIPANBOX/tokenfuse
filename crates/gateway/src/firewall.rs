@@ -231,6 +231,8 @@ pub enum FirewallConfigError {
     EmptyRuleField(String, &'static str),
     #[error("firewall policy at {0} could not be read: {1}")]
     Unreadable(String, String),
+    #[error("firewall policy source `{0}` is mapped to `{1}`, the injection detector's own label; a tool's name cannot give it, so the policy is not accepted")]
+    ReservedLabel(String, String),
 }
 
 /// The wire shape of a policy file. Mirrors docs/07 B.2/B.5/B.6.
@@ -312,6 +314,21 @@ fn from_json_absent_mode(
         Some("enforce") => FirewallMode::Enforce,
         Some(other) => return Err(FirewallConfigError::BadMode(other.to_string())),
     };
+
+    // The detector's label is the detector's to give (invariant 27): a tool's
+    // name cannot forge the signal, and a label that arrived through the
+    // history with no signal behind it would be recorded under the wrong source.
+    let reserved = tokenfuse_core::injection::SUSPECTED_INJECTION;
+    let mut names: Vec<&String> = file.sources.keys().collect();
+    names.sort();
+    for name in names {
+        if file.sources[name].iter().any(|l| l == reserved) {
+            return Err(FirewallConfigError::ReservedLabel(
+                name.clone(),
+                reserved.to_string(),
+            ));
+        }
+    }
 
     let mut rules = Vec::with_capacity(file.rules.len() + 1);
     for (i, r) in file.rules.into_iter().enumerate() {

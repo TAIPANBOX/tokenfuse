@@ -885,7 +885,7 @@ async fn handle_call(
     // Recording is not signing: nothing here marks anything reviewed, so a
     // block noted now is still judged on this very request.
     if st.firewall.mode != FirewallMode::Off {
-        st.taint
+        st.taint()
             .note_blocks(&run_id, &taint::tool_uses_in(&request));
     }
 
@@ -1696,7 +1696,7 @@ async fn handle_call(
             // read a refusal from one subsystem and a permission from the
             // other with no way to tell which was right.
             let seen = st
-                .taint
+                .taint()
                 .split_history(&run_id, &taint::tool_uses_in(&request));
             taint::labels_for_tools(&seen.unreviewed, &st.firewall.sources)
                 .iter()
@@ -2222,7 +2222,7 @@ async fn handle_call(
         // marks one reviewed. So a block arriving on this very request is
         // judged on it.
         let split = st
-            .taint
+            .taint()
             .split_history(&run_id, &taint::tool_uses_in(&request));
         let history_tools = split.unreviewed;
         st.name_unclassified(&history_tools);
@@ -2563,11 +2563,11 @@ fn record_provider_tools(
         prompt: firewall_prompt,
         unit,
     }
-    .raise(
+    .raise_tools(
         st,
         TaintStage::ModelToolCall,
-        taint::labels_for_tools(provider_tools, &st.firewall.sources),
         provider_tools,
+        &st.firewall.sources,
     );
     delta.carrying
 }
@@ -2682,11 +2682,11 @@ fn judge_model_tool_calls(
         prompt: firewall_prompt,
         unit,
     }
-    .raise(
+    .raise_tools(
         st,
         TaintStage::ModelToolCall,
-        taint::labels_for_tools(resp_tools, &st.firewall.sources),
         resp_tools,
+        &st.firewall.sources,
     );
     out
 }
@@ -7139,7 +7139,7 @@ pub(crate) mod tests {
 
         // The quarantine reads the web and becomes untrusted.
         st.note_taint_parent("q-child", "q-clean");
-        st.accumulate_taint("q-child", ["web".to_string()].into_iter().collect());
+        st.seed_taint("q-child", ["web".to_string()].into_iter().collect());
 
         // The parent, which only ever saw the extracted value, is not.
         let req = Request::post("/v1/messages")
@@ -7178,7 +7178,7 @@ pub(crate) mod tests {
         // operator whose fleet is refused all day turns the firewall off.
         let (events, path) = recording_exporter("declassify");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-reviewed", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-reviewed", ["web".to_string()].into_iter().collect());
 
         let cleared = declassify(
             st.clone(),
@@ -7540,7 +7540,7 @@ pub(crate) mod tests {
         // permanent exemption, which is worse than no valve at all.
         let (events, _path) = recording_exporter("declassify-spent");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-again", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-again", ["web".to_string()].into_iter().collect());
         declassify(
             st.clone(),
             r#"{"run_id":"run-again","agent_id":"agent://test.local/rehearsal","labels":["web"],
@@ -7574,9 +7574,9 @@ pub(crate) mod tests {
         // by making inheritance quieter, it is a fact to report.
         let (events, _path) = recording_exporter("declassify-child");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("dc-parent", ["web".to_string()].into_iter().collect());
+        st.seed_taint("dc-parent", ["web".to_string()].into_iter().collect());
         st.note_taint_parent("dc-child", "dc-parent");
-        st.accumulate_taint("dc-child", ["web".to_string()].into_iter().collect());
+        st.seed_taint("dc-child", ["web".to_string()].into_iter().collect());
 
         let answer = declassify(
             st,
@@ -7599,7 +7599,7 @@ pub(crate) mod tests {
         // disabling it by another door, and a door is what somebody finds.
         let (events, _path) = recording_exporter("declassify-secrets");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-vault", ["secrets".to_string()].into_iter().collect());
+        st.seed_taint("run-vault", ["secrets".to_string()].into_iter().collect());
         let answer = declassify(
             st,
             r#"{"run_id":"run-vault","agent_id":"agent://test.local/rehearsal","labels":["secrets"],
@@ -7622,7 +7622,7 @@ pub(crate) mod tests {
         // is the bypass this whole endpoint has to not be.
         let (events, _path) = recording_exporter("declassify-bad");
         let st = firewall_state(FirewallMode::Enforce, WANTS_EXEC).with_events(events);
-        st.accumulate_taint("run-bad", ["web".to_string()].into_iter().collect());
+        st.seed_taint("run-bad", ["web".to_string()].into_iter().collect());
 
         for body_json in [
             r#"{"run_id":"run-bad","agent_id":"agent://test.local/rehearsal","labels":["web"],"actor":"agent://test.local/rehearsal","reason":"trust me"}"#,
@@ -11310,11 +11310,19 @@ pub(crate) mod tests {
 
         let _ = messages(State(st), headers, injected_bytes()).await;
 
-        assert!(
-            firewall_events(&path).is_empty(),
-            "a chain nobody proved filed a record, which is the header's own \
-             weakness with extra steps"
-        );
+        // Since invariant 152 the labels this call put on the run are on the
+        // bus, under the subject reserved for a call that names no agent: the
+        // absence, never the chain's leaf.
+        let recorded = firewall_events(&path);
+        for e in &recorded {
+            assert_eq!(
+                e["agent_id"],
+                crate::refusedkeys::UNIDENTIFIED_CALLER,
+                "a chain nobody proved filed a record under its leaf, which is \
+                 the header's own weakness with extra steps: {e}"
+            );
+            assert_eq!(e["type"], "taint_raised", "{e}");
+        }
         std::fs::remove_dir_all(path.parent().expect("a temp dir")).ok();
     }
 

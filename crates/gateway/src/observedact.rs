@@ -224,7 +224,7 @@ mod tests {
         let body = body.unwrap();
         assert_eq!(body["recorded"], true, "{body}");
         assert_eq!(body["added"], serde_json::json!(["web"]));
-        assert!(st.taint.judged_against("r1").contains("web"));
+        assert!(st.taint().judged_against("r1").contains("web"));
     }
 
     #[tokio::test]
@@ -245,7 +245,7 @@ mod tests {
             .unwrap();
         let resp = crate::app(st.clone()).oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(st.taint.judged_against("r-anon").contains("web"));
+        assert!(st.taint().judged_against("r-anon").contains("web"));
         let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
             .unwrap_or_default()
             .lines()
@@ -268,7 +268,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(st.taint.judged_against("r2").is_empty());
+        assert!(st.taint().judged_against("r2").is_empty());
     }
 
     #[tokio::test]
@@ -283,7 +283,7 @@ mod tests {
             let (status, answer) = post(st.clone(), body).await;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(answer.unwrap()["recorded"], false, "{body}");
-            assert!(st.taint.judged_against("r3").is_empty(), "{body}");
+            assert!(st.taint().judged_against("r3").is_empty(), "{body}");
         }
     }
 
@@ -311,7 +311,7 @@ mod tests {
             let (_, answer) = post(st.clone(), &body.to_string()).await;
             assert_eq!(answer.unwrap()["recorded"], expect, "case {case}");
             assert_eq!(
-                !st.taint.judged_against("r4").is_empty(),
+                !st.taint().judged_against("r4").is_empty(),
                 expect,
                 "case {case}"
             );
@@ -325,6 +325,6 @@ mod tests {
         let body = body.unwrap();
         assert_eq!(body["recorded"], false);
         assert_eq!(body["governed"], false);
-        assert!(st.taint.judged_against("r5").is_empty());
+        assert!(st.taint().judged_against("r5").is_empty());
     }
 }

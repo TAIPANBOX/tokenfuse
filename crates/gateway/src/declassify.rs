@@ -183,13 +183,13 @@ pub async fn declassify(
 
     // Read BEFORE clearing: afterwards the run's own set no longer carries
     // them, and the answer would say a half-done job was finished.
-    let still_inherited = st.taint.still_inherited(&req.run_id, &req.labels);
+    let still_inherited = st.taint().still_inherited(&req.run_id, &req.labels);
 
     // Sign for the blocks, and do it BEFORE anything is cleared: a clearance
     // that took labels off and then failed to record which blocks it covered
     // would be spent by the run's very next turn, which is the defect this
     // whole change exists to close.
-    let reviewed_blocks = match st.taint.mark_reviewed(&req.run_id, &req.reviewed_blocks) {
+    let reviewed_blocks = match st.taint().mark_reviewed(&req.run_id, &req.reviewed_blocks) {
         Ok(n) => n,
         Err(unknown) => {
             return refuse(&format!(
@@ -201,7 +201,7 @@ pub async fn declassify(
             ))
         }
     };
-    let (cleared, refused) = st.taint.clear(&req.run_id, &req.labels);
+    let (cleared, refused) = st.taint().clear(&req.run_id, &req.labels);
 
     if !cleared.is_empty() {
         let outcome = st.events.emit(

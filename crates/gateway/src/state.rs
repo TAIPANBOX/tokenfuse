@@ -17,7 +17,14 @@ use std::sync::{Arc, Mutex};
 use tokenfuse_core::agent_event::Exporter as EventExporter;
 use tokenfuse_core::cache::{CacheConfig, HashEmbedder};
 use tokenfuse_core::taint::{Labels, ToolUse};
+
 use tokenfuse_core::{DlpMode, Ledger, Microusd, Policy, PriceBook, SemanticCache};
+
+/// The one place a run's taint grows and `taint_raised` is written (invariant
+/// 152). A child of this module so it can reach the private adder, and
+/// re-exported as `crate::taintraise`.
+#[path = "taintraise.rs"]
+pub mod taintraise;
 
 /// Per-run history of input sizes (tokens), used by the context-growth loop
 /// detector. Bounded so a long-lived run cannot grow it without limit.
@@ -93,8 +100,11 @@ pub struct AppState {
     pub agent_tokens: crate::agenttoken::Tokens,
     history: History,
     killed: Killed,
-    /// Run taint, shared so the MCP broker judges against the same state.
-    pub taint: Arc<TaintStore>,
+    /// Run taint. Private to this module and its child `taintraise`, so the
+    /// only code that can add a label is the code that records it (invariant
+    /// 152); every other reader goes through [`AppState::taint`], which hands
+    /// out a store whose adder is private too.
+    taint: Arc<TaintStore>,
     /// Per-run budgets pushed from the Cloud control plane (override the
     /// client-supplied budget). Empty unless cloud mode is on.
     cloud_budgets: Arc<Mutex<HashMap<String, Microusd>>>,
@@ -594,7 +604,10 @@ impl TaintStore {
     /// untrusted for thirty turns. Before 2026-08-26 this returned only the
     /// total, which is why the acquisition could not be recorded: by the time
     /// the set was in hand there was no way left to know which of it was new.
-    pub fn accumulate(&self, run_id: &str, new_labels: Labels) -> TaintDelta {
+    ///
+    /// Private: only this module and [`taintraise`], its child, may add a label,
+    /// so an addition cannot skip its `taint_raised` (invariant 152).
+    fn accumulate(&self, run_id: &str, new_labels: Labels) -> TaintDelta {
         // Spending a clearance, and it happens HERE rather than in `clear`
         // because "the next arrival" is an arrival, and this is the only place
         // one happens. A label supplied again by a tool, a header or an
@@ -617,10 +630,21 @@ impl TaintStore {
         }
     }
 
+    /// The labels a run itself carries, ancestors and clearances aside. A read:
+    /// nothing is added and no clearance is spent.
+    pub fn carried(&self, run_id: &str) -> Labels {
+        self.labels
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Everything a run is judged against: its own labels plus its ancestors',
     /// minus anything a human has let go of and that has not arrived again.
     pub fn effective(&self, run_id: &str) -> Labels {
-        let mut out = self.accumulate(run_id, Labels::new()).carrying;
+        let mut out = self.carried(run_id);
         out.extend(self.inherited(run_id));
         if let Some(gone) = self.cleared.lock().unwrap().get(run_id) {
             out.retain(|l| !gone.contains(l));
@@ -1089,8 +1113,29 @@ impl AppState {
     /// untrusted for thirty turns. Before 2026-08-26 this returned only the
     /// total, which is why the acquisition could not be recorded: by the time
     /// the set was in hand there was no way left to know which of it was new.
-    pub fn accumulate_taint(&self, run_id: &str, new_labels: Labels) -> TaintDelta {
+    ///
+    /// Private: [`taintraise::Raiser`] is the one caller, and it writes the
+    /// `taint_raised` this addition owes (invariant 152).
+    fn accumulate_taint(&self, run_id: &str, new_labels: Labels) -> TaintDelta {
         self.taint.accumulate(run_id, new_labels)
+    }
+
+    /// The run-taint store, to read and to declassify. Its adder is private to
+    /// this module, so a caller holding it cannot add a label.
+    pub fn taint(&self) -> &TaintStore {
+        &self.taint
+    }
+
+    /// The labels a run itself carries. See [`TaintStore::carried`].
+    pub fn carried_taint(&self, run_id: &str) -> Labels {
+        self.taint.carried(run_id)
+    }
+
+    /// A test's way to give a run labels without a request. Compiled into unit
+    /// tests only, so the product has no adder that skips the event.
+    #[cfg(test)]
+    pub(crate) fn seed_taint(&self, run_id: &str, labels: Labels) -> TaintDelta {
+        self.taint.accumulate(run_id, labels)
     }
 
     /// See [`TaintStore::note_parent`].
