@@ -738,77 +738,12 @@ run_case "audit: no ignore list left to check" fail \
 	"$(py 'import os; os.remove(".cargo/audit.toml")')" \
 	"no single source"
 
-# The second kind of reason: the crate IS built, but only through callers the
-# advisory does not touch, and only until a named release (zstd and zstd-safe,
-# until parquet and arrow-ipc 60). Each case plants one way that reason stops
-# holding in the lockfile, which the gate reads as text, so every one fails
-# before `cargo audit` and costs no advisory-db fetch. The two exceptions are
-# the first, which runs the whole gate on the lockfile as it stands, and the
-# last, which takes the ignores away and requires cargo-audit itself to name
-# the advisories again.
-#
-# The expiry is the one that matters most and has two cases, one per crate: with
-# only one of them planted, the other half of EXPIRES_AT could be deleted and
-# every case here would still be red for the first.
-run_case "audit: the zstd ignores hold on the lock as it stands" pass \
-	"./scripts/audit.sh" \
-	""
-
-run_case "audit: the zstd ignores outlive parquet 60" fail \
-	"./scripts/audit.sh" \
-	"$(py 'edit("Cargo.lock", "name = \"parquet\"\nversion = \"59.3.0\"", "name = \"parquet\"\nversion = \"60.0.0\"")')" \
-	"has expired"
-
-run_case "audit: the zstd ignores outlive arrow-ipc 60" fail \
-	"./scripts/audit.sh" \
-	"$(py 'edit("Cargo.lock", "name = \"arrow-ipc\"\nversion = \"59.3.0\"", "name = \"arrow-ipc\"\nversion = \"60.0.0\"")')" \
-	"has expired"
-
-run_case "audit: zstd moved out of the range its ignore was argued for" fail \
-	"./scripts/audit.sh" \
-	"$(py 'edit("Cargo.lock", "name = \"zstd\"\nversion = \"0.13.3\"", "name = \"zstd\"\nversion = \"0.14.3\"")')" \
-	"outside the range"
-
-run_case "audit: zstd-safe moved out of the range its ignore was argued for" fail \
-	"./scripts/audit.sh" \
-	"$(py 'edit("Cargo.lock", "name = \"zstd-safe\"\nversion = \"7.2.1\"", "name = \"zstd-safe\"\nversion = \"8.2.0\"")')" \
-	"outside the range"
-
-run_case "audit: a new dependent of zstd that the ignore does not cover" fail \
-	"./scripts/audit.sh" \
-	"$(py 'import re
-s = open("Cargo.lock").read()
-t = re.sub(r"(name = \"arrow-select\"\nversion = \"[^\"]+\"\nsource = [^\n]+\nchecksum = [^\n]+\ndependencies = \[\n)", "\\1 \"zstd\",\n", s, count=1)
-assert t != s, "no arrow-select block in Cargo.lock"
-open("Cargo.lock", "w").write(t)')" \
-	"depends on it too"
-
-run_case "audit: a new dependent of zstd-safe that the ignore does not cover" fail \
-	"./scripts/audit.sh" \
-	"$(py 'import re
-s = open("Cargo.lock").read()
-t = re.sub(r"(name = \"arrow-select\"\nversion = \"[^\"]+\"\nsource = [^\n]+\nchecksum = [^\n]+\ndependencies = \[\n)", "\\1 \"zstd-safe\",\n", s, count=1)
-assert t != s, "no arrow-select block in Cargo.lock"
-open("Cargo.lock", "w").write(t)')" \
-	"depends on it too"
-
-# The subject taken away: zstd in no lockfile at all. An ignore that matches
-# nothing is the "measured nothing" answer, not a pass.
-run_case "audit: zstd in no lockfile, so its ignore matches nothing" fail \
-	"./scripts/audit.sh" \
-	"$(py 'edit("Cargo.lock", "name = \"zstd\"\nversion", "name = \"zstdx\"\nversion")')" \
-	"matches nothing"
-
-# What the ignores are holding back. Without them cargo-audit has to name the
-# two advisories again, which proves the lockfile still carries them and that
-# the ignore, not a clean lockfile, is what keeps this gate green.
-run_case "audit: the zstd ignores removed, so the advisories surface" fail \
-	"./scripts/audit.sh" \
-	"$(py 's = open(".cargo/audit.toml").read()
-i = s.index("  # TEMPORARY ACCEPTED RISK")
-j = s.index("]\n", s.index("\"RUSTSEC-2026-0403\""))
-open(".cargo/audit.toml", "w").write(s[:i] + s[j:])')" \
-	"RUSTSEC-2026-0391"
+# The second kind of reason ("built, but only through callers the advisory does
+# not touch, until a named release") carried nine cases here while it held the
+# zstd and zstd-safe ignores. Those ignores and that check were removed on
+# 2026-12-05, when upstream published fixes the lockfiles could take, and the
+# cases went with them: a case that plants faults into a check that no longer
+# exists measures nothing.
 
 # --- two subjects taken away, on gates that had no such case ----------------
 #
@@ -1971,12 +1906,12 @@ run_case "act-label: the route left open to members it does not read" fail \
 
 run_case "act-label: the route reads the name map" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = st.accumulate_taint(")')" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    let _ = tokenfuse_core::taint::labels_for_tools(&[], &st.firewall.sources);\n    let delta = crate::taintraise::Raiser {")')" \
 	"reads a name"
 
 run_case "act-label: a comment naming the name map is not reading it" pass \
 	"./scripts/taint-comes-from-the-act.sh" \
-	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = st.accumulate_taint(", "    // labels_for_tools has no part in this.\n    let delta = st.accumulate_taint(")')"
+	"$(py 'edit("crates/gateway/src/observedact.rs", "    let delta = crate::taintraise::Raiser {", "    // labels_for_tools has no part in this.\n    let delta = crate::taintraise::Raiser {")')"
 
 run_case "act-label: the report takes the tool" fail \
 	"./scripts/taint-comes-from-the-act.sh" \
@@ -2569,8 +2504,338 @@ run_case "streamed-args: the broker sends no arguments" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            payload[\"arguments\"] = args.clone();", "            let _ = args;")')" \
 	"the_broker_sends_arguments_to_the_check_and_oversized_ones_as_truncated ... FAILED"
 
+# --- invariant 151: outbound TLS is hybrid post-quantum, groups pinned -------
+#
+# ./scripts/outbound-tls-is-pinned.sh holds that every client is handed the
+# pinned configuration; the product mutants after it are held by cargo test.
+run_case "outbound-tls: a client built with reqwest::Client::new" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "client: crate::tls::client(),", "client: reqwest::Client::new(),")')" \
+	"BUILDS ITS OWN TLS"
+
+run_case "outbound-tls: a builder not handed the pinned configuration" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/cluster/src/net_http.rs", "        .use_preconfigured_tls(crate::tls::client_config(ca_pem, identity_pem))\n", "")')" \
+	"NOT HANDED THE PINNED TLS"
+
+run_case "outbound-tls: a comment naming reqwest::Client::new passes" pass \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "            client: crate::tls::client(),", "            // not reqwest::Client::new(): it would build its own TLS\n            client: crate::tls::client(),")')"
+
+run_case "outbound-tls: the module deleted, so it measured nothing" fail \
+	"./scripts/outbound-tls-is-pinned.sh" \
+	"$(py 'import os; os.remove("crates/gateway/src/tls.rs")')" \
+	"measured nothing"
+
+run_case "outbound-tls: the hybrid group dropped from the gateway's pin" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact upstream_tls_is_hybrid_pq::the_gateways_provider_client_negotiates_x25519mlkem768" \
+	"$(py 'edit("crates/gateway/src/tls.rs", "pub static KX_GROUPS: [&dyn SupportedKxGroup; 3] = [\n    kx_group::X25519MLKEM768,\n    kx_group::X25519,\n", "pub static KX_GROUPS: [&dyn SupportedKxGroup; 3] = [\n    kx_group::X25519,\n    kx_group::SECP384R1,\n")')" \
+	"the_gateways_provider_client_negotiates_x25519mlkem768 ... FAILED"
+
+run_case "outbound-tls: the provider default list taken instead of the pin" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact tls::tests::the_groups_are_pinned_in_order" \
+	"$(py 'edit("crates/gateway/src/tls.rs", "        kx_groups: KX_GROUPS.to_vec(),\n", "        kx_groups: aws_lc_rs::DEFAULT_KX_GROUPS.to_vec(),\n")')" \
+	"the_groups_are_pinned_in_order ... FAILED"
+
+# --- invariant 152: every label a run gains is one taint_raised ------------
+#
+# The first line is the compiler: the taint store and both adders are private to
+# crate::state, whose child is crate::taintraise. ./scripts/taint-raised-has-one-writer.sh
+# is the second, and the product mutants after it are held by cargo test.
+run_case "taint-raised: a silent label addition planted in the proxy" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    st.name_unclassified(resp_tools);\n    st.accumulate_taint(run_id, taint::labels_for_tools(resp_tools, &st.firewall.sources));\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a silent addition after lib.rs declares its test module" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/lib.rs", "pub fn app(state: AppState) -> Router {\n", "pub fn app(state: AppState) -> Router {\n    let _ = state.accumulate_taint(\"r\", Default::default());\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a file hidden by a cfg(test) mod declaration at its top" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "#[cfg(test)]\nmod hidden;\nuse tokenfuse_core::agent_event::TaintStage;\npub fn sneak(st: &AppState) { let _ = st.accumulate_taint(\"r\", Default::default()); }")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: an addition rustfmt split over three lines" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    st.name_unclassified(resp_tools);\n    let _ = st\n        .taint()\n        .accumulate(run_id, Default::default());\n")')" \
+	"ADDS A LABEL"
+
+run_case "taint-raised: a second writer of the event planted in observedact" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::{EventType, TaintStage};\npub const SECOND_WRITER: EventType = EventType::TaintRaised;")')" \
+	"WRITES taint_raised"
+
+run_case "taint-raised: a second writer under a renamed import" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::{EventType as E, TaintStage};\npub const SECOND_WRITER: E = E::TaintRaised;")')" \
+	"WRITES taint_raised"
+
+run_case "taint-raised: the taint field made public again" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/state.rs", "    taint: Arc<TaintStore>,\n", "    pub taint: Arc<TaintStore>,\n")')" \
+	"MADE PUBLIC"
+
+run_case "taint-raised: the adder made public again" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/state.rs", "    fn accumulate_taint(", "    pub fn accumulate_taint(")')" \
+	"MADE PUBLIC"
+
+run_case "taint-raised: the compiler refuses an addition outside state" fail \
+	"cargo check -p tokenfuse-gateway --lib" \
+	"$(py 'edit("crates/gateway/src/observedact.rs", "use tokenfuse_core::agent_event::TaintStage;", "use tokenfuse_core::agent_event::TaintStage;\npub fn sneak(st: &AppState) { let t = st.taint(); let _ = t.accumulate(\"r\", Default::default()); }")')" \
+	"is private"
+
+run_case "taint-raised: a comment and a string naming the event and the call pass" pass \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.name_unclassified(resp_tools);\n", "    // not st.accumulate_taint(run_id, ..) nor EventType::TaintRaised: taintraise owns both\n    let _ = \"st.accumulate_taint(run_id, x) and EventType::TaintRaised\";\n    st.name_unclassified(resp_tools);\n")')"
+
+run_case "taint-raised: a test-only file naming the event passes" pass \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'open("crates/gateway/src/checkpoints/tests.rs", "a").write("\n#[test]\nfn names_it() { let _ = tokenfuse_core::agent_event::EventType::TaintRaised; }\n")')"
+
+run_case "taint-raised: the module deleted, so it measured nothing" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'import os; os.remove("crates/gateway/src/taintraise.rs")')" \
+	"measured nothing"
+
+run_case "taint-raised: state.rs without the adders, so it measured nothing" fail \
+	"./scripts/taint-raised-has-one-writer.sh" \
+	"$(py 'edit_all("crates/gateway/src/state.rs", "accumulate", "merge_labels")')" \
+	"measured nothing"
+
+run_case "taint-raised: the labels of a tool the model asks for added with no event" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        self.record(st, stage, &added, &credit, &delta.carrying, &[]);", "        let _ = (stage, credit);")')" \
+	"the_lab_run_a_tool_read_then_a_refused_write_has_its_label_on_the_bus ... FAILED"
+
+run_case "taint-raised: the carried set written as what was added" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        let added: Vec<String> = delta.added.iter().cloned().collect();\n        let credit", "        let added: Vec<String> = delta.carrying.iter().cloned().collect();\n        let credit")')" \
+	"a_tool_call_on_a_run_already_carrying_a_label_names_only_what_is_new ... FAILED"
+
+run_case "taint-raised: the partition reads the declared set, so a carried label is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_carried_label_beside_a_new_one_is_not_written_again" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        for l in &delta.added {", "        for l in delta.added.iter().chain(src.declared.iter()) {")')" \
+	"a_carried_label_beside_a_new_one_is_not_written_again ... FAILED"
+
+run_case "taint-raised: every label reported new, so a carried one is written again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again" \
+	"$(py 'edit("crates/gateway/src/state.rs", "        let added: Labels = new_labels.difference(entry).cloned().collect();", "        let added: Labels = new_labels.clone();")')" \
+	"the_next_turn_that_carries_the_tool_in_its_history_raises_nothing_again ... FAILED"
+
+run_case "taint-raised: a call that names no agent skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_run_that_names_no_agent_still_has_its_label_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "crate::refusedkeys::subject_or_unidentified(self.agent_id);", "self.agent_id;")')" \
+	"a_run_that_names_no_agent_still_has_its_label_on_the_bus ... FAILED"
+
+run_case "taint-raised: one label written under two sources" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::an_injection_on_a_child_whose_parent_carries_the_signal_is_written_once" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "                by_signal.push(l.clone());\n            } else if src.inherited.contains(l) {", "                by_signal.push(l.clone());\n            }\n            if src.inherited.contains(l) {")')" \
+	"an_injection_on_a_child_whose_parent_carries_the_signal_is_written_once ... FAILED"
+
+run_case "taint-raised: every requested tool credited" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::a_label_is_credited_to_the_tool_that_brought_it" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        if brought {", "        if brought || true {")')" \
+	"a_label_is_credited_to_the_tool_that_brought_it ... FAILED"
+
+run_case "taint-raised: an empty name credited" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact taint_raised_for_every_label::an_answer_nobody_could_read_names_no_tool" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "        if t.is_empty() || out.contains(t) {", "        if out.contains(t) {")')" \
+	"an_answer_nobody_could_read_names_no_tool ... FAILED"
+
+run_case "taint-raised: the detector's label accepted in a source map" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact firewall::config_tests::a_source_mapped_to_the_detectors_label_is_refused" \
+	"$(py 'edit("crates/gateway/src/firewall.rs", ".any(|l| l == reserved)", ".any(|l| l == reserved && false)")')" \
+	"a_source_mapped_to_the_detectors_label_is_refused ... FAILED"
+
+run_case "anonymous refusals: a binding mismatch skipped again" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "                    EventType::IdentityMismatch,\n                    now_millis(),\n                    Some(&event_agent_id),")')" \
+	"a_binding_mismatch_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
+run_case "anonymous refusals: no ceiling on the reserved subject, through the gateway" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "            if window.1 >= UNIDENTIFIED_EVENTS_PER_MINUTE {", "            if false {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling held against every subject" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::the_reserved_subject_carries_at_most_sixty_events_a_minute" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if under_subject_ceiling {")')" \
+	"the_reserved_subject_carries_at_most_sixty_events_a_minute ... FAILED"
+
+run_case "anonymous refusals: the ceiling never starts a new minute" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "                *window = (minute, 0);", "                window.0 = minute;")')" \
+	"the_reserved_subject_is_capped_per_minute_and_a_named_agent_is_not ... FAILED"
+
+run_case "anonymous refusals: taint_raised held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling" \
+	"$(py 'edit("crates/gateway/src/taintraise.rs", "st.events.emit_with_own_limit(", "st.events.emit(")')" \
+	"a_label_an_anonymous_run_gains_is_on_the_bus_past_the_ceiling ... FAILED"
+
+run_case "anonymous refusals: a refused key held by the anonymous ceiling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_refused_key_is_on_the_bus_past_the_anonymous_ceiling" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "st.events.emit_with_own_limit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,", "st.events.emit(\n        EventType::IdentityMismatch,\n        now_millis(),\n        Some(subject),\n        run_id.as_deref(),\n        None,\n        crate::refusedkeys::refused_key_data(\n            reason,")')" \
+	"a_refused_key_is_on_the_bus_past_the_anonymous_ceiling ... FAILED"
+
+run_case "anonymous refusals: the own-limit path still capped" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact agent_event::tests::an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling" \
+	"$(py 'edit("crates/core/src/agent_event.rs", "        if under_subject_ceiling && event.agent_id == UNIDENTIFIED_CALLER {", "        if (under_subject_ceiling || true) && event.agent_id == UNIDENTIFIED_CALLER {")')" \
+	"an_event_with_its_own_limit_is_not_held_by_the_subject_ceiling ... FAILED"
+
+# --- an operator's pin of a reviewed tool description (invariant 154) -------
+#
+# A pin acknowledges the declared-tools scan's findings on one exact text. Each
+# mutant widens what a pin answers in the silent direction: a rug pull, hidden
+# text or a credential acknowledged, a second tool borrowing the pin, a memo
+# answering for another pin set, or an unusable file ignored.
+
+run_case "declared pins: matched by name, not by fingerprint" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_changed_description_or_schema_loses_its_pin" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f)", "pins.len() > 0 && mcp::pin_may_acknowledge(t, &f)")')" \
+	"a_changed_description_or_schema_loses_its_pin ... FAILED"
+
+run_case "declared pins: hidden text acknowledged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && !carries_hidden_text(tool)", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && (!carries_hidden_text(tool) || true)")')" \
+	"hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned ... FAILED"
+
+run_case "declared pins: a credential acknowledged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN", "f.severity <= Severity::Critical && f.kind != KIND_HIDDEN")')" \
+	"hidden_text_or_a_credential_is_never_acknowledged_even_when_pinned ... FAILED"
+
+run_case "declared pins: a hidden-text finding acknowledged" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_pin_never_acknowledges_hidden_text_or_a_critical_finding" \
+	"$(py 'edit("crates/core/src/mcp.rs", "f.severity < Severity::Critical && f.kind != KIND_HIDDEN && ", "f.severity < Severity::Critical && ")')" \
+	"a_pin_never_acknowledges_hidden_text_or_a_critical_finding ... FAILED"
+
+run_case "declared pins: a parameter's hidden text not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_pin_never_acknowledges_hidden_text_or_a_critical_finding" \
+	"$(py 'edit("crates/core/src/mcp.rs", "        || tool.param_descriptions.iter().any(|(_, d)| hidden(d))\n", "\n")')" \
+	"a_pin_never_acknowledges_hidden_text_or_a_critical_finding ... FAILED"
+
+run_case "declared pins: one tool of a shared name enough" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_second_tool_of_the_same_name_does_not_borrow_the_pin" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "                .all(|t| pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f));", "                .any(|t| pins.matches(&t.name, &t.fingerprint) && mcp::pin_may_acknowledge(t, &f));")')" \
+	"a_second_tool_of_the_same_name_does_not_borrow_the_pin ... FAILED"
+
+run_case "declared pins: the memo ignores the pins" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pin_set_never_answers_from_another_pin_sets_memo" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "    h.update(pins.digest());\n", "")')" \
+	"a_pin_set_never_answers_from_another_pin_sets_memo ... FAILED"
+
+run_case "declared pins: a declared tool carries no fingerprint" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact mcp::tests::a_declared_tool_carries_the_fingerprint_mcp_scan_pins" \
+	"$(py 'edit("crates/core/src/mcp.rs", "            fingerprint: fingerprint(name, &description, &schema_text),", "            fingerprint: { let _ = &schema_text; String::new() },")')" \
+	"a_declared_tool_carries_the_fingerprint_mcp_scan_pins ... FAILED"
+
+run_case "declared pins: an unusable file ignored" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::an_unusable_pin_file_stops_the_gateway_naming_the_variable" \
+	"$(py 'edit("crates/gateway/src/declaredpins.rs", "            Some(path) => Self::load(path).map_err(|e| format!(\"{ENV}={path}: {e}\")),", "            Some(path) => Ok(Self::load(path).unwrap_or_default()),")')" \
+	"an_unusable_pin_file_stops_the_gateway_naming_the_variable ... FAILED"
+
+run_case "declared pins: the schema not read for hidden text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged" \
+	"$(py 'edit("crates/core/src/mcp.rs", "        || hidden(&tool.schema)\n", "\n")')" \
+	"hidden_text_anywhere_in_a_pinned_schema_is_never_acknowledged ... FAILED"
+
+run_case "declared pins: a changed pinned tool not reported" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", "            if p != t.fingerprint {", "            if p != t.fingerprint && t.name.is_empty() {")')" \
+	"a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned ... FAILED"
+
+run_case "declared pins: a change warned on every call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if st.note_pin_logged(\"changed\", &c.tool, &c.declared) {", "if st.note_pin_logged(\"changed\", &c.tool, &c.declared) || c.tool.len() < 4096 {")')" \
+	"a_pinned_tool_whose_text_changed_is_named_on_the_answer_and_warned ... FAILED"
+
+run_case "declared pins: a pin offered for text no pin may answer" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::a_finding_no_pin_may_answer_offers_no_pin_line" \
+	"$(py 'edit("crates/gateway/src/declaredscan.rs", ".all(|f| mcp::pin_may_acknowledge(t, f));", ".all(|f| mcp::pin_may_acknowledge(t, f) || f.severity >= Severity::High);")')" \
+	"a_finding_no_pin_may_answer_offers_no_pin_line ... FAILED"
+
+run_case "declared pins: no pin line offered" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact declared_tool_pins::an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if st.note_pin_logged(\"offered\", &o.tool, &o.fingerprint) {", "if st.note_pin_logged(\"offered\", &o.tool, &o.fingerprint) && o.tool.is_empty() {")')" \
+	"an_unpinned_finding_logs_the_pin_line_for_the_name_the_gateway_sees ... FAILED"
+
 # The baseline pass stops here: it has taken its baselines and judged nothing, and
 # the run that started it owns the baseline directory and the restore.
+# --- a call that names no agent: its refusals are on the bus too ----------
+#
+# Each emit site that records a refusal, a shadow verdict or a failure files a
+# call naming no agent under refusedkeys::UNIDENTIFIED_CALLER (invariants 6 and
+# 152). Each mutant puts one site back to the raw, possibly empty, subject, which
+# the exporter skips; the last two hold what must not move: a named call keeps
+# its own subject, and price_fallback still waits for a named call.
+run_case "anonymous refusals: a refused tool call skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_refused_tool_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintBlock,\n                now_millis(),\n                Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintBlock,\n                now_millis(),\n                Some(event_agent_id),")')" \
+	"a_refused_tool_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: the claimed-chain test sees the refusal skipped" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_claimed_chain_does_not_file_the_record" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintBlock,\n                now_millis(),\n                Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintBlock,\n                now_millis(),\n                Some(event_agent_id),")')" \
+	"a_claimed_chain_does_not_file_the_record ... FAILED"
+
+run_case "anonymous refusals: a shadow verdict skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_shadow_verdict_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::TaintShadow,\n            now_millis(),\n            Some(crate::refusedkeys::subject_or_unidentified(event_agent_id)),", "EventType::TaintShadow,\n            now_millis(),\n            Some(event_agent_id),")')" \
+	"a_shadow_verdict_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a secret refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(&event_agent_id),")')" \
+	"a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a secret let through skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpShadow,\n            now_millis(),\n            Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpShadow,\n            now_millis(),\n            Some(&event_agent_id),")')" \
+	"a_secret_let_through_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a budget refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_budget_refusal_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    let agent_id = crate::refusedkeys::subject_or_unidentified(agent_id);\n    let outcome = st.events.emit(\n        EventType::BreakerTripped,", "    let outcome = st.events.emit(\n        EventType::BreakerTripped,")')" \
+	"a_budget_refusal_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a budget would-block skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_budget_would_block_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::BreakerShadow,\n        now_millis(),\n        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),", "EventType::BreakerShadow,\n        now_millis(),\n        Some(agent_id),")')" \
+	"a_budget_would_block_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a provider failure skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_provider_failure_for_a_call_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        Some(crate::refusedkeys::subject_or_unidentified(agent_id)),\n        run_id,", "        (!agent_id.is_empty()).then_some(agent_id),\n        run_id,")')" \
+	"a_provider_failure_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: an over-cap chain skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::an_over_cap_chain_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),\n                Some(&run_id),\n                None,\n                on_behalf_of_over_cap_data(", "Some(&agent_id),\n                Some(&run_id),\n                None,\n                on_behalf_of_over_cap_data(")')" \
+	"an_over_cap_chain_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a tool-check refusal skipped again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_tool_check_refusal_that_names_no_agent_is_on_the_bus" \
+	"$(py 'edit("crates/gateway/src/toolcheck.rs", "Some(crate::refusedkeys::subject_or_unidentified(&agent_id)),", "Some(&agent_id),")')" \
+	"a_tool_check_refusal_that_names_no_agent_is_on_the_bus ... FAILED"
+
+run_case "anonymous refusals: a named call filed under the reserved subject" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject" \
+	"$(py 'edit("crates/gateway/src/refusedkeys.rs", "    } else {\n        agent_id\n    }\n}", "    } else {\n        UNIDENTIFIED_CALLER\n    }\n}")')" \
+	"a_call_that_names_its_agent_is_filed_under_it_and_never_the_reserved_subject ... FAILED"
+
+run_case "anonymous refusals: an unnamed call spends the model's one fallback event" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if event_agent_id.is_empty() {\n        st.note_price_fallback_unreported();", "    if false {\n        st.note_price_fallback_unreported();")')" \
+	"a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

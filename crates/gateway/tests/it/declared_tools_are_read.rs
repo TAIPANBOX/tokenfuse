@@ -238,7 +238,25 @@ async fn an_honest_tool_set_marks_nothing() {
         StatusCode::OK,
         "no label, so the starter policy has nothing to deny"
     );
-    assert!(taint_events(&path).is_empty(), "{:?}", taint_events(&path));
+    // Nothing the declared tools said marks the run. The one taint event is the
+    // answer's own: it asks for `run_shell`, an unmapped tool whose output is
+    // `unclassified`, and since invariant 152 the label that call adds to the
+    // run is on the bus (it was added silently before).
+    assert!(raised(&path).is_empty(), "{:?}", raised(&path));
+    let events = taint_events(&path);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["type"], "taint_raised", "{events:?}");
+    assert_eq!(events[0]["data"]["stage"], "model_tool_call", "{events:?}");
+    assert_eq!(
+        events[0]["data"]["added"],
+        serde_json::json!(["unclassified"]),
+        "{events:?}"
+    );
+    assert_eq!(
+        events[0]["data"]["from_tools"],
+        serde_json::json!(["run_shell"]),
+        "{events:?}"
+    );
     assert!(taint_header(&resp).is_empty());
 }
 

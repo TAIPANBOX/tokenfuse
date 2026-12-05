@@ -736,10 +736,10 @@ async fn an_act_on_another_callers_run_is_refused() {
     assert_eq!(post(None).await.unwrap().status().as_u16(), 401);
     let foreign: Value = post(Some("sk-other")).await.unwrap().json().await.unwrap();
     assert_eq!(foreign["recorded"], false, "{foreign}");
-    assert!(st.taint.judged_against("run-owned").is_empty());
+    assert!(st.taint().judged_against("run-owned").is_empty());
     let own: Value = post(Some("sk-owner")).await.unwrap().json().await.unwrap();
     assert_eq!(own["recorded"], true, "{own}");
-    assert!(st.taint.judged_against("run-owned").contains("web"));
+    assert!(st.taint().judged_against("run-owned").contains("web"));
 }
 
 /// A plain answer, for a call that only needs to open a run.
@@ -754,7 +754,7 @@ async fn a_firewall_that_is_off_takes_no_label_and_the_answer_still_returns() {
 
     let out = read(&brk, Some("run-off"), "fetch_url").await;
     assert_eq!(out["result"]["content"][0]["text"], PAGE, "{out}");
-    assert!(st.taint.judged_against("run-off").is_empty());
+    assert!(st.taint().judged_against("run-off").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -804,7 +804,7 @@ async fn a_new_read_after_a_clearance_labels_the_run_again() {
     let brk = classified_broker(&up, &gw).await;
 
     read(&brk, Some("run-cleared"), "fetch_url").await;
-    st.taint.clear("run-cleared", &["web".to_string()]);
+    st.taint().clear("run-cleared", &["web".to_string()]);
     assert_eq!(
         may_run_a_shell(&gw, "run-cleared").await["decision"],
         "allow"
@@ -816,7 +816,7 @@ async fn a_new_read_after_a_clearance_labels_the_run_again() {
     );
     // The clearance is spent, not only outvoted: what the run is judged against
     // reads the cleared set, and the new read took its entry with it.
-    assert!(st.taint.judged_against("run-cleared").contains("web"));
+    assert!(st.taint().judged_against("run-cleared").contains("web"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

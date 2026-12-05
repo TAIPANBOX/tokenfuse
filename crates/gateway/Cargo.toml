@@ -50,11 +50,19 @@ async-trait = "0.1.89"
 futures = "0.3.32"
 bytes = "1.12.0"
 async-stream = "0.3.6"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "charset"] }
+# No TLS provider of reqwest's own: with `rustls-tls` it builds every client on
+# `ring`, which has no ML-KEM. Every client here is handed a rustls
+# configuration by crate::tls instead, on aws-lc-rs with the key exchange
+# groups pinned (CLAUDE.md invariant 151). aws-lc-sys is already in the build
+# for jsonwebtoken, so this adds no C dependency.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "http2", "stream", "charset"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# Mozilla's root set, the trust anchors reqwest's `rustls-tls` feature carried.
+webpki-roots = "1"
 ratatui = "0.30.2"
 crossterm = "0.29.0"
 datafusion = { version = "55", default-features = false, features = ["parquet", "sql"] }
-wasmtime = { version = "49.0.2", optional = true, default-features = false, features = ["cranelift", "runtime", "wat"] }
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "wat"] }
 fastembed = { version = "4", optional = true }
 # HA: co-locate a raft node so budgets replicate across gateways. Optional — the
 # heavy openraft stack is only pulled in with `--features cluster`. The crate is
@@ -77,6 +85,10 @@ tokenfuse-delegation = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# A local TLS server for the handshake test (invariant 151): it offers only the
+# groups it names, so the test sees which one the gateway's client negotiates.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs_unstable", "pem"] }
 
 [features]
 cluster = ["dep:tokenfuse-cluster"]

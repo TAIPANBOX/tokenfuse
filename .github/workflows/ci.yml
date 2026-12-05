@@ -20,7 +20,7 @@ env:
   CARGO_TERM_COLOR: always
   # One archive snapshot for every apt step in this file. Bump it deliberately,
   # in a commit that says what moved and why, the way a lockfile is bumped.
-  APT_SNAPSHOT: "20260820T000000Z"
+  APT_SNAPSHOT: "20261201T000000Z"
   RUSTFLAGS: "-D warnings"
 
 jobs:
@@ -194,6 +194,13 @@ jobs:
       # header, to say once that it is ignored (invariant 116).
       - name: the attestation is derived, never read from the caller
         run: ./scripts/attestation-is-derived.sh
+
+      # Every outbound HTTP client is handed crate::tls's configuration:
+      # aws-lc-rs, key exchange groups pinned to X25519MLKEM768, X25519,
+      # secp256r1 (invariant 151). A client built any other way gets reqwest's
+      # own TLS, which is classical.
+      - name: outbound TLS is hybrid post-quantum, groups pinned
+        run: ./scripts/outbound-tls-is-pinned.sh
 
       # A run belongs to the principal that opened it, and the metered door
       # settles the owner before it reads or writes the run; a declared parent

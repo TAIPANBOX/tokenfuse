@@ -574,7 +574,7 @@ struct WardryxClient {
 impl WardryxClient {
     fn new(base_url: impl Into<String>, key: Option<String>, timeout: Duration) -> Self {
         WardryxClient {
-            http: reqwest::Client::new(),
+            http: crate::tls::client(),
             base_url: base_url.into(),
             key,
             timeout,

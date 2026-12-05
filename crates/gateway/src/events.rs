@@ -18,6 +18,8 @@
 //!   - `crate::settle`: `call_retained`, once per reservation a guard retains
 //!     (D10, invariant 90).
 //!   - `crate::closure`: `retained_closed`, once per closure applied (D10).
+//!   - `crate::taintraise`: `taint_raised`, once per label a run gains,
+//!     whichever path added it (invariant 152). The one writer of that type.
 //!
 //! `crates/cloud/src/store.rs` wires its own four incident kinds directly
 //! against `tokenfuse_core::agent_event::Exporter`, reading the SAME
@@ -76,6 +78,25 @@ pub fn log_outcome(event_type: EventType, outcome: EmitOutcome) {
                 skipped_total,
                 "agent-event skipped: no agent_id on the request"
             );
+        }
+        EmitOutcome::SkippedOverUnidentifiedCap { capped_total } => {
+            // Past the ceiling every further anonymous event would write a log
+            // line too, which moves the flood from the bus into the log. The
+            // first and every thousandth are warned; the rest go to debug.
+            if capped_total == 1 || capped_total % 1000 == 0 {
+                tracing::warn!(
+                    event = event_type.as_wire_str(),
+                    capped_total,
+                    "agent-event skipped: the reserved subject for calls that name no \
+                     agent is at its ceiling for this minute"
+                );
+            } else {
+                tracing::debug!(
+                    event = event_type.as_wire_str(),
+                    capped_total,
+                    "agent-event skipped: the reserved subject is at its ceiling"
+                );
+            }
         }
         EmitOutcome::WrittenNonconformingAgentId {
             nonconforming_total,

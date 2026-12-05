@@ -48,3 +48,6 @@ crates/cluster/target/
 # orchestrator. They are embedded git repositories and must never be committed:
 # a `git add -A` during a running workflow will otherwise sweep them in.
 .claude/worktrees/
+
+# Coverage runs (cargo llvm-cov) write raw profiles beside the crate they ran in.
+*.profraw

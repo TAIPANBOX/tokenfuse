@@ -1711,6 +1711,15 @@ fn log_event_outcome(event_type: EventType, outcome: tokenfuse_core::agent_event
                 "agent-event skipped: incident has no attributed agent_id"
             );
         }
+        // The control plane never files under the reserved subject; a skip is
+        // still said, not swallowed.
+        EmitOutcome::SkippedOverUnidentifiedCap { capped_total } => {
+            tracing::warn!(
+                event = event_type.as_wire_str(),
+                capped_total,
+                "agent-event skipped: the reserved subject is at its ceiling"
+            );
+        }
         EmitOutcome::WrittenNonconformingAgentId {
             nonconforming_total,
         } => {

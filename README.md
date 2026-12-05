@@ -10,8 +10,8 @@
 
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
-![release](https://img.shields.io/badge/release-v1.27.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-2727-brightgreen)
+![release](https://img.shields.io/badge/release-v1.28.0-brightgreen)
+![tests](https://img.shields.io/badge/tests-2798-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -26,7 +26,7 @@ TokenFuse is a **drop-in proxy** between your AI agents and their LLM providers.
 
 > **⚡ Try it in one command**, no signup, no account:
 > ```bash
-> docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.27.1
+> docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.28.0
 > ```
 > `TOKENFUSE_ALLOW_STUB=1` is what makes this offline: with no provider behind
 > it, the gateway answers from a built-in stub and meters a fixed 1000/500
@@ -273,7 +273,7 @@ One case is neither settled nor released: a call the gateway has already handed 
 <sub>One shared core, enabled as config-gated capability packs.</sub>
 </div>
 
-Everything below is **implemented and tested in CI**, and is in the tagged **v1.27.1** release (see [PROGRESS.md](PROGRESS.md) for the per-component status and tests, and [Project status](#-project-status) for the releases).
+Everything below is **implemented and tested in CI**, and is in the tagged **v1.28.0** release (see [PROGRESS.md](PROGRESS.md) for the per-component status and tests, and [Project status](#-project-status) for the releases).
 
 <div align="center">
 
@@ -306,7 +306,7 @@ Everything below is **implemented and tested in CI**, and is in the tagged **v1.
 - ☁️ **Hosted Cloud**: Rust control plane + Next.js dashboard: fleet-wide spend, kill-switch, and central budgets across many gateways. Binds to **loopback by default**; a wider bind is an explicit opt-in (`TOKENFUSE_CLOUD_HOST`) meant to sit behind your own TLS or tunnel, never on a raw public IP. Browsers may call it only from the origins in `TOKENFUSE_CLOUD_CORS_ORIGINS` (loopback when unset; invariant 131), the dashboard takes its org key from the URL fragment (`#key=`), which no server sees, and org keys and device credentials are held as digests, so a copy of the state file names no live credential (invariants 132 and 133). Each site gets its own ingest key, `secret:org:ingest:site-name` (the `ingest` role can push telemetry and read like a viewer, nothing more), and the Cloud names the site from that key on `GET /v1/gateways` - never from anything a gateway's own request could claim. A gateway with nothing to report still pushes an empty heartbeat every 30 s by default, so a quiet but healthy site is not indistinguishable from a dead one; set `TOKENFUSE_CLOUD_HEARTBEAT_SECONDS=0` to turn it off. A run whose latest call was refused reads `refused` with the Breaker reason on the dashboard's Runs table, with its refused calls counted and drawn under the burn-rate line; each gateway names the basis it charged every admitted call at (`known` or `fallback`, the same word as `x-fuse-price`), and the dashboard marks a model charged at the fallback and counts those calls across the fleet, alongside the calls from gateways older than v1.8.0 that name no basis.
 - 📋 **Compliance evidence pack + audit trail**: `tokenfuse compliance` (CLI, free) and the Cloud `/v1/compliance` / `/v1/compliance/evidence` endpoints project real decision, incident, and MCP-scan evidence onto EU AI Act, US Fed SR 11-7, and SOC 2 controls, each graded `enforced` / `partial` / `documented` rather than over-claimed (a green catalog is not a certification). Every control-plane mutation (kill, budget change, incident ack) lands in a hash-chained, ES256-signed audit trail (`/v1/audit`, `/v1/audit/verify`, `/v1/audit/manifest`). The manifest is signed by a key in the control plane's environment, or with `TOKENFUSE_CLOUD_AUDIT_SIGNER=keyryx` by a key keyryx custody holds, whose `kid` must be that key's RFC 7638 thumbprint; when keyryx cannot sign, or answers with anything else, the manifest route answers `503` and serves nothing unsigned.
 - 🗄️ **Zero-DB analytics**: telemetry in open **Parquet**, queried with `tokenfuse sql "..."`; OTel export (`TOKENFUSE_OTLP_ENDPOINT`, unset by default); a separate opt-in NDJSON event stream sits alongside it (next bullet).
-- 📨 **Agent-event NDJSON export** *(opt-in)*: set `TOKENFUSE_EVENTS_PATH=<file>` and every breaker trip, DLP/taint block, DLP finding let through in shadow or mask (kinds and counts, never the text), MCP rug-pull, call retained with its outcome unknown, and closure of one is appended as one NDJSON line in the shared [Agent Passport](https://github.com/TAIPANBOX/agent-passport) event envelope (`taipanbox.dev/agent-event/v0.2`). Unset by default: zero hot-path cost, no file handle opened. A path that cannot be opened at startup (a missing directory, a directory the process may not write to) costs one line at warn naming the path and the error and saying the export is off; the process keeps running, in both the gateway and the control plane. Writes are fail-open (a write error is logged, never a request failure), an event with no identity is skipped and counted, never fabricated, and a chain a delegation token PROVED carries the token that proved it (SPEC 5.2 `delegation_proof`) and names the agent the record is filed under when no `x-fuse-agent-id` header was sent. Every line carries the spec's §6.5 `prev_hash` integrity chain (one file = one chain, resumed across restarts); verify a stream with `agent-conform -chain <file>`. Tamper-evidence, not tamper-proof: a partial edit or truncation no longer passes silently.
+- 📨 **Agent-event NDJSON export** *(opt-in)*: set `TOKENFUSE_EVENTS_PATH=<file>` and every breaker trip, DLP/taint block, DLP finding let through in shadow or mask (kinds and counts, never the text), MCP rug-pull, call retained with its outcome unknown, and closure of one is appended as one NDJSON line in the shared [Agent Passport](https://github.com/TAIPANBOX/agent-passport) event envelope (`taipanbox.dev/agent-event/v0.2`). Unset by default: zero hot-path cost, no file handle opened. A path that cannot be opened at startup (a missing directory, a directory the process may not write to) costs one line at warn naming the path and the error and saying the export is off; the process keeps running, in both the gateway and the control plane. Writes are fail-open (a write error is logged, never a request failure), an event with no identity is never fabricated: a refusal, a shadow verdict or a failure for a call that names no agent is filed under the reserved subject `agent://unidentified.invalid/caller`, at most 60 a minute per process with the rest counted (a `taint_raised` and a refused key keep their own limits), and anything else is skipped and counted, and a chain a delegation token PROVED carries the token that proved it (SPEC 5.2 `delegation_proof`) and names the agent the record is filed under when no `x-fuse-agent-id` header was sent. Every line carries the spec's §6.5 `prev_hash` integrity chain (one file = one chain, resumed across restarts); verify a stream with `agent-conform -chain <file>`. Tamper-evidence, not tamper-proof: a partial edit or truncation no longer passes silently.
 - 🔏 **Signed checkpoints of the event stream** *(opt-in)*: set `TOKENFUSE_CHECKPOINTS_DIR` (with the keyryx variables in the table under Other gateway settings) and the gateway and the MCP broker each write `<stream>.ckpt.ndjson` beside their stream, in a directory of its own, in agent-passport SPEC 6.5.1 format v1: every 64 lines or 10 seconds, on a clean close (SIGTERM), and on reopening a stream whose tail cannot be chained from. Each record binds the line count, the SPEC 6.5 chain hash of the last line, and the SHA-256 of every byte through it, and chains to the record before it, so a witness that kept an earlier record (keyryx) detects any later change to the bytes it covers, a change to a line's `prev_hash` alone included. Records are signed ES256 by a key the process generates and keeps in memory only, certified by keyryx's custody for a delegated key name and renewed at half its life. When no certified key is valid at a record's time (keyryx unreachable at start, a renewal that failed) the record is still written, unsigned (`unsigned_reason: key_expired`, format v1's one word for it), and a witness reports it as unsigned: the events are never held up or dropped for it. What it does not do: a record proves consistency only against records a verifier kept where this process cannot write, `at` is this process's clock and proves no time, and a producer holding its key can sign whatever it likes. Off by default; set and unusable, the process refuses to start (invariant 128).
 - 🐍 **Python SDK**, sub-µs decision path, four public container images, and SDK packages for npm, PyPI and crates.io, each released by a manual publish workflow in this repository.
 
@@ -323,7 +323,7 @@ TokenFuse is a **proxy**: start it, then point your agent at it instead of the p
 Published to GitHub Container Registry, so it runs anywhere with Docker, nothing to compile:
 
 ```bash
-docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.27.1
+docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.28.0
 ```
 
 A working gateway on **http://localhost:4100**, answering from a built-in fake
@@ -362,7 +362,7 @@ Tell TokenFuse where the provider is with `TOKENFUSE_UPSTREAM`, then send your a
 docker run -p 4100:4100 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.27.1
+  ghcr.io/taipanbox/tokenfuse:v1.28.0
 ```
 
 `TOKENFUSE_PROFILE=observe` in that command is the choice to run **without client
@@ -411,7 +411,7 @@ curl http://localhost:4100/v1/messages \
 docker run -p 4100:4100 -e TOKENFUSE_MODE=shadow \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.27.1
+  ghcr.io/taipanbox/tokenfuse:v1.28.0
 ```
 
 `TOKENFUSE_MODE` = `enforce` (default under the governed profile) · `shadow` (default under `observe`) · `warn`.
@@ -422,7 +422,7 @@ docker run -p 4100:4100 -e TOKENFUSE_MODE=shadow \
 docker run -p 4100:4100 -e TOKENFUSE_MODE=enforce -e TOKENFUSE_MAX_RUN_BUDGET_USD=25 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.27.1
+  ghcr.io/taipanbox/tokenfuse:v1.28.0
 ```
 
 A clamped call's response carries `x-fuse-budget-clamped: <ceiling>` (absent when nothing was clamped) and the first clamp of each run is logged once. A caller may still ask for less than the ceiling. An open run never moves up on a caller's declaration, so a later call cannot widen it, to the ceiling or otherwise (invariant 135); the answer to a call whose raise was refused carries `x-fuse-budget: raise-refused; kept=<usd>`, naming the budget the run kept, on both doors and on a stream too. A budget an operator set in the Cloud is the operator's own word and is not clamped, and it moves the run either way. Unset (the default) changes nothing. A value the gateway cannot read (`0`, `-1`, `1e9`, `abc`) exits 2 at startup rather than starting with no ceiling. It is one figure per run, not a per-agent limit: tying a budget to an agent identity needs client keys.
@@ -463,7 +463,7 @@ curl -s localhost:4100/v1/price-book
 Every release from v0.5.0 on is signed keyless with Sigstore and carries a build-provenance attestation and an SBOM. The image tag is pinned on purpose: there is no `:latest`, so what you run is what a release page describes. With `cosign` and `gh` installed:
 
 ```bash
-tag=v1.27.1
+tag=v1.28.0
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
@@ -474,13 +474,13 @@ gh attestation verify tokenfuse-x86_64-unknown-linux-musl -R TAIPANBOX/tokenfuse
 The image:
 
 ```bash
-cosign verify ghcr.io/taipanbox/tokenfuse:v1.27.1 \
+cosign verify ghcr.io/taipanbox/tokenfuse:v1.28.0 \
   --certificate-identity-regexp '^https://github.com/TAIPANBOX/tokenfuse/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/taipanbox/tokenfuse:v1.27.1 -R TAIPANBOX/tokenfuse
+gh attestation verify oci://ghcr.io/taipanbox/tokenfuse:v1.28.0 -R TAIPANBOX/tokenfuse
 ```
 
-The v1.27.1 gateway image's digest is `sha256:01867d3fce68810ae01a57d69b23c9bfc17f0ab463ad2b785c7b11a55518b5b4`. `cosign verify` on the tag checks that digest. Pin `ghcr.io/taipanbox/tokenfuse@sha256:01867d3fce68810ae01a57d69b23c9bfc17f0ab463ad2b785c7b11a55518b5b4` if you want the bytes fixed rather than the tag.
+The v1.28.0 gateway image's digest is `sha256:86a5c06f949cddeb764e5d556c7584fafcdb13ee33efecd95911132553c5e526`. `cosign verify` on the tag checks that digest. Pin `ghcr.io/taipanbox/tokenfuse@sha256:86a5c06f949cddeb764e5d556c7584fafcdb13ee33efecd95911132553c5e526` if you want the bytes fixed rather than the tag.
 
 Releases before v0.5.0 carry checksums only. Verified on 2026-09-13 from a machine that built nothing: `sha256sum -c` OK on a downloaded binary, and `gh attestation verify` on the binary and on the image both returned a SLSA provenance v1 statement signed by this workflow at `refs/tags/v0.5.0`. The release assets are plain binaries, not archives: `tokenfuse-<target>` and `tokenfuse-cloud-<target>`.
 
@@ -557,6 +557,8 @@ cannot fail reports zero forever. The endpoint carries no prompt content. It sit
 **An agent's own token.** With `TOKENFUSE_AGENT_TOKENS=accept`, an agent can present the five-minute token [vouchryx](https://github.com/TAIPANBOX/vouchryx) mints it (`Authorization: DPoP`, with a proof of possession that names the token) instead of a static `x-fuse-key`, at both doors, the MCP broker and the tool-call check. The agent, its unit and its run's owner then come from the token, never from `x-fuse-agent-id`, and the policy plane is told the agent was proven. Static keys keep working beside it. Under `require` a static key is refused unless `TOKENFUSE_AGENT_TOKENS_STATIC_KEYS` (or, at the MCP broker, `TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS`) lists its key id, for a client that cannot sign a proof. The policy plane is given the token as presented, never the proof. It needs the delegation door's issuer, key set, origin and audience and a revocation list that fails closed, or the process refuses to start. [docs/25](docs/25-the-delegation-door.md) section 7 has the rules; CLAUDE.md invariants 123, 124, 138, 139 and 140 hold them.
 
 **The protected resource document.** With the agent-token door on, the broker publishes RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource`, and at the path-suffixed twin of its resource's own path, as the MCP authorization specification requires. A refused agent token is answered with a DPoP challenge that names that document. Two configurations refuse to start: an agent audience that is not an absolute https URL, and XAA naming a resource other than the audience. CLAUDE.md invariant 126 holds the rules.
+
+**Post-quantum TLS to your providers.** The gateway's leg to a model provider carries every prompt, completion and provider key, so it is where a recording made today is worth the most to whoever can open it later. Every outbound client offers the hybrid post-quantum group X25519MLKEM768 first, then X25519, then secp256r1, on aws-lc-rs, with the list written out so a dependency bump cannot move it; a provider that supports the hybrid group agrees it, and one that does not is still reached on X25519 or secp256r1. The HA cluster's node server and peer client pin the same three. A provider that offers only secp384r1 is not reached. [docs/28](docs/28-post-quantum-tls.md) has what was measured, including the CNSA 2.0 facts (no SecP384r1MLKEM1024 in this rustls; ML-DSA-65 and ML-DSA-87 certificates verify); CLAUDE.md invariant 151 holds it.
 
 ---
 
@@ -653,11 +655,11 @@ Design decisions and the data model: [docs/02-architecture.md](docs/02-architect
 
 ## 📋 Project status
 
-**v1.27.1: the current release, functional and shipped, young and not yet battle-tested.**
+**v1.28.0: the current release, functional and shipped, young and not yet battle-tested.**
 
 The full request path (budget enforcement, SSE passthrough, loop detection, hierarchical budgets), the intelligence/ops layer (semantic cache, WASM policies, backtesting, Parquet + `tokenfuse sql`, OTel, `tokenfuse top`, Python SDK), the security packs (agent firewall/taint, DLP, MCP scanner + credential-broker, CI Action), eBPF Radar, the raft **HA cluster** (durable storage, membership, auth, TLS), and the **hosted Cloud** (control plane + dashboard, telemetry, fleet-wide kill-switch, central budgets) are all implemented, tested in CI, and published as container images.
 
-The newest tag, [v1.27.1](docs/releases/v1.27.1.md), is a patch release: the Cloud's published contract caps the replay event's delegation chain at 32 entries (agent-passport SPEC 5.1), and CI measures coverage against a floor and runs a weekly mutation sweep; nothing in the gateway's or the Cloud's behaviour changes. Before it, [v1.27.0](docs/releases/v1.27.0.md) is a minor release: per-key rate and concurrency limits answer `429` with `Retry-After` (off by default, invariant 148); `rate_limited` and `price_fallback` go on the event bus; a provider that refuses the gateway's credential is one incident per caller (invariant 149); each MCP upstream gets its own credential; a child run may roll up into a parent another agent owns only through a proven delegation that names that agent (invariant 120); and shadow mode samples the cache walk. Before it, [v1.26.0](docs/releases/v1.26.0.md) has every door judge a tool call's own arguments (invariant 121), hardens the streamed-call judge, adds current price rows, puts cache and reasoning tokens on the trace and the FOCUS export, and closes three dependency advisories. Before it, in [v1.25.0](docs/releases/v1.25.0.md), under `TOKENFUSE_AGENT_TOKENS=require` a person's delegation rides beside the agent's own token (`x-fuse-delegation` and `x-fuse-delegation-dpop`), held to that token's key and agent, so the policy plane is told the person's chain as proven (invariant 147); `claude-fable-5-2` has its own price row. Before it, [v1.24.0](docs/releases/v1.24.0.md) has the MCP broker's `tools/list` leave out the tools wardryx refuses the calling agent outright (a `deny_tool` rule, or outside an `allow_tool` list), while a tool with no grant stays listed so its call can still be held for the owner (invariant 146). Before it, [v1.23.0](docs/releases/v1.23.0.md) has a held MCP tool call say why it was held, the injection detector see Unicode tag characters and bidi isolates, and every refusal text cleaned before a model reads it. Before it, [v1.22.0](docs/releases/v1.22.0.md) carries a run's label to the OpenAI wire and the fetch plane, so a search the provider ran labels the run and a classified upstream is told the run in `x-fuse-run-id`, the MCP broker follows no redirect, and a call whose usage stops short is charged what it cost rather than what its opening counters said. Before it, [v1.21.0](docs/releases/v1.21.0.md) has the agent firewall take a run's taint label from the act an enforcement point saw, not from the tool name the agent reported, so a read through an upstream the MCP broker classifies labels the run whatever the tool was called (invariant 143), and a provider that keeps failing is one incident in the Cloud console and API instead of one `dependency_failed` event per call (invariant 144); wasmtime moves to 49.0.5 for three advisories. Before it, [v1.20.3](docs/releases/v1.20.3.md) puts a refusal at the `require` agent-token door on the event bus as the open door already did, [v1.20.2](docs/releases/v1.20.2.md) prices `gpt-6.1-terra` at its own row, and [v1.20.1](docs/releases/v1.20.1.md) makes the MCP broker refuse a JSON-RPC batch whole instead of forwarding it unjudged. [v1.20.0](docs/releases/v1.20.0.md) lets a delegation or MCP proof name any of several public origins the operator lists. [v1.19.0](docs/releases/v1.19.0.md) is the security-default release: an unconfigured gateway and broker enforce what they advertise (the governed profile, see [Safe by default](#-safe-by-default)). [v1.18.0](docs/releases/v1.18.0.md) signs the event stream with checkpoints that keyryx custody certifies and lets the Cloud sign its audit manifest through keyryx. [v1.17.0](docs/releases/v1.17.0.md) makes the MCP broker publish the protected resource metadata the MCP authorization specification requires, whenever the agent-token door is on. [v1.16.0](docs/releases/v1.16.0.md) makes a run belong to the principal that opened it and lets the gateway hold its own provider key. [v1.15.0](docs/releases/v1.15.0.md) closes five defects in agent-security defaults. [v1.14.0](docs/releases/v1.14.0.md) holds budgets until the gateway has read its control plane, judges streamed tool calls as it judges buffered ones, and has the Cloud name every model a run used. Every release has its notes in `docs/releases/`.
+The newest tag, [v1.28.0](docs/releases/v1.28.0.md), is a minor release: every outbound connection, the provider leg first, agrees a hybrid post-quantum key exchange (X25519MLKEM768); every label a run gains is on the event bus as `taint_raised` (invariant 152); refusals of a call that names no agent are filed under a reserved subject with a per-minute ceiling (invariant 153); an operator can pin a reviewed tool description with `TOKENFUSE_DECLARED_TOOL_PINS` so its honest wording stops labelling runs (invariant 154); and wasmtime moves to 50.0.4 for fourteen advisories. Before it, [v1.27.1](docs/releases/v1.27.1.md) is a patch release: the Cloud's published contract caps the replay event's delegation chain at 32 entries (agent-passport SPEC 5.1), and CI measures coverage against a floor and runs a weekly mutation sweep; nothing in the gateway's or the Cloud's behaviour changes. Before it, [v1.27.0](docs/releases/v1.27.0.md) is a minor release: per-key rate and concurrency limits answer `429` with `Retry-After` (off by default, invariant 148); `rate_limited` and `price_fallback` go on the event bus; a provider that refuses the gateway's credential is one incident per caller (invariant 149); each MCP upstream gets its own credential; a child run may roll up into a parent another agent owns only through a proven delegation that names that agent (invariant 120); and shadow mode samples the cache walk. Before it, [v1.26.0](docs/releases/v1.26.0.md) has every door judge a tool call's own arguments (invariant 121), hardens the streamed-call judge, adds current price rows, puts cache and reasoning tokens on the trace and the FOCUS export, and closes three dependency advisories. Before it, in [v1.25.0](docs/releases/v1.25.0.md), under `TOKENFUSE_AGENT_TOKENS=require` a person's delegation rides beside the agent's own token (`x-fuse-delegation` and `x-fuse-delegation-dpop`), held to that token's key and agent, so the policy plane is told the person's chain as proven (invariant 147); `claude-fable-5-2` has its own price row. Before it, [v1.24.0](docs/releases/v1.24.0.md) has the MCP broker's `tools/list` leave out the tools wardryx refuses the calling agent outright (a `deny_tool` rule, or outside an `allow_tool` list), while a tool with no grant stays listed so its call can still be held for the owner (invariant 146). Before it, [v1.23.0](docs/releases/v1.23.0.md) has a held MCP tool call say why it was held, the injection detector see Unicode tag characters and bidi isolates, and every refusal text cleaned before a model reads it. Before it, [v1.22.0](docs/releases/v1.22.0.md) carries a run's label to the OpenAI wire and the fetch plane, so a search the provider ran labels the run and a classified upstream is told the run in `x-fuse-run-id`, the MCP broker follows no redirect, and a call whose usage stops short is charged what it cost rather than what its opening counters said. Before it, [v1.21.0](docs/releases/v1.21.0.md) has the agent firewall take a run's taint label from the act an enforcement point saw, not from the tool name the agent reported, so a read through an upstream the MCP broker classifies labels the run whatever the tool was called (invariant 143), and a provider that keeps failing is one incident in the Cloud console and API instead of one `dependency_failed` event per call (invariant 144); wasmtime moves to 49.0.5 for three advisories. Before it, [v1.20.3](docs/releases/v1.20.3.md) puts a refusal at the `require` agent-token door on the event bus as the open door already did, [v1.20.2](docs/releases/v1.20.2.md) prices `gpt-6.1-terra` at its own row, and [v1.20.1](docs/releases/v1.20.1.md) makes the MCP broker refuse a JSON-RPC batch whole instead of forwarding it unjudged. [v1.20.0](docs/releases/v1.20.0.md) lets a delegation or MCP proof name any of several public origins the operator lists. [v1.19.0](docs/releases/v1.19.0.md) is the security-default release: an unconfigured gateway and broker enforce what they advertise (the governed profile, see [Safe by default](#-safe-by-default)). [v1.18.0](docs/releases/v1.18.0.md) signs the event stream with checkpoints that keyryx custody certifies and lets the Cloud sign its audit manifest through keyryx. [v1.17.0](docs/releases/v1.17.0.md) makes the MCP broker publish the protected resource metadata the MCP authorization specification requires, whenever the agent-token door is on. [v1.16.0](docs/releases/v1.16.0.md) makes a run belong to the principal that opened it and lets the gateway hold its own provider key. [v1.15.0](docs/releases/v1.15.0.md) closes five defects in agent-security defaults. [v1.14.0](docs/releases/v1.14.0.md) holds budgets until the gateway has read its control plane, judges streamed tool calls as it judges buffered ones, and has the Cloud name every model a run used. Every release has its notes in `docs/releases/`.
 
 **v0.4.0** ("live-validation fixes, fail-closed hardening", 2026-07-15) shipped everything built since v0.3.0: the web dashboard restyled around the "fuse" identity, the MCP scanner's live `--url` mode, JSON reports, `--fail-on` exit codes and composite GitHub Action, `tokenfuse focus-export` (Parquet traces → a FinOps FOCUS-format CSV, blocked calls included as $0 rows), the opt-in agent-event NDJSON exporter (`TOKENFUSE_EVENTS_PATH`) and the `x-fuse-on-behalf-of` delegation-chain header (the shared [Agent Passport](https://github.com/TAIPANBOX/agent-passport) spec), plus the fail-closed fixes a real-infrastructure validation campaign shook out ([VALIDATION.md](VALIDATION.md)).
 
@@ -666,7 +668,7 @@ Since v0.4.0, in the releases after it (see `docs/releases/`): TokenFuse is now 
 It has **not** yet had a production hardening pass or a security audit; treat it as an early, capable release you can evaluate today, not a turnkey enterprise product. Run it in **shadow mode** first.
 
 ```bash
-docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.27.1   # gateway, offline
+docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.28.0   # gateway, offline
 cd cloud && docker compose up                                                    # + Cloud dashboard (:3000)
 ```
 
@@ -758,6 +760,20 @@ Request header `x-fuse-task-type` names the task class (e.g. `cheap`, `hard`). R
 | `TOKENFUSE_WARDRYX_CACHE_TTL_MS` | default `3000` (`0` disables) | Short-TTL decision cache; only decisions the PDP marks `cacheable` are ever cached (a `hold` never is). |
 
 The `attestation_method` the PDP is told comes from the door that authenticated the call, in agent-passport's words: `dpop-key` when the request proved possession of a key (a DPoP-bound delegation, or the MCP broker's proof door), `none` otherwise, a client key and an XAA bearer token included. A caller's `x-fuse-attestation-method` header is ignored, and the gateway says so once per process, so a `deny_if_unattested` policy cannot be satisfied by a string the caller wrote.
+
+**Reviewed tool descriptions** (a pin that acknowledges the declared-tools scan's findings on one exact text, invariant 154):
+
+| Env var | Values / default | Meaning |
+|---|---|---|
+| `TOKENFUSE_DECLARED_TOOL_PINS` | unset (default) · path to a lockfile | A lockfile of tools an operator reviewed: `{"algorithm": "sha256", "version": 1, "tools": {"<name>": "<fingerprint>"}}`. A tool a request declares whose name, description and schema match its pin exactly does not raise `suspected_injection` for the scanner's `high` findings; the answer carries `x-fuse-taint: acknowledged: by pin [...]` and the log names the tool once. A credential in metadata and hidden text anywhere in the tool (zero-width, tag or bidirectional characters, an HTML comment, in the name, the description or any part of the schema) are never acknowledged. Any change to the text or the schema is unpinned again, and the answer carries `x-fuse-taint: pinned tool changed [...]` with one warning in the log naming both fingerprints. A set but unusable file stops the gateway at start. |
+
+Getting a pin. The name and fingerprint must be the ones the gateway sees, and a client may rename a server's tools (one declares `mcp__openwrt__uci_get` for a server's `uci_get`), so a lock written from the server's own listing may not match. When a declared tool labels a run, and a pin could answer its findings, the gateway logs the pair once, ready to paste:
+
+```
+INFO ... pin="mcp__openwrt__uci_get": "60ed166e..." declared tool raised suspected_injection; after reading its text, it can be pinned by adding this pair under "tools" in the file TOKENFUSE_DECLARED_TOOL_PINS names
+```
+
+Read the tool's text first: the pair pins whatever the client declared, and the log line does not carry that text. Before pasting, save the tool as the client declares it (name, description, schema) and run `tokenfuse mcp-scan <that.json> --lock check.json --write-lock`: the fingerprint it writes must equal the logged one, or the text you read is not the text being pinned. Where a client passes a server's tools through unchanged, `tokenfuse mcp-scan <tools.json> --lock pins.json --write-lock` over the server's listing writes the same file. The file is read at start, so a new pin takes a restart.
 
 **Shadow tool-pruning measurement** (how many input tokens go to schemas of tools the wardryx policy would deny, measured, never enforced):
 
@@ -929,6 +945,7 @@ make services agree with each other are decided by the local orchestrators
 | [25 · Delegation door](docs/25-the-delegation-door.md) | Who a call is acting for, whether anybody checked, and what happens when the authority is withdrawn |
 | [26 · OpenAI door](docs/26-the-openai-door.md) | The OpenAI-compatible `/v1/chat/completions` door: the same enforcement, a second wire shape |
 | [27 · Governed profile](docs/27-the-governed-profile.md) | `TOKENFUSE_PROFILE`: what an unconfigured gateway does, `governed` or `observe` |
+| [28 · Post-quantum TLS](docs/28-post-quantum-tls.md) | The hybrid X25519MLKEM768 key exchange on every outbound leg, the pinned groups, and the CNSA 2.0 measurements |
 
 ---
 

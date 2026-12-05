@@ -381,7 +381,7 @@ pub struct Keyryx {
 
 impl Keyryx {
     pub fn new(cfg: &Config) -> Result<Self, String> {
-        let http = reqwest::Client::builder()
+        let http = crate::tls::client_builder(&crate::tls::Roots::Public)
             // A proxy would see the credential, and keyryx never redirects:
             // following one would send the credential where the redirect says.
             .no_proxy()

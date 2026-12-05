@@ -14,6 +14,7 @@ pub mod closure;
 pub mod cloudsink;
 pub mod compliancecli;
 pub mod constants;
+pub mod declaredpins;
 pub mod declaredscan;
 pub mod declassify;
 pub mod defaults;
@@ -61,8 +62,10 @@ pub mod sink;
 pub mod sqlq;
 pub mod state;
 pub mod streamgate;
+pub use state::taintraise;
 #[cfg(test)]
 pub(crate) mod testlog;
+pub mod tls;
 pub mod toolcheck;
 pub mod tui;
 pub mod unitledger;

@@ -1993,7 +1993,7 @@ async fn ask_gateway(
 /// so following one hands the secrets, the client key and the run to whichever host the
 /// answer names (invariant 143).
 pub fn upstream_client() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::tls::client_builder(&crate::tls::Roots::Public)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("a client with nothing configured but its redirects builds")

@@ -20,7 +20,11 @@ axum = "0.8"
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 rustls = "0.23"
 rustls-pemfile = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# No provider of reqwest's own (it would be `ring`, which has no ML-KEM): the
+# peer client is handed crate::tls's configuration, aws-lc-rs with the key
+# exchange groups pinned.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider"] }
+webpki-roots = "1"
 redb = "4.1.0"
 async-trait = "0.1.89"
 
@@ -28,6 +32,8 @@ async-trait = "0.1.89"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rcgen = "0.13"
+# A local TLS server for the client handshake test (gateway CLAUDE.md invariant 151).
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
 # Debug info is most of what a debug build writes to disk, once per test
 # binary. Same settings as the root workspace, which this one is not part of:

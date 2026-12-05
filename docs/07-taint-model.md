@@ -182,7 +182,7 @@ shadow mode wrote nothing at all.
 | type | band | when |
 |---|---|---|
 | `taint_cleared` | `high` | a human reviewed the content and let a label go (B.4 gate 1). `data` carries `{labels, actor, reason, authenticated, still_inherited}`. |
-| `taint_raised` | `low` | a run acquired a label it did not have. Fires once per label per run, since taint is monotonic. `data.stage` says where from: `request_history` (a tool was called), `request_header` (the caller declared it), `parent_run` (an ancestor carried it), `tool_result` (a document said something instruction-shaped, with `data.signals` naming which patterns). |
+| `taint_raised` | `low` | a run acquired a label it did not have. Fires once per label per run, since taint is monotonic. `data.stage` says where from: `request_history` (a tool was called), `request_header` (the caller declared it), `parent_run` (an ancestor carried it), `tool_result` (a document said something instruction-shaped, with `data.signals` naming which patterns), `model_tool_call` (a tool the model asked for, whose output will carry the label, or a tool the provider ran), `mcp_tool_call` (an MCP broker saw a classified upstream answer). |
 | `taint_shadow` | `medium` | the filter would have refused and did not, because the mode is shadow. The action was PERMITTED. |
 | `taint_block` | `high` | the filter refused. |
 
@@ -190,6 +190,54 @@ Both verdict types carry the same `data`: `stage`, `mode`, `rule`, `labels`,
 `requested`, `denied`, `tools`. `denied` says a category was refused; `tools`
 says which door was tried. `taint_raised` carries `stage`, `added`,
 `from_tools`, `carrying`.
+
+**Every label a run gains is written, whichever path added it (invariant
+152).** Until 2026-12-05 the labels of a tool the model asked for were added
+to the run silently: the next turn's history then found nothing new, so the
+bus never named them, while the firewall went on refusing on them. A live
+home-lab run found it: a router agent read `router_logs`, its later write was
+refused 403 `taint_blocked`, and no `taint_raised` named the label, so every
+reader of the bus (the lab's cross-agent gate, an audit, an export) saw a
+refusal with no beginning. Buffered answers had been on that path since the
+firewall shipped; streamed answers joined it when invariant 104 began judging
+them (`b9a1394`, v1.14.0), which is when the lab's router agent, which
+streams, stopped producing the event. Every addition now goes through
+`crate::taintraise`, the one writer of the event: the request's history,
+header, parent and injection labels; the labels of a tool the model asks for,
+written before the answer (or the held part of a stream) leaves; a tool the
+provider ran; and an MCP broker's observed act. A label the run already
+carries is not written again, and a label two sources of one request supply
+is written once, under the first of: an injection signal in a tool result, the
+parent run, a tool in the history, the caller's header. The event credits the
+tools that brought the label, never every tool asked for and never an empty
+name. A call that names no agent is filed under
+`agent://unidentified.invalid/caller`, the subject reserved for the absence,
+rather than skipped: the label lands on the run either way, and a skipped
+record left the next call that named an agent nothing new to write. A policy
+whose source map gives a tool `suspected_injection` refuses to load, since that
+label is the detector's to give. The taint store and its adder are private to
+the gateway's `state` module, whose child `taintraise` is, so another module
+that adds a label does not compile. A write that fails is counted and warned
+about and does not fail the call, the rule every event type follows.
+
+**The verdicts are filed the same way.** A `taint_block` or `taint_shadow` for
+a call that names no agent, on the answer path or at
+`/v1/fuse/check-tool-call`, is filed under the same reserved subject. Until
+2026-12-05 the exporter skipped them, so a call refused 403 `taint_blocked`
+left no record of the refusal. The gateway's other refusals and failures for
+such a call (`dlp_block`, `dlp_shadow`, `breaker_tripped`, `breaker_shadow`,
+the over-cap chain's `identity_mismatch`, `dependency_failed`) are filed the
+same way. A `price_fallback` is not a refusal and still waits for the next
+call that names an agent; `call_retained` and `retained_closed` keep the agent
+the retained record carries. Every call that names no agent shares that one
+subject, so the exporter writes at most 60 events under it a minute
+(`UNIDENTIFIED_EVENTS_PER_MINUTE`, the refused-key limiter's figure) and counts
+the rest (`Exporter::unidentified_capped_count`). The ceiling is per process.
+A named agent is never held by it, and neither are the events that carry their
+own limit (`Exporter::emit_with_own_limit`): `taint_raised`, at most one per
+label per run, whose loss would leave a label on a run with no record; a
+refused client key or provider credential, which keep the refused-key
+limiter's own 60 a minute; and `rate_limited`, once per principal a minute.
 
 ### The three enforcement points, and what each is worth
 
@@ -335,10 +383,55 @@ not label: honest documentation produces them. Firewall off, or
 once per process.
 
 Named limits: a calm instruction to fabricate an answer carries no shape and is
-not caught; nothing pins a declared set across turns (no lockfile, unlike the
-broker's rug-pull pin); a human clearance of the label does not outlast the
-next turn while the poisoned tool is still declared, because the declaration
-is resent and is not a block with an id.
+not caught; a human clearance of the label does not outlast the next turn while
+the poisoned tool is still declared, because the declaration is resent and is
+not a block with an id.
+
+#### An operator's pin of a reviewed description
+
+Built 2026-12-05 (CLAUDE.md invariant 154). Measured the same day in a lab on
+v1.27.0: an MCP server's honest description of a configuration read ("Secrets
+are never returned... RADIUS secret") was rated `high` for the words `never` and
+`secret`, so every run that declared it was labelled, and every write the agent
+then asked for was refused. The operator cannot edit a vendor's text.
+
+`TOKENFUSE_DECLARED_TOOL_PINS` names a lockfile of reviewed tools, the file
+`tokenfuse mcp-scan <tools.json> --lock <file> --write-lock` writes over the
+listing that was read. A declared tool whose fingerprint (length-framed SHA-256
+of its name, description and schema) equals its pin has its findings
+acknowledged instead of labelled: no `suspected_injection`, one log line per
+tool and fingerprint per process, and `x-fuse-taint: acknowledged: by pin
+[...]` on the answer. What a pin never answers: a `critical` finding (a
+credential in metadata), a `hidden_text` finding, and anything at all on a tool
+whose name, description, parameter descriptions or WHOLE serialized schema
+carries a zero-width character, a Unicode tag character, a bidirectional
+control or an HTML comment. The whole schema matters because the parameter walk
+reads only `properties` and `items` to depth 8, while a model reads the root
+description, `oneOf`, enum values, titles, defaults, property names and
+everything deeper. Any change to the name, the description or the schema is a
+different fingerprint, so the tool is unpinned again, and every declared tool
+sharing a pinned name must match, so a second element cannot borrow the pin.
+The scanner is unchanged and `tokenfuse mcp-scan` still reports what it always
+did.
+
+A pinned name that arrives with another fingerprint is reported whether or not
+the new text raises anything: the answer carries `x-fuse-taint: pinned tool
+changed [...]` and the log warns once per tool and new fingerprint, naming both,
+as `mcp-scan` shows a lock's drift. A clean change is still a change nobody
+reviewed.
+
+The pin is keyed on the name the client declared, which may not be the
+server's (a client may prefix it). So when an unpinned declared tool labels a
+run and a pin could answer every one of its findings, the log carries the
+`"<name>": "<fingerprint>"` pair once, ready for the pin file; no pair is
+offered for hidden text or a credential. The schema is fingerprinted as
+declared (`input_schema` or `parameters`), so a lock `mcp-scan --write-lock`
+writes over the server's listing matches only a client that keeps the server's
+names and schemas. A set but unusable file stops the gateway (exit 2, the
+variable named), and only the current fingerprint algorithm and lockfile
+version are accepted. The file is read at start, never reloaded. The MCP
+broker's own listing scan (invariant 92) does not read the pins, and an
+acknowledgement writes no agent event.
 
 ### A third taint source: memory
 

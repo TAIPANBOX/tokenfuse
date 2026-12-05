@@ -55,15 +55,6 @@
 6	16	audit: an ignore with no reason recorded
 4	8	audit: a recorded crate that is actually built
 7	0	audit: no ignore list left to check
-8	17	audit: the zstd ignores hold on the lock as it stands
-7	0	audit: the zstd ignores outlive parquet 60
-5	8	audit: the zstd ignores outlive arrow-ipc 60
-2	10	audit: zstd moved out of the range its ignore was argued for
-7	0	audit: zstd-safe moved out of the range its ignore was argued for
-5	13	audit: a new dependent of zstd that the ignore does not cover
-7	0	audit: a new dependent of zstd-safe that the ignore does not cover
-7	1	audit: zstd in no lockfile, so its ignore matches nothing
-3	10	audit: the zstd ignores removed, so the advisories surface
 1	0	stated-numbers: no badge left to compare against
 1	0	stated-numbers: the version badge line removed, so it measured nothing
 4	20	constants: the published artifact deleted

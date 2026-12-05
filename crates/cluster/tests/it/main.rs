@@ -16,3 +16,4 @@ mod cluster;
 mod http_cluster;
 mod kill_durability;
 mod redb_durability;
+mod tls_groups;

@@ -333,7 +333,7 @@ pub async fn probe_tools_call(
 }
 
 fn build_client(cfg: &McpClientConfig) -> Result<reqwest::Client, McpClientError> {
-    reqwest::Client::builder()
+    crate::tls::client_builder(&crate::tls::Roots::Public)
         .connect_timeout(cfg.connect_timeout)
         .timeout(cfg.total_timeout)
         // Never follow redirects (S2/SSRF): the scanned MCP server is

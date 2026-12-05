@@ -348,10 +348,10 @@ impl CloudSink {
     ) -> Self {
         let base = base.into();
         let url = format!("{}/v1/ingest", base.trim_end_matches('/'));
-        let client = reqwest::Client::builder()
+        let client = crate::tls::client_builder(&crate::tls::Roots::Public)
             .timeout(push_timeout)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_else(|_| crate::tls::client());
         CloudSink {
             push: Arc::new(Pusher {
                 url,
@@ -1014,7 +1014,7 @@ async fn seed_unit_ledger_at(
     failure: FailureLine,
 ) -> Result<SeedReport, SeedError> {
     let url = format!("{}/v1/units", base.trim_end_matches('/'));
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     let fetched = match tokio::time::timeout(within, fetch_unit_months(&client, base, key)).await {
         Ok(r) => r,
         Err(_) => Err(SeedError::TimedOut(within)),
@@ -1245,7 +1245,7 @@ async fn seed_run_ledger_at(
     failure: FailureLine,
 ) -> Result<RunSeedReport, SeedError> {
     let since_millis = now_millis - RUN_SEED_WINDOW_MILLIS;
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     // One timeout over both routes together: the fallback spends what the
     // first try left, never a second full `within`.
     let (url, fetched) =
@@ -1448,7 +1448,7 @@ pub async fn seed_control_plane(
     } else {
         FailureLine::Debug
     };
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     if !parts.run_spend {
         seed_run_ledger_at(base, key, state, now_millis, SEED_TIMEOUT, failure).await?;
         parts.run_spend = true;
@@ -1536,7 +1536,7 @@ where
     F: Fn(std::collections::HashMap<String, i64>) + Send + Sync + 'static,
 {
     let url = format!("{}/v1/budgets", base.trim_end_matches('/'));
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
         let mut plan_warned = false;
@@ -1585,7 +1585,7 @@ where
     F: Fn(std::collections::HashMap<String, i64>) + Send + Sync + 'static,
 {
     let url = format!("{}/v1/unit-budgets", base.trim_end_matches('/'));
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
         loop {
@@ -1636,7 +1636,7 @@ where
     F: Fn(&str) + Send + Sync + 'static,
 {
     let url = format!("{}/v1/kills", base.trim_end_matches('/'));
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
         let mut plan_warned = false;

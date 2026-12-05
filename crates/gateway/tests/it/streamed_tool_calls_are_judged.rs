@@ -526,7 +526,20 @@ async fn a_buffered_read_with_unreadable_arguments_after_private_data_is_refused
 #[tokio::test]
 async fn the_check_refuses_a_read_whose_arguments_carry_data() {
     let (st, _) = gateway(Wire::OpenAi, FirewallMode::Enforce, &[], "check-args");
-    st.accumulate_taint("run-check", ["file".to_string()].into_iter().collect());
+    // Through the one adder there is (invariant 152): the store's own is private.
+    tokenfuse_gateway::taintraise::Raiser {
+        agent_id: "agent://test/executor",
+        run_id: "run-check",
+        chain: None,
+        prompt: None,
+        unit: "",
+    }
+    .raise(
+        &st,
+        tokenfuse_core::agent_event::TaintStage::RequestHeader,
+        ["file".to_string()].into_iter().collect(),
+        &[],
+    );
     let ask = |body: serde_json::Value| {
         let st = st.clone();
         async move {

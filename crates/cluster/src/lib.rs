@@ -19,6 +19,7 @@ pub mod network;
 pub mod redbstore;
 pub mod server;
 pub mod store;
+pub mod tls;
 pub mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
