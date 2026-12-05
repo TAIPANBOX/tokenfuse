@@ -80,7 +80,7 @@ async fn kill(client: &reqwest::Client, base: &str, run_id: &str) {
 
 /// Run the TUI against the gateway at `base_url` until the user quits.
 pub async fn run(base_url: String) -> Result<(), Box<dyn std::error::Error>> {
-    let client = reqwest::Client::new();
+    let client = crate::tls::client();
     let mut terminal = ratatui::init();
     let mut state = TableState::default();
     // `action` (last operator action) persists across refreshes; `conn` is

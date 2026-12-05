@@ -29,7 +29,7 @@ impl OtelSink {
             format!("{base}/v1/traces")
         };
         OtelSink {
-            client: reqwest::Client::new(),
+            client: crate::tls::client(),
             url,
             service: "tokenfuse".to_string(),
         }

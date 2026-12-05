@@ -63,6 +63,7 @@ pub mod state;
 pub mod streamgate;
 #[cfg(test)]
 pub(crate) mod testlog;
+pub mod tls;
 pub mod toolcheck;
 pub mod tui;
 pub mod unitledger;
