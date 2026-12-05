@@ -550,6 +550,21 @@ build)`, `cloud apns (feature build)`.
    cargo-audit itself to name the two advisories again once the ignores are
    removed.)*
 
+   **Both bounded ignores are retired as of 2026-12-05, and the paragraph above
+   is kept as the record of why they existed.** `@claude` 2026-12-05: the
+   decision accepted the risk because no fix was reachable on DataFusion 55;
+   upstream has since published fixes on the lines it can take, zstd ^0.13.4
+   and zstd-safe ^7.4.0 (the advisory files for RUSTSEC-2026-0391 and
+   RUSTSEC-2026-0403, read 2026-12-05). zstd-safe 7.4.0 is also listed as
+   patched for the 7.2.2-and-later advisories the warning above is about, so
+   that warning no longer applies. The lockfiles now carry zstd 0.13.4,
+   zstd-safe 7.4.2 and zstd-sys 2.2.0, both entries are gone from
+   `.cargo/audit.toml`, and `BOUNDED`, `EXPIRES_AT` and their nine teeth cases
+   were removed with them, since a check with an empty table measures nothing.
+   `@measured` `./scripts/audit.sh` 2026-12-05: 0 vulnerabilities in all three
+   lockfiles with only RUSTSEC-2026-0235 ignored. The bounded check is in git
+   history before that commit if an ignore of its kind is argued again.
+
    **The same script refuses to audit against a dirty advisory database, and
    that is a different failure worth naming.** `cargo audit` fetches by pulling
    into `~/.cargo/advisory-db`, and `git pull` never removes an untracked file.
@@ -2114,8 +2129,7 @@ it, because later is where the drift lives.
   says nothing about the other, so it PASSES while CI goes red, which is the
   dangerous direction for a check to be wrong in. It also does not know about
   the allowances `scripts/audit.sh` carries (currently RUSTSEC-2026-0235,
-  rkyv, "is in no build graph, only in the lockfile"; and, until DataFusion 56,
-  RUSTSEC-2026-0391 and RUSTSEC-2026-0403, zstd and zstd-safe), so it reports a failure
+  rkyv, "is in no build graph, only in the lockfile"), so it reports a failure
   the gate has already judged. Run `./scripts/audit.sh`. This cost a red CI on
   2026-08-20, when the h2 fix for RUSTSEC-2026-0258 landed in the root
   lockfile and left `crates/cluster` on the vulnerable version.
