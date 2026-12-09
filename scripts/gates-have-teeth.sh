@@ -1230,6 +1230,22 @@ run_case "gemini-price-book: gemini-2.5-pro loses its long-prompt tier" fail \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        Some((2_500_000, 15_000_000, 250_000)),", "        None,")')" \
 	"gemini_2_5_pro_is_priced_by_its_prompt_length ... FAILED"
 
+# --- invariant 79, read 2026-12-09: the Gemini API at its current rate ------
+#
+# The first mutant is the defect found that day: Gemini 4 Carbon still at the
+# November promotional rate a week after it ended. The second prices the id
+# the API reroutes (gemini-2.5-pro) at its own old rate instead of the rate of
+# the model that serves it.
+run_case "gemini-api: Carbon left at the promotional rate" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::gemini_4_on_the_gemini_api_prices_at_its_list_rate" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "    (\"gemini-4-carbon\", (4_000_000, 20_000_000, 200_000), None),", "    (\"gemini-4-carbon\", (2_000_000, 10_000_000, 100_000), None),")')" \
+	"gemini_4_on_the_gemini_api_prices_at_its_list_rate ... FAILED"
+
+run_case "gemini-api: a rerouted id priced at its own old rate" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::a_rerouted_gemini_api_id_costs_what_its_replacement_costs" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "    (\"gemini-2.5-pro\", (750_000, 3_750_000, 75_000), None),", "    (\"gemini-2.5-pro\", (1_250_000, 10_000_000, 125_000), None),")')" \
+	"a_rerouted_gemini_api_id_costs_what_its_replacement_costs ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI
