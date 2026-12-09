@@ -5847,6 +5847,21 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     `global.anthropic.claude-fable-5-2` are derived from AWS's id convention and Anthropic's 10 percent
     rule, not read from a table. Vertex AI's Gemini 4
     rows are not in the book: its pricing page could not be read that day.
+
+    Read again 2026-12-09, every vendor's page: Gemini 4 Carbon and Argon on the Gemini API were still
+    the November promotional 2.00 / 10.00 / 0.10 a week after it ended, and are 4.00 / 20.00 / 0.20;
+    the Gemini API's other current ids gained bare rows (3.8, 3.6 Flash, 3.5 and 3.1 Flash-Lite, 3.1
+    Pro Preview with its 200K tier, 2.5 Flash-Lite), and the ids it reroutes (2.5 Pro and 3.7 Flash
+    to 3.8 Flash, 2.5 Flash to 3.5 Flash-Lite, 3.5 Flash to 3.6 Flash, from aistudio.google.com/docs/
+    deprecations) are priced at the replacement's rate, which the page says they are billed at;
+    Vertex AI's Gemini 4 rows were read (the page loaded through a plain HTTP fetch) and added at the
+    non-global rate; gpt-5.6-sol is 5.00 / 30.00 / 0.50 / 6.25 and 10 / 45 / 1.00 / 12.50 above 272K,
+    where the row was still the 4 / 20 of 2026-10-13. Every other Anthropic, OpenAI, DeepSeek and
+    Z.ai rate was re-confirmed; Moonshot's page rendered empty tables and `kimi-k3` is unchanged.
+    *(test: `pricebook::tests::gemini_4_on_the_gemini_api_prices_at_its_list_rate` (red in CI on the
+    test-only commit: `left: (2000000, 10000000, 100000, 2000000, 2000000)`),
+    `a_rerouted_gemini_api_id_costs_what_its_replacement_costs` (red: `left: Some(Microusd(73500))
+    right: Some(Microusd(3675))`), and the Vertex and OpenAI tables in the same module)*
     *(test: `pricebook::tests::every_vendor_listed_id_prices_at_its_list_rate`
     (expectations written by hand, red first with 52 ids at the fallback; 46 more ids added
     2026-11-23), `gemini_4_on_the_gemini_api_prices_at_its_list_rate`,
@@ -6056,7 +6071,8 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     whose id the model pages do not give, and Gemini 3 Flash Preview, whose
     output rate the page does not show), the Live, image, speech and
     embedding models, the retired 2.0 and 1.x ids, and the bare ids the
-    Gemini API takes, whose own price list was not read; the hourly cache
+    Gemini API takes, whose own price list was not read (added 2026-12-09, invariant 79's note
+    of that date); the hourly cache
     storage fee, which no usage object reports; and, as invariant 79 says of
     every row, a rate in this table is true on its date and on no other.
     verdryx's mirror of the book (`verdryx/pricing.py`) is a separate change
@@ -7128,6 +7144,8 @@ is public, so a literal publishes somebody's username to everyone who reads it.
        under-charging: Gemini 3.6 to 3.8 Flash stay at the standard rate (the introductory one is a
        50 percent credit back on net spend, billed at the standard rate first), and gpt-5.6-sol at
        the table's 4 / 20 (the promotional note names no rate; OpenRouter's 2 / 10 is not used).
+       `@claude` 2026-12-09: gpt-5.6-sol's page now lists 5.00 / 30.00 and the row follows it
+       (invariant 79's note of that date); a dearer-row choice made on a reading goes stale with it.
     3. Prompt-length tiers become real, as the rule above. Reason: with one rate the only safe row
        for a tiered model is the dearer tier, which over-charges every short call by up to five
        times. This supersedes invariant 82's choice for Gemini 2.5 Pro.

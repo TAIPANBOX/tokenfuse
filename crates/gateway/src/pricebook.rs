@@ -23,10 +23,12 @@
 //! the only safe row for a tiered model was the dearer tier, which over-charged
 //! every short call.
 //!
-//! **Dated prices.** The book has no effective date. Where a vendor publishes
-//! two dated rates for one id (an introductory or promotional price beside the
-//! standard one), the row is the dearer, so passing the date can never leave a
-//! row under-charging. DeepSeek bills by time of day; the row is the peak rate.
+//! **Dated prices.** The book has no effective date. `@decided 2026-11-23`: a
+//! row carries the price in effect on the day it was read, and a dated change
+//! is a later edit on its date (the Gemini API rows follow it). Rows written
+//! before that decision, where a vendor published an introductory price beside
+//! the standard one, carry the standard (dearer) one. DeepSeek bills by time of
+//! day; the row is the peak rate.
 
 use tokenfuse_core::{LongContext, Microusd, ModelPrice, PriceBook};
 
@@ -357,29 +359,60 @@ const CLAUDE: &[Claude] = &[
     },
 ];
 
-/// Gemini 4 on the Gemini API, by the bare id that API takes (its
-/// OpenAI-compatible endpoint takes `model: "gemini-4-argon"`): micro-USD per
-/// Mtok, `(id, (input, output, cached input))`, the Standard tier.
+/// The Gemini API, by the bare id it takes (its OpenAI-compatible endpoint
+/// takes `model: "gemini-4-carbon"`): micro-USD per Mtok, `(id, base,
+/// long-prompt tier)`, each `(input, output, cached input)`, the Standard tier.
 ///
 /// Rates: <https://ai.google.dev/gemini-api/docs/pricing>, which redirects to
-/// <https://aistudio.google.com/docs/pricing>, read 2026-11-23. Ids:
-/// the same page and Vertex AI's "Model versions" page
-/// (<https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions>,
-/// read the same day). No long-prompt tier is listed for any of them, and no
-/// cache-write charge: caching is implicit, so both write columns are the
-/// input rate. Carbon and Argon list 2.00 / 10.00 / 0.10 through 2026-11-30
-/// and 4.00 / 20.00 / 0.20 from 2026-12-01. The row is the price in effect on
-/// the day it was read, the promotional one, and is raised to the standard one
-/// on 2026-12-01: the book has no effective date. `@decided 2026-11-23`: a row
-/// carries the price in effect today, and a dated change is a later edit on
-/// its date. Vertex AI's own rates for Gemini 4
-/// (`google/gemini-4-*`) are not here: its pricing page could not be read on
-/// 2026-11-23, and its Global and Non-global rows may differ from these.
-const GEMINI_API: &[(&str, GeminiRate)] = &[
-    ("gemini-4-carbon", (2_000_000, 10_000_000, 100_000)),
-    ("gemini-4-argon", (2_000_000, 10_000_000, 100_000)),
-    ("gemini-4-neon", (3_000_000, 15_000_000, 150_000)),
-    ("gemini-4-hydrogen", (1_500_000, 7_500_000, 75_000)),
+/// <https://aistudio.google.com/docs/pricing>, read 2026-11-23 and again
+/// 2026-12-09. Which ids the API still serves and where it sends the rest:
+/// <https://aistudio.google.com/docs/deprecations> (the redirect target of
+/// `ai.google.dev/gemini-api/docs/deprecations`), read in full 2026-12-09.
+/// No cache-write charge: caching is implicit, so both write columns are the
+/// input rate.
+///
+/// - **Gemini 4.** Carbon and Argon are 4.00 / 20.00 / 0.20 since 2026-12-01
+///   (2.00 / 10.00 / 0.10 through 2026-11-30, the rate these rows held until
+///   2026-12-09, a week after it ended: those calls were priced at half the
+///   bill). From 2026-12-15 the API serves `gemini-4-argon` with Carbon, at
+///   Carbon's rate, which is the same rate.
+/// - **Rerouted ids are priced at the replacement's rate**, which is what the
+///   page says they are billed at: `gemini-2.5-pro` is served by
+///   `gemini-3.8-flash` "at Gemini 3.8 Flash rates" and `gemini-2.5-flash` by
+///   `gemini-3.5-flash-lite`, both since 2026-12-01; `gemini-3.7-flash` by
+///   `gemini-3.8-flash` and `gemini-3.5-flash` by `gemini-3.6-flash`, with no
+///   shutdown date. Until 2026-12-09 none of these ids had a row and each was
+///   priced at the 15 / 75 fallback.
+/// - **Gemini 3.6 and 3.8 Flash** list 0.75 / 3.75 / 0.075 "through December
+///   31, 2026" and 1.50 / 7.50 / 0.15 "starting January 1, 2027". `@decided
+///   2026-11-23`: a row carries the price in effect today, and a dated change
+///   is a later edit on its date; so these rows are the 0.75 rate.
+/// - **Gemini 3.1 Pro Preview** has the 200K tier Vertex AI lists.
+/// - **Modality.** Rows price text input; an audio prompt on 3.1 Flash-Lite
+///   (0.50) or 2.5 Flash-Lite (0.30) is under-charged, the operator file's job.
+const GEMINI_API: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
+    ("gemini-4-carbon", (4_000_000, 20_000_000, 200_000), None),
+    ("gemini-4-argon", (4_000_000, 20_000_000, 200_000), None),
+    ("gemini-4-neon", (3_000_000, 15_000_000, 150_000), None),
+    ("gemini-4-hydrogen", (1_500_000, 7_500_000, 75_000), None),
+    ("gemini-3.8-flash", (750_000, 3_750_000, 75_000), None),
+    // Served by gemini-3.8-flash at its rate.
+    ("gemini-3.7-flash", (750_000, 3_750_000, 75_000), None),
+    ("gemini-3.6-flash", (750_000, 3_750_000, 75_000), None),
+    // Served by gemini-3.6-flash at its rate.
+    ("gemini-3.5-flash", (750_000, 3_750_000, 75_000), None),
+    ("gemini-3.5-flash-lite", (300_000, 2_500_000, 30_000), None),
+    ("gemini-3.1-flash-lite", (250_000, 1_500_000, 25_000), None),
+    (
+        "gemini-3.1-pro-preview",
+        (2_000_000, 12_000_000, 200_000),
+        Some((4_000_000, 18_000_000, 400_000)),
+    ),
+    // Served by gemini-3.8-flash at its rate since 2026-12-01.
+    ("gemini-2.5-pro", (750_000, 3_750_000, 75_000), None),
+    // Served by gemini-3.5-flash-lite at its rate since 2026-12-01.
+    ("gemini-2.5-flash", (300_000, 2_500_000, 30_000), None),
+    ("gemini-2.5-flash-lite", (100_000, 400_000, 10_000), None),
 ];
 
 /// A Gemini rate: input, output, cached input, micro-USD per Mtok.
@@ -430,11 +463,43 @@ type GeminiRate = (i64, i64, i64);
 ///   input rate, then stored by the hour, which the book cannot price), so
 ///   both write columns are the input rate, as the OpenAI rows do.
 ///
+/// **Read again 2026-12-09.** Every Gemini 3 and 2.5 rate below is
+/// unchanged on the page that day. Gemini 2.5 Pro, Flash and Flash-Lite were
+/// retired on Vertex AI on 2026-10-20 (the "Model versions" page, read the
+/// same day); their rows stay for calls made before that date.
+///
 /// Not here: Gemini 3 Flash Preview, whose output rate the page does not
 /// show, the Live, image, text-to-speech and embedding models, the
 /// retired Gemini 2.0 and 1.x models. The bare ids the Gemini API takes are
 /// in [`GEMINI_API`].
 const GEMINI: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
+    // Gemini 4, read 2026-12-09 (the page loaded through a plain HTTP fetch
+    // that day; the tools that read it on 2026-11-23 got an empty body), the
+    // "Non-global" rate for the reason above: Carbon and Argon 4.00 / 20.00 /
+    // 0.20 global, 4.40 / 22.00 / 0.22 non-global since 2026-12-01; Neon 3.00
+    // / 15.00 / 0.15, 3.30 / 16.50 / 0.165; Hydrogen 1.50 / 7.50 / 0.075, 1.65
+    // / 8.25 / 0.0825. Their cache-write fee is "effective January 12, 2027",
+    // so until then the write columns are the input rate.
+    (
+        "google/gemini-4-carbon",
+        (4_400_000, 22_000_000, 220_000),
+        None,
+    ),
+    (
+        "google/gemini-4-argon",
+        (4_400_000, 22_000_000, 220_000),
+        None,
+    ),
+    (
+        "google/gemini-4-neon",
+        (3_300_000, 16_500_000, 165_000),
+        None,
+    ),
+    (
+        "google/gemini-4-hydrogen",
+        (1_650_000, 8_250_000, 82_500),
+        None,
+    ),
     // Gemini 3.8 Flash: standard 1.50 / 7.50, cached 0.15 global;
     // 1.65 / 8.25, cached 0.165 non-global.
     (
@@ -528,9 +593,12 @@ type Rates = (i64, i64, i64, i64, i64);
 /// cache writes there is no write fee and the write rate is the input rate.
 /// The page's regional-processing (data residency) uplift, +10 percent for
 /// models released on or after 2026-03-05, is opt-in and not in the id, so it
-/// is the operator file's job. "GPT-5.6 Sol's promotional pricing is available
-/// at least through November 21, 2026" names no rate; the row is the table's
-/// 4 / 20 (the dearer, and the only one written down).
+/// is the operator file's job. Until 2026-12-09 gpt-5.6-sol was the table's
+/// 4 / 20 of 2026-10-13 beside a promotional note naming no rate; the page read
+/// that day lists 5.00 / 30.00, cached 0.50, 30m write 6.25, and 10 / 45 / 1.00
+/// / 12.50 above 272K, so the row is that (it had been under-charging by a
+/// fifth on input and a third on output). Every other OpenAI rate below was
+/// re-confirmed on 2026-12-09.
 const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
     (
         "gpt-6-astra",
@@ -577,8 +645,8 @@ const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
     ),
     (
         "gpt-5.6-sol",
-        (4_000_000, 20_000_000, 400_000, 5_000_000, 5_000_000),
-        Some((8_000_000, 30_000_000, 800_000, 10_000_000, 10_000_000)),
+        (5_000_000, 30_000_000, 500_000, 6_250_000, 6_250_000),
+        Some((10_000_000, 45_000_000, 1_000_000, 12_500_000, 12_500_000)),
     ),
     (
         "gpt-5.6-terra",
@@ -751,7 +819,7 @@ fn regional(p: ModelPrice) -> ModelPrice {
 
 /// The price book used by `tokenfuse serve`, before any `TOKENFUSE_PRICE_BOOK`
 /// override. Illustrative generic entries, every Claude id in [`CLAUDE`],
-/// every Gemini id in [`GEMINI`], every OpenAI id in [`OPENAI`] and every id
+/// every Gemini id in [`GEMINI_API`] and [`GEMINI`], every OpenAI id in [`OPENAI`] and every id
 /// in [`FIRST_PARTY`], each with its long-prompt tier where the vendor lists
 /// one, so common calls price exactly instead of falling back to the
 /// conservative generic rate.
@@ -808,12 +876,9 @@ pub fn default_price_book() -> PriceBook {
             }
         }
     }
-    // Google, on the Gemini API (see `GEMINI_API`).
-    for (id, (i, o, r)) in GEMINI_API {
-        book.insert(*id, gemini(*i, *o, *r));
-    }
-    // Google, on Vertex AI's OpenAI-compatible endpoint (see `GEMINI`).
-    for (id, (i, o, r), long) in GEMINI {
+    // Google, on the Gemini API (see `GEMINI_API`) and on Vertex AI's
+    // OpenAI-compatible endpoint (see `GEMINI`).
+    for (id, (i, o, r), long) in GEMINI_API.iter().chain(GEMINI) {
         book.insert(*id, gemini(*i, *o, *r));
         if let Some((i, o, r)) = long {
             book.insert_long_context(
@@ -1076,22 +1141,28 @@ mod tests {
         ]
     }
 
-    /// Gemini 4 on the Gemini API, read 2026-11-23 from
-    /// <https://aistudio.google.com/docs/pricing> and written out by hand:
-    /// Carbon and Argon at the price in effect that day (the promotional rate,
-    /// through 2026-11-30), no cache-write charge, so both write columns are the
-    /// input rate.
-    #[test]
-    fn gemini_4_on_the_gemini_api_prices_at_its_list_rate() {
-        let book = default_price_book();
-        for (id, want) in [
+    /// The Gemini API by the bare ids it takes, read 2026-12-09 from
+    /// <https://aistudio.google.com/docs/pricing> and
+    /// <https://aistudio.google.com/docs/deprecations>, written out by hand.
+    /// No cache-write charge, so both write columns are the input rate.
+    /// Carbon and Argon at 4.00 / 20.00 / 0.20, their price since 2026-12-01
+    /// (until this test the rows were still the promotional 2.00 / 10.00 of
+    /// November, half the bill). An id the API reroutes is priced at the
+    /// replacement's rate, which is what the page says it is billed at:
+    /// gemini-2.5-pro and gemini-3.7-flash at 3.8 Flash, gemini-2.5-flash at
+    /// 3.5 Flash-Lite, gemini-3.5-flash at 3.6 Flash. 3.6 and 3.8 Flash at the
+    /// rate in effect on the day read, the introductory one.
+    fn expected_gemini_api_rows() -> Vec<(&'static str, Rates)> {
+        let flash_3_8: Rates = (750_000, 3_750_000, 75_000, 750_000, 750_000);
+        let flash_lite_3_5: Rates = (300_000, 2_500_000, 30_000, 300_000, 300_000);
+        vec![
             (
                 "gemini-4-carbon",
-                (2_000_000, 10_000_000, 100_000, 2_000_000, 2_000_000),
+                (4_000_000, 20_000_000, 200_000, 4_000_000, 4_000_000),
             ),
             (
                 "gemini-4-argon",
-                (2_000_000, 10_000_000, 100_000, 2_000_000, 2_000_000),
+                (4_000_000, 20_000_000, 200_000, 4_000_000, 4_000_000),
             ),
             (
                 "gemini-4-neon",
@@ -1101,7 +1172,32 @@ mod tests {
                 "gemini-4-hydrogen",
                 (1_500_000, 7_500_000, 75_000, 1_500_000, 1_500_000),
             ),
-        ] {
+            ("gemini-3.8-flash", flash_3_8),
+            ("gemini-3.7-flash", flash_3_8),
+            ("gemini-3.6-flash", flash_3_8),
+            ("gemini-3.5-flash", flash_3_8),
+            ("gemini-3.5-flash-lite", flash_lite_3_5),
+            (
+                "gemini-3.1-flash-lite",
+                (250_000, 1_500_000, 25_000, 250_000, 250_000),
+            ),
+            (
+                "gemini-3.1-pro-preview",
+                (2_000_000, 12_000_000, 200_000, 2_000_000, 2_000_000),
+            ),
+            ("gemini-2.5-pro", flash_3_8),
+            ("gemini-2.5-flash", flash_lite_3_5),
+            (
+                "gemini-2.5-flash-lite",
+                (100_000, 400_000, 10_000, 100_000, 100_000),
+            ),
+        ]
+    }
+
+    #[test]
+    fn gemini_4_on_the_gemini_api_prices_at_its_list_rate() {
+        let book = default_price_book();
+        for (id, want) in expected_gemini_api_rows() {
             assert!(book.is_known(id), "{id} has a row");
             let p = book.price(id).unwrap();
             assert_eq!(
@@ -1115,6 +1211,32 @@ mod tests {
                 want,
                 "{id}"
             );
+        }
+    }
+
+    /// The deprecations page, read 2026-12-09: since 2026-12-01 a call to
+    /// gemini-2.5-pro is served by gemini-3.8-flash "at Gemini 3.8 Flash
+    /// rates", and gemini-2.5-flash by gemini-3.5-flash-lite at its rates. A
+    /// 2,900-token prompt with 400 output tokens on gemini-2.5-pro costs what
+    /// the same call on 3.8 Flash costs: 2,900 x 0.75 + 400 x 3.75 = 3675
+    /// micro-USD, not 2.5 Pro's old 1.25 / 10.00 (7625).
+    #[test]
+    fn a_rerouted_gemini_api_id_costs_what_its_replacement_costs() {
+        let book = default_price_book();
+        let usage = Usage {
+            input_tokens: 2_900,
+            output_tokens: 400,
+            ..Default::default()
+        };
+        assert_eq!(book.cost("gemini-2.5-pro", &usage), Some(Microusd(3_675)));
+        for (old, new) in [
+            ("gemini-2.5-pro", "gemini-3.8-flash"),
+            ("gemini-3.7-flash", "gemini-3.8-flash"),
+            ("gemini-2.5-flash", "gemini-3.5-flash-lite"),
+            ("gemini-3.5-flash", "gemini-3.6-flash"),
+        ] {
+            assert!(book.is_known(old) && book.is_known(new), "{old}, {new}");
+            assert_eq!(book.cost(old, &usage), book.cost(new, &usage), "{old}");
         }
     }
 
@@ -1194,11 +1316,26 @@ mod tests {
     /// because the id does not say which endpoint served it (the location is
     /// in the URL); Gemini 2.5 Pro's base rate is its "<= 200K" one, the
     /// "> 200K" one being its long-prompt tier (invariant 99); Gemini 3.6, 3.7 and 3.8 Flash at the standard rate, not
-    /// the introductory one paid back as a credit.
+    /// the introductory one paid back as a credit. Gemini 4 read 2026-12-09
+    /// from the same page: Carbon and Argon 4.40 / 22.00 / 0.22 non-global
+    /// since 2026-12-01, Neon 3.30 / 16.50 / 0.165, Hydrogen 1.65 / 8.25 /
+    /// 0.0825; their cache-write fee starts 2027-01-12, so the write columns
+    /// are the input rate until then.
     fn expected_gemini_rows() -> Vec<(&'static str, Rates)> {
         // (input, output, cached input, cache write, 1-hour cache write)
         let flash_3_8: Rates = (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000);
+        let carbon: Rates = (4_400_000, 22_000_000, 220_000, 4_400_000, 4_400_000);
         vec![
+            ("google/gemini-4-carbon", carbon),
+            ("google/gemini-4-argon", carbon),
+            (
+                "google/gemini-4-neon",
+                (3_300_000, 16_500_000, 165_000, 3_300_000, 3_300_000),
+            ),
+            (
+                "google/gemini-4-hydrogen",
+                (1_650_000, 8_250_000, 82_500, 1_650_000, 1_650_000),
+            ),
             ("google/gemini-3.8-flash", flash_3_8),
             ("google/gemini-3.8-flash-cyber", flash_3_8),
             ("google/gemini-3.7-flash", flash_3_8),
@@ -1365,9 +1502,11 @@ mod tests {
                 (2_000_000, 10_000_000, 200_000, 2_500_000, 2_500_000),
             ),
             ("gpt-6-luna", (100_000, 500_000, 10_000, 125_000, 125_000)),
+            // Read again 2026-12-09: 5.00 / 30.00, cached 0.50, 30m write
+            // 6.25 (the table's 4 / 20 of 2026-10-13 is gone).
             (
                 "gpt-5.6-sol",
-                (4_000_000, 20_000_000, 400_000, 5_000_000, 5_000_000),
+                (5_000_000, 30_000_000, 500_000, 6_250_000, 6_250_000),
             ),
             (
                 "gpt-5.6-terra",
@@ -1782,7 +1921,8 @@ mod tests {
     }
 
     /// Every long-prompt tier in the shipped book, written out by hand from
-    /// the vendors' pages read 2026-10-13: (id, the prompt length it starts
+    /// the vendors' pages read 2026-10-13 (gpt-5.6-sol's and the bare
+    /// gemini-3.1-pro-preview's on 2026-12-09): (id, the prompt length it starts
     /// ABOVE, the long rate). The set of tiered ids is exactly this list, so a
     /// tier cannot be added or dropped without this test changing.
     #[test]
@@ -1799,6 +1939,11 @@ mod tests {
             ("eu.anthropic.claude-haiku-5-5", 100_000, haiku_r),
             ("jp.anthropic.claude-haiku-5-5", 100_000, haiku_r),
             ("au.anthropic.claude-haiku-5-5", 100_000, haiku_r),
+            (
+                "gemini-3.1-pro-preview",
+                200_000,
+                (4_000_000, 18_000_000, 400_000, 4_000_000, 4_000_000),
+            ),
             (
                 "google/gemini-2.5-pro",
                 200_000,
@@ -1827,7 +1972,7 @@ mod tests {
             (
                 "gpt-5.6-sol",
                 272_000,
-                (8_000_000, 30_000_000, 800_000, 10_000_000, 10_000_000),
+                (10_000_000, 45_000_000, 1_000_000, 12_500_000, 12_500_000),
             ),
             (
                 "gpt-5.6-terra",

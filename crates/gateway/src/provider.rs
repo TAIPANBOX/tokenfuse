@@ -1248,8 +1248,9 @@ mod tests {
     // GPT-5.6 and later bill a cache write at 1.25x input, and the Chat
     // Completions usage reports it as `prompt_tokens_details.cache_write_tokens`
     // beside `cached_tokens`, both INSIDE `prompt_tokens`. The rate below is
-    // gpt-5.6-sol's (4 input / 20 output / 0.40 cached / 5 cache write, USD per
-    // Mtok), written out by hand, not read from the book.
+    // the one gpt-5.6-sol carried on 2026-10-13 (4 input / 20 output / 0.40
+    // cached / 5 cache write, USD per Mtok), written out by hand, not read from
+    // the book: the test is about the parser, so it keeps that rate.
     fn gpt_5_6_sol() -> ModelPrice {
         ModelPrice {
             input_per_mtok: Microusd(4_000_000),
