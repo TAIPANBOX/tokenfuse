@@ -664,8 +664,7 @@ async fn handle_call(
     // The instant this call is admitted (invariant 156): every price below is
     // the book's on this date, and the settlement guard keeps it.
     let admitted_at = now_millis();
-    // RED-FIRST STUB: replaced by the implementation in the next commit.
-    *retired = None;
+    *retired = crate::modelwatch::retired_header(&st.prices, &parsed.model, admitted_at);
 
     // No run id → unmanaged pass-through (drop-in safe), unless the operator
     // has said that a call which cannot be metered is not a call this gateway

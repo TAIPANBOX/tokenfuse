@@ -161,9 +161,7 @@ pub fn settle_amount_at(
         .as_ref()
         .map(|p| p.answered_models.clone())
         .unwrap_or_default();
-    // RED-FIRST STUB: replaced by the implementation in the next commit.
-    let raising: Vec<String> = Vec::new();
-    let _ = &answered;
+    let raising = crate::modelwatch::raising_models(prices, model, &answered, at);
     let price = |u: &Usage| -> Option<Microusd> {
         let book = prices
             .cost_at(model, u, at.admitted)?

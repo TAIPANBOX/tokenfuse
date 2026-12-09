@@ -462,8 +462,7 @@ impl PriceBook {
                 ..
             })
         ) {
-            // RED-FIRST STUB: replaced by the implementation in the next commit.
-            let _ = model;
+            self.priced_by_replacement.insert(model.to_string());
         } else {
             self.priced_by_replacement.remove(model);
         }
