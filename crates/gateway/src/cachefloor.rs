@@ -294,6 +294,32 @@ pub async fn run(dir: &str, args: &[String]) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// The longest key, agent or model id the table prints in full.
+const MAX_SHOWN: usize = 128;
+
+/// A caller-chosen id as the table prints it: a control, bidirectional or
+/// zero-width character becomes `?`, so an agent id or model name cannot
+/// write escape sequences to the operator's terminal, and a long one is cut
+/// at [`MAX_SHOWN`] characters and marked. The JSON form carries the id as
+/// sent, escaped by the encoder.
+fn shown(id: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || ('\u{200b}'..='\u{200f}').contains(&c)
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c)
+    };
+    let mut out: String = id
+        .chars()
+        .take(MAX_SHOWN)
+        .map(|c| if hidden(c) { '?' } else { c })
+        .collect();
+    if id.chars().nth(MAX_SHOWN).is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
 /// The human table.
 pub fn render(dir: &str, r: &Report) -> String {
     let mut s = format!(
@@ -311,9 +337,9 @@ pub fn render(dir: &str, r: &Report) -> String {
         s.push_str(&format!(
             "  {} key={} agent={} model={} floor={} calls={} mean_prompt={} below={}.{}% yearly={}\n",
             if f.short_of_floor { "SHORT" } else { "ok   " },
-            f.key_id,
-            f.agent_id,
-            f.model,
+            shown(&f.key_id),
+            shown(&f.agent_id),
+            shown(&f.model),
             floor,
             f.calls,
             f.mean_prompt_tokens,
@@ -544,6 +570,19 @@ mod tests {
                 assert!(f.below_floor_calls <= f.calls && f.below_floor_permille <= 1_000);
             }
         }
+    }
+
+    /// Key, agent and model ids are the caller's: the table never prints a
+    /// control or bidirectional character from them, and cuts a long one.
+    #[test]
+    fn a_hostile_id_cannot_write_to_the_operators_terminal() {
+        let mut c = call(0, "gemini-2.5-pro", 2_900);
+        c.agent_id = "agent://x/\u{1b}[2J\u{202e}evil".into();
+        c.key_id = "k".repeat(1_000);
+        let text = render("/t", &analyze(&[c], &default_price_book(), 0));
+        assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}'), "{text:?}");
+        assert!(text.contains("agent=agent://x/?[2J?evil"), "{text}");
+        assert!(text.contains(&format!("key={}...", "k".repeat(128))), "{text}");
     }
 
     #[test]
