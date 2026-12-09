@@ -1427,10 +1427,17 @@ run_case "retired: an answer keeping a rerouted id ignores its own row" fail \
 # --- invariant 157: a row's price follows its schedule --------------------
 #
 # Not a scripts/*.sh gate: held by cargo test (and by invariant 156's gate,
-# which keeps production on the dated path). Five mutants, each silent on the
-# money: a step never taken, a step's window priced as its far side, an
-# operator's row still following the vendor's schedule, a step's tier
-# ignored, and a dated cache write dropped from the data.
+# which keeps production on the dated path). Seventeen mutants, each silent
+# on the money or on what is published: a step never taken, a step's window
+# priced as its far side, an operator's row still following the vendor's
+# schedule, a step's tier ignored, a dated cache write dropped from the data,
+# a step in its window ending the walk, two steps on one date accepted, a step
+# dropping the row's tier, an operator's row dropping a schedule silently, a
+# rerouted id priced without the schedule; and from a review of these: Neon's
+# step input moved, a Gemini API step's write left at the old rate, the Neon
+# row edited without its step, a rerouted id published as not announced, an
+# empty schedule accepted, a tier given after a tierless schedule, and the
+# dropped schedule's note naming no rerouted id.
 run_case "dated: a step never taken" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
 	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::After => current = step.cost(usage),", "                    Phase::After => {}")')" \
@@ -1480,6 +1487,41 @@ run_case "dated: a rerouted id priced without the schedule" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
 	"$(py 'edit("crates/core/src/pricing.rs", "        let own = self.own_cost_at(model, usage, at_millis)?;", "        let own = self.cost(model, usage)?;")')" \
 	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: Neon's step input moved" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "(3_300_000, 16_500_000, 165_000, 4_125_000, 4_125_000)", "(3_000_000, 16_500_000, 165_000, 4_125_000, 4_125_000)")')" \
+	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: a Gemini API step's write left at the old rate" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "(1_500_000, 7_500_000, 150_000, 1_500_000, 1_500_000)", "(1_500_000, 7_500_000, 150_000, 750_000, 1_500_000)")')" \
+	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: the Neon row edited without its step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::a_steps_unchanged_columns_are_the_rows_own" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-4-neon\",\n        (3_300_000, 16_500_000, 165_000),", "        \"google/gemini-4-neon\",\n        (3_000_000, 16_500_000, 165_000),")')" \
+	"a_steps_unchanged_columns_are_the_rows_own ... FAILED"
+
+run_case "dated: a rerouted id published as not announced" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_rerouted_id_publishes_the_schedule_it_is_charged_on" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "Schedule::NotAnnounced => match followed(book, model) {", "Schedule::NotAnnounced => match followed(book, model).filter(|_| model.is_empty()) {")')" \
+	"a_rerouted_id_publishes_the_schedule_it_is_charged_on ... FAILED"
+
+run_case "dated: an empty schedule accepted" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                if steps.is_empty() {", "                if steps.is_empty() && model.is_empty() {")')" \
+	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
+
+run_case "dated: a tier given after a tierless schedule" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            if steps.iter().any(|step| step.long.is_none()) {", "            if steps.iter().any(|step| step.long.is_none()) && model.is_empty() {")')" \
+	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
+
+run_case "dated: the dropped schedule's note names no rerouted id" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricefile::tests::an_operator_row_replaces_the_base_rate_and_drops_the_tier" \
+	"$(py 'edit("crates/gateway/src/pricefile.rs", ".filter(|id| *id != model && book.served_by_at(", ".filter(|id| id.is_empty() && *id != model && book.served_by_at(")')" \
+	"an_operator_row_replaces_the_base_rate_and_drops_the_tier ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #

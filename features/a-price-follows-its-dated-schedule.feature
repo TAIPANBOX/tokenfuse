@@ -18,16 +18,21 @@ Feature: A row's price follows its dated schedule
   # @test:every_row_in_the_shipped_book_has_a_schedule
   # @test:schedules_are_published_beside_the_rates
   # @test:the_price_book_route_lists_when_each_price_ends_and_what_follows
+  # @test:a_rerouted_id_publishes_the_schedule_it_is_charged_on
   Scenario: Every row says when its price ends and what follows
     Given the shipped price book
     When any id in it is asked for its schedule
     Then it answers with the day its price ends and the dated price after it, or that no change is announced
+    And an id rerouted to a model with a dated price follows that model's schedule, naming it
 
   # @test:dated_prices_are_the_vendors_written_out_by_hand
+  # @test:a_steps_unchanged_columns_are_the_rows_own
   Scenario: Gemini 3.8 Flash on the Gemini API changes price on 2027-01-01
     Given a call to gemini-3.8-flash, or to an id the Gemini API reroutes to it
     When it is made on 2026-12-30 and again on 2027-01-02
     Then the first is charged 0.75 / 3.75 / 0.075 per Mtok and the second 1.50 / 7.50 / 0.15
+    And every rate, the writes included, is checked on both sides of each step
+    And a column a step does not change equals the row's own, so editing the row cannot be undone on the step's date
 
   # @test:a_scheduled_price_takes_effect_on_its_date
   # @test:steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id
@@ -51,13 +56,16 @@ Feature: A row's price follows its dated schedule
     And two steps on one date are refused rather than read in table order
 
   # @test:a_step_that_would_drop_the_rows_long_tier_is_refused
+  # @test:a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused
   Scenario: A step on a row with a long-prompt tier writes its own tier
     Given a row priced higher above 200K prompt tokens
     When a dated step names no long-prompt tier
     Then the schedule is refused, so a long prompt is never priced at the step's base rate
+    And a tier given after such a schedule is refused too, and a schedule with no steps is not one
 
   # @test:an_operator_row_replaces_the_base_rate_and_drops_the_tier
   Scenario: An operator's row that drops a dated schedule says so
     Given TOKENFUSE_PRICE_BOOK sets a row for gemini-3.8-flash
     When the gateway starts
     Then the price book report names it among the ids whose schedule was dropped
+    And the startup log names the step's date and the rerouted ids that lose the step with it

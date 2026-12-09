@@ -31,7 +31,9 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
 use serde::Serialize;
-use tokenfuse_core::{Day, LongContext, ModelPrice, PriceBook, Schedule};
+use tokenfuse_core::{
+    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, Schedule,
+};
 
 /// How many fallback-priced model ids the report lists. They are caller
 /// chosen, so the list is bounded in count here and in length below; the
@@ -109,43 +111,90 @@ pub struct LongContextStep {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ScheduleRow {
     pub model: String,
-    /// `not_announced` or `steps`.
+    /// `not_announced`, `steps`, or `follows`: an id the vendor reroutes is
+    /// priced as the model that serves it, so its price moves on that model's
+    /// steps (those from the reroute's date on), which this row then carries.
     pub status: &'static str,
+    /// For `follows`, the model whose dated price the id is charged at.
+    pub via: Option<String>,
     /// The last day of the row's current price, `None` when no change is
     /// announced (the day before the first step).
     pub price_ends: Option<String>,
     pub steps: Vec<StepRow>,
 }
 
-/// Every schedule in the book, sorted by model.
+/// Every schedule in the book, sorted by model. An id with no steps of its
+/// own that the book prices as the model serving it after a reroute follows
+/// that model's steps from the reroute's date on (`gemini-3.7-flash` is
+/// charged 3.8 Flash's 1.50 from 2027-01-01, and says so here).
 pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
+    let step_rows = |steps: &[&tokenfuse_core::PriceStep]| -> Vec<StepRow> {
+        steps
+            .iter()
+            .map(|s| StepRow {
+                from: s.from.to_string(),
+                rates: Rates::from(s.price),
+                long_context: s.long.map(|t| LongContextStep {
+                    above_prompt_tokens: t.above_prompt_tokens,
+                    rates: Rates::from(t.price),
+                }),
+            })
+            .collect()
+    };
     book.schedule_entries()
         .into_iter()
         .map(|(model, sch)| match sch {
-            Schedule::NotAnnounced => ScheduleRow {
-                model: model.to_string(),
-                status: "not_announced",
-                price_ends: None,
-                steps: Vec::new(),
+            Schedule::NotAnnounced => match followed(book, model) {
+                Some((via, steps)) => ScheduleRow {
+                    model: model.to_string(),
+                    status: "follows",
+                    price_ends: steps.first().map(|s| day_before(s.from).to_string()),
+                    steps: step_rows(&steps),
+                    via: Some(via),
+                },
+                None => ScheduleRow {
+                    model: model.to_string(),
+                    status: "not_announced",
+                    via: None,
+                    price_ends: None,
+                    steps: Vec::new(),
+                },
             },
             Schedule::Steps(steps) => ScheduleRow {
                 model: model.to_string(),
                 status: "steps",
+                via: None,
                 price_ends: steps.first().map(|s| day_before(s.from).to_string()),
-                steps: steps
-                    .iter()
-                    .map(|s| StepRow {
-                        from: s.from.to_string(),
-                        rates: Rates::from(s.price),
-                        long_context: s.long.map(|t| LongContextStep {
-                            above_prompt_tokens: t.above_prompt_tokens,
-                            rates: Rates::from(t.price),
-                        }),
-                    })
-                    .collect(),
+                steps: step_rows(&steps.iter().collect::<Vec<_>>()),
             },
         })
         .collect()
+}
+
+/// The model a rerouted id is priced as once every reroute it is in has
+/// taken effect, and that model's steps from the id's reroute date on.
+/// `None` for an id the book does not price by its replacement (none
+/// announced, a refusal, or an operator's row).
+fn followed<'a>(
+    book: &'a PriceBook,
+    model: &str,
+) -> Option<(String, Vec<&'a tokenfuse_core::PriceStep>)> {
+    let on = match book.lifecycle(model)? {
+        Lifecycle::Retires(r) if matches!(r.then, AfterRetirement::ServedBy(_)) => r.on,
+        _ => return None,
+    };
+    if !book.priced_by_replacement(model) {
+        return None;
+    }
+    let via = book.served_by_at(model, i64::MAX)?;
+    let steps = match book.schedule(&via) {
+        Some(Schedule::Steps(steps)) => steps
+            .iter()
+            .filter(|s| on.is_none_or(|d| s.from >= d))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((via, steps))
 }
 
 /// The calendar day before `d`.
@@ -391,8 +440,38 @@ mod tests {
 
 #[cfg(test)]
 mod schedule_tests {
-    use super::day_before;
+    use super::{day_before, schedule_rows};
     use tokenfuse_core::Day;
+
+    /// A rerouted id is charged at the model that serves it, so its published
+    /// schedule is that model's: `gemini-3.7-flash` and `gemini-2.5-pro`
+    /// follow 3.8 Flash to 1.50 on 2027-01-01, `gemini-3.5-flash` follows 3.6
+    /// Flash, and a row with no reroute and no step still says none is
+    /// announced.
+    #[test]
+    fn a_rerouted_id_publishes_the_schedule_it_is_charged_on() {
+        let rows = schedule_rows(&crate::pricebook::default_price_book());
+        let row = |id: &str| rows.iter().find(|r| r.model == id).cloned().unwrap();
+        for (id, via) in [
+            ("gemini-3.7-flash", "gemini-3.8-flash"),
+            ("gemini-2.5-pro", "gemini-3.8-flash"),
+            ("gemini-3.5-flash", "gemini-3.6-flash"),
+        ] {
+            let r = row(id);
+            assert_eq!(r.status, "follows", "{id}");
+            assert_eq!(r.via.as_deref(), Some(via), "{id}");
+            assert_eq!(r.price_ends.as_deref(), Some("2026-12-31"), "{id}");
+            assert_eq!(r.steps[0].from, "2027-01-01", "{id}");
+            assert_eq!(r.steps[0].rates.input_per_mtok_microusd, 1_500_000, "{id}");
+        }
+        let luna = row("gpt-6-luna");
+        assert_eq!(
+            (luna.status, luna.via, luna.price_ends),
+            ("not_announced", None, None)
+        );
+        // A refused id is not priced as its replacement, so it follows nothing.
+        assert_eq!(row("gpt-4o").status, "not_announced");
+    }
 
     /// The day before a date, across a month, a year and a leap day.
     #[test]

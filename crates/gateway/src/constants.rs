@@ -683,6 +683,11 @@ mod tests {
         );
         assert_eq!(row("gpt-6-luna")["status"], "not_announced");
         assert!(row("gpt-6-luna")["price_ends"].is_null());
+        // A rerouted id follows the schedule of the model it is charged as.
+        let rerouted = row("gemini-3.7-flash");
+        assert_eq!(rerouted["status"], "follows");
+        assert_eq!(rerouted["via"], "gemini-3.8-flash");
+        assert_eq!(rerouted["price_ends"], "2026-12-31");
     }
 
     /// The FOCUS export's columns are what a FinOps console reads (CostCrew's

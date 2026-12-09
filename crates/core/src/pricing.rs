@@ -428,6 +428,15 @@ impl PriceBook {
         if !self.prices.contains_key(model) {
             return false;
         }
+        // A schedule whose steps name no tier was accepted for a row without
+        // one; giving the row a tier afterwards would leave those steps
+        // dropping it on their date, which `insert_schedule` refuses. Refused
+        // here too, whichever order the two are called in.
+        if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
+            if steps.iter().any(|step| step.long.is_none()) {
+                return false;
+            }
+        }
         self.long_context.insert(model.to_string(), tier);
         true
     }
@@ -514,6 +523,10 @@ impl PriceBook {
         }
         let schedule = match schedule {
             Schedule::Steps(mut steps) => {
+                // No steps is not a schedule: `NotAnnounced` says that.
+                if steps.is_empty() {
+                    return false;
+                }
                 steps.sort_by_key(|s| s.from);
                 if steps.windows(2).any(|w| w[0].from == w[1].from) {
                     return false;
@@ -1072,6 +1085,31 @@ mod tests {
 
     /// A step on a row that has a long-prompt tier must name its own tier: a
     /// step with none would price every long prompt at the step's base rate.
+    /// A tier given to a row after a schedule whose steps name none is
+    /// refused, as the schedule would be in the other order; and an empty
+    /// list of steps is not a schedule.
+    #[test]
+    fn a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let mut b = PriceBook::new().with("m", p(1.0));
+        assert!(b.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: Day::new(2027, 1, 1),
+                price: p(2.0),
+                long: None,
+            }]),
+        ));
+        let tier = LongContext {
+            above_prompt_tokens: 200_000,
+            price: p(4.0),
+        };
+        assert!(!b.insert_long_context("m", tier));
+        assert_eq!(b.long_context("m"), None);
+        assert!(!b.insert_schedule("m", Schedule::Steps(Vec::new())));
+        assert!(matches!(b.schedule("m"), Some(Schedule::Steps(s)) if s.len() == 1));
+    }
+
     #[test]
     fn a_step_that_would_drop_the_rows_long_tier_is_refused() {
         let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
