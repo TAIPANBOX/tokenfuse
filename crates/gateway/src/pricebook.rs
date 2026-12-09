@@ -1076,22 +1076,28 @@ mod tests {
         ]
     }
 
-    /// Gemini 4 on the Gemini API, read 2026-11-23 from
-    /// <https://aistudio.google.com/docs/pricing> and written out by hand:
-    /// Carbon and Argon at the price in effect that day (the promotional rate,
-    /// through 2026-11-30), no cache-write charge, so both write columns are the
-    /// input rate.
-    #[test]
-    fn gemini_4_on_the_gemini_api_prices_at_its_list_rate() {
-        let book = default_price_book();
-        for (id, want) in [
+    /// The Gemini API by the bare ids it takes, read 2026-12-09 from
+    /// <https://aistudio.google.com/docs/pricing> and
+    /// <https://aistudio.google.com/docs/deprecations>, written out by hand.
+    /// No cache-write charge, so both write columns are the input rate.
+    /// Carbon and Argon at 4.00 / 20.00 / 0.20, their price since 2026-12-01
+    /// (until this test the rows were still the promotional 2.00 / 10.00 of
+    /// November, half the bill). An id the API reroutes is priced at the
+    /// replacement's rate, which is what the page says it is billed at:
+    /// gemini-2.5-pro and gemini-3.7-flash at 3.8 Flash, gemini-2.5-flash at
+    /// 3.5 Flash-Lite, gemini-3.5-flash at 3.6 Flash. 3.6 and 3.8 Flash at the
+    /// rate in effect on the day read, the introductory one.
+    fn expected_gemini_api_rows() -> Vec<(&'static str, Rates)> {
+        let flash_3_8: Rates = (750_000, 3_750_000, 75_000, 750_000, 750_000);
+        let flash_lite_3_5: Rates = (300_000, 2_500_000, 30_000, 300_000, 300_000);
+        vec![
             (
                 "gemini-4-carbon",
-                (2_000_000, 10_000_000, 100_000, 2_000_000, 2_000_000),
+                (4_000_000, 20_000_000, 200_000, 4_000_000, 4_000_000),
             ),
             (
                 "gemini-4-argon",
-                (2_000_000, 10_000_000, 100_000, 2_000_000, 2_000_000),
+                (4_000_000, 20_000_000, 200_000, 4_000_000, 4_000_000),
             ),
             (
                 "gemini-4-neon",
@@ -1101,7 +1107,32 @@ mod tests {
                 "gemini-4-hydrogen",
                 (1_500_000, 7_500_000, 75_000, 1_500_000, 1_500_000),
             ),
-        ] {
+            ("gemini-3.8-flash", flash_3_8),
+            ("gemini-3.7-flash", flash_3_8),
+            ("gemini-3.6-flash", flash_3_8),
+            ("gemini-3.5-flash", flash_3_8),
+            ("gemini-3.5-flash-lite", flash_lite_3_5),
+            (
+                "gemini-3.1-flash-lite",
+                (250_000, 1_500_000, 25_000, 250_000, 250_000),
+            ),
+            (
+                "gemini-3.1-pro-preview",
+                (2_000_000, 12_000_000, 200_000, 2_000_000, 2_000_000),
+            ),
+            ("gemini-2.5-pro", flash_3_8),
+            ("gemini-2.5-flash", flash_lite_3_5),
+            (
+                "gemini-2.5-flash-lite",
+                (100_000, 400_000, 10_000, 100_000, 100_000),
+            ),
+        ]
+    }
+
+    #[test]
+    fn gemini_4_on_the_gemini_api_prices_at_its_list_rate() {
+        let book = default_price_book();
+        for (id, want) in expected_gemini_api_rows() {
             assert!(book.is_known(id), "{id} has a row");
             let p = book.price(id).unwrap();
             assert_eq!(
@@ -1115,6 +1146,32 @@ mod tests {
                 want,
                 "{id}"
             );
+        }
+    }
+
+    /// The deprecations page, read 2026-12-09: since 2026-12-01 a call to
+    /// gemini-2.5-pro is served by gemini-3.8-flash "at Gemini 3.8 Flash
+    /// rates", and gemini-2.5-flash by gemini-3.5-flash-lite at its rates. A
+    /// 2,900-token prompt with 400 output tokens on gemini-2.5-pro costs what
+    /// the same call on 3.8 Flash costs: 2,900 x 0.75 + 400 x 3.75 = 3675
+    /// micro-USD, not 2.5 Pro's old 1.25 / 10.00 (7625).
+    #[test]
+    fn a_rerouted_gemini_api_id_costs_what_its_replacement_costs() {
+        let book = default_price_book();
+        let usage = Usage {
+            input_tokens: 2_900,
+            output_tokens: 400,
+            ..Default::default()
+        };
+        assert_eq!(book.cost("gemini-2.5-pro", &usage), Some(Microusd(3_675)));
+        for (old, new) in [
+            ("gemini-2.5-pro", "gemini-3.8-flash"),
+            ("gemini-3.7-flash", "gemini-3.8-flash"),
+            ("gemini-2.5-flash", "gemini-3.5-flash-lite"),
+            ("gemini-3.5-flash", "gemini-3.6-flash"),
+        ] {
+            assert!(book.is_known(old) && book.is_known(new), "{old}, {new}");
+            assert_eq!(book.cost(old, &usage), book.cost(new, &usage), "{old}");
         }
     }
 
@@ -1194,11 +1251,26 @@ mod tests {
     /// because the id does not say which endpoint served it (the location is
     /// in the URL); Gemini 2.5 Pro's base rate is its "<= 200K" one, the
     /// "> 200K" one being its long-prompt tier (invariant 99); Gemini 3.6, 3.7 and 3.8 Flash at the standard rate, not
-    /// the introductory one paid back as a credit.
+    /// the introductory one paid back as a credit. Gemini 4 read 2026-12-09
+    /// from the same page: Carbon and Argon 4.40 / 22.00 / 0.22 non-global
+    /// since 2026-12-01, Neon 3.30 / 16.50 / 0.165, Hydrogen 1.65 / 8.25 /
+    /// 0.0825; their cache-write fee starts 2027-01-12, so the write columns
+    /// are the input rate until then.
     fn expected_gemini_rows() -> Vec<(&'static str, Rates)> {
         // (input, output, cached input, cache write, 1-hour cache write)
         let flash_3_8: Rates = (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000);
+        let carbon: Rates = (4_400_000, 22_000_000, 220_000, 4_400_000, 4_400_000);
         vec![
+            ("google/gemini-4-carbon", carbon),
+            ("google/gemini-4-argon", carbon),
+            (
+                "google/gemini-4-neon",
+                (3_300_000, 16_500_000, 165_000, 3_300_000, 3_300_000),
+            ),
+            (
+                "google/gemini-4-hydrogen",
+                (1_650_000, 8_250_000, 82_500, 1_650_000, 1_650_000),
+            ),
             ("google/gemini-3.8-flash", flash_3_8),
             ("google/gemini-3.8-flash-cyber", flash_3_8),
             ("google/gemini-3.7-flash", flash_3_8),
@@ -1365,9 +1437,11 @@ mod tests {
                 (2_000_000, 10_000_000, 200_000, 2_500_000, 2_500_000),
             ),
             ("gpt-6-luna", (100_000, 500_000, 10_000, 125_000, 125_000)),
+            // Read again 2026-12-09: 5.00 / 30.00, cached 0.50, 30m write
+            // 6.25 (the table's 4 / 20 of 2026-10-13 is gone).
             (
                 "gpt-5.6-sol",
-                (4_000_000, 20_000_000, 400_000, 5_000_000, 5_000_000),
+                (5_000_000, 30_000_000, 500_000, 6_250_000, 6_250_000),
             ),
             (
                 "gpt-5.6-terra",
@@ -1800,6 +1874,11 @@ mod tests {
             ("jp.anthropic.claude-haiku-5-5", 100_000, haiku_r),
             ("au.anthropic.claude-haiku-5-5", 100_000, haiku_r),
             (
+                "gemini-3.1-pro-preview",
+                200_000,
+                (4_000_000, 18_000_000, 400_000, 4_000_000, 4_000_000),
+            ),
+            (
                 "google/gemini-2.5-pro",
                 200_000,
                 (2_500_000, 15_000_000, 250_000, 2_500_000, 2_500_000),
@@ -1827,7 +1906,7 @@ mod tests {
             (
                 "gpt-5.6-sol",
                 272_000,
-                (8_000_000, 30_000_000, 800_000, 10_000_000, 10_000_000),
+                (10_000_000, 45_000_000, 1_000_000, 12_500_000, 12_500_000),
             ),
             (
                 "gpt-5.6-terra",
