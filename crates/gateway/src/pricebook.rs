@@ -805,14 +805,14 @@ const FIRST_PARTY: &[(&str, Rates)] = &[
 /// publication 2026-12-04, read 2026-12-09 (the file quotes USD per 1K tokens;
 /// the columns here are per Mtok). aws.amazon.com and docs.aws.amazon.com did
 /// not resolve from the machine that read it, so the ids follow AWS's model-id
-/// convention rather than a table, and no cache floor could be read.
+/// convention rather than a table.
 ///
 /// - Nova 2 Lite: in-region (the bare id and the `eu.` profile) 0.429 /
 ///   3.597, cache read 0.10725, cache write 0.00; the `global.` profile
 ///   (`...-cross-region-global` SKUs) 0.39 / 3.27 / 0.0975 / 0.00.
 /// - Nova Micro 0.046 / 0.184 / 0.0115, Nova Lite 0.078 / 0.312 / 0.0195,
-///   Nova Pro 1.05 / 4.20 / 0.2625: the file has no cache-write SKU for them,
-///   so a write is priced at the input rate.
+///   Nova Pro 1.05 / 4.20 / 0.2625, each with a cache-write SKU at 0.00 in
+///   the file, so a write costs nothing, as on Nova 2 Lite.
 /// - gpt-oss-20b 0.09 / 0.40 and gpt-oss-120b 0.20 / 0.79, the same on the
 ///   Bedrock endpoint and the OpenAI-compatible one (`...-mantle-...-standard`
 ///   SKUs); no cache SKU, so both cache columns are the input rate.
@@ -820,7 +820,10 @@ const FIRST_PARTY: &[(&str, Rates)] = &[
 /// An id that names no region is priced at Frankfurt's rate, which is above
 /// us-east-1's; that it is above every region's is not proven. Nova 2 Pro and
 /// Nova 2 Omni are sold in Frankfurt only through the global endpoint and are
-/// not here.
+/// not here. The Nova rows' cache floor is 1,000 tokens (a cache checkpoint
+/// needs at least 1K tokens, at most 20K, on a 5-minute lifetime), from
+/// Bedrock's prompt-caching page as a review of these rows read it on
+/// 2026-12-09; gpt-oss names no minimum.
 const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
     (
         "amazon.nova-2-lite-v1:0",
@@ -834,29 +837,17 @@ const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
         "global.amazon.nova-2-lite-v1:0",
         (390_000, 3_270_000, 97_500, 0, 0),
     ),
-    (
-        "amazon.nova-micro-v1:0",
-        (46_000, 184_000, 11_500, 46_000, 46_000),
-    ),
-    (
-        "eu.amazon.nova-micro-v1:0",
-        (46_000, 184_000, 11_500, 46_000, 46_000),
-    ),
-    (
-        "amazon.nova-lite-v1:0",
-        (78_000, 312_000, 19_500, 78_000, 78_000),
-    ),
-    (
-        "eu.amazon.nova-lite-v1:0",
-        (78_000, 312_000, 19_500, 78_000, 78_000),
-    ),
+    ("amazon.nova-micro-v1:0", (46_000, 184_000, 11_500, 0, 0)),
+    ("eu.amazon.nova-micro-v1:0", (46_000, 184_000, 11_500, 0, 0)),
+    ("amazon.nova-lite-v1:0", (78_000, 312_000, 19_500, 0, 0)),
+    ("eu.amazon.nova-lite-v1:0", (78_000, 312_000, 19_500, 0, 0)),
     (
         "amazon.nova-pro-v1:0",
-        (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+        (1_050_000, 4_200_000, 262_500, 0, 0),
     ),
     (
         "eu.amazon.nova-pro-v1:0",
-        (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+        (1_050_000, 4_200_000, 262_500, 0, 0),
     ),
     (
         "openai.gpt-oss-20b-1:0",
@@ -875,6 +866,10 @@ const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
         (200_000, 790_000, 200_000, 200_000, 200_000),
     ),
 ];
+
+/// The minimum cacheable prompt of every Amazon Nova id on Bedrock (see
+/// [`BEDROCK_EU_CENTRAL_1`]).
+const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::Tokens(1_000);
 
 /// The minimum cacheable prompt (invariant 155) of every Gemini id in
 /// [`GEMINI_API`] and [`GEMINI`], in tokens. A prompt below it is never cached
@@ -1140,7 +1135,12 @@ fn insert_cache_floors(book: &mut PriceBook) {
         book.insert_cache_floor(id, CacheFloor::NotStated);
     }
     for (id, _) in BEDROCK_EU_CENTRAL_1 {
-        book.insert_cache_floor(id, CacheFloor::NotStated);
+        let floor = if id.contains("amazon.nova") {
+            BEDROCK_NOVA_CACHE_FLOOR
+        } else {
+            CacheFloor::NotStated
+        };
+        book.insert_cache_floor(id, floor);
     }
     for id in ["claude-sonnet", "claude-haiku", "gpt"] {
         book.insert_cache_floor(id, CacheFloor::NotStated);
@@ -2324,29 +2324,17 @@ mod tests {
                 "global.amazon.nova-2-lite-v1:0",
                 (390_000, 3_270_000, 97_500, 0, 0),
             ),
-            (
-                "amazon.nova-micro-v1:0",
-                (46_000, 184_000, 11_500, 46_000, 46_000),
-            ),
-            (
-                "eu.amazon.nova-micro-v1:0",
-                (46_000, 184_000, 11_500, 46_000, 46_000),
-            ),
-            (
-                "amazon.nova-lite-v1:0",
-                (78_000, 312_000, 19_500, 78_000, 78_000),
-            ),
-            (
-                "eu.amazon.nova-lite-v1:0",
-                (78_000, 312_000, 19_500, 78_000, 78_000),
-            ),
+            ("amazon.nova-micro-v1:0", (46_000, 184_000, 11_500, 0, 0)),
+            ("eu.amazon.nova-micro-v1:0", (46_000, 184_000, 11_500, 0, 0)),
+            ("amazon.nova-lite-v1:0", (78_000, 312_000, 19_500, 0, 0)),
+            ("eu.amazon.nova-lite-v1:0", (78_000, 312_000, 19_500, 0, 0)),
             (
                 "amazon.nova-pro-v1:0",
-                (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+                (1_050_000, 4_200_000, 262_500, 0, 0),
             ),
             (
                 "eu.amazon.nova-pro-v1:0",
-                (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+                (1_050_000, 4_200_000, 262_500, 0, 0),
             ),
             (
                 "openai.gpt-oss-20b-1:0",
@@ -2382,9 +2370,14 @@ mod tests {
             if got != *r {
                 wrong.push(format!("{id}: got {got:?}, the offer file says {r:?}"));
             }
-            if book.cache_floor(id) != Some(CacheFloor::NotStated) {
+            let floor = if id.contains("amazon.nova") {
+                CacheFloor::Tokens(1_000)
+            } else {
+                CacheFloor::NotStated
+            };
+            if book.cache_floor(id) != Some(floor) {
                 wrong.push(format!(
-                    "{id}: floor {:?}, none was read",
+                    "{id}: floor {:?}, the page says {floor:?}",
                     book.cache_floor(id)
                 ));
             }
@@ -2450,6 +2443,9 @@ mod tests {
             ("deepseek-flash", None),
             ("kimi-k3", None),
             ("glm-5.3", None),
+            ("eu.amazon.nova-2-lite-v1:0", Some(1_000)),
+            ("amazon.nova-pro-v1:0", Some(1_000)),
+            ("openai.gpt-oss-120b", None),
             ("claude-sonnet", None),
         ];
         let mut wrong = Vec::new();

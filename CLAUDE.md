@@ -5875,17 +5875,20 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     eu-central-1/index.json`, publication 2026-12-04; aws.amazon.com and docs.aws.amazon.com did not
     resolve from the machine that read it): Amazon Nova 2 Lite (in-region and `eu.` 0.429 / 3.597,
     cache read 0.10725, cache write 0; `global.` 0.39 / 3.27 / 0.0975 / 0), Nova Micro, Nova Lite and
-    Nova Pro, and gpt-oss-20b and gpt-oss-120b (no cache SKU, so the cache columns are the input
-    rate), each under its Bedrock id and, for gpt-oss, the bare `openai.gpt-oss-*` name. Until then
-    each was charged at the fallback. `@claude` 2026-12-09, under delegated authority: the ids are
-    AWS's model-id convention, not read from a table; an id that names no region is priced at
-    Frankfurt's rate, which is above us-east-1's and is not proven above every region's; a Nova v1
-    cache write has no SKU in the file and is priced at the input rate; every floor is "not stated",
-    because the page that states Bedrock's minimum could not be read. Nova 2 Pro and Nova 2 Omni
-    (global-only in Frankfurt) are not added.
+    Nova Pro (cache write 0, each with a cache-write SKU at 0.00 in the file), and gpt-oss-20b and
+    gpt-oss-120b (no cache SKU, so the cache columns are the input rate), each under its Bedrock id
+    and, for gpt-oss, the bare `openai.gpt-oss-*` name. Until then each was charged at the fallback.
+    The Nova rows' cache floor is 1,000 tokens and gpt-oss names none, from Bedrock's
+    prompt-caching page as a review of these rows read it on 2026-12-09. `@claude` 2026-12-09, under
+    delegated authority: the ids are AWS's model-id convention, not read from a table; an id that
+    names no region is priced at Frankfurt's rate, which is above us-east-1's. Nova 2 Pro and Nova 2
+    Omni (global-only in Frankfurt) are not added, and Bedrock's priority (1.75x) and flex (0.5x)
+    tiers are not told apart.
     *(test: `pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate` and
     `a_nova_2_lite_call_in_frankfurt_is_priced_at_its_rate_not_the_fallback`, red on the test-only
-    commit; one teeth case. Scenarios: `features/bedrock-in-frankfurt-is-priced-at-the-regions-rate.feature`)*
+    commit; `settle::tests::settle_amount_on_an_unknown_model_with_no_tokens_is_still_the_estimate`
+    takes an id no row carries and asserts it is unknown, red with the Nova 2 Lite id it used
+    before; three teeth cases. Scenarios: `features/bedrock-in-frankfurt-is-priced-at-the-regions-rate.feature`)*
     *(test: `pricebook::tests::every_vendor_listed_id_prices_at_its_list_rate`
     (expectations written by hand, red first with 52 ids at the fallback; 46 more ids added
     2026-11-23), `gemini_4_on_the_gemini_api_prices_at_its_list_rate`,
