@@ -1282,7 +1282,7 @@ run_case "cache-floor: the padded call priced as free" fail \
 
 run_case "cache-floor: a new price row drops the floor" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price" \
-	"$(py 'edit("crates/core/src/pricing.rs", "        self.long_context.remove(&model);\n        self.prices.insert(model, price);", "        self.long_context.remove(&model);\n        self.cache_floor.remove(&model);\n        self.prices.insert(model, price);")')" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.prices.insert(model, price);", "        self.cache_floor.remove(&model);\n        self.prices.insert(model, price);")')" \
 	"a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price ... FAILED"
 
 run_case "cache-floor: a row with no counts judged as a prompt of zero" fail \
@@ -1364,7 +1364,7 @@ run_case "retired: a broken chain priced at the first id" fail \
 
 run_case "retired: an operator row still priced by the reroute" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::chains_cycles_refusals_and_unknown_targets" \
-	"$(py 'edit("crates/core/src/pricing.rs", "        self.priced_by_replacement.remove(&model);\n        self.prices.insert(model, price);", "        self.prices.insert(model, price);")')" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.priced_by_replacement.remove(&model);\n", "")')" \
 	"chains_cycles_refusals_and_unknown_targets ... FAILED"
 
 run_case "retired: a 2xx after a refusal date charged as usual" fail \
