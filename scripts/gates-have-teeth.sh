@@ -1305,6 +1305,15 @@ run_case "cache-floor: the window floored while the page rounds it" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);", "    let days = (span / DAY_MILLIS).max(1);")')" \
 	"the_window_printed_is_the_window_scaled_by ... FAILED"
 
+# --- Bedrock eu-central-1 rows (invariant 79, 2026-12-09) ---------------------
+#
+# Not a scripts/*.sh gate: held by cargo test. The mutant: Nova 2 Lite's
+# regional row priced at the global endpoint's rate.
+run_case "bedrock-euc1: the regional Nova 2 Lite row at the global rate" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "    (\"eu.amazon.nova-2-lite-v1:0\", (429_000, 3_597_000, 107_250, 0, 0)),", "    (\"eu.amazon.nova-2-lite-v1:0\", (390_000, 3_270_000, 97_500, 0, 0)),")')" \
+	"bedrock_eu_central_1_ids_price_at_the_regions_rate ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI

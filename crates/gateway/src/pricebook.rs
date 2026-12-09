@@ -2219,6 +2219,110 @@ mod tests {
         );
     }
 
+    /// Amazon Bedrock in Europe (Frankfurt), eu-central-1, written out by hand
+    /// from AWS's Price List offer file for that region (publication
+    /// 2026-12-04, read 2026-12-09), per Mtok: input, output, cache read,
+    /// cache write, 1-hour write.
+    #[test]
+    fn bedrock_eu_central_1_ids_price_at_the_regions_rate() {
+        let book = default_price_book();
+        let want: &[(&str, (i64, i64, i64, i64, i64))] = &[
+            (
+                "amazon.nova-2-lite-v1:0",
+                (429_000, 3_597_000, 107_250, 0, 0),
+            ),
+            (
+                "eu.amazon.nova-2-lite-v1:0",
+                (429_000, 3_597_000, 107_250, 0, 0),
+            ),
+            (
+                "global.amazon.nova-2-lite-v1:0",
+                (390_000, 3_270_000, 97_500, 0, 0),
+            ),
+            (
+                "amazon.nova-micro-v1:0",
+                (46_000, 184_000, 11_500, 46_000, 46_000),
+            ),
+            (
+                "eu.amazon.nova-micro-v1:0",
+                (46_000, 184_000, 11_500, 46_000, 46_000),
+            ),
+            (
+                "amazon.nova-lite-v1:0",
+                (78_000, 312_000, 19_500, 78_000, 78_000),
+            ),
+            (
+                "eu.amazon.nova-lite-v1:0",
+                (78_000, 312_000, 19_500, 78_000, 78_000),
+            ),
+            (
+                "amazon.nova-pro-v1:0",
+                (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+            ),
+            (
+                "eu.amazon.nova-pro-v1:0",
+                (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+            ),
+            (
+                "openai.gpt-oss-20b-1:0",
+                (90_000, 400_000, 90_000, 90_000, 90_000),
+            ),
+            (
+                "openai.gpt-oss-20b",
+                (90_000, 400_000, 90_000, 90_000, 90_000),
+            ),
+            (
+                "openai.gpt-oss-120b-1:0",
+                (200_000, 790_000, 200_000, 200_000, 200_000),
+            ),
+            (
+                "openai.gpt-oss-120b",
+                (200_000, 790_000, 200_000, 200_000, 200_000),
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (id, r) in want {
+            if !book.is_known(id) {
+                wrong.push(format!("{id}: no row, priced at the fallback"));
+                continue;
+            }
+            let p = book.price(id).unwrap();
+            let got = (
+                p.input_per_mtok.0,
+                p.output_per_mtok.0,
+                p.cache_read_per_mtok.0,
+                p.cache_write_per_mtok.0,
+                p.cache_write_1h_per_mtok.0,
+            );
+            if got != *r {
+                wrong.push(format!("{id}: got {got:?}, the offer file says {r:?}"));
+            }
+            if book.cache_floor(id) != Some(CacheFloor::NotStated) {
+                wrong.push(format!(
+                    "{id}: floor {:?}, none was read",
+                    book.cache_floor(id)
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The call that settled at the fallback: 1,000 input and 200 output
+    /// tokens to Nova 2 Lite in Frankfurt cost 1,000 x 0.429 + 200 x 3.597 =
+    /// 1,148.4 micro-USD, rounded up to 1,149, not the fallback's 30,000.
+    #[test]
+    fn a_nova_2_lite_call_in_frankfurt_is_priced_at_its_rate_not_the_fallback() {
+        let usage = Usage {
+            input_tokens: 1_000,
+            output_tokens: 200,
+            ..Usage::default()
+        };
+        assert_eq!(
+            default_price_book().cost("eu.amazon.nova-2-lite-v1:0", &usage),
+            Some(Microusd(1_149))
+        );
+    }
+
     /// The floors written out by hand from the vendors' pages read 2026-12-09
     /// (invariant 155): Anthropic's and Bedrock's prompt-caching pages, the
     /// Gemini API's and Vertex AI's context-caching pages, OpenAI's

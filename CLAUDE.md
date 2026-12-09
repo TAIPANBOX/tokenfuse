@@ -5869,6 +5869,23 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     test-only commit: `left: (2000000, 10000000, 100000, 2000000, 2000000)`),
     `a_rerouted_gemini_api_id_costs_what_its_replacement_costs` (red: `left: Some(Microusd(73500))
     right: Some(Microusd(3675))`), and the Vertex and OpenAI tables in the same module)*
+
+    Amazon Bedrock in Europe (Frankfurt), eu-central-1, read 2026-12-09 from AWS's Price List offer
+    file for the region (`pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/
+    eu-central-1/index.json`, publication 2026-12-04; aws.amazon.com and docs.aws.amazon.com did not
+    resolve from the machine that read it): Amazon Nova 2 Lite (in-region and `eu.` 0.429 / 3.597,
+    cache read 0.10725, cache write 0; `global.` 0.39 / 3.27 / 0.0975 / 0), Nova Micro, Nova Lite and
+    Nova Pro, and gpt-oss-20b and gpt-oss-120b (no cache SKU, so the cache columns are the input
+    rate), each under its Bedrock id and, for gpt-oss, the bare `openai.gpt-oss-*` name. Until then
+    each was charged at the fallback. `@claude` 2026-12-09, under delegated authority: the ids are
+    AWS's model-id convention, not read from a table; an id that names no region is priced at
+    Frankfurt's rate, which is above us-east-1's and is not proven above every region's; a Nova v1
+    cache write has no SKU in the file and is priced at the input rate; every floor is "not stated",
+    because the page that states Bedrock's minimum could not be read. Nova 2 Pro and Nova 2 Omni
+    (global-only in Frankfurt) are not added.
+    *(test: `pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate` and
+    `a_nova_2_lite_call_in_frankfurt_is_priced_at_its_rate_not_the_fallback`, red on the test-only
+    commit; one teeth case. Scenarios: `features/bedrock-in-frankfurt-is-priced-at-the-regions-rate.feature`)*
     *(test: `pricebook::tests::every_vendor_listed_id_prices_at_its_list_rate`
     (expectations written by hand, red first with 52 ids at the fallback; 46 more ids added
     2026-11-23), `gemini_4_on_the_gemini_api_prices_at_its_list_rate`,
