@@ -1,0 +1,28 @@
+name: lock-refresh-cluster
+on:
+  push:
+    branches: ["deps/rust-lockfile-2026-12-09"]
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo update serde_json in the cluster workspace (lockfile only, no build)
+        working-directory: crates/cluster
+        run: cargo update -p serde_json --precise 1.0.157
+      - name: commit crates/cluster/Cargo.lock if it changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates/cluster/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "crates/cluster/Cargo.lock already current"
+          else
+            git commit -m "chore(deps): serde_json 1.0.157 in crates/cluster (RUSTSEC-2026-0649, -0650, -0659)"
+            git push
+          fi
