@@ -23,6 +23,31 @@ fn record(
     cache_read: Option<u64>,
     cache_write: Option<u64>,
 ) -> CallRecord {
+    record_1h(
+        ts,
+        key,
+        agent,
+        model,
+        decision,
+        input,
+        cache_read,
+        cache_write,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_1h(
+    ts: i64,
+    key: &str,
+    agent: &str,
+    model: &str,
+    decision: &str,
+    input: u64,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+    cache_write_1h: Option<u64>,
+) -> CallRecord {
     CallRecord {
         ts_millis: ts,
         run_id: format!("run-{ts}"),
@@ -48,7 +73,7 @@ fn record(
         price_basis: Some("known".to_string()),
         cache_read_tokens: cache_read,
         cache_write_tokens: cache_write,
-        cache_write_1h_tokens: None,
+        cache_write_1h_tokens: cache_write_1h,
         reasoning_tokens: None,
     }
 }
@@ -147,9 +172,14 @@ fn the_binary_flags_the_workload_short_of_its_cache_floor_with_its_yearly_cost()
     assert_eq!(inbox["mean_prompt_tokens"], 2_900);
     assert_eq!(inbox["below_floor_permille"], 1_000);
     assert_eq!(inbox["short_of_floor"], true);
-    // 10 x (2,900 x 0.75 - 4,096 x 0.075) = 18,678 micro-USD over one day.
-    assert_eq!(inbox["window_saving_microusd"], 18_678);
-    assert_eq!(inbox["yearly_saving_microusd"], 6_817_470);
+    // Ten calls 2.7 hours apart: the 5-minute cache is gone before each
+    // call, so every padded call writes the prefix, 4,096 x 0.75 = 3,072
+    // micro-USD against 2,900 x 0.75 = 2,175 today: -897 a call.
+    assert_eq!(inbox["cache_ttl"]["seconds"], 300);
+    assert_eq!(inbox["would_read_calls"], 0);
+    assert_eq!(inbox["window_saving_microusd"], -8_970);
+    assert_eq!(inbox["yearly_saving_microusd"], -3_274_050);
+    assert_eq!(inbox["padding_pays"], false);
     let ops = findings
         .iter()
         .find(|f| f["model"] == "gpt-6.1-sol")
@@ -180,7 +210,10 @@ fn the_table_says_short_and_names_the_yearly_cost() {
         ),
         "{text}"
     );
-    assert!(text.contains("yearly=$6.817470"), "{text}");
+    assert!(
+        text.contains("yearly=-$3.274050 (padding does not pay)"),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -257,8 +290,8 @@ fn a_counter_above_i64_max_is_read_not_a_failed_report() {
 
 /// A call below the floor that was nonetheless read from the cache (a
 /// platform whose floor was lower when it ran) is priced at what it cost:
-/// 100 x 0.75 + 2,800 x 0.075 = 285 micro-USD against 4,096 x 0.075 = 307.2
-/// padded, so padding saves nothing.
+/// 100 x 0.75 + 2,800 x 0.075 = 285 micro-USD. Alone in its workload, the
+/// padded call would write the prefix, 4,096 x 0.75 = 3,072: -2,787.
 #[test]
 fn a_call_already_read_from_the_cache_is_priced_at_what_it_cost() {
     let dir = scratch("cached");
@@ -277,8 +310,8 @@ fn a_call_already_read_from_the_cache_is_priced_at_what_it_cost() {
     let doc = json_of(&dir);
     let f = &doc["findings"][0];
     assert_eq!(f["below_floor_calls"], 1, "{doc}");
-    assert_eq!(f["window_saving_microusd"], 0, "{doc}");
-    assert_eq!(f["yearly_saving_microusd"], 0, "{doc}");
+    assert_eq!(f["window_saving_microusd"], -2_787, "{doc}");
+    assert_eq!(f["yearly_saving_microusd"], -1_017_255, "{doc}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -322,7 +355,8 @@ fn a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt() {
 }
 
 /// The window printed is the window scaled by: a day and a half is two days,
-/// both on the page and in the yearly figure (1,867.8 x 365 / 2 = 340,873.5).
+/// both on the page and in the yearly figure: the short call writes the
+/// prefix (-897), so -897 x 365 / 2 = -163,702.5, rounded down.
 #[test]
 fn the_window_printed_is_the_window_scaled_by() {
     let dir = scratch("window");
@@ -344,8 +378,93 @@ fn the_window_printed_is_the_window_scaled_by() {
     let doc = json_of(&dir);
     assert_eq!(doc["window_days"], 2, "{doc}");
     assert_eq!(
-        doc["findings"][0]["yearly_saving_microusd"], 340_873,
+        doc["findings"][0]["yearly_saving_microusd"], -163_703,
         "{doc}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Inbox Hero's rate, 9.5 calls a second (one every 105 ms), read from a
+/// real trace: every call but the first reads the padded prefix. 49 x
+/// (2,175 - 307.2) - 897 = 90,625.2 micro-USD for the window, 33,078,198 a year.
+#[test]
+fn a_dense_stream_in_the_trace_pays_for_its_padding() {
+    let dir = scratch("dense");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    for i in 0..50 {
+        sink.record(record(
+            1_765_000_000_000 + i * 105,
+            "inbox-key",
+            "agent://acme/inbox-hero",
+            "gemini-2.5-pro",
+            "allow",
+            2_900,
+            Some(0),
+            Some(0),
+        ));
+    }
+    drop(sink);
+    let doc = json_of(&dir);
+    let f = &doc["findings"][0];
+    assert_eq!(f["would_read_calls"], 49, "{doc}");
+    assert_eq!(f["window_saving_microusd"], 90_625, "{doc}");
+    assert_eq!(f["yearly_saving_microusd"], 33_078_198, "{doc}");
+    assert_eq!(f["padding_pays"], true, "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The trace's 1-hour cache writes are read and priced at the 1-hour rate:
+/// two Claude Haiku 4.5 calls of 500 input and 3,000 written on the 1-hour
+/// lifetime cost 500 + 3,000 x 2.00 = 6,500 each. Padded: one writes (6,500 -
+/// 5,120 = 1,380), one reads (6,500 - 409.6 = 6,090.4): 7,470.4.
+#[test]
+fn the_traces_one_hour_cache_writes_are_priced_at_their_rate() {
+    let dir = scratch("one-hour");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    for i in 0..2 {
+        sink.record(record_1h(
+            1_765_000_000_000 + i,
+            "k",
+            "agent://acme/a",
+            "claude-haiku-4-5",
+            "allow",
+            500,
+            Some(0),
+            Some(3_000),
+            Some(3_000),
+        ));
+    }
+    drop(sink);
+    let doc = json_of(&dir);
+    assert_eq!(doc["findings"][0]["window_saving_microusd"], 7_470, "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A C1 control or a bidirectional override in an agent id reaches the JSON
+/// escaped, never raw, and the id reads back as sent.
+#[test]
+fn the_json_never_writes_a_hiding_character_raw() {
+    let dir = scratch("escape");
+    let id = "agent://x/\u{9b}2J\u{202e}evil";
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    sink.record(record(
+        1_765_000_000_000,
+        "k",
+        id,
+        "gemini-2.5-pro",
+        "allow",
+        2_900,
+        Some(0),
+        Some(0),
+    ));
+    drop(sink);
+    let out = run(&dir, &["--json"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !text.contains('\u{9b}') && !text.contains('\u{202e}'),
+        "{text:?}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["findings"][0]["agent_id"], id);
     let _ = std::fs::remove_dir_all(&dir);
 }
