@@ -1251,8 +1251,9 @@ run_case "gemini-api: a rerouted id priced at its own old rate" fail \
 # Not a scripts/*.sh gate: held by cargo test. The mutants: Claude's floors
 # never written (rows left without one), an OpenRouter id given the lower of
 # two platforms' floors, a prompt of exactly the floor counted as below it,
-# the cached tokens left out of a prompt's length, and the padded call priced
-# as free (the cache-read rate dropped from the saving). Each planted text
+# the cached tokens left out of a prompt's length, the padded call priced
+# as free (the cache-read rate dropped from the saving), and a new price row
+# (an operator's) wiping the floor. Each planted text
 # compiles under CI's `RUSTFLAGS=-D warnings`.
 run_case "cache-floor: Claude rows left without a floor" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_in_the_shipped_book_has_a_cache_floor" \
@@ -1278,6 +1279,11 @@ run_case "cache-floor: the padded call priced as free" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_inbox_workload_is_short_of_the_floor_with_its_yearly_cost" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        .saturating_mul(read)", "        .saturating_mul(read.min(0))")')" \
 	"the_inbox_workload_is_short_of_the_floor_with_its_yearly_cost ... FAILED"
+
+run_case "cache-floor: a new price row drops the floor" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.long_context.remove(&model);\n        self.prices.insert(model, price);", "        self.long_context.remove(&model);\n        self.cache_floor.remove(&model);\n        self.prices.insert(model, price);")')" \
+	"a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
