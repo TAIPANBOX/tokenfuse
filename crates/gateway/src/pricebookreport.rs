@@ -95,6 +95,14 @@ pub struct LongContextRow {
     pub rates: Rates,
 }
 
+/// One id's cache floor (invariant 155): the shortest prompt its platform
+/// caches, `None` where the vendor names none.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CacheFloorRow {
+    pub model: String,
+    pub min_prompt_tokens: Option<u32>,
+}
+
 /// The answer.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PriceBookReport {
@@ -118,6 +126,10 @@ pub struct PriceBookReport {
     pub long_context: Vec<LongContextRow>,
     /// The ids whose built-in tier the operator's file dropped, sorted.
     pub long_context_dropped_models: Vec<String>,
+    /// Every cache floor in the book, sorted by model (invariant 155). An
+    /// operator's row keeps the built-in floor, because a floor is not a
+    /// price; an id only the operator's file names has none.
+    pub cache_floor: Vec<CacheFloorRow>,
     /// Model ids a call has been charged at the fallback for since this
     /// process started, sorted, at most [`MAX_FALLBACK_MODELS_SHOWN`].
     pub fallback_models_seen: Vec<String>,
@@ -207,6 +219,7 @@ pub fn report(
         fallback: fallback.map(Rates::from),
         long_context,
         long_context_dropped_models,
+        cache_floor: Vec::new(),
         fallback_models_seen: seen,
         fallback_models_seen_total: total,
         fallback_events_unreported: 0,
@@ -228,6 +241,15 @@ pub async fn price_book(State(st): State<AppState>) -> Json<PriceBookReport> {
         st.fallback_models_seen(),
     );
     r.fallback_events_unreported = st.price_fallback_unreported();
+    r.cache_floor = st
+        .prices
+        .cache_floor_entries()
+        .into_iter()
+        .map(|(model, f)| CacheFloorRow {
+            model: model.to_string(),
+            min_prompt_tokens: f.tokens(),
+        })
+        .collect();
     Json(r)
 }
 

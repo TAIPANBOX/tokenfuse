@@ -89,6 +89,17 @@ async fn main() {
                 eprintln!("savings error: {e}");
             }
         }
+        // `tokenfuse cache-floor [--json] [--dynamic-tokens <n>]` reports the
+        // workloads whose prompts fall short of their model's cache floor and
+        // what leaving them there costs a year (invariant 155).
+        Some("cache-floor") => {
+            let rest: Vec<String> = args.collect();
+            let dir = std::env::var("TOKENFUSE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
+            if let Err(e) = tokenfuse_gateway::cachefloor::run(&dir, &rest).await {
+                eprintln!("cache-floor error: {e}");
+                std::process::exit(2);
+            }
+        }
         // `tokenfuse compliance [--since <ms>] [--until <ms>] [--json]`
         //     `[--markdown] [--scan-report <file>]` projects the control catalog
         // against the Parquet trace into an auditor-ready evidence pack.
@@ -335,6 +346,7 @@ fn print_help() {
          \x20 sql           query the Parquet trace\n\
          \x20 backtest      replay a candidate policy over the Parquet trace\n\
          \x20 savings       sum the avoided spend recorded at budget-protection blocks\n\
+         \x20 cache-floor   the workloads whose prompts are too short to be cached, and their yearly cost\n\
          \x20 compliance    project the control catalog into an auditor-ready evidence pack\n\
          \x20 mcp-scan      scan an MCP tool listing, or a live server, for poisoning\n\
          \x20 focus-export  export the Parquet trace as a FOCUS 1.2 CSV (--spec 1.5: FOCUS 1.5 RC)\n\

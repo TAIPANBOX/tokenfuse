@@ -113,6 +113,7 @@ fn help_exits_0_and_lists_the_real_subcommands() {
         "sql",
         "backtest",
         "savings",
+        "cache-floor",
         "compliance",
         "mcp-scan",
         "focus-export",
