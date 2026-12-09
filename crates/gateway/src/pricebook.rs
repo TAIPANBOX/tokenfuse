@@ -2202,6 +2202,23 @@ mod tests {
         assert!(missing.is_empty(), "no cache floor: {missing:?}");
     }
 
+    /// Every id the floor tables name is an id the book prices, so a typo in a
+    /// table cannot drop a floor silently (`insert_cache_floor` keeps nothing
+    /// for an unpriced id).
+    #[test]
+    fn every_id_the_floor_tables_name_is_priced() {
+        let book = default_price_book();
+        let named = GEMINI_CACHE_FLOOR
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(OPENAI_CACHE_FLOOR_1024.iter().copied());
+        let unpriced: Vec<&str> = named.filter(|id| !book.is_known(id)).collect();
+        assert!(
+            unpriced.is_empty(),
+            "floor for an unpriced id: {unpriced:?}"
+        );
+    }
+
     /// The floors written out by hand from the vendors' pages read 2026-12-09
     /// (invariant 155): Anthropic's and Bedrock's prompt-caching pages, the
     /// Gemini API's and Vertex AI's context-caching pages, OpenAI's

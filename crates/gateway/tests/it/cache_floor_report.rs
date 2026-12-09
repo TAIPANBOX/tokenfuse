@@ -194,3 +194,158 @@ fn an_unknown_argument_is_refused_and_a_missing_trace_is_no_calls() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("no admitted calls"));
 }
+
+fn json_of(dir: &std::path::Path) -> serde_json::Value {
+    let out = run(dir, &["--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("JSON")
+}
+
+/// A trace directory that exists and cannot be read is an error, never an
+/// empty report: a corrupt segment reads as "no admitted calls" otherwise.
+#[test]
+fn a_trace_that_cannot_be_read_is_an_error_not_an_empty_report() {
+    let dir = scratch("corrupt");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("calls-0.parquet"), b"this is not parquet").unwrap();
+    let out = run(&dir, &[]);
+    assert!(
+        !out.status.success(),
+        "a corrupt trace was reported: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A counter above `i64::MAX` (a hostile provider count the parser kept)
+/// does not fail the read and empty the report: it saturates.
+#[test]
+fn a_counter_above_i64_max_is_read_not_a_failed_report() {
+    let dir = scratch("huge");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    let base = 1_765_000_000_000;
+    sink.record(record(
+        base,
+        "k",
+        "agent://acme/a",
+        "gemini-3.8-flash",
+        "allow",
+        u64::MAX,
+        Some(0),
+        Some(0),
+    ));
+    sink.record(record(
+        base + 1,
+        "k",
+        "agent://acme/b",
+        "gemini-3.8-flash",
+        "allow",
+        2_000,
+        Some(0),
+        Some(0),
+    ));
+    drop(sink);
+    let doc = json_of(&dir);
+    let findings = doc["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A call below the floor that was nonetheless read from the cache (a
+/// platform whose floor was lower when it ran) is priced at what it cost:
+/// 100 x 0.75 + 2,800 x 0.075 = 285 micro-USD against 4,096 x 0.075 = 307.2
+/// padded, so padding saves nothing.
+#[test]
+fn a_call_already_read_from_the_cache_is_priced_at_what_it_cost() {
+    let dir = scratch("cached");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    sink.record(record(
+        1_765_000_000_000,
+        "k",
+        "agent://acme/a",
+        "gemini-2.5-pro",
+        "allow",
+        100,
+        Some(2_800),
+        Some(0),
+    ));
+    drop(sink);
+    let doc = json_of(&dir);
+    let f = &doc["findings"][0];
+    assert_eq!(f["below_floor_calls"], 1, "{doc}");
+    assert_eq!(f["window_saving_microusd"], 0, "{doc}");
+    assert_eq!(f["yearly_saving_microusd"], 0, "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A row settled without usage carries no token counts: its prompt is not
+/// zero, it is unknown, so the workload is not called short for it.
+#[test]
+fn a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt() {
+    let dir = scratch("unmeasured");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    for i in 0..3 {
+        sink.record(record(
+            1_765_000_000_000 + i,
+            "k",
+            "agent://acme/a",
+            "gemini-3.8-flash",
+            "allow",
+            0,
+            None,
+            None,
+        ));
+    }
+    sink.record(record(
+        1_765_000_000_010,
+        "k",
+        "agent://acme/a",
+        "gemini-3.8-flash",
+        "allow",
+        9_000,
+        Some(0),
+        Some(0),
+    ));
+    drop(sink);
+    let doc = json_of(&dir);
+    let f = &doc["findings"][0];
+    assert_eq!(f["calls"], 4, "{doc}");
+    assert_eq!(f["unmeasured_calls"], 3, "{doc}");
+    assert_eq!(f["mean_prompt_tokens"], 9_000, "{doc}");
+    assert_eq!(f["below_floor_calls"], 0, "{doc}");
+    assert_eq!(f["short_of_floor"], false, "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The window printed is the window scaled by: a day and a half is two days,
+/// both on the page and in the yearly figure (1,867.8 x 365 / 2 = 340,873.5).
+#[test]
+fn the_window_printed_is_the_window_scaled_by() {
+    let dir = scratch("window");
+    let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+    let base = 1_765_000_000_000;
+    for ts in [base, base + DAY + DAY / 2] {
+        sink.record(record(
+            ts,
+            "k",
+            "agent://acme/a",
+            "gemini-2.5-pro",
+            "allow",
+            if ts == base { 2_900 } else { 9_000 },
+            Some(0),
+            Some(0),
+        ));
+    }
+    drop(sink);
+    let doc = json_of(&dir);
+    assert_eq!(doc["window_days"], 2, "{doc}");
+    assert_eq!(
+        doc["findings"][0]["yearly_saving_microusd"], 340_873,
+        "{doc}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

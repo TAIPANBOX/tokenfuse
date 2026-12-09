@@ -92,3 +92,28 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given an unknown argument, a missing trace, and 200 seeded hostile traces
     When the report runs
     Then the argument is refused by name, the missing trace reads as no calls, and nothing panics or goes negative
+
+  # @test:a_call_already_read_from_the_cache_is_priced_at_what_it_cost
+  Scenario: A call that was cached anyway is priced at what it cost
+    Given a 2,900-token prompt to gemini-2.5-pro of which 2,800 were read from the cache
+    When the report prices padding it to the 4,096 floor
+    Then it saves nothing, because the call already cost less than the padded one would
+
+  # @test:a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt
+  Scenario: A call settled without usage is unmeasured, not a short prompt
+    Given three calls with no token counts and one 9,000-token call to gemini-3.8-flash
+    When the report reads them
+    Then the three are counted as unmeasured and the workload is not short
+
+  # @test:a_trace_that_cannot_be_read_is_an_error_not_an_empty_report
+  # @test:a_counter_above_i64_max_is_read_not_a_failed_report
+  Scenario: A trace that cannot be read is an error, never an empty report
+    Given a trace directory holding a file that is not Parquet
+    When the report runs
+    Then it fails, rather than saying there are no admitted calls
+
+  # @test:the_window_printed_is_the_window_scaled_by
+  Scenario: The window printed is the window the year is scaled from
+    Given two calls a day and a half apart
+    When the report reads them
+    Then it prints a two-day window and scales the year by two days

@@ -21,20 +21,29 @@
 //!
 //! Admitted calls (`decision = 'allow'`) in the Parquet trace, grouped by key,
 //! agent and model. A call's prompt length is what a vendor's floor counts:
-//! input, cache reads and cache writes (`Usage::prompt_tokens`). The floor is
+//! input, cache reads and cache writes (`Usage::prompt_tokens`). A row whose
+//! three counters are all zero was settled without usage (an estimate, a cut
+//! body, a closure) and its prompt is unknown: it is counted as unmeasured and
+//! never judged. A trace that exists and cannot be read is an error, not an
+//! empty report. The floor is
 //! the price book's ([`tokenfuse_core::PriceBook::cache_floor`]), the same book
 //! `serve` prices with, an operator's `TOKENFUSE_PRICE_BOOK` rows included.
 //!
 //! WHAT THE YEARLY FIGURE IS
 //!
-//! For a call whose prompt `L` is below the floor `F`, the call costs
-//! `L x input` today. Padded so that its prefix reaches `F` and is then read
-//! from the cache, it costs `F x cache_read + D x input`, where `D` is the
+//! For a call whose prompt `L` is below the floor `F`, the call costs what its
+//! counters say today: `input x in + cache_read x read + cache_write x write`
+//! (a call below the book's floor may still have been cached, by a platform
+//! whose floor was lower when it ran). Padded so that its prefix reaches `F`
+//! and is then read from the cache, it costs `F x read + D x in`, where `D` is the
 //! dynamic tail that stays uncached (`--dynamic-tokens`, default 0, capped at
 //! `L`). The saving is the difference, never below zero: where padding costs
 //! more than it saves, the figure is zero and the workload is still reported
 //! short of the floor. The sum over the trace's window is scaled to 365 days;
-//! a window shorter than one day counts as one. It is the steady state: the
+//! the window is the span from the first call to the last rounded UP to whole
+//! days, at least one, and that same number is printed. A periodic workload
+//! seen over few periods is overstated by up to N/(N-1) (two daily calls one
+//! day apart read as two a day). It is the steady state: the
 //! one cache write per cache lifetime that starts each cached prefix is not
 //! counted, and neither is a vendor's cache storage fee. Cost metering itself
 //! does not change: the provider bills what it bills, and the gateway settles
@@ -60,8 +69,27 @@ pub struct Call {
     pub key_id: String,
     pub agent_id: String,
     pub model: String,
+    /// Uncached input tokens (the trace's `input_tokens`, net of the cached
+    /// and written subsets).
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+impl Call {
     /// Input, cache reads and cache writes: what a vendor's floor counts.
-    pub prompt_tokens: u64,
+    pub fn prompt_tokens(&self) -> u64 {
+        prompt_of(
+            self.input_tokens,
+            self.cache_read_tokens,
+            self.cache_write_tokens,
+        )
+    }
+
+    /// No usage was recorded for the call: its prompt is unknown.
+    pub fn is_unmeasured(&self) -> bool {
+        self.input_tokens == 0 && self.cache_read_tokens == 0 && self.cache_write_tokens == 0
+    }
 }
 
 /// A call's prompt length from the trace's three counters, saturating. The
@@ -81,24 +109,28 @@ pub struct Finding {
     /// has no row for the model, and then nothing is judged.
     pub floor_tokens: Option<u32>,
     pub calls: u64,
+    /// Calls with no token counts (settled without usage): never judged.
+    pub unmeasured_calls: u64,
+    /// The mean prompt of the measured calls.
     pub mean_prompt_tokens: u64,
     /// Calls whose prompt is below the floor (a prompt of exactly the floor
     /// is cacheable: the vendors write "at least").
     pub below_floor_calls: u64,
-    /// `below_floor_calls` per thousand calls, rounded down.
+    /// `below_floor_calls` per thousand measured calls, rounded down.
     pub below_floor_permille: u32,
     /// What padding to the floor would have saved over the trace's window.
     pub window_saving_microusd: i64,
     /// The same, scaled to a year: the cost of leaving the workload short.
     pub yearly_saving_microusd: i64,
-    /// Half or more of the workload's calls are below a stated floor.
+    /// Half or more of the workload's measured calls are below a stated floor.
     pub short_of_floor: bool,
 }
 
 /// The whole answer.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Report {
-    /// The window the trace covers, in whole days, at least one.
+    /// The window the trace covers, rounded up to whole days, at least one:
+    /// the number the yearly figures are scaled by.
     pub window_days: i64,
     /// The uncached tail assumed per call.
     pub dynamic_tokens: u64,
@@ -109,6 +141,7 @@ pub struct Report {
 #[derive(Default)]
 struct Acc {
     calls: u64,
+    unmeasured: u64,
     prompt_sum: u128,
     below: u64,
     /// Summed `tokens x price-per-Mtok` numerators, not yet divided.
@@ -116,17 +149,23 @@ struct Acc {
 }
 
 /// What padding one below-floor call to `floor` saves, as a numerator in
-/// micro-USD x 1,000,000; zero when padding costs more.
-fn saving_numerator(book: &PriceBook, model: &str, prompt: u64, floor: u32, dynamic: u64) -> i128 {
-    let Some(p) = book.price(model) else {
+/// micro-USD x 1,000,000; zero when padding costs more. Today's cost is read
+/// from the call's own counters, so a call that was already cached is not
+/// priced as if it were not.
+fn saving_numerator(book: &PriceBook, c: &Call, floor: u32, dynamic: u64) -> i128 {
+    let Some(p) = book.price(&c.model) else {
         return 0;
     };
     let input = p.input_per_mtok.0 as i128;
     let read = p.cache_read_per_mtok.0 as i128;
-    let today = (prompt as i128).saturating_mul(input);
+    let write = p.cache_write_per_mtok.0 as i128;
+    let today = (c.input_tokens as i128)
+        .saturating_mul(input)
+        .saturating_add((c.cache_read_tokens as i128).saturating_mul(read))
+        .saturating_add((c.cache_write_tokens as i128).saturating_mul(write));
     let padded = (floor as i128)
         .saturating_mul(read)
-        .saturating_add((dynamic.min(prompt) as i128).saturating_mul(input));
+        .saturating_add((dynamic.min(c.prompt_tokens()) as i128).saturating_mul(input));
     today.saturating_sub(padded).max(0)
 }
 
@@ -137,27 +176,30 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
         (lo.min(c.ts_millis), hi.max(c.ts_millis))
     });
     let span = if calls.is_empty() {
-        DAY_MILLIS
+        0
     } else {
-        last.saturating_sub(first).max(DAY_MILLIS)
+        last.saturating_sub(first)
     };
+    // Rounded up to whole days, at least one; printed and scaled by alike.
+    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);
     let mut groups: BTreeMap<(String, String, String), Acc> = BTreeMap::new();
     for c in calls {
         let acc = groups
             .entry((c.key_id.clone(), c.agent_id.clone(), c.model.clone()))
             .or_default();
         acc.calls += 1;
-        acc.prompt_sum += c.prompt_tokens as u128;
+        if c.is_unmeasured() {
+            acc.unmeasured += 1;
+            continue;
+        }
+        let prompt = c.prompt_tokens();
+        acc.prompt_sum += prompt as u128;
         if let Some(CacheFloor::Tokens(floor)) = book.cache_floor(&c.model) {
-            if c.prompt_tokens < floor as u64 {
+            if prompt < floor as u64 {
                 acc.below += 1;
-                acc.saving_num = acc.saving_num.saturating_add(saving_numerator(
-                    book,
-                    &c.model,
-                    c.prompt_tokens,
-                    floor,
-                    dynamic_tokens,
-                ));
+                acc.saving_num =
+                    acc.saving_num
+                        .saturating_add(saving_numerator(book, c, floor, dynamic_tokens));
             }
         }
     }
@@ -166,19 +208,25 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
         .into_iter()
         .map(|((key_id, agent_id, model), a)| {
             let floor_tokens = book.cache_floor(&model).and_then(CacheFloor::tokens);
-            let yearly_num = a
-                .saving_num
-                .saturating_mul(YEAR_DAYS as i128 * DAY_MILLIS as i128)
-                / span as i128;
+            let yearly_num = a.saving_num.saturating_mul(YEAR_DAYS as i128) / days as i128;
+            let measured = a.calls - a.unmeasured;
+            let per = |n: u128| {
+                if measured == 0 {
+                    0
+                } else {
+                    n / measured as u128
+                }
+            };
             Finding {
                 floor_tokens,
                 calls: a.calls,
-                mean_prompt_tokens: (a.prompt_sum / a.calls as u128).min(u64::MAX as u128) as u64,
+                unmeasured_calls: a.unmeasured,
+                mean_prompt_tokens: per(a.prompt_sum).min(u64::MAX as u128) as u64,
                 below_floor_calls: a.below,
-                below_floor_permille: (a.below as u128 * 1000 / a.calls as u128) as u32,
+                below_floor_permille: per(a.below as u128 * 1000) as u32,
                 window_saving_microusd: to_microusd(a.saving_num),
                 yearly_saving_microusd: to_microusd(yearly_num),
-                short_of_floor: floor_tokens.is_some() && a.below > 0 && a.below * 2 >= a.calls,
+                short_of_floor: floor_tokens.is_some() && a.below > 0 && a.below * 2 >= measured,
                 key_id,
                 agent_id,
                 model,
@@ -194,47 +242,57 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
             })
     });
     Report {
-        window_days: span / DAY_MILLIS,
+        window_days: days,
         dynamic_tokens,
         findings,
     }
 }
 
-/// Load the admitted calls from the trace in `dir`.
+/// A token counter read from the trace: `UInt64` as the sink writes it, or
+/// `Int64`, negative read as zero; null is zero.
+fn counter(col: &dyn datafusion::arrow::array::Array, i: usize) -> Result<u64, String> {
+    use datafusion::arrow::array::{Int64Array, UInt64Array};
+    if col.is_null(i) {
+        return Ok(0);
+    }
+    if let Some(a) = col.as_any().downcast_ref::<UInt64Array>() {
+        return Ok(a.value(i));
+    }
+    if let Some(a) = col.as_any().downcast_ref::<Int64Array>() {
+        return Ok(a.value(i).max(0) as u64);
+    }
+    Err(format!(
+        "cache-floor: a token column has type {}",
+        col.data_type()
+    ))
+}
+
+/// Load the admitted calls from the trace in `dir`. The counters are read as
+/// the sink wrote them (`UInt64`), never cast, so a hostile count above
+/// `i64::MAX` saturates instead of failing the query.
 pub async fn load_calls(dir: &str) -> Result<Vec<Call>, Box<dyn std::error::Error>> {
     use datafusion::arrow::array::{Array, Int64Array};
     let sql = "select ts_millis, coalesce(key_id, '') as key_id, \
                coalesce(agent_id, '') as agent_id, model, \
-               cast(input_tokens as bigint) as input_tokens, \
-               cast(cache_read_tokens as bigint) as cache_read_tokens, \
-               cast(cache_write_tokens as bigint) as cache_write_tokens \
+               input_tokens, cache_read_tokens, cache_write_tokens \
                from calls where decision = 'allow'";
     let batches = query(sql, dir).await?;
     let mut out = Vec::new();
     for b in &batches {
-        let ints: Vec<&Int64Array> = [0usize, 4, 5, 6]
-            .iter()
-            .map(|c| {
-                b.column(*c)
-                    .as_any()
-                    .downcast_ref::<Int64Array>()
-                    .ok_or("cache-floor column type")
-            })
-            .collect::<Result<_, _>>()?;
-        let count = |a: &Int64Array, i: usize| -> u64 {
-            if a.is_null(i) {
-                0
-            } else {
-                a.value(i).max(0) as u64
-            }
-        };
+        let ts = b
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .ok_or("cache-floor: ts_millis is not Int64")?;
         for i in 0..b.num_rows() {
             out.push(Call {
-                ts_millis: ints[0].value(i),
+                ts_millis: ts.value(i),
                 key_id: str_at(b.column(1).as_ref(), i),
                 agent_id: str_at(b.column(2).as_ref(), i),
                 model: str_at(b.column(3).as_ref(), i),
-                prompt_tokens: prompt_of(count(ints[1], i), count(ints[2], i), count(ints[3], i)),
+                input_tokens: counter(b.column(4).as_ref(), i)?,
+                cache_read_tokens: counter(b.column(5).as_ref(), i)?,
+                cache_write_tokens: counter(b.column(6).as_ref(), i)?,
             });
         }
     }
@@ -277,10 +335,14 @@ fn book() -> Result<PriceBook, Box<dyn std::error::Error>> {
 }
 
 /// Load, judge and print. A trace directory that does not exist yet reads as
-/// no calls, as `tokenfuse savings` treats it.
+/// no calls; one that exists and cannot be read is an error.
 pub async fn run(dir: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args(args)?;
-    let calls = load_calls(dir).await.unwrap_or_default();
+    let calls = if std::path::Path::new(dir).exists() {
+        load_calls(dir).await?
+    } else {
+        Vec::new()
+    };
     let report = analyze(&calls, &book()?, args.dynamic_tokens);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -301,6 +363,8 @@ const MAX_SHOWN: usize = 128;
 fn shown(id: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '\u{061c}' | '\u{2060}' | '\u{feff}')
             || ('\u{200b}'..='\u{200f}').contains(&c)
             || ('\u{202a}'..='\u{202e}').contains(&c)
             || ('\u{2066}'..='\u{2069}').contains(&c)
@@ -331,13 +395,14 @@ pub fn render(dir: &str, r: &Report) -> String {
             .floor_tokens
             .map_or_else(|| "none named".to_string(), |n| n.to_string());
         s.push_str(&format!(
-            "  {} key={} agent={} model={} floor={} calls={} mean_prompt={} below={}.{}% yearly={}\n",
+            "  {} key={} agent={} model={} floor={} calls={} unmeasured={} mean_prompt={} below={}.{}% yearly={}\n",
             if f.short_of_floor { "SHORT" } else { "ok   " },
             shown(&f.key_id),
             shown(&f.agent_id),
             shown(&f.model),
             floor,
             f.calls,
+            f.unmeasured_calls,
             f.mean_prompt_tokens,
             f.below_floor_permille / 10,
             f.below_floor_permille % 10,
@@ -362,7 +427,9 @@ mod tests {
             key_id: "k".into(),
             agent_id: "agent://acme/inbox".into(),
             model: model.into(),
-            prompt_tokens: prompt,
+            input_tokens: prompt,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
         }
     }
 
@@ -402,6 +469,18 @@ mod tests {
         let under = analyze(&[call(0, "gemini-3.8-flash", 4_095)], &book, 0);
         assert_eq!(under.findings[0].below_floor_calls, 1);
         assert!(under.findings[0].short_of_floor);
+    }
+
+    /// Every control, bidirectional, zero-width or space character an id may
+    /// carry is printed as `?`, so an id cannot forge a field of the table.
+    #[test]
+    fn every_hiding_or_field_forging_character_is_printed_as_a_question_mark() {
+        for c in [
+            '\u{1b}', '\n', ' ', '\u{2028}', '\u{2029}', '\u{061c}', '\u{2060}', '\u{feff}',
+            '\u{200b}', '\u{202e}', '\u{2066}',
+        ] {
+            assert_eq!(shown(&format!("a{c}b")), "a?b", "{:?}", c);
+        }
     }
 
     #[test]
@@ -559,14 +638,18 @@ mod tests {
                         1 => 0,
                         _ => next() % 20_000,
                     };
-                    call(next() as i64, models[(next() % 5) as usize], prompt)
+                    let mut c = call(next() as i64, models[(next() % 5) as usize], prompt);
+                    c.cache_read_tokens = [0, u64::MAX, next() % 5_000][(next() % 3) as usize];
+                    c.cache_write_tokens = [0, u64::MAX, next() % 5_000][(next() % 3) as usize];
+                    c
                 })
                 .collect();
             let r = analyze(&calls, &book, next() % 10_000);
             assert!(r.window_days >= 1);
             for f in &r.findings {
                 assert!(f.yearly_saving_microusd >= 0 && f.window_saving_microusd >= 0);
-                assert!(f.below_floor_calls <= f.calls && f.below_floor_permille <= 1_000);
+                assert!(f.below_floor_calls + f.unmeasured_calls <= f.calls);
+                assert!(f.below_floor_permille <= 1_000);
             }
         }
     }
