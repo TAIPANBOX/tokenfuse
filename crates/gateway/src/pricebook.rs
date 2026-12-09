@@ -2226,7 +2226,7 @@ mod tests {
     #[test]
     fn bedrock_eu_central_1_ids_price_at_the_regions_rate() {
         let book = default_price_book();
-        let want: &[(&str, (i64, i64, i64, i64, i64))] = &[
+        let want: &[(&str, Rates)] = &[
             (
                 "amazon.nova-2-lite-v1:0",
                 (429_000, 3_597_000, 107_250, 0, 0),
