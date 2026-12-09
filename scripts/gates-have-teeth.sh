@@ -1258,7 +1258,9 @@ run_case "gemini-api: a rerouted id priced at its own old rate" fail \
 # the uncached tail not cut to the prompt, the 1-hour write at the 5-minute
 # rate, the trace's 1-hour column not read, a row with no cached rate priced
 # as free, a hiding character written raw to the JSON, and the table's id
-# cleaning reduced to spaces. Each planted text compiles under CI's
+# cleaning reduced to spaces; and from its second round, a burst read as
+# reads (no read delay), a zero write rate making a padded write free, and
+# the calls judged in trace order. Each planted text compiles under CI's
 # `RUSTFLAGS=-D warnings`.
 run_case "cache-floor: Claude rows left without a floor" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_in_the_shipped_book_has_a_cache_floor" \
@@ -1309,6 +1311,21 @@ run_case "cache-floor: the window floored while the page rounds it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::the_window_printed_is_the_window_scaled_by" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);", "    let days = (span / DAY_MILLIS).max(1);")')" \
 	"the_window_printed_is_the_window_scaled_by ... FAILED"
+
+run_case "cache-floor: a burst of calls read as reads" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::calls_sent_together_all_write_the_prefix" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "let delay_millis = (MIN_READ_DELAY_SECONDS as i64).saturating_mul(1_000);", "let delay_millis = (MIN_READ_DELAY_SECONDS as i64).saturating_mul(0);")')" \
+	"calls_sent_together_all_write_the_prefix ... FAILED"
+
+run_case "cache-floor: a zero write rate makes a padded write free" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_write_rate_below_the_input_rate_is_taken_at_the_input_rate" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "p.cache_write_per_mtok.max(p.input_per_mtok)", "p.cache_write_per_mtok.max(Microusd(0))")')" \
+	"a_write_rate_below_the_input_rate_is_taken_at_the_input_rate ... FAILED"
+
+run_case "cache-floor: the calls judged in trace order" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::calls_are_judged_in_time_order_not_trace_order" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "a.calls.sort_by_key(|c| c.ts_millis);", "a.calls.sort_by_key(|_| 0);")')" \
+	"calls_are_judged_in_time_order_not_trace_order ... FAILED"
 
 run_case "cache-floor: every padded call priced as a read" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_sparse_workload_writes_on_every_call_and_padding_does_not_pay" \

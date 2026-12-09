@@ -56,8 +56,16 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
   Scenario: A dense stream at Inbox Hero's rate pays for its padding
     Given 2,900-token prompts to gemini-2.5-pro at 9.5 calls a second, 300 million a year
     When the cache-floor report reads the trace
-    Then every call but the first would read the padded prefix
+    Then every call after the first five seconds would read the padded prefix
     And each read saves 2,900 x 0.75 - 4,096 x 0.075 = 1,867.8 micro-USD
+
+  # @test:calls_sent_together_all_write_the_prefix
+  # @test:calls_are_judged_in_time_order_not_trace_order
+  Scenario: Calls sent together cannot read what none of them has written yet
+    Given a hundred calls to claude-haiku-4-5 sent together once an hour
+    When the report judges them
+    Then all of them write the padded prefix and padding does not pay
+    And a call ten seconds after a burst reads it, in time order whatever order the trace gives
 
   # @test:a_call_one_lifetime_after_the_last_writes_and_one_millisecond_sooner_reads
   # @test:each_platform_has_its_cache_lifetime
@@ -65,6 +73,7 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given two calls 299.999 seconds apart and two calls 300 seconds apart to a Gemini id
     When the report judges them against Gemini's assumed 5-minute lifetime
     Then the first pair reads and the second writes, and an OpenAI id keeps its prefix 30 minutes
+    And a call less than 5 seconds after the last one writes, because that answer has not begun
 
   # @test:a_workload_mixing_long_and_short_prompts_prices_only_the_short_ones
   # @test:a_call_that_wrote_to_the_cache_is_priced_at_the_write_rate
@@ -77,10 +86,12 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     And a write costs the write rate and a 1-hour write the 1-hour rate
 
   # @test:a_row_with_no_cached_rate_is_unpriced_never_free
+  # @test:a_write_rate_below_the_input_rate_is_taken_at_the_input_rate
   Scenario: A row with no cached rate cannot make padding free
     Given an operator's row for gemini-2.5-pro with a cached rate of zero
     When the report prices its calls below the floor
     Then they are counted as unpriced and add nothing to the yearly figure
+    And a write rate of zero is taken at the input rate, so a padded write is never free
 
   # @test:every_hiding_or_field_forging_character_is_printed_as_a_question_mark
   # @test:a_hostile_id_cannot_write_to_the_operators_terminal

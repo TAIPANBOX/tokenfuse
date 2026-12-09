@@ -31,13 +31,17 @@
 //!
 //! WHAT THE YEARLY FIGURE IS
 //!
-//! A padded prefix is cached only while the platform keeps it, so whether a
-//! call would read it or write it depends on how long ago the workload last
-//! called. The report reads that from the trace: within a workload, sorted by
-//! `ts_millis`, a call that follows the previous call by less than the
-//! platform's cache lifetime ([`cache_ttl`]) would READ the padded prefix,
-//! and any other call (the first, and every call after a pause at least that
-//! long) would WRITE it. For a call whose prompt `L` is below the floor `F`:
+//! A padded prefix is cached only while the platform keeps it, and only once
+//! an earlier call's answer has begun, so whether a call would read it or
+//! write it depends on when the workload called before. The report reads that
+//! from the trace: within a workload, sorted by `ts_millis`, a call READS the
+//! padded prefix when the latest earlier call at least [`MIN_READ_DELAY_SECONDS`]
+//! before it is less than the platform's cache lifetime ([`cache_ttl`])
+//! before it. Every other call WRITES it: the first, every call after a pause
+//! at least that long, and every call of a burst sent together, since none of
+//! them can read what the others have not yet written. The trace keeps no
+//! latency, so the delay is a fixed figure, printed with the report. For a
+//! call whose prompt `L` is below the floor `F`:
 //!
 //! - today it costs what its counters say: input at the input rate, cache
 //!   reads at the cached rate, cache writes at the write rate (the 1-hour
@@ -49,6 +53,9 @@
 //!   uncached (`--dynamic-tokens`, default 0, capped at `L`). The write is
 //!   the default (5-minute) write: 1.25x input on Claude and GPT-5.6 and
 //!   later, the input rate where the vendor charges no write fee (Gemini).
+//!   A write rate below the input rate (an operator's row of zero, or a
+//!   platform that lists none) is taken at the input rate, so a padded write
+//!   is never priced cheaper than sending the same tokens uncached.
 //!
 //! The saving is today's cost less the padded cost, summed with its sign over
 //! the workload's calls below the floor. A dense workload reads on nearly
@@ -62,17 +69,18 @@
 //! Cost metering itself does not change: the provider bills what it bills,
 //! and the gateway settles what the provider reports.
 //!
-//! The lifetimes are assumptions, printed with every workload: Claude on the
-//! Claude API, on Bedrock and through OpenRouter 5 minutes (refreshed by each
-//! read), OpenAI 30 minutes, and Gemini and every other platform 5 minutes.
-//! `@claude` 2026-12-09: the Claude, Bedrock and OpenAI lifetimes are a review
-//! of this report's first version, made that day; the vendors' pages could not
-//! be opened from the machine that wrote it. Gemini's implicit cache names no
-//! lifetime the review could quote, so it takes the shortest one here: a
-//! shorter lifetime grants fewer reads, so the figure can only be understated.
-//! A workload's calls are judged against its own previous call only, though a
-//! platform's cache is shared by every caller sending the same prefix: that
-//! too can only understate the reads.
+//! The lifetimes are assumptions, printed with every workload, as a review of
+//! this report read the vendors' prompt-caching pages on 2026-12-09: Claude on
+//! the Claude API and through OpenRouter 5 minutes, refreshed by each read
+//! (docs.anthropic.com/en/docs/build-with-claude/prompt-caching); Bedrock 5
+//! minutes (docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html);
+//! OpenAI 30 minutes, the minimum lifetime for GPT-5.6 and later, whose write
+//! is 1.25x input (platform.openai.com/docs/guides/prompt-caching); Gemini's
+//! implicit cache is best effort for up to 24 hours
+//! (ai.google.dev/gemini-api/docs/caching), so it takes 5 minutes here, the
+//! shortest lifetime of the four; every other platform 5 minutes. A workload's
+//! calls are judged against its own earlier calls only, though a platform's
+//! cache is shared by every caller sending the same prefix.
 //!
 //! A row whose cached rate is zero (an operator's price row) cannot price a
 //! read: its calls are counted as unpriced and add nothing to the figure.
@@ -140,6 +148,11 @@ pub struct CacheTtl {
     pub platform: &'static str,
     pub seconds: u64,
 }
+
+/// How long after an earlier call a padded prefix it wrote can be read: a
+/// cache entry exists once that call's answer has begun. The trace keeps no
+/// latency, so this is a fixed figure, printed with the report.
+pub const MIN_READ_DELAY_SECONDS: u64 = 5;
 
 const FIVE_MINUTES: u64 = 300;
 const THIRTY_MINUTES: u64 = 1_800;
@@ -213,6 +226,9 @@ pub struct Report {
     pub window_days: i64,
     /// The uncached tail assumed per call.
     pub dynamic_tokens: u64,
+    /// How long after an earlier call a padded prefix can be read
+    /// ([`MIN_READ_DELAY_SECONDS`]).
+    pub min_read_delay_seconds: u64,
     /// Workloads: those short of their floor first, then the largest saving.
     pub findings: Vec<Finding>,
 }
@@ -246,7 +262,7 @@ fn saving_numerator(
     let prefix_rate = if reads {
         p.cache_read_per_mtok
     } else {
-        p.cache_write_per_mtok
+        p.cache_write_per_mtok.max(p.input_per_mtok)
     };
     let padded = n(floor as u64, prefix_rate)
         .saturating_add(n(dynamic.min(c.prompt_tokens()), p.input_per_mtok));
@@ -290,12 +306,20 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
             let ttl_millis = (ttl.seconds as i64).saturating_mul(1_000);
             let (mut unmeasured, mut prompt_sum, mut below) = (0u64, 0u128, 0u64);
             let (mut reads_n, mut unpriced, mut saving_num) = (0u64, 0u64, 0i128);
-            let mut previous: Option<i64> = None;
-            for c in &a.calls {
-                // Any call of the workload, measured or not, keeps the
-                // padded prefix alive for the next one.
-                let reads = previous.is_some_and(|p| c.ts_millis.saturating_sub(p) < ttl_millis);
-                previous = Some(c.ts_millis);
+            let delay_millis = (MIN_READ_DELAY_SECONDS as i64).saturating_mul(1_000);
+            // The latest earlier call whose answer had begun by this one,
+            // found with a pointer that only moves forward (the calls are
+            // sorted). Any call of the workload, measured or not, writes or
+            // refreshes the padded prefix.
+            let mut ready: Option<i64> = None;
+            let mut next = 0usize;
+            for (i, c) in a.calls.iter().enumerate() {
+                let cutoff = c.ts_millis.saturating_sub(delay_millis);
+                while next < i && a.calls[next].ts_millis <= cutoff {
+                    ready = Some(a.calls[next].ts_millis);
+                    next += 1;
+                }
+                let reads = ready.is_some_and(|p| c.ts_millis.saturating_sub(p) < ttl_millis);
                 if c.is_unmeasured() {
                     unmeasured += 1;
                     continue;
@@ -359,6 +383,7 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
     Report {
         window_days: days,
         dynamic_tokens,
+        min_read_delay_seconds: MIN_READ_DELAY_SECONDS,
         findings,
     }
 }
@@ -481,7 +506,11 @@ pub fn to_json(report: &Report) -> Result<String, serde_json::Error> {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
         if is_hiding(c) && !c.is_ascii() {
-            out.push_str(&format!("\\u{:04x}", c as u32));
+            // A character above U+FFFF is two UTF-16 units in JSON.
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
         } else {
             out.push(c);
         }
@@ -489,16 +518,12 @@ pub fn to_json(report: &Report) -> Result<String, serde_json::Error> {
     Ok(out)
 }
 
-/// A control, bidirectional, zero-width or line-separating character.
+/// A control character, a line separator, or one a reader cannot see or that
+/// reorders the text around it (the one list, `injection::is_invisible`).
 fn is_hiding(c: char) -> bool {
     c.is_control()
-        || matches!(
-            c,
-            '\u{061c}' | '\u{2060}' | '\u{feff}' | '\u{2028}' | '\u{2029}'
-        )
-        || ('\u{200b}'..='\u{200f}').contains(&c)
-        || ('\u{202a}'..='\u{202e}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || tokenfuse_core::injection::is_invisible(c)
 }
 
 /// The longest key, agent or model id the table prints in full.
@@ -534,8 +559,8 @@ fn dollars(m: i64) -> String {
 /// The human table.
 pub fn render(dir: &str, r: &Report) -> String {
     let mut s = format!(
-        "TokenFuse cache floor, from {dir}: {} day window, {} uncached tokens per call assumed\n",
-        r.window_days, r.dynamic_tokens
+        "TokenFuse cache floor, from {dir}: {} day window, {} uncached tokens per call assumed, a padded prefix readable {}s after the call that wrote it\n",
+        r.window_days, r.dynamic_tokens, r.min_read_delay_seconds
     );
     if r.findings.is_empty() {
         s.push_str("  no admitted calls in the trace yet.\n");
@@ -575,8 +600,8 @@ pub fn render(dir: &str, r: &Report) -> String {
     }
     s.push_str(
         "  SHORT: half or more of the calls are below the floor, so their prefix is never cached.\n  \
-         would_read: calls below the floor that follow the workload's previous call within the\n  \
-         platform's cache lifetime (ttl), so a padded prefix would be read; the rest would write it.\n  \
+         would_read: calls below the floor with an earlier call of the workload at least the read delay\n  \
+         and less than the platform's cache lifetime (ttl) before them; the rest would write it.\n  \
          yearly: what padding the stable prefix to the floor saves a year, reads at the cached rate,\n  \
          writes at the write rate, the uncached tail at the input rate; negative when it costs more.\n",
     );
@@ -612,10 +637,11 @@ mod tests {
     /// prompts to `gemini-2.5-pro` on the Gemini API, served by 3.8 Flash
     /// since 2026-12-01 (floor 4,096; input 0.75, cached 0.075, write 0.75
     /// per Mtok). Each of 1,000 calls costs 2,900 x 0.75 = 2,175 micro-USD.
-    /// Padded, the first writes the prefix, 4,096 x 0.75 = 3,072 (saving
-    /// -897), and the other 999 read it, 4,096 x 0.075 = 307.2 (saving 1,867.8
-    /// each): 999 x 1,867.8 - 897 = 1,865,035.2 micro-USD for the window, and
-    /// x 365 = 680,737,848 a year.
+    /// Padded, the 48 calls of the first five seconds write the prefix (no
+    /// earlier answer has begun yet), 4,096 x 0.75 = 3,072 (saving -897), and
+    /// the other 952 read it, 4,096 x 0.075 = 307.2 (saving 1,867.8 each):
+    /// 952 x 1,867.8 - 48 x 897 = 1,735,089.6 micro-USD for the window, and
+    /// x 365 = 633,307,704 a year.
     #[test]
     fn a_dense_stream_reads_the_padded_prefix_on_every_call_but_the_first() {
         let calls = stream(1_000, 105, "gemini-2.5-pro", 2_900);
@@ -628,10 +654,10 @@ mod tests {
             (f.calls, f.mean_prompt_tokens, f.below_floor_calls),
             (1_000, 2_900, 1_000)
         );
-        assert_eq!(f.would_read_calls, 999);
+        assert_eq!(f.would_read_calls, 952);
         assert!(f.short_of_floor && f.padding_pays);
-        assert_eq!(f.window_saving_microusd, 1_865_035);
-        assert_eq!(f.yearly_saving_microusd, 680_737_848);
+        assert_eq!(f.window_saving_microusd, 1_735_089);
+        assert_eq!(f.yearly_saving_microusd, 633_307_704);
     }
 
     /// Ten of the same calls a day, one every 2.4 hours: the prefix is gone
@@ -657,7 +683,8 @@ mod tests {
     }
 
     /// A call reads only if the previous one is less than the lifetime ago:
-    /// 299.999 s reads, 300 s writes (Gemini's assumed 5 minutes).
+    /// 299.999 s reads, 300 s writes (Gemini's assumed 5 minutes). And only
+    /// if it is at least the read delay ago: 5 s reads, 4.999 s writes.
     #[test]
     fn a_call_one_lifetime_after_the_last_writes_and_one_millisecond_sooner_reads() {
         let book = default_price_book();
@@ -665,6 +692,61 @@ mod tests {
         assert_eq!(reads.findings[0].would_read_calls, 1);
         let writes = analyze(&stream(2, 300_000, "gemini-2.5-pro", 2_900), &book, 0);
         assert_eq!(writes.findings[0].would_read_calls, 0);
+        let ready = analyze(&stream(2, 5_000, "gemini-2.5-pro", 2_900), &book, 0);
+        assert_eq!(ready.findings[0].would_read_calls, 1);
+        let early = analyze(&stream(2, 4_999, "gemini-2.5-pro", 2_900), &book, 0);
+        assert_eq!(early.findings[0].would_read_calls, 0);
+    }
+
+    /// A hundred calls sent together each hour: none can read what the others
+    /// have not yet written, so all write, and padding does not pay. A call
+    /// ten seconds after a burst reads what the burst wrote.
+    #[test]
+    fn calls_sent_together_all_write_the_prefix() {
+        let book = default_price_book();
+        let burst: Vec<Call> = (0..3)
+            .flat_map(|h| (0..100).map(move |_| call(h * 3_600_000, "claude-haiku-4-5", 3_000)))
+            .collect();
+        let r = analyze(&burst, &book, 0);
+        assert_eq!(r.min_read_delay_seconds, 5);
+        let f = &r.findings[0];
+        assert_eq!((f.below_floor_calls, f.would_read_calls), (300, 0));
+        assert!(!f.padding_pays);
+        let mut then = burst.clone();
+        then.push(call(10_000, "claude-haiku-4-5", 3_000));
+        assert_eq!(analyze(&then, &book, 0).findings[0].would_read_calls, 1);
+    }
+
+    /// The calls are judged in time order whatever order the trace gives
+    /// them: ten seconds apart given latest first, the later one still reads;
+    /// ten minutes apart, neither does.
+    #[test]
+    fn calls_are_judged_in_time_order_not_trace_order() {
+        let book = default_price_book();
+        let close = [
+            call(10_000, "gemini-2.5-pro", 2_900),
+            call(0, "gemini-2.5-pro", 2_900),
+        ];
+        assert_eq!(analyze(&close, &book, 0).findings[0].would_read_calls, 1);
+        let far = [
+            call(600_000, "gemini-2.5-pro", 2_900),
+            call(0, "gemini-2.5-pro", 2_900),
+        ];
+        assert_eq!(analyze(&far, &book, 0).findings[0].would_read_calls, 0);
+    }
+
+    /// An operator's row whose write rate is zero does not make a padded
+    /// write free: it is priced at the input rate. One 3,000-token call on
+    /// Claude Haiku 4.5 (input 1.00): 3,000 today, 4,096 padded: -1,096.
+    #[test]
+    fn a_write_rate_below_the_input_rate_is_taken_at_the_input_rate() {
+        let mut book = default_price_book();
+        book.insert(
+            "claude-haiku-4-5",
+            ModelPrice::per_mtok_usd(1.0, 5.0, 0.1, 0.0),
+        );
+        let r = analyze(&[call(0, "claude-haiku-4-5", 3_000)], &book, 0);
+        assert_eq!(r.findings[0].window_saving_microusd, -1_096);
     }
 
     /// The lifetime is the platform's: OpenAI 30 minutes, Claude, Bedrock and
@@ -750,12 +832,12 @@ mod tests {
     }
 
     /// 500 of each call's tokens stay uncached at the input rate, 375 micro-USD
-    /// on a read and on a write. Ten calls at one instant: one writes, 2,175 -
+    /// on a read and on a write. Ten calls ten seconds apart: one writes, 2,175 -
     /// (3,072 + 375) = -1,272, nine read, 2,175 - (307.2 + 375) = 1,492.8 each:
     /// 12,163.2 for the window.
     #[test]
     fn the_dynamic_tail_is_paid_at_the_input_rate() {
-        let calls: Vec<Call> = (0..10).map(|_| call(0, "gemini-2.5-pro", 2_900)).collect();
+        let calls = stream(10, 10_000, "gemini-2.5-pro", 2_900);
         let r = analyze(&calls, &default_price_book(), 500);
         assert_eq!(r.findings[0].window_saving_microusd, 12_163);
         assert_eq!(r.dynamic_tokens, 500);
@@ -767,7 +849,7 @@ mod tests {
     /// rounded down to -3,380.
     #[test]
     fn a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt() {
-        let calls: Vec<Call> = (0..2).map(|_| call(0, "gemini-2.5-pro", 2_900)).collect();
+        let calls = stream(2, 10_000, "gemini-2.5-pro", 2_900);
         let r = analyze(&calls, &default_price_book(), 10_000);
         assert_eq!(r.findings[0].window_saving_microusd, -3_380);
         assert!(!r.findings[0].padding_pays);
@@ -777,7 +859,7 @@ mod tests {
     /// costs 307.2 even when read. Short of the floor, and padding costs more.
     #[test]
     fn padding_that_costs_more_than_it_saves_is_reported_as_not_paying() {
-        let calls: Vec<Call> = (0..2).map(|_| call(0, "gemini-3.8-flash", 100)).collect();
+        let calls = stream(2, 10_000, "gemini-3.8-flash", 100);
         let r = analyze(&calls, &default_price_book(), 0);
         let f = &r.findings[0];
         assert!(f.short_of_floor);
@@ -785,14 +867,14 @@ mod tests {
         assert!(f.yearly_saving_microusd < 0 && !f.padding_pays);
     }
 
-    /// A window of ten days scales by 36.5: two calls a millisecond apart
+    /// A window of ten days scales by 36.5: two calls ten seconds apart
     /// save 1,867.8 - 897 = 970.8, which is 35,434.2 a year, rounded down.
     #[test]
     fn the_window_is_scaled_to_a_year() {
         let r = analyze(
             &[
                 call(0, "gemini-2.5-pro", 2_900),
-                call(1, "gemini-2.5-pro", 2_900),
+                call(10_000, "gemini-2.5-pro", 2_900),
                 call(10 * DAY_MILLIS, "gemini-3.8-flash", 9_000),
             ],
             &default_price_book(),
@@ -824,8 +906,8 @@ mod tests {
     }
 
     /// One workload with a call above the floor and two below it. The call
-    /// above the floor keeps the prefix alive, so the first short call a
-    /// second later reads it: 3,000 x 1.00 - 4,096 x 0.10 = 2,590.4 on
+    /// above the floor keeps the prefix alive, so the first short call ten
+    /// seconds later reads it: 3,000 x 1.00 - 4,096 x 0.10 = 2,590.4 on
     /// Claude Haiku 4.5. The second, ten minutes later, writes it: 3,000 -
     /// 4,096 x 1.25 = -2,120. Only the two below the floor are priced: 470.4.
     #[test]
@@ -833,8 +915,8 @@ mod tests {
         let r = analyze(
             &[
                 call(0, "claude-haiku-4-5", 9_000),
-                call(1_000, "claude-haiku-4-5", 3_000),
-                call(601_000, "claude-haiku-4-5", 3_000),
+                call(10_000, "claude-haiku-4-5", 3_000),
+                call(610_000, "claude-haiku-4-5", 3_000),
             ],
             &default_price_book(),
             0,
@@ -850,13 +932,15 @@ mod tests {
 
     /// A call below the floor that wrote 3,000 tokens to the cache costs them
     /// at the write rate today: 500 x 1.00 + 3,000 x 1.25 = 4,250 on Claude
-    /// Haiku 4.5. Two such calls at one instant: the padded write saves 4,250
+    /// Haiku 4.5. Two such calls ten seconds apart: the padded write saves 4,250
     /// - 5,120 = -870, the read 4,250 - 409.6 = 3,840.4: 2,970.4.
     #[test]
     fn a_call_that_wrote_to_the_cache_is_priced_at_the_write_rate() {
         let mut c = call(0, "claude-haiku-4-5", 500);
         c.cache_write_tokens = 3_000;
-        let r = analyze(&[c.clone(), c], &default_price_book(), 0);
+        let mut later = c.clone();
+        later.ts_millis = 10_000;
+        let r = analyze(&[c, later], &default_price_book(), 0);
         assert_eq!(r.findings[0].below_floor_calls, 2);
         assert_eq!(r.findings[0].window_saving_microusd, 2_970);
     }
@@ -870,7 +954,9 @@ mod tests {
         c.cache_write_tokens = 3_000;
         c.cache_write_1h_tokens = 3_000;
         let book = default_price_book();
-        let r = analyze(&[c.clone(), c.clone()], &book, 0);
+        let mut later = c.clone();
+        later.ts_millis = 10_000;
+        let r = analyze(&[c, later], &book, 0);
         assert_eq!(r.findings[0].window_saving_microusd, 7_470);
         // The same as the book's own cost of the call, twice, less the padded calls.
         let usage = tokenfuse_core::Usage {
@@ -907,11 +993,11 @@ mod tests {
         let mut other = call(0, "gemini-2.5-pro", 3_500);
         other.agent_id = "agent://acme/other".into();
         let mut other2 = other.clone();
-        other2.ts_millis = 1;
+        other2.ts_millis = 10_000;
         let r = analyze(
             &[
                 call(0, "gemini-2.5-pro", 2_900),
-                call(1, "gemini-2.5-pro", 2_900),
+                call(10_000, "gemini-2.5-pro", 2_900),
                 other,
                 other2,
                 call(0, "gemini-3.8-flash", 9_000),
@@ -1016,16 +1102,24 @@ mod tests {
         );
     }
 
-    /// The JSON carries an id as sent, but a C1 control or a bidirectional
-    /// override in it is escaped, so `--json` on a terminal writes neither.
+    /// The JSON carries an id as sent, but a C1 control, a bidirectional
+    /// override, a soft hyphen or a tag character in it is escaped, so
+    /// `--json` on a terminal writes none of them.
     #[test]
     fn the_json_escapes_what_could_hide_text_and_keeps_the_id() {
-        let id = "agent://x/\u{9b}2J\u{202e}evil\u{2028}\u{200b}";
+        let id = "agent://x/\u{9b}2J\u{202e}evil\u{2028}\u{200b}\u{ad}\u{e0041}";
         let mut c = call(0, "gemini-2.5-pro", 2_900);
         c.agent_id = id.into();
         c.model = "gemini-2.5-pro".into();
         let text = to_json(&analyze(&[c], &default_price_book(), 0)).unwrap();
-        for raw in ['\u{9b}', '\u{202e}', '\u{2028}', '\u{200b}'] {
+        for raw in [
+            '\u{9b}',
+            '\u{202e}',
+            '\u{2028}',
+            '\u{200b}',
+            '\u{ad}',
+            '\u{e0041}',
+        ] {
             assert!(
                 !text.contains(raw),
                 "{raw:?} reached the JSON raw: {text:?}"
@@ -1035,15 +1129,17 @@ mod tests {
             text.contains("\\u009b") && text.contains("\\u202e"),
             "{text}"
         );
+        // A tag character above U+FFFF is two UTF-16 units, as JSON spells it.
+        assert!(text.contains("\\udb40\\udc41"), "{text}");
         let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(doc["findings"][0]["agent_id"], id);
     }
 
     #[test]
     fn the_table_names_a_short_workload_and_its_yearly_cost() {
-        // Ten calls at one instant: one write, nine reads, 9 x 1,867.8 - 897 =
-        // 15,913.2 for the day, 5,808,318 a year.
-        let calls: Vec<Call> = (0..10).map(|_| call(0, "gemini-2.5-pro", 2_900)).collect();
+        // Ten calls ten seconds apart: one write, nine reads, 9 x 1,867.8 -
+        // 897 = 15,913.2 for the day, 5,808,318 a year.
+        let calls = stream(10, 10_000, "gemini-2.5-pro", 2_900);
         let text = render("/trace", &analyze(&calls, &default_price_book(), 0));
         assert!(
             text.contains(

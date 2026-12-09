@@ -83,7 +83,7 @@ fn write_trace(dir: &std::path::Path) {
     let base = 1_765_000_000_000;
     for i in 0..10 {
         sink.record(record(
-            base + i * DAY / 9,
+            base + i * DAY / 10,
             "inbox-key",
             "agent://acme/inbox-hero",
             "gemini-2.5-pro",
@@ -172,7 +172,7 @@ fn the_binary_flags_the_workload_short_of_its_cache_floor_with_its_yearly_cost()
     assert_eq!(inbox["mean_prompt_tokens"], 2_900);
     assert_eq!(inbox["below_floor_permille"], 1_000);
     assert_eq!(inbox["short_of_floor"], true);
-    // Ten calls 2.7 hours apart: the 5-minute cache is gone before each
+    // Ten calls 2.4 hours apart: the 5-minute cache is gone before each
     // call, so every padded call writes the prefix, 4,096 x 0.75 = 3,072
     // micro-USD against 2,900 x 0.75 = 2,175 today: -897 a call.
     assert_eq!(inbox["cache_ttl"]["seconds"], 300);
@@ -385,13 +385,14 @@ fn the_window_printed_is_the_window_scaled_by() {
 }
 
 /// Inbox Hero's rate, 9.5 calls a second (one every 105 ms), read from a
-/// real trace: every call but the first reads the padded prefix. 49 x
-/// (2,175 - 307.2) - 897 = 90,625.2 micro-USD for the window, 33,078,198 a year.
+/// real trace: the 48 calls of the first five seconds write the padded prefix
+/// and the other 152 read it. 152 x (2,175 - 307.2) - 48 x 897 = 240,849.6
+/// micro-USD for the window, 87,910,104 a year.
 #[test]
 fn a_dense_stream_in_the_trace_pays_for_its_padding() {
     let dir = scratch("dense");
     let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
-    for i in 0..50 {
+    for i in 0..200 {
         sink.record(record(
             1_765_000_000_000 + i * 105,
             "inbox-key",
@@ -406,16 +407,17 @@ fn a_dense_stream_in_the_trace_pays_for_its_padding() {
     drop(sink);
     let doc = json_of(&dir);
     let f = &doc["findings"][0];
-    assert_eq!(f["would_read_calls"], 49, "{doc}");
-    assert_eq!(f["window_saving_microusd"], 90_625, "{doc}");
-    assert_eq!(f["yearly_saving_microusd"], 33_078_198, "{doc}");
+    assert_eq!(f["would_read_calls"], 152, "{doc}");
+    assert_eq!(f["window_saving_microusd"], 240_849, "{doc}");
+    assert_eq!(f["yearly_saving_microusd"], 87_910_104, "{doc}");
+    assert_eq!(doc["min_read_delay_seconds"], 5, "{doc}");
     assert_eq!(f["padding_pays"], true, "{doc}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The trace's 1-hour cache writes are read and priced at the 1-hour rate:
 /// two Claude Haiku 4.5 calls of 500 input and 3,000 written on the 1-hour
-/// lifetime cost 500 + 3,000 x 2.00 = 6,500 each. Padded: one writes (6,500 -
+/// lifetime, ten seconds apart, cost 500 + 3,000 x 2.00 = 6,500 each. Padded: one writes (6,500 -
 /// 5,120 = 1,380), one reads (6,500 - 409.6 = 6,090.4): 7,470.4.
 #[test]
 fn the_traces_one_hour_cache_writes_are_priced_at_their_rate() {
@@ -423,7 +425,7 @@ fn the_traces_one_hour_cache_writes_are_priced_at_their_rate() {
     let sink = Arc::new(ParquetSink::new(&dir, 1).unwrap());
     for i in 0..2 {
         sink.record(record_1h(
-            1_765_000_000_000 + i,
+            1_765_000_000_000 + i * 10_000,
             "k",
             "agent://acme/a",
             "claude-haiku-4-5",
