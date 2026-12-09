@@ -240,6 +240,117 @@ impl CacheFloor {
     }
 }
 
+/// A calendar date as a vendor writes it, with no time zone (invariant 156).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Day {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// One day in milliseconds.
+const DAY_MS: i64 = 86_400_000;
+/// One hour in milliseconds.
+const HOUR_MS: i64 = 3_600_000;
+
+impl Day {
+    pub const fn new(year: i32, month: u8, day: u8) -> Day {
+        Day { year, month, day }
+    }
+
+    /// Days since 1970-01-01 in the proleptic Gregorian calendar (Howard
+    /// Hinnant's `days_from_civil`).
+    pub fn days_since_epoch(self) -> i64 {
+        let m = self.month as i64;
+        let d = self.day as i64;
+        let y = self.year as i64 - i64::from(m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let mp = (m + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// The first instant at which this date has begun somewhere on Earth:
+    /// midnight at UTC+14, which is 10:00 UTC the day before.
+    pub fn earliest_millis(self) -> i64 {
+        self.days_since_epoch() * DAY_MS - 14 * HOUR_MS
+    }
+
+    /// The instant by which this date has begun everywhere on Earth:
+    /// midnight at UTC-12, which is 12:00 UTC the same day.
+    pub fn latest_millis(self) -> i64 {
+        self.days_since_epoch() * DAY_MS + 12 * HOUR_MS
+    }
+}
+
+impl std::fmt::Display for Day {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+/// Where an instant falls against a dated step (invariant 156). A date with
+/// no zone begins somewhere between [`Day::earliest_millis`] and
+/// [`Day::latest_millis`]; inside that window a call is priced at the dearer
+/// of the two sides, so a raise starts at the earliest instant and a cut at
+/// the latest, which is ADR-8's side either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Before,
+    Window,
+    After,
+}
+
+impl Phase {
+    /// `on: None` is a step already in effect when it was read.
+    pub fn of(on: Option<Day>, at_millis: i64) -> Phase {
+        match on {
+            None => Phase::After,
+            Some(d) if at_millis < d.earliest_millis() => Phase::Before,
+            Some(d) if at_millis < d.latest_millis() => Phase::Window,
+            Some(_) => Phase::After,
+        }
+    }
+}
+
+/// What happens to calls to a retired id (invariant 156).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterRetirement {
+    /// The vendor serves the old id with another model and bills that
+    /// model's price (the Gemini API's reroutes).
+    ServedBy(String),
+    /// The vendor refuses the old id (an HTTP 404): nothing is served and
+    /// nothing is billed.
+    Refused,
+}
+
+/// A row's retirement as the vendor announced it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retirement {
+    /// The vendor's date (the earliest it gives), or `None` for a
+    /// retirement already in effect when it was read.
+    pub on: Option<Day>,
+    pub then: AfterRetirement,
+    /// The model the vendor recommends instead, for a refusal; advisory.
+    pub replacement: Option<String>,
+}
+
+/// Whether a row's model is retiring (invariant 156).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lifecycle {
+    /// The vendor has announced no retirement for the model.
+    NotAnnounced,
+    Retires(Retirement),
+}
+
+/// The longest chain of `ServedBy` the book follows; a longer chain, or a
+/// cycle, is priced as the id itself.
+pub const MAX_SERVED_BY_DEPTH: u8 = 4;
+
 /// A lookup of model name -> price, with an optional conservative fallback for
 /// unknown models (ADR-8: unknown model -> price at the most expensive known
 /// model, so we never under-charge a run we can't identify).
@@ -252,6 +363,12 @@ pub struct PriceBook {
     prices: HashMap<String, ModelPrice>,
     long_context: HashMap<String, LongContext>,
     cache_floor: HashMap<String, CacheFloor>,
+    lifecycle: HashMap<String, Lifecycle>,
+    /// The ids whose `ServedBy` step prices them as their replacement. An
+    /// operator's row ([`PriceBook::insert`] after the lifecycle) is the
+    /// whole price for its id and takes the id out, keeping the lifecycle as
+    /// a fact.
+    priced_by_replacement: std::collections::HashSet<String>,
     fallback: Option<ModelPrice>,
 }
 
@@ -268,6 +385,7 @@ impl PriceBook {
     pub fn insert(&mut self, model: impl Into<String>, price: ModelPrice) {
         let model = model.into();
         self.long_context.remove(&model);
+        self.priced_by_replacement.remove(&model);
         self.prices.insert(model, price);
     }
 
@@ -328,6 +446,137 @@ impl PriceBook {
             .collect();
         out.sort_by(|a, b| a.0.cmp(b.0));
         out
+    }
+
+    /// Give a model in the book its lifecycle (invariant 156), replacing any
+    /// it had. Ignored for a model with no base row, as a floor is; kept by
+    /// [`PriceBook::insert`], because a retirement is not a price.
+    pub fn insert_lifecycle(&mut self, model: &str, lifecycle: Lifecycle) -> bool {
+        if !self.prices.contains_key(model) {
+            return false;
+        }
+        if matches!(
+            lifecycle,
+            Lifecycle::Retires(Retirement {
+                then: AfterRetirement::ServedBy(_),
+                ..
+            })
+        ) {
+            // RED-FIRST STUB: replaced by the implementation in the next commit.
+            let _ = model;
+        } else {
+            self.priced_by_replacement.remove(model);
+        }
+        self.lifecycle.insert(model.to_string(), lifecycle);
+        true
+    }
+
+    /// The model's retirement and where `at_millis` falls against it, `None`
+    /// when no retirement is announced.
+    pub fn retirement_at(&self, model: &str, at_millis: i64) -> Option<(&Retirement, Phase)> {
+        match self.lifecycle.get(model) {
+            Some(Lifecycle::Retires(r)) => Some((r, Phase::of(r.on, at_millis))),
+            _ => None,
+        }
+    }
+
+    /// The model's lifecycle, `None` when the book holds none for it.
+    pub fn lifecycle(&self, model: &str) -> Option<&Lifecycle> {
+        self.lifecycle.get(model)
+    }
+
+    /// Every lifecycle in the book, sorted by model name.
+    pub fn lifecycle_entries(&self) -> Vec<(&str, &Lifecycle)> {
+        let mut out: Vec<(&str, &Lifecycle)> = self
+            .lifecycle
+            .iter()
+            .map(|(m, l)| (m.as_str(), l))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out
+    }
+
+    /// The model that serves a call to `model` at `at_millis`: the end of its
+    /// `ServedBy` chain once each step has begun everywhere is past its
+    /// window's start, `None` when the id serves itself. A target the book
+    /// does not price, a cycle and a chain past [`MAX_SERVED_BY_DEPTH`] stop
+    /// the walk where they are.
+    pub fn served_by_at(&self, model: &str, at_millis: i64) -> Option<String> {
+        let mut current = model.to_string();
+        let mut moved = false;
+        let mut seen = vec![model.to_string()];
+        for _ in 0..MAX_SERVED_BY_DEPTH {
+            match self.lifecycle.get(&current) {
+                Some(Lifecycle::Retires(Retirement {
+                    on,
+                    then: AfterRetirement::ServedBy(t),
+                    ..
+                })) if Phase::of(*on, at_millis) != Phase::Before
+                    && self.priced_by_replacement.contains(&current)
+                    && self.prices.contains_key(t)
+                    && !seen.contains(t) =>
+                {
+                    current = t.clone();
+                    seen.push(t.clone());
+                    moved = true;
+                }
+                _ => break,
+            }
+        }
+        moved.then_some(current)
+    }
+
+    /// The cost of a call made at `at_millis` (invariant 156). A retired id
+    /// that the vendor serves with another model is priced as that model from
+    /// the step on, and inside the step's window at the dearer of the two. A
+    /// chain the book cannot follow to its end (a cycle, an unpriced target,
+    /// a chain past [`MAX_SERVED_BY_DEPTH`]) is priced at the dearest id it
+    /// visited, never at the cheapest. Every production cost goes through
+    /// here; [`PriceBook::cost`] is the undated row.
+    pub fn cost_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<Microusd> {
+        let mut visited = Vec::new();
+        match self.walk(model, usage, at_millis, &mut visited)? {
+            Ok(c) | Err(c) => Some(c),
+        }
+    }
+
+    /// `Ok` with the cost when the chain ended where the book says, `Err`
+    /// with the dearest cost seen when it could not be followed.
+    fn walk(
+        &self,
+        model: &str,
+        usage: &Usage,
+        at_millis: i64,
+        visited: &mut Vec<String>,
+    ) -> Option<Result<Microusd, Microusd>> {
+        let own = self.cost(model, usage)?;
+        visited.push(model.to_string());
+        let Some(Lifecycle::Retires(Retirement {
+            on,
+            then: AfterRetirement::ServedBy(target),
+            ..
+        })) = self.lifecycle.get(model)
+        else {
+            return Some(Ok(own));
+        };
+        let phase = Phase::of(*on, at_millis);
+        if phase == Phase::Before || !self.priced_by_replacement.contains(model) {
+            return Some(Ok(own));
+        }
+        if visited.len() > MAX_SERVED_BY_DEPTH as usize
+            || visited.iter().any(|v| v == target)
+            || !self.prices.contains_key(target)
+        {
+            return Some(Err(own));
+        }
+        let combine = |served: Microusd| match phase {
+            Phase::Window => own.max(served),
+            _ => served,
+        };
+        Some(match self.walk(target, usage, at_millis, visited)? {
+            Ok(served) => Ok(combine(served)),
+            Err(dearest) => Err(own.max(dearest)),
+        })
     }
 
     /// The model's long-prompt tier, if it has one. An unknown model has none.
@@ -433,6 +682,121 @@ mod tests {
                 ("m", CacheFloor::Tokens(1024))
             ]
         );
+    }
+
+    #[test]
+    fn a_day_counts_from_the_epoch_and_begins_across_a_26_hour_window() {
+        assert_eq!(Day::new(1970, 1, 1).days_since_epoch(), 0);
+        assert_eq!(Day::new(2000, 3, 1).days_since_epoch(), 11_017);
+        // 2026-12-01 is 20,788 days after the epoch (1,796,083,200 seconds).
+        let d = Day::new(2026, 12, 1);
+        assert_eq!(d.days_since_epoch() * 86_400, 1_796_083_200);
+        // Midnight at UTC+14 is 10:00 UTC the day before; at UTC-12, 12:00 UTC.
+        assert_eq!(d.earliest_millis(), 1_796_083_200_000 - 14 * 3_600_000);
+        assert_eq!(d.latest_millis(), 1_796_083_200_000 + 12 * 3_600_000);
+        assert_eq!(d.to_string(), "2026-12-01");
+        assert_eq!(
+            Day::new(2024, 2, 29).days_since_epoch() + 1,
+            Day::new(2024, 3, 1).days_since_epoch()
+        );
+    }
+
+    #[test]
+    fn a_phase_is_before_the_window_inside_it_or_after_it() {
+        let d = Day::new(2026, 12, 1);
+        assert_eq!(Phase::of(Some(d), d.earliest_millis() - 1), Phase::Before);
+        assert_eq!(Phase::of(Some(d), d.earliest_millis()), Phase::Window);
+        assert_eq!(Phase::of(Some(d), d.latest_millis() - 1), Phase::Window);
+        assert_eq!(Phase::of(Some(d), d.latest_millis()), Phase::After);
+        assert_eq!(Phase::of(None, i64::MIN), Phase::After);
+    }
+
+    fn retires(on: Option<Day>, to: &str) -> Lifecycle {
+        Lifecycle::Retires(Retirement {
+            on,
+            then: AfterRetirement::ServedBy(to.into()),
+            replacement: None,
+        })
+    }
+
+    /// A rerouted id is priced as its replacement from the step on, as
+    /// itself before, and at the dearer of the two inside the window, both
+    /// when the replacement is dearer and when it is cheaper.
+    #[test]
+    fn a_rerouted_id_is_priced_as_its_replacement_from_the_step() {
+        let cheap = ModelPrice::per_mtok_usd(1.0, 1.0, 0.0, 0.0);
+        let dear = ModelPrice::per_mtok_usd(3.0, 3.0, 0.0, 0.0);
+        let d = Day::new(2026, 12, 1);
+        let u = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        for (old, new) in [(cheap, dear), (dear, cheap)] {
+            let mut book = PriceBook::new().with("old", old).with("new", new);
+            assert!(book.insert_lifecycle("old", retires(Some(d), "new")));
+            let at = |t: i64| book.cost_at("old", &u, t).unwrap();
+            assert_eq!(at(d.earliest_millis() - 1), old.cost(&u));
+            assert_eq!(at(d.earliest_millis()), old.cost(&u).max(new.cost(&u)));
+            assert_eq!(at(d.latest_millis() - 1), old.cost(&u).max(new.cost(&u)));
+            assert_eq!(at(d.latest_millis()), new.cost(&u));
+            assert_eq!(book.served_by_at("old", d.earliest_millis() - 1), None);
+            assert_eq!(
+                book.served_by_at("old", d.latest_millis()),
+                Some("new".into())
+            );
+            // The undated row is unchanged.
+            assert_eq!(book.cost("old", &u), Some(old.cost(&u)));
+        }
+    }
+
+    /// A chain of reroutes is followed; a cycle, an unpriced target and a
+    /// refusal leave the id at its own price; a lifecycle survives a new
+    /// price and is kept only for a priced id.
+    #[test]
+    fn chains_cycles_refusals_and_unknown_targets() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let u = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let mut book = PriceBook::new()
+            .with("a", p(1.0))
+            .with("b", p(2.0))
+            .with("c", p(3.0))
+            .with("x", p(5.0))
+            .with("y", p(6.0))
+            .with("r", p(7.0))
+            .with("lost", p(8.0));
+        book.insert_lifecycle("a", retires(None, "b"));
+        book.insert_lifecycle("b", retires(None, "c"));
+        assert_eq!(book.cost_at("a", &u, 0), Some(p(3.0).cost(&u)));
+        assert_eq!(book.served_by_at("a", 0), Some("c".into()));
+        book.insert_lifecycle("x", retires(None, "y"));
+        book.insert_lifecycle("y", retires(None, "x"));
+        // A cycle is priced at the dearest id it visited (y at 6), from
+        // either end.
+        assert_eq!(book.cost_at("x", &u, 0), Some(p(6.0).cost(&u)));
+        assert_eq!(book.cost_at("y", &u, 0), Some(p(6.0).cost(&u)));
+        book.insert_lifecycle(
+            "r",
+            Lifecycle::Retires(Retirement {
+                on: None,
+                then: AfterRetirement::Refused,
+                replacement: Some("c".into()),
+            }),
+        );
+        assert_eq!(book.cost_at("r", &u, 0), Some(p(7.0).cost(&u)));
+        assert_eq!(book.served_by_at("r", 0), None);
+        book.insert_lifecycle("lost", retires(None, "nobody-priced-this"));
+        assert_eq!(book.cost_at("lost", &u, 0), Some(p(8.0).cost(&u)));
+        assert!(!book.insert_lifecycle("unknown", Lifecycle::NotAnnounced));
+        // An operator's row for a rerouted id is its whole price: the
+        // retirement stays as a fact and no longer prices it as the target.
+        book.insert("a", p(1.5));
+        assert!(matches!(book.lifecycle("a"), Some(Lifecycle::Retires(_))));
+        assert_eq!(book.cost_at("a", &u, 0), Some(p(1.5).cost(&u)));
+        assert_eq!(book.served_by_at("a", 0), None);
+        assert_eq!(book.lifecycle_entries().len(), 6);
     }
 
     #[test]

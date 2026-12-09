@@ -138,6 +138,13 @@ async fn a_streamed_vertex_thinking_call_settles_its_reasoning() {
 /// Invariant 82: the same measured call priced by the book the binary ships,
 /// not a book the test wrote. Until the Gemini rows existed it settled at
 /// the 15 / 75 fallback, 46635 micro-USD, and said `x-fuse-price: fallback`.
+///
+/// Since 2026-12-09 (invariant 156) the book also knows Vertex AI has refused
+/// `google/gemini-2.5-flash` since 2026-10-20, so a 2xx for it today is an
+/// anomaly charged the dearest of the id and its named replacement,
+/// `google/gemini-3.5-flash` at 1.65 / 9.90: 14 x 1.65 + 619 x 9.90 =
+/// 6151.2, ceiled to 6152. The row itself still prices the id at its list
+/// rate, which `the_row_still_carries_the_list_rate` below holds.
 #[tokio::test]
 async fn the_shipped_book_prices_the_measured_vertex_call_at_its_list_rate() {
     let body = format!(
@@ -165,11 +172,36 @@ async fn the_shipped_book_prices_the_measured_vertex_call_at_its_list_rate() {
         .headers()
         .get("x-fuse-price")
         .map(|v| v.to_str().unwrap().to_string());
+    let retired = response
+        .headers()
+        .get("x-fuse-model-retired")
+        .map(|v| v.to_str().unwrap().to_string());
     let _ = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let snapshot = ledger.snapshot("vertex-shipped-book").unwrap();
     assert_eq!(price.as_deref(), Some("known"));
     assert_eq!(
-        snapshot.spent, BILLED,
-        "the shipped book must price google/gemini-2.5-flash at 0.30 / 2.50, not the fallback"
+        retired.as_deref(),
+        Some("on=2026-10-20; refused; replacement=google/gemini-3.5-flash")
+    );
+    assert_eq!(
+        snapshot.spent,
+        Microusd(6_152),
+        "a 2xx for an id Vertex refuses is charged the dearest of it and its replacement"
+    );
+}
+
+/// The undated row still prices `google/gemini-2.5-flash` at 0.30 / 2.50:
+/// the measured 1552 micro-USD, not the fallback's 46635.
+#[test]
+fn the_row_still_carries_the_list_rate() {
+    let usage: serde_json::Value = serde_json::from_str(USAGE).unwrap();
+    let u = tokenfuse_core::Usage {
+        input_tokens: usage["prompt_tokens"].as_u64().unwrap(),
+        output_tokens: 619,
+        ..Default::default()
+    };
+    assert_eq!(
+        tokenfuse_gateway::pricebook::default_price_book().cost(MODEL, &u),
+        Some(BILLED)
     );
 }

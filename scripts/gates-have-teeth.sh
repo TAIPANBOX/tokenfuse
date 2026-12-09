@@ -1314,6 +1314,69 @@ run_case "bedrock-euc1: the regional Nova 2 Lite row at the global rate" fail \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (429_000, 3_597_000, 107_250, 0, 0),", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (390_000, 3_270_000, 97_500, 0, 0),")')" \
 	"bedrock_eu_central_1_ids_price_at_the_regions_rate ... FAILED"
 
+# --- invariant 156: retired models and the model that answered --------------
+#
+# The gate `scripts/production-prices-name-their-instant.sh` (run in CI by
+# `tests/it/production_prices_name_their_instant.rs`) and seven product
+# mutants, each silent on the money: a settlement at the admission price only,
+# an answering model allowed to lower a charge, a step's window priced as its
+# far side, a chain the book cannot follow priced at the first id, an
+# operator's row still priced by the vendor's reroute, a 2xx after a refusal
+# date charged as usual, and any suffix read as a dated snapshot.
+run_case "prices-dated: the proxy's estimate undated" fail \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    let estimate = estimate_cost_at(\n        &st.prices,\n        &parsed.model,\n        body.len(),\n        parsed.max_tokens,\n        parsed.completions,\n        admitted_at,\n    )\n    .unwrap_or(Microusd::ZERO);\n    report_price_fallback(", "    let estimate = crate::estimate::estimate_cost(\n        &st.prices,\n        &parsed.model,\n        body.len(),\n        parsed.max_tokens,\n        parsed.completions,\n    )\n    .unwrap_or(Microusd::ZERO);\n    report_price_fallback(")')" \
+	"UNDATED PRICE  crates/gateway/src/proxy.rs"
+
+run_case "prices-dated: a comment naming the undated form" pass \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    let estimate = estimate_cost_at(\n        &st.prices,\n        &parsed.model,", "    // estimate_cost( is the undated form; this is not it.\n    let estimate = estimate_cost_at(\n        &st.prices,\n        &parsed.model,")')"
+
+run_case "prices-dated: an allowance that excuses nothing" fail \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "book.price(&c.model)", "book.price(&c.model.clone())")')" \
+	"STALE ALLOWANCE"
+
+run_case "prices-dated: an undated call rustfmt split over lines" fail \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            .cost_at(model, u, at.admitted)?", "            .cost(model, u)?")')" \
+	"UNDATED PRICE  crates/gateway/src/settle.rs"
+
+run_case "retired: a settlement at the admission price only" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact settle::tests::a_call_that_spans_a_step_pays_the_dearer_side" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            .cost_at(model, u, at.admitted)?\n            .max(prices.cost_at(model, u, at.settled)?);", "            .cost_at(model, u, at.admitted)?;")')" \
+	"a_call_that_spans_a_step_pays_the_dearer_side ... FAILED"
+
+run_case "retired: an answering model lowers the charge" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact settle::tests::an_answering_model_only_raises_the_settlement" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            acc.max(prices.cost_at(other, u, at.settled).unwrap_or(acc))", "            acc.min(prices.cost_at(other, u, at.settled).unwrap_or(acc))")')" \
+	"an_answering_model_only_raises_the_settlement ... FAILED"
+
+run_case "retired: the window priced as its far side" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_rerouted_id_is_priced_as_its_replacement_from_the_step" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            Phase::Window => own.max(served),", "            Phase::Window => served,")')" \
+	"a_rerouted_id_is_priced_as_its_replacement_from_the_step ... FAILED"
+
+run_case "retired: a broken chain priced at the first id" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::chains_cycles_refusals_and_unknown_targets" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            Err(dearest) => Err(own.max(dearest)),", "            Err(_) => Err(own),")')" \
+	"chains_cycles_refusals_and_unknown_targets ... FAILED"
+
+run_case "retired: an operator row still priced by the reroute" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::chains_cycles_refusals_and_unknown_targets" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.priced_by_replacement.remove(&model);\n        self.prices.insert(model, price);", "        self.prices.insert(model, price);")')" \
+	"chains_cycles_refusals_and_unknown_targets ... FAILED"
+
+run_case "retired: a 2xx after a refusal date charged as usual" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::a_2xx_after_a_refusal_date_raises_to_the_replacement" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "    if at.answered_2xx {\n", "    if at.answered_2xx && answered.len() > 99 {\n")')" \
+	"a_2xx_after_a_refusal_date_raises_to_the_replacement ... FAILED"
+
+run_case "retired: any suffix read as a dated snapshot" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::a_snapshot_or_a_prefix_names_the_same_model_and_a_longer_name_does_not" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "        && suffix[1..].chars().all(|c| c.is_ascii_digit() || c == '\''-'\'')\n", "")')" \
+	"a_snapshot_or_a_prefix_names_the_same_model_and_a_longer_name_does_not ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI

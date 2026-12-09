@@ -1052,6 +1052,1600 @@
       "input_per_mtok_microusd": 15000000,
       "output_per_mtok_microusd": 75000000
     },
+    "lifecycle": [
+      {
+        "after": null,
+        "model": "amazon.nova-2-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "amazon.nova-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "amazon.nova-micro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "amazon.nova-pro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-haiku-4-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-haiku-4-5-20251001-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-4-5-20251101-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-4-7",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-4-8",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-fable-5.1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-fable-5.2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-haiku-5.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-4.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-4.6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-4.7",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-4.8",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-opus-5.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-sonnet-4.6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "anthropic/claude-sonnet-5.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "apac.anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "au.anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-haiku",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-haiku-4-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-haiku-4-5-20251001",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-haiku-4-5@20251001",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "claude-opus-4-5",
+        "replacement": "claude-opus-5-5",
+        "retires_on": "2027-01-22",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "claude-opus-4-5-20251101",
+        "replacement": "claude-opus-5-5",
+        "retires_on": "2027-01-22",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-4-5@20251101",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-4-7",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-4-8",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-sonnet",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "claude-sonnet-4-5",
+        "replacement": null,
+        "retires_on": "2026-11-30",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "claude-sonnet-4-5-20250929",
+        "replacement": null,
+        "retires_on": "2026-11-30",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "claude-sonnet-4-5@20250929",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "deepseek-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "deepseek-v4-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "deepseek-v4-flash-vision-exp",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "deepseek-v4-pro",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.amazon.nova-2-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.amazon.nova-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.amazon.nova-micro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.amazon.nova-pro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-opus-4-5-20251101-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "eu.anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-2.5-flash",
+        "replacement": null,
+        "retires_on": "2026-12-01",
+        "served_by": "gemini-3.5-flash-lite",
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gemini-2.5-flash-lite",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-2.5-pro",
+        "replacement": null,
+        "retires_on": "2026-12-01",
+        "served_by": "gemini-3.8-flash",
+        "status": "retires"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-3.1-flash-lite",
+        "replacement": null,
+        "retires_on": "2027-05-07",
+        "served_by": "gemini-3.5-flash-lite",
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gemini-3.1-pro-preview",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-3.5-flash",
+        "replacement": null,
+        "retires_on": "in-effect",
+        "served_by": "gemini-3.6-flash",
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gemini-3.5-flash-lite",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gemini-3.6-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-3.7-flash",
+        "replacement": null,
+        "retires_on": "in-effect",
+        "served_by": "gemini-3.8-flash",
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gemini-3.8-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "served_by",
+        "model": "gemini-4-argon",
+        "replacement": null,
+        "retires_on": "2026-12-15",
+        "served_by": "gemini-4-carbon",
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gemini-4-carbon",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gemini-4-hydrogen",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gemini-4-neon",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "glm-5.1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "glm-5.3",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.amazon.nova-2-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "global.anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "google/gemini-2.5-flash",
+        "replacement": "google/gemini-3.5-flash",
+        "retires_on": "2026-10-20",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "google/gemini-2.5-flash-lite",
+        "replacement": "google/gemini-3.5-flash-lite",
+        "retires_on": "2026-10-20",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "google/gemini-2.5-pro",
+        "replacement": "google/gemini-3.8-flash",
+        "retires_on": "2026-10-20",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.1-flash-lite",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.1-pro-preview",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.5-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.5-flash-lite",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "google/gemini-3.6-flash",
+        "replacement": "google/gemini-4-hydrogen",
+        "retires_on": "2027-01-28",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "google/gemini-3.7-flash",
+        "replacement": "google/gemini-4-hydrogen",
+        "retires_on": "2027-01-28",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.8-flash",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-3.8-flash-cyber",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-4-argon",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-4-carbon",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-4-hydrogen",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "google/gemini-4-neon",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "gpt-4.1",
+        "replacement": "gpt-6-luna",
+        "retires_on": "2027-01-14",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "gpt-4.1-mini",
+        "replacement": "gpt-6-luna",
+        "retires_on": "2027-01-14",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "gpt-4.1-nano",
+        "replacement": null,
+        "retires_on": "2026-10-23",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "gpt-4o",
+        "replacement": "gpt-6-luna",
+        "retires_on": "2027-01-14",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": "refused",
+        "model": "gpt-4o-mini",
+        "replacement": "gpt-6-luna",
+        "retires_on": "2027-01-14",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.4",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.4-mini",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.6-luna",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.6-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-5.6-terra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6-astra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6-luna",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6.1-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6.1-terra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6.2-astra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "gpt-6.2-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "jp.anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "kimi-k3",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": "refused",
+        "model": "o1",
+        "replacement": null,
+        "retires_on": "2026-10-23",
+        "served_by": null,
+        "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "openai.gpt-oss-120b",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai.gpt-oss-120b-1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai.gpt-oss-20b",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai.gpt-oss-20b-1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-4.1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-4.1-mini",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-4.1-nano",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-4o",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-4o-mini",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.4",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.4-mini",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.6-luna",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.6-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.6-terra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6-astra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6-luna",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6.1-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6.1-terra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6.2-astra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6.2-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/o1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-fable-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-fable-5-1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-fable-5-2",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-opus-4-5-20251101-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-opus-4-6-v1",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-opus-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-opus-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-sonnet-4-6",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-sonnet-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.anthropic.claude-sonnet-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      }
+    ],
     "long_context": [
       {
         "above_prompt_tokens": 100000,

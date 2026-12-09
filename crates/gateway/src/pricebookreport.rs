@@ -130,6 +130,13 @@ pub struct PriceBookReport {
     /// operator's row keeps the built-in floor, because a floor is not a
     /// price; an id only the operator's file names has none.
     pub cache_floor: Vec<CacheFloorRow>,
+    /// Every row's lifecycle, sorted by model (invariant 156).
+    pub lifecycle: Vec<crate::modelwatch::LifecycleRow>,
+    /// What this process has seen of retired ids and of the model a provider
+    /// said answered (invariant 156), in the order first seen, at most
+    /// [`crate::modelwatch::MAX_FINDINGS_SHOWN`].
+    pub model_findings: Vec<crate::modelwatch::FindingRow>,
+    pub model_findings_total: u64,
     /// Model ids a call has been charged at the fallback for since this
     /// process started, sorted, at most [`MAX_FALLBACK_MODELS_SHOWN`].
     pub fallback_models_seen: Vec<String>,
@@ -220,6 +227,9 @@ pub fn report(
         long_context,
         long_context_dropped_models,
         cache_floor: Vec::new(),
+        lifecycle: Vec::new(),
+        model_findings: Vec::new(),
+        model_findings_total: 0,
         fallback_models_seen: seen,
         fallback_models_seen_total: total,
         fallback_events_unreported: 0,
@@ -250,6 +260,8 @@ pub async fn price_book(State(st): State<AppState>) -> Json<PriceBookReport> {
             min_prompt_tokens: f.tokens(),
         })
         .collect();
+    r.lifecycle = crate::modelwatch::lifecycle_rows(&st.prices);
+    (r.model_findings, r.model_findings_total) = crate::modelwatch::finding_rows();
     Json(r)
 }
 

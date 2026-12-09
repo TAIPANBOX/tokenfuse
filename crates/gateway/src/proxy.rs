@@ -8,7 +8,7 @@
 //! - non-streaming requests are buffered, so we can also return `x-fuse-cost-*`
 //!   headers with the exact settled figures.
 
-use crate::estimate::estimate_cost;
+use crate::estimate::estimate_cost_at;
 use crate::identitymap::StrictMode;
 use crate::keystats::KeyStats;
 use crate::provider::{ProviderError, ProviderResponse};
@@ -546,6 +546,7 @@ async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Re
     let mut clamped: Option<Microusd> = None;
     let mut raise_kept: Option<Microusd> = None;
     let mut permit: Option<crate::ratelimit::Permit> = None;
+    let mut retired: Option<String> = None;
     let mut resp = handle_call(
         wire,
         st,
@@ -554,6 +555,7 @@ async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Re
         &mut clamped,
         &mut raise_kept,
         &mut permit,
+        &mut retired,
     )
     .await;
     // A call is in flight until its answer has gone out, streamed or not: the
@@ -581,9 +583,17 @@ async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Re
             resp.headers_mut().insert("x-fuse-budget", v);
         }
     }
+    // Invariant 156: a call to an id the vendor has retired says so, on any
+    // answer, a refusal and a stream included.
+    if let Some(value) = retired {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            resp.headers_mut().insert("x-fuse-model-retired", v);
+        }
+    }
     resp
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_call(
     wire: Wire,
     st: AppState,
@@ -592,6 +602,7 @@ async fn handle_call(
     clamped: &mut Option<Microusd>,
     raise_kept: &mut Option<Microusd>,
     permit_slot: &mut Option<crate::ratelimit::Permit>,
+    retired: &mut Option<String>,
 ) -> Response {
     // A process forwards to one upstream endpoint, so it serves the door
     // matching that upstream's shape and refuses the other one loudly, before
@@ -650,6 +661,11 @@ async fn handle_call(
     let request: serde_json::Value =
         serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let mut parsed = wire.parse_request(&request);
+    // The instant this call is admitted (invariant 156): every price below is
+    // the book's on this date, and the settlement guard keeps it.
+    let admitted_at = now_millis();
+    // RED-FIRST STUB: replaced by the implementation in the next commit.
+    *retired = None;
 
     // No run id → unmanaged pass-through (drop-in safe), unless the operator
     // has said that a call which cannot be metered is not a call this gateway
@@ -1187,13 +1203,14 @@ async fn handle_call(
     let mut router_route: Option<(String, String)> = None;
     if st.router.mode != RouterMode::Off {
         let task_class = header_str(&headers, "x-fuse-task-type").unwrap_or_default();
-        let decision = st.router.route(
+        let decision = st.router.route_at(
             &parsed.model,
             &task_class,
             &st.prices,
             body.len(),
             parsed.max_tokens,
             parsed.completions,
+            admitted_at,
         );
         let mut applied = false;
         if st.router.mode == RouterMode::On && decision.routed() {
@@ -1227,12 +1244,13 @@ async fn handle_call(
         // No estimate has been computed yet on this path (it's derived below,
         // once past the kill/DLP gates) — compute it locally so the avoided
         // spend is still captured for the trace.
-        let estimate = estimate_cost(
+        let estimate = estimate_cost_at(
             &st.prices,
             &parsed.model,
             body.len(),
             parsed.max_tokens,
             parsed.completions,
+            admitted_at,
         )
         .unwrap_or(Microusd::ZERO);
         st.sink.record(CallRecord {
@@ -1535,12 +1553,13 @@ async fn handle_call(
         cache_ctx = Some(CacheCtx { partition, core });
     }
 
-    let estimate = estimate_cost(
+    let estimate = estimate_cost_at(
         &st.prices,
         &parsed.model,
         body.len(),
         parsed.max_tokens,
         parsed.completions,
+        admitted_at,
     )
     .unwrap_or(Microusd::ZERO);
     report_price_fallback(
@@ -2100,6 +2119,11 @@ async fn handle_call(
     )
     // D10, invariant 90: if this call is retained, one `call_retained` names it on the bus,
     // with the chain (and proof) every other event of this request carries.
+    // Invariant 156: the settlement prices at the instant the estimate did.
+    .admitted(
+        admitted_at,
+        crate::estimate::estimate_usage(body.len(), parsed.max_tokens, parsed.completions),
+    )
     .reporting_retained_to(&st.events, &on_behalf_of_chain, delegation_proof.as_ref());
 
     // Budget gate: enforce uses the atomic checked reserve; shadow/warn record
@@ -4725,6 +4749,7 @@ pub(crate) mod tests {
     }
 
     use super::*;
+    use crate::estimate::estimate_cost;
     use crate::ledger_backend::{LedgerBackend, LocalLedger};
     use crate::provider::{ParsedUsage, Provider, StubProvider};
     use crate::sink::EventSink;
@@ -4823,6 +4848,7 @@ pub(crate) mod tests {
                     usage,
                     truncated: false,
                     complete: true,
+                    answered_models: Vec::new(),
                 }))),
             })
         }
@@ -5148,13 +5174,14 @@ pub(crate) mod tests {
     /// gemini-2.5-flash (0.30 / 2.50) is 300 + 1250 = 1550 micro-USD, where
     /// the 15 / 75 fallback charged 52500. gemini-2.5-pro is a short prompt,
     /// so its base rate 1.25 / 10.00: 1250 + 5000 = 6250 (invariant 99; it
-    /// was 10000 while the row held the > 200K rate alone).
+    /// was 10000 while the row held the > 200K rate alone). Both 2.5 ids left
+    /// this table on 2026-12-09: Vertex AI has refused them since 2026-10-20,
+    /// so the stub's 2xx for them is the anomaly invariant 156 prices, held by
+    /// `a_2xx_for_an_id_vertex_refuses_is_charged_the_dearest_and_says_retired`.
     #[tokio::test]
     async fn a_gemini_id_on_vertex_is_priced_known_at_its_list_rate() {
         let st = shipped_book_state();
         for (i, (model, cost)) in [
-            ("google/gemini-2.5-flash", "0.001550"),
-            ("google/gemini-2.5-pro", "0.006250"),
             ("google/gemini-3.5-flash", "0.006600"),
             ("google/gemini-3.1-flash-lite", "0.001100"),
         ]
@@ -5171,6 +5198,46 @@ pub(crate) mod tests {
             assert_eq!(
                 resp.headers().get("x-fuse-cost-usd").unwrap(),
                 cost,
+                "{model}"
+            );
+        }
+    }
+
+    /// Invariant 156: Vertex AI has refused `google/gemini-2.5-flash` and
+    /// `google/gemini-2.5-pro` since 2026-10-20, so a 2xx answer for either is
+    /// an anomaly and is charged the dearest of the id, the answering model
+    /// and the replacement the vendor names. The stub reports 1000 input and
+    /// 500 output: 2.5 Flash's own 1550 against its replacement 3.5 Flash's
+    /// 6600 (1.32 / 10.56 non-global) is 6600; 2.5 Pro's own 6250 against 3.8
+    /// Flash's 5775 (1.65 / 8.25) is 6250. Both answers name the retirement.
+    #[tokio::test]
+    async fn a_2xx_for_an_id_vertex_refuses_is_charged_the_dearest_and_says_retired() {
+        let st = shipped_book_state();
+        for (i, (model, cost, header)) in [
+            (
+                "google/gemini-2.5-flash",
+                "0.006600",
+                "on=2026-10-20; refused; replacement=google/gemini-3.5-flash",
+            ),
+            (
+                "google/gemini-2.5-pro",
+                "0.006250",
+                "on=2026-10-20; refused; replacement=google/gemini-3.8-flash",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let resp = priced_call(&st, &format!("retired-{i}"), model, false).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{model}");
+            assert_eq!(
+                resp.headers().get("x-fuse-cost-usd").unwrap(),
+                cost,
+                "{model}"
+            );
+            assert_eq!(
+                resp.headers().get("x-fuse-model-retired").unwrap(),
+                header,
                 "{model}"
             );
         }
@@ -11244,6 +11311,7 @@ pub(crate) mod tests {
                     },
                     truncated: false,
                     complete: true,
+                    answered_models: Vec::new(),
                 }))),
             })
         }
