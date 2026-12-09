@@ -3056,8 +3056,10 @@ mod tests {
             ("gemini-3.8-flash", Some(4_096)),
             // Served by gemini-3.8-flash since 2026-12-01.
             ("gemini-2.5-pro", Some(4_096)),
+            ("gemini-2.5-flash", Some(4_096)),
             ("gemini-2.5-flash-lite", Some(2_048)),
             ("google/gemini-3.8-flash", Some(6_144)),
+            ("google/gemini-3.8-flash-cyber", Some(6_144)),
             ("google/gemini-3.7-flash", Some(6_144)),
             ("google/gemini-3.1-pro-preview", Some(6_144)),
             ("google/gemini-3.6-flash", Some(4_096)),
