@@ -543,10 +543,12 @@ impl PriceBook {
         out
     }
 
-    /// The row's own cost at `at_millis` (invariant 157): the row's price
-    /// before its first step, each step's from its date on, and inside a
-    /// step's window the dearer of the two sides.
-    fn own_cost_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<Microusd> {
+    /// The row's own cost at `at_millis` (invariant 157), without following
+    /// a reroute: the row's price before its first step, each step's from its
+    /// date on, and inside a step's window the dearer of the two sides. What
+    /// the id costs where the vendor serves it itself, so it is also taken
+    /// where an answer says a reroute did not happen (invariant 156).
+    pub fn own_cost_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<Microusd> {
         let mut current = self.cost(model, usage)?;
         if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
             for step in steps {
@@ -630,6 +632,21 @@ impl PriceBook {
         match self.walk(model, usage, at_millis, &mut visited)? {
             Ok(c) | Err(c) => Some(c),
         }
+    }
+
+    /// Whether two ids carry the same price: the same base row, the same
+    /// long-prompt tier and the same dated steps. Compares rows; prices no
+    /// call.
+    pub fn rows_agree(&self, a: &str, b: &str) -> bool {
+        self.prices.get(a) == self.prices.get(b)
+            && self.long_context.get(a) == self.long_context.get(b)
+            && self.schedule.get(a) == self.schedule.get(b)
+    }
+
+    /// Whether the book prices `model` as the model that serves it after its
+    /// step. False for an id an operator's row has priced since.
+    pub fn priced_by_replacement(&self, model: &str) -> bool {
+        self.priced_by_replacement.contains(model)
     }
 
     /// `Ok` with the cost when the chain ended where the book says, `Err`

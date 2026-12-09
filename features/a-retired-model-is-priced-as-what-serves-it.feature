@@ -11,8 +11,8 @@ Feature: A retired model is priced as what serves it, and a substituted model ca
   warning that the model is retired and which model serves it; where the
   provider names the model that answered, it is compared with the one asked
   for to catch a silent substitution. Refusal and redirect are different, and
-  whether the Gemini API's OpenAI-compatible endpoint names the replacement is
-  not known, so both cases are handled without a paid call.
+  the Gemini API's OpenAI-compatible endpoint may name the replacement or keep
+  the id asked for, so both cases are handled.
 
   @claude 2026-12-09, under delegated authority: a date with no zone is a
   26-hour window and a call inside it pays the dearer side; a settlement is
@@ -32,12 +32,46 @@ Feature: A retired model is priced as what serves it, and a substituted model ca
 
   # @test:a_rerouted_gemini_api_id_is_charged_as_its_replacement_and_says_so
   # @test:a_rerouted_gemini_id_is_priced_as_its_replacement_after_the_date
-  # @test:a_reroute_is_priced_as_the_replacement_whatever_the_answer_names
+  # @test:a_reroute_is_priced_as_the_replacement_unless_the_answer_keeps_the_id
   Scenario: A rerouted id is charged as its replacement and says so
     Given a call to gemini-2.5-pro on the Gemini API after 2026-12-01
     When it is answered, naming either gemini-3.8-flash or gemini-2.5-pro
     Then it is charged as gemini-3.8-flash
     And the answer carries x-fuse-model-retired: on=2026-12-01; served-by=gemini-3.8-flash
+
+  # @test:the_gateway_charges_a_rerouted_id_at_the_model_that_serves_it
+  # @test:an_answer_naming_the_rerouted_id_takes_its_own_row_too
+  # @test:a_reroute_is_priced_as_the_replacement_unless_the_answer_keeps_the_id
+  Scenario: Through the gateway a rerouted id costs what serves it, unless the answer says it was not rerouted
+    Given a book in which a rerouted id and the model that serves it are priced apart
+    When a call to the old id is answered after the date
+    Then it is charged at the serving model's price when the answer names that model
+    And at the dearer of the old row and the serving model when the answer keeps the old id
+
+  # @test:an_alias_answered_by_its_dated_snapshot_at_one_price_is_the_same_model
+  Scenario: An alias answered by its dated snapshot is the same model
+    Given a call to claude-haiku-4-5, which the book prices at the same rate as claude-haiku-4-5-20251001
+    When Anthropic answers naming claude-haiku-4-5-20251001
+    Then nothing is reported as substituted and the charge is unchanged
+
+  # @test:a_2xx_inside_the_refusal_dates_window_is_charged_as_usual
+  Scenario: A 2xx inside the day a refusal begins is charged as usual
+    Given an id refused from a date with no zone
+    When it is answered 2xx while that date has begun somewhere and not everywhere
+    Then it is charged at its own price, not as the replacement
+
+  # @test:an_unpriced_answering_name_raises_to_the_fallback
+  # @test:an_answering_model_only_raises_the_settlement
+  Scenario: An answering model the book does not price is charged at the fallback
+    Given a call to gpt-6-luna
+    When the answer names a model no row carries
+    Then the call is charged at the book's fallback, its dearest rate
+
+  # @test:the_header_names_an_operators_row_rather_than_unpriced
+  Scenario: The retired header names an operator's row
+    Given an operator's row for an id the vendor reroutes
+    When it is called after the date
+    Then the header names the model that serves it and that the operator's row prices it
 
   # @test:a_rerouted_id_is_priced_as_its_replacement_from_the_step
   # @test:a_call_that_spans_a_step_pays_the_dearer_side
@@ -55,6 +89,7 @@ Feature: A retired model is priced as what serves it, and a substituted model ca
     When the answer names gpt-6-astra, a dearer model the book prices
     Then the call is charged as gpt-6-astra
     And an answer naming a cheaper model, or a dated snapshot of gpt-6-luna, leaves the charge as gpt-6-luna's
+    And a snapshot is a date or a version: eight digits, YYYY-MM-DD, or three digits
 
   # @test:a_2xx_for_an_id_vertex_refuses_is_charged_the_dearest_and_says_retired
   # @test:a_2xx_after_a_refusal_date_raises_to_the_replacement
@@ -79,7 +114,7 @@ Feature: A retired model is priced as what serves it, and a substituted model ca
     Then it lists every row's lifecycle and the substitution, bounded
 
   # @test:every_production_price_names_its_instant
-  Scenario: Every production price names its instant
+  Scenario: Every production price names its instant, however the call is written
     Given the gateway's source
     When a price is computed outside a test
     Then it goes through the dated form, cost_at, estimate_cost_at, settle_amount_at or route_at

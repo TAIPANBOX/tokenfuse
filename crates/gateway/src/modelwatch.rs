@@ -15,12 +15,18 @@
 //! the book prices is a substitution, and the call is charged the dearer of the
 //! two: an upstream that names a cheaper model cannot lower what a call costs,
 //! and one that served a dearer model silently is charged as the provider will
-//! bill it. A name the book does not price changes nothing and is logged.
+//! bill it. A name the book does not price is charged at the book's fallback,
+//! the dearest rate it has (ADR-8: an unknown model is never the cheap one),
+//! and logged. A priced name that is a dated snapshot of the id asked for and
+//! costs the same (Anthropic answers `claude-haiku-4-5` with
+//! `claude-haiku-4-5-20251001`, and the book holds both at one price) is the
+//! same model, not a substitution.
 //!
-//! Whether the Gemini API's OpenAI-compatible endpoint names the replacement
-//! after a reroute, or keeps the id asked for, was not measured (a paid call).
-//! Both are handled: the book prices a rerouted id as its replacement whatever
-//! the answer says.
+//! The Gemini API's OpenAI-compatible endpoint may name the replacement after
+//! a reroute or keep the id asked for, and both are handled: the book prices a
+//! rerouted id as its replacement whatever the answer says, and an answer that
+//! names the id asked for after the step is charged the dearer of the id's own
+//! row and the replacement, since that answer says the reroute did not happen.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -54,9 +60,11 @@ fn strip_prefixes(mut id: &str) -> &str {
 }
 
 /// Whether `answered` names `requested`: the same id, a dated snapshot of it
-/// (a suffix of `-` or `@` followed only by digits and `-`, such as
-/// `-2024-08-06`, `-20250929`, `@20251101` or `-001`), or either under a
-/// provider prefix. `gpt-4o-mini-2024-07-18` does not name `gpt-4o`.
+/// (a `-` or `@` followed by a date or a version in one of three shapes:
+/// eight digits `-20250929` / `@20251101`, `-YYYY-MM-DD` `-2024-08-06`, or three
+/// digits `-001`), or either under a provider prefix.
+/// `gpt-4o-mini-2024-07-18` does not name `gpt-4o`, and neither does
+/// `gpt-4o-1-2-3`.
 pub fn names_the_same_model(requested: &str, answered: &str) -> bool {
     let r = strip_prefixes(requested);
     let a = strip_prefixes(answered);
@@ -67,10 +75,19 @@ pub fn names_the_same_model(requested: &str, answered: &str) -> bool {
         return false;
     };
     let mut chars = suffix.chars();
-    matches!(chars.next(), Some('-') | Some('@'))
-        && suffix.len() > 1
-        && suffix[1..].chars().all(|c| c.is_ascii_digit() || c == '-')
-        && suffix[1..].chars().any(|c| c.is_ascii_digit())
+    matches!(chars.next(), Some('-') | Some('@')) && is_snapshot_tag(&suffix[1..])
+}
+
+/// `20250929`, `2024-08-06` or `001`.
+fn is_snapshot_tag(tag: &str) -> bool {
+    let b = tag.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    match b.len() {
+        8 => digits(0..8),
+        10 => digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10),
+        3 => digits(0..3),
+        _ => false,
+    }
 }
 
 /// What one answering name is, against the id asked for.
@@ -100,6 +117,11 @@ pub fn classify(prices: &PriceBook, requested: &str, answered: &str, at_millis: 
     if prices.is_known(answered) {
         return if replacement.as_deref() == Some(answered) {
             Answered::Replacement
+        } else if names_the_same_model(requested, answered)
+            && prices.rows_agree(requested, answered)
+        {
+            // An alias and its dated snapshot, held as two rows at one price.
+            Answered::Same
         } else {
             Answered::Substituted
         };
@@ -113,32 +135,53 @@ pub fn classify(prices: &PriceBook, requested: &str, answered: &str, at_millis: 
     Answered::Unpriced
 }
 
-/// The models whose price may raise a settlement of a call to `requested`
-/// (the caller takes the dearer of the book's price and each of these). A
-/// substituted answering model the book prices; and, for a 2xx answer to an
-/// id the vendor said it refuses after a date, every priced answering model
-/// and the named replacement. Each finding is logged once per process.
+/// What may raise a settlement of a call to `requested` (the caller takes the
+/// dearer of the book's price and each of these).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Raising {
+    /// Models whose dated price is taken: a substituted answering model the
+    /// book prices, an answering name it does not (priced at the fallback),
+    /// and, for a 2xx answer to an id the vendor said it refuses after its
+    /// date, every answering model and the named replacement.
+    pub models: Vec<String>,
+    /// The answer named the id asked for after the step that reroutes it:
+    /// the id's own row is taken too, because the reroute did not happen.
+    pub own_row: bool,
+}
+
+/// What raises a settlement of a call to `requested`. Each finding is logged
+/// once per process.
 pub fn raising_models(
     prices: &PriceBook,
     requested: &str,
     answered: &[String],
     at: Instants,
-) -> Vec<String> {
+) -> Raising {
     let mut out: Vec<String> = Vec::new();
+    let mut own_row = false;
+    let rerouted = prices.served_by_at(requested, at.settled).is_some();
     for name in answered {
         match classify(prices, requested, name, at.settled) {
-            Answered::Same => {}
+            Answered::Same => own_row |= rerouted,
             Answered::Replacement => note(Kind::Rerouted, requested, name),
             Answered::Substituted => {
                 note(Kind::Substituted, requested, name);
                 out.push(name.clone());
             }
-            Answered::Unpriced => note(Kind::Unpriced, requested, name),
+            Answered::Unpriced => {
+                note(Kind::Unpriced, requested, name);
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
         }
     }
     if at.answered_2xx {
+        // From the far side of the date only: inside its window a 2xx is the
+        // vendor still serving the id (or another platform that sells the same
+        // id), not an anomaly.
         if let Some((r, phase)) = prices.retirement_at(requested, at.settled) {
-            if r.then == AfterRetirement::Refused && phase != Phase::Before {
+            if r.then == AfterRetirement::Refused && phase == Phase::After {
                 note(Kind::AnsweredAfterRefusal, requested, "");
                 for name in answered {
                     if prices.is_known(name) && !out.contains(name) {
@@ -153,7 +196,10 @@ pub fn raising_models(
             }
         }
     }
-    out
+    Raising {
+        models: out,
+        own_row,
+    }
 }
 
 /// The `x-fuse-model-retired` header for a call to `model` at `at_millis`,
@@ -169,8 +215,13 @@ pub fn retired_header(prices: &PriceBook, model: &str, at_millis: i64) -> Option
         r.on.map(|d| d.to_string())
             .unwrap_or_else(|| "in-effect".into());
     let tail = match &r.then {
-        AfterRetirement::ServedBy(_) => match prices.served_by_at(model, at_millis) {
+        AfterRetirement::ServedBy(target) => match prices.served_by_at(model, at_millis) {
             Some(t) => format!("served-by={t}"),
+            // The operator's own row prices the id: the vendor still serves it
+            // with the target, and the charge is the operator's row.
+            None if !prices.priced_by_replacement(model) => {
+                format!("served-by={target}; priced-by=operator-row")
+            }
             None => "served-by=unpriced".into(),
         },
         AfterRetirement::Refused => match &r.replacement {
@@ -279,7 +330,7 @@ fn note(kind: Kind, requested: &str, answered: &str) {
         ),
         Kind::Unpriced => tracing::warn!(
             model = %requested, answered = %answered,
-            "model substituted: the provider answered with a model the price book does not price; charge unchanged"
+            "model substituted: the provider answered with a model the price book does not price; charged at the dearer of the model asked for and the fallback"
         ),
         Kind::AnsweredAfterRefusal => tracing::warn!(
             model = %requested,
@@ -417,6 +468,10 @@ mod tests {
             ("gpt-4o", "gpt-4o-"),
             ("gpt-4o", "gpt-4o--"),
             ("o1", "o1-pro"),
+            ("gpt-4o", "gpt-4o-1-2-3"),
+            ("gpt-4o", "gpt-4o-12345"),
+            ("gpt-4o", "gpt-4o-2024-8-06"),
+            ("gpt-4o", "gpt-4o-1"),
         ] {
             assert!(
                 !names_the_same_model(requested, answered),
@@ -462,18 +517,12 @@ mod tests {
     fn an_answering_name_can_only_raise_the_charge() {
         let b = book();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            raising_models(&b, "old", &names(&["cheap"]), at(AFTER)),
-            vec!["cheap".to_string()]
-        );
-        assert_eq!(
-            raising_models(&b, "old", &names(&["dear"]), at(AFTER)),
-            vec!["dear".to_string()]
-        );
-        assert!(raising_models(&b, "old", &names(&["nobody-priced-this"]), at(AFTER)).is_empty());
-        assert!(
-            raising_models(&b, "old", &names(&["new", "old-2026-01-01"]), at(AFTER)).is_empty()
-        );
+        let models = |requested: &str, answered: &[&str], ms: i64| {
+            raising_models(&b, requested, &names(answered), at(ms)).models
+        };
+        assert_eq!(models("old", &["cheap"], AFTER), vec!["cheap".to_string()]);
+        assert_eq!(models("old", &["dear"], AFTER), vec!["dear".to_string()]);
+        assert!(models("old", &["new"], AFTER).is_empty());
         assert_eq!(classify(&b, "old", "new", AFTER), Answered::Replacement);
         assert_eq!(classify(&b, "old", "new", 0), Answered::Substituted);
     }
@@ -485,15 +534,96 @@ mod tests {
     fn a_2xx_after_a_refusal_date_raises_to_the_replacement() {
         let b = book();
         assert_eq!(
-            raising_models(&b, "gone", &[], at(AFTER)),
+            raising_models(&b, "gone", &[], at(AFTER)).models,
             vec!["instead".to_string()]
         );
         let refused = Instants {
             answered_2xx: false,
             ..at(AFTER)
         };
-        assert!(raising_models(&b, "gone", &[], refused).is_empty());
-        assert!(raising_models(&b, "gone", &[], at(0)).is_empty());
+        assert!(raising_models(&b, "gone", &[], refused).models.is_empty());
+        assert!(raising_models(&b, "gone", &[], at(0)).models.is_empty());
+    }
+
+    /// Inside the refusal date's window (its earliest to its latest instant
+    /// across time zones) a 2xx is the vendor still serving the id, or another
+    /// platform that sells the same id: not charged as the replacement.
+    #[test]
+    fn a_2xx_inside_the_refusal_dates_window_is_charged_as_usual() {
+        let b = book();
+        let window = Day::new(2026, 10, 20).earliest_millis() + 1;
+        assert_eq!(
+            b.retirement_at("gone", window).map(|(_, p)| p),
+            Some(Phase::Window)
+        );
+        assert!(raising_models(&b, "gone", &[], at(window))
+            .models
+            .is_empty());
+    }
+
+    /// A name the book does not price is charged at the book's fallback, the
+    /// dearest rate it has (ADR-8): an unknown answering model is never cheap.
+    #[test]
+    fn an_unpriced_answering_name_raises_to_the_fallback() {
+        let b = book();
+        let names = vec!["nobody-priced-this".to_string()];
+        assert_eq!(
+            raising_models(&b, "old", &names, at(AFTER)).models,
+            names,
+            "the unpriced name is taken, and priced at the fallback"
+        );
+    }
+
+    /// An answer that names the id asked for after the step that reroutes it
+    /// says the reroute did not happen: the id's own row is taken too.
+    #[test]
+    fn an_answer_naming_the_rerouted_id_takes_its_own_row_too() {
+        let b = book();
+        for answered in ["old", "old-20261201"] {
+            let r = raising_models(&b, "old", &[answered.to_string()], at(AFTER));
+            assert!(r.own_row, "{answered}");
+            assert!(r.models.is_empty(), "{answered}");
+        }
+        // Before the step there is no reroute to doubt.
+        assert!(!raising_models(&b, "old", &["old".to_string()], at(0)).own_row);
+        // The replacement's own name is not a doubt either.
+        assert!(!raising_models(&b, "old", &["new".to_string()], at(AFTER)).own_row);
+    }
+
+    /// Anthropic answers an alias with its dated snapshot, and the shipped
+    /// book holds both rows at one price: the same model, never a
+    /// substitution, and nothing to raise or report.
+    #[test]
+    fn an_alias_answered_by_its_dated_snapshot_at_one_price_is_the_same_model() {
+        let b = crate::pricebook::default_price_book();
+        for (requested, answered) in [
+            ("claude-haiku-4-5", "claude-haiku-4-5-20251001"),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929"),
+            ("claude-opus-4-5", "claude-opus-4-5-20251101"),
+        ] {
+            assert!(b.is_known(answered), "{answered} is a row of the book");
+            assert_eq!(
+                classify(&b, requested, answered, AFTER),
+                Answered::Same,
+                "{requested} / {answered}"
+            );
+            assert_eq!(
+                raising_models(&b, requested, &[answered.to_string()], at(0)),
+                Raising::default()
+            );
+        }
+    }
+
+    /// An operator's row for a rerouted id is the price; the header still
+    /// says what serves the id, and that the operator's row prices it.
+    #[test]
+    fn the_header_names_an_operators_row_rather_than_unpriced() {
+        let mut b = book();
+        b.insert("old", ModelPrice::per_mtok_usd(7.0, 7.0, 0.0, 0.0));
+        assert_eq!(
+            retired_header(&b, "old", AFTER).as_deref(),
+            Some("on=2026-12-01; served-by=new; priced-by=operator-row")
+        );
     }
 
     #[test]

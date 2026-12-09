@@ -12,7 +12,10 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
-use tokenfuse_core::{Ledger, Microusd, Mode, Policy, PriceBook, Usage};
+use tokenfuse_core::{
+    AfterRetirement, Day, Ledger, Lifecycle, Microusd, Mode, ModelPrice, Policy, PriceBook,
+    Retirement, Usage,
+};
 use tokenfuse_gateway::provider::HttpProvider;
 use tokenfuse_gateway::{state::AppState, wire::Wire};
 use tower::ServiceExt;
@@ -55,6 +58,16 @@ fn book() -> PriceBook {
 /// One call for `requested` answered as `answered`; the run's spend and the
 /// `x-fuse-model-retired` header.
 async fn call(run: &str, requested: &str, answered: &str) -> (Microusd, Option<String>, AppState) {
+    call_with(book(), run, requested, answered).await
+}
+
+/// [`call`] priced by `prices` rather than the shipped book.
+async fn call_with(
+    prices: PriceBook,
+    run: &str,
+    requested: &str,
+    answered: &str,
+) -> (Microusd, Option<String>, AppState) {
     let body = format!(
         r#"{{"id":"x","object":"chat.completion","model":"{answered}","choices":[{{"index":0,"message":{{"role":"assistant","content":"hi"}},"finish_reason":"stop"}}],"usage":{USAGE}}}"#
     );
@@ -62,7 +75,7 @@ async fn call(run: &str, requested: &str, answered: &str) -> (Microusd, Option<S
     let ledger = Arc::new(Ledger::new());
     let st = AppState::new(
         ledger.clone(),
-        Arc::new(book()),
+        Arc::new(prices),
         Arc::new(Policy {
             mode: Mode::Enforce,
             ..Default::default()
@@ -170,4 +183,55 @@ async fn the_price_book_route_lists_lifecycles_and_what_was_seen() {
             && f["answered"] == "gpt-6-sol"),
         "{findings:?}"
     );
+}
+
+/// A book in which a rerouted id and the model that serves it are priced
+/// apart, which the shipped book's Gemini rows are not (each rerouted row
+/// already carries its replacement's rate): `cheap-old` (1 USD a Mtok) is
+/// served by `dear-new` (4) since 2026-12-01, and `dear-old` (9) by
+/// `cheap-new` (1).
+fn rerouting_book() -> PriceBook {
+    let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+    let mut b = PriceBook::new()
+        .with("cheap-old", p(1.0))
+        .with("dear-new", p(4.0))
+        .with("dear-old", p(9.0))
+        .with("cheap-new", p(1.0));
+    for (old, new) in [("cheap-old", "dear-new"), ("dear-old", "cheap-new")] {
+        assert!(b.insert_lifecycle(
+            old,
+            Lifecycle::Retires(Retirement {
+                on: Some(Day::new(2026, 12, 1)),
+                then: AfterRetirement::ServedBy(new.into()),
+                replacement: None,
+            }),
+        ));
+    }
+    b
+}
+
+/// Through the gateway, a rerouted id is charged at the price of the model
+/// that serves it, whatever the answer names; and an answer that names the id
+/// asked for, saying the reroute did not happen, is charged the dearer of the
+/// id's own row and the replacement. 1,000 in and 500 out is 1,500 tokens:
+/// 1,500 micro-USD a dollar-per-Mtok.
+#[tokio::test]
+async fn the_gateway_charges_a_rerouted_id_at_the_model_that_serves_it() {
+    for (run, requested, answered, usd_per_mtok) in [
+        ("up-new", "cheap-old", "dear-new", 4),
+        ("up-own", "cheap-old", "cheap-old", 4),
+        ("down-new", "dear-old", "cheap-new", 1),
+        ("down-own", "dear-old", "dear-old", 9),
+    ] {
+        let (spent, retired, _) = call_with(rerouting_book(), run, requested, answered).await;
+        assert_eq!(
+            spent,
+            Microusd(1_500 * usd_per_mtok),
+            "{requested} answered as {answered}"
+        );
+        assert!(
+            retired.is_some_and(|h| h.starts_with("on=2026-12-01; served-by=")),
+            "{requested}"
+        );
+    }
 }
