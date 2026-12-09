@@ -2616,6 +2616,11 @@ mod tests {
             ..Usage::default()
         };
         let after = Day::new(2026, 12, 2).latest_millis();
+        // The row already carries 3.8 Flash's rate, so the two costs agree on
+        // any date: this pins the row, not the reroute. The reroute is held by
+        // the served-by answer below, the 3.1 Flash-Lite step at the end, and
+        // `tests/it/retired_models.rs`'s book whose rates differ.
+        assert_eq!(book.price("gemini-2.5-pro"), book.price("gemini-3.8-flash"));
         assert_eq!(
             book.cost_at("gemini-2.5-pro", &u, after),
             book.cost_at("gemini-3.8-flash", &u, after)

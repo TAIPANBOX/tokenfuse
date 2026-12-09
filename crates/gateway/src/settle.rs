@@ -163,10 +163,13 @@ pub fn settle_amount_at(
         .unwrap_or_default();
     let raising = crate::modelwatch::raising_models(prices, model, &answered, at);
     let price = |u: &Usage| -> Option<Microusd> {
-        let book = prices
+        let mut book = prices
             .cost_at(model, u, at.admitted)?
             .max(prices.cost_at(model, u, at.settled)?);
-        Some(raising.iter().fold(book, |acc, other| {
+        if raising.own_row {
+            book = book.max(prices.own_cost_at(model, u, at.settled)?);
+        }
+        Some(raising.models.iter().fold(book, |acc, other| {
             acc.max(prices.cost_at(other, u, at.settled).unwrap_or(acc))
         }))
     };
@@ -812,7 +815,7 @@ impl SettleGuard {
             &self.attribution.model,
             Instants {
                 admitted: self.admitted_at,
-                settled: crate::sink::now_millis(),
+                settled: now,
                 answered_2xx: unmeasured_is_estimate,
             },
             self.estimate_usage.as_ref(),
@@ -1622,12 +1625,23 @@ mod tests {
         assert_eq!(after, Microusd(1_000_000));
     }
 
-    /// The Gemini API's reroute is priced as the replacement whether the
-    /// answer names the replacement or keeps the id asked for (which of the
-    /// two the endpoint does was not measured: a paid call).
+    /// The Gemini API's reroute is priced as the replacement when the answer
+    /// names the replacement or names nothing. An answer that keeps the id
+    /// asked for says the reroute did not happen, so the id's own row is
+    /// taken too: here the own row (3.0) is the dearer.
     #[test]
-    fn a_reroute_is_priced_as_the_replacement_whatever_the_answer_names() {
-        for answered in [&["new"][..], &["old"][..], &[][..]] {
+    fn a_reroute_is_priced_as_the_replacement_unless_the_answer_keeps_the_id() {
+        let (kept, _, _) = settle_amount_at(
+            &rerouted_book(3.0, 1.0),
+            "old",
+            instants(AFTER_STEP, AFTER_STEP),
+            None,
+            million_in(&["old"]),
+            Microusd::ZERO,
+            0,
+        );
+        assert_eq!(kept, Microusd(3_000_000));
+        for answered in [&["new"][..], &[][..]] {
             let (actual, _, _) = settle_amount_at(
                 &rerouted_book(3.0, 1.0),
                 "old",
@@ -1643,7 +1657,9 @@ mod tests {
 
     /// An answer naming a cheaper model leaves the charge where the book put
     /// it; one naming a dearer model the book prices raises it to that
-    /// model's price; one naming a model the book does not price leaves it.
+    /// model's price. A name the book does not price is charged at its
+    /// fallback: this book has none, so the charge stays; the shipped book's
+    /// fallback is its dearest rate, and the charge rises to it.
     #[test]
     fn an_answering_model_only_raises_the_settlement() {
         let book = rerouted_book(1.0, 1.0);
@@ -1664,6 +1680,22 @@ mod tests {
         assert_eq!(settle(&["dear"]), Microusd(9_000_000));
         assert_eq!(settle(&["nobody-priced-this"]), Microusd(1_000_000));
         assert_eq!(settle(&["new-2026-12-01"]), Microusd(1_000_000));
+        let shipped = crate::pricebook::default_price_book();
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let (raised, _, _) = settle_amount_at(
+            &shipped,
+            "gpt-6-luna",
+            instants(AFTER_STEP, AFTER_STEP),
+            None,
+            million_in(&["nobody-priced-this"]),
+            Microusd::ZERO,
+            0,
+        );
+        assert_eq!(Some(raised), shipped.cost("nobody-priced-this", &usage));
+        assert!(Some(raised) > shipped.cost("gpt-6-luna", &usage));
     }
 
     /// A settlement that falls back to the estimate (a stream with no usage

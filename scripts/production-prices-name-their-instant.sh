@@ -17,8 +17,9 @@
 # (from a `#[cfg(test)]` line followed by `mod`) and `//` comments left out,
 # and all whitespace removed so a call rustfmt split over lines reads as one,
 # no undated price is called: `estimate_cost(`, `settle_amount(`,
-# `.router.route(`, `.price_for(`, `.price(`, or a two-argument `.cost(` (the
-# price book's; a model price's `cost` takes one), except the calls ALLOWED
+# `.router.route(`, `.price_for(`, `.price(`, a `.cost(` with two or more
+# arguments however each is written (the price book's; a model price's `cost`
+# takes one), or `PriceBook::cost(` called as a path, except the calls ALLOWED
 # names with a reason.
 
 # WHAT IT REFUSES TO PASS ON
@@ -45,7 +46,26 @@ ALLOWED = [
     ("crates/gateway/src/focusexport.rs", "book.price_for(&rec.model,&usage)", "splits a recorded cost in proportion; the cost itself is the one the trace holds"),
     ("crates/gateway/src/cachefloor.rs", "book.price(&c.model)", "a report of what padding would save, priced at the undated row (invariant 155)"),
 ]
-PATTERN = re.compile(r"(?<![A-Za-z0-9_])(estimate_cost|settle_amount)\(|\.router\.route\(|\.price_for\(|\.price\(|\.cost\([^(),]*,")
+PATTERN = re.compile(r"(?<![A-Za-z0-9_])(estimate_cost|settle_amount)\(|\.router\.route\(|\.price_for\(|\.price\(|\.cost\(|PriceBook::cost\(")
+
+def args_end(text, open_at):
+    # The index past the closing parenthesis of the call, and its argument
+    # count at depth zero (an argument may itself hold calls and commas).
+    depth, commas, i, seen = 0, 0, open_at, False
+    while i < len(text):
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i + 1, (commas + 1 if seen else 0)
+        elif ch == "," and depth == 1:
+            commas += 1
+        elif depth >= 1 and not ch.isspace():
+            seen = True
+        i += 1
+    return len(text), commas + 1
 CALL = re.compile(r"[A-Za-z0-9_.&]*$")
 files = [l.strip() for l in sys.stdin if l.strip()]
 used, found, dated = set(), 0, 0
@@ -63,7 +83,9 @@ for f in files:
         if compact[max(0, start - 3):start] == "fn" or compact[max(0, start - 2):start] == "fn":
             continue
         prefix = CALL.search(compact[:start]).group(0)
-        end = compact.find(")", hit.end()) + 1
+        end, nargs = args_end(compact, hit.end() - 1)
+        if hit.group(0) == ".cost(" and nargs < 2:
+            continue
         call = prefix + compact[start:end]
         context = compact[max(0, start - 60):end]
         ok = [i for i, (af, ac, _) in enumerate(ALLOWED) if af == f and context.endswith(ac)]

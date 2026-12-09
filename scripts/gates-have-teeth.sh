@@ -1386,8 +1386,43 @@ run_case "retired: a 2xx after a refusal date charged as usual" fail \
 
 run_case "retired: any suffix read as a dated snapshot" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::a_snapshot_or_a_prefix_names_the_same_model_and_a_longer_name_does_not" \
-	"$(py 'edit("crates/gateway/src/modelwatch.rs", "        && suffix[1..].chars().all(|c| c.is_ascii_digit() || c == '\''-'\'')\n", "")')" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "        3 => digits(0..3),\n", "        3 => digits(0..3),\n        _ if !tag.is_empty() && tag.bytes().all(|c| c.is_ascii_digit() || c == 45) => true,\n")')" \
 	"a_snapshot_or_a_prefix_names_the_same_model_and_a_longer_name_does_not ... FAILED"
+
+run_case "prices-dated: an undated call whose argument is itself a call" fail \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "book = book.max(prices.own_cost_at(model, u, at.settled)?);", "book = book.max(prices.cost(model.trim(), u)?);")')" \
+	"UNDATED PRICE  crates/gateway/src/settle.rs"
+
+run_case "prices-dated: an undated call written as a path" fail \
+	"./scripts/production-prices-name-their-instant.sh" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "book = book.max(prices.own_cost_at(model, u, at.settled)?);", "book = book.max(PriceBook::cost(prices, model, u)?);")')" \
+	"UNDATED PRICE  crates/gateway/src/settle.rs"
+
+run_case "retired: the reroute not applied in the gateway" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact retired_models::the_gateway_charges_a_rerouted_id_at_the_model_that_serves_it" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            .cost_at(model, u, at.admitted)?\n            .max(prices.cost_at(model, u, at.settled)?);", "            .own_cost_at(model, u, at.admitted)?\n            .max(prices.own_cost_at(model, u, at.settled)?);")')" \
+	"the_gateway_charges_a_rerouted_id_at_the_model_that_serves_it ... FAILED"
+
+run_case "retired: an alias answered by its snapshot called a substitution" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::an_alias_answered_by_its_dated_snapshot_at_one_price_is_the_same_model" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "            && prices.rows_agree(requested, answered)\n", "            && prices.rows_agree(requested, answered)\n            && answered.is_empty()\n")')" \
+	"an_alias_answered_by_its_dated_snapshot_at_one_price_is_the_same_model ... FAILED"
+
+run_case "retired: a 2xx inside the refusal window charged as the replacement" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::a_2xx_inside_the_refusal_dates_window_is_charged_as_usual" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "AfterRetirement::Refused && phase == Phase::After {", "AfterRetirement::Refused && phase != Phase::Before {")')" \
+	"a_2xx_inside_the_refusal_dates_window_is_charged_as_usual ... FAILED"
+
+run_case "retired: an unpriced answering name leaves the charge" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::an_unpriced_answering_name_raises_to_the_fallback" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "note(Kind::Unpriced, requested, name);\n                if !out.contains(name) {", "note(Kind::Unpriced, requested, name);\n                if !out.contains(name) && name.is_empty() {")')" \
+	"an_unpriced_answering_name_raises_to_the_fallback ... FAILED"
+
+run_case "retired: an answer keeping a rerouted id ignores its own row" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact modelwatch::tests::an_answer_naming_the_rerouted_id_takes_its_own_row_too" \
+	"$(py 'edit("crates/gateway/src/modelwatch.rs", "Answered::Same => own_row |= rerouted,", "Answered::Same => own_row |= rerouted && answered.is_empty(),")')" \
+	"an_answer_naming_the_rerouted_id_takes_its_own_row_too ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #

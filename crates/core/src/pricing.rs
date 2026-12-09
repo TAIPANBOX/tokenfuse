@@ -539,6 +539,26 @@ impl PriceBook {
         }
     }
 
+    /// The cost of a call to `model` at `at_millis` at its OWN row, without
+    /// following a reroute: what the id costs where the vendor serves it
+    /// itself. Used where an answer says the reroute did not happen.
+    pub fn own_cost_at(&self, model: &str, usage: &Usage, _at_millis: i64) -> Option<Microusd> {
+        self.cost(model, usage)
+    }
+
+    /// Whether two ids carry the same price: the same base row and the same
+    /// long-prompt tier. Compares rows; prices no call.
+    pub fn rows_agree(&self, a: &str, b: &str) -> bool {
+        self.prices.get(a) == self.prices.get(b)
+            && self.long_context.get(a) == self.long_context.get(b)
+    }
+
+    /// Whether the book prices `model` as the model that serves it after its
+    /// step. False for an id an operator's row has priced since.
+    pub fn priced_by_replacement(&self, model: &str) -> bool {
+        self.priced_by_replacement.contains(model)
+    }
+
     /// `Ok` with the cost when the chain ended where the book says, `Err`
     /// with the dearest cost seen when it could not be followed.
     fn walk(
