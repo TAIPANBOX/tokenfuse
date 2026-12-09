@@ -234,11 +234,7 @@ pub async fn load_calls(dir: &str) -> Result<Vec<Call>, Box<dyn std::error::Erro
                 key_id: str_at(b.column(1).as_ref(), i),
                 agent_id: str_at(b.column(2).as_ref(), i),
                 model: str_at(b.column(3).as_ref(), i),
-                prompt_tokens: prompt_of(
-                    count(ints[1], i),
-                    count(ints[2], i),
-                    count(ints[3], i),
-                ),
+                prompt_tokens: prompt_of(count(ints[1], i), count(ints[2], i), count(ints[3], i)),
             });
         }
     }
@@ -511,7 +507,10 @@ mod tests {
             0,
         );
         assert_eq!(r.findings.len(), 3);
-        assert_eq!(r.findings[0].agent_id, "agent://acme/inbox");
+        // Both gemini-2.5-pro prompts are short of its 4,096 floor; the longer
+        // one bills more uncached input today, so padding it saves more.
+        assert_eq!(r.findings[0].agent_id, "agent://acme/other");
+        assert_eq!(r.findings[1].agent_id, "agent://acme/inbox");
         assert!(r.findings[0].yearly_saving_microusd > r.findings[1].yearly_saving_microusd);
         assert_eq!(r.findings[2].model, "gemini-3.8-flash");
     }
@@ -580,9 +579,15 @@ mod tests {
         c.agent_id = "agent://x/\u{1b}[2J\u{202e}evil".into();
         c.key_id = "k".repeat(1_000);
         let text = render("/t", &analyze(&[c], &default_price_book(), 0));
-        assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}'), "{text:?}");
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{202e}'),
+            "{text:?}"
+        );
         assert!(text.contains("agent=agent://x/?[2J?evil"), "{text}");
-        assert!(text.contains(&format!("key={}...", "k".repeat(128))), "{text}");
+        assert!(
+            text.contains(&format!("key={}...", "k".repeat(128))),
+            "{text}"
+        );
     }
 
     #[test]

@@ -248,7 +248,8 @@ async fn the_price_book_route_names_the_operators_rows_and_the_fallback() {
     let floors = plain["cache_floor"].as_array().expect("cache_floor");
     assert_eq!(floors.len() as u64, built_in, "{plain}");
     assert!(
-        floors.contains(&serde_json::json!({"model": "gemini-3.8-flash", "min_prompt_tokens": 4096})),
+        floors
+            .contains(&serde_json::json!({"model": "gemini-3.8-flash", "min_prompt_tokens": 4096})),
         "{plain}"
     );
 
@@ -295,7 +296,8 @@ async fn the_price_book_route_names_the_operators_rows_and_the_fallback() {
     let floors = before["cache_floor"].as_array().expect("cache_floor");
     assert_eq!(floors.len() as u64, built_in, "{before}");
     assert!(
-        floors.contains(&serde_json::json!({"model": "claude-sonnet-5", "min_prompt_tokens": 1024})),
+        floors
+            .contains(&serde_json::json!({"model": "claude-sonnet-5", "min_prompt_tokens": 1024})),
         "{before}"
     );
     assert!(

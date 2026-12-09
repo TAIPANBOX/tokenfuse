@@ -428,7 +428,10 @@ mod tests {
         book.insert_cache_floor("a", CacheFloor::NotStated);
         assert_eq!(
             book.cache_floor_entries(),
-            vec![("a", CacheFloor::NotStated), ("m", CacheFloor::Tokens(1024))]
+            vec![
+                ("a", CacheFloor::NotStated),
+                ("m", CacheFloor::Tokens(1024))
+            ]
         );
     }
 

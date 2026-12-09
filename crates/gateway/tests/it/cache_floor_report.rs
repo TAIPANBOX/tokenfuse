@@ -175,7 +175,9 @@ fn the_table_says_short_and_names_the_yearly_cost() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
     assert!(
-        text.contains("SHORT key=inbox-key agent=agent://acme/inbox-hero model=gemini-2.5-pro floor=4096"),
+        text.contains(
+            "SHORT key=inbox-key agent=agent://acme/inbox-hero model=gemini-2.5-pro floor=4096"
+        ),
         "{text}"
     );
     assert!(text.contains("yearly=$6.817470"), "{text}");
