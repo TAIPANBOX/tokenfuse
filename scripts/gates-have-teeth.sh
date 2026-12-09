@@ -1267,7 +1267,7 @@ run_case "cache-floor: an OpenRouter id takes the lower floor" fail \
 
 run_case "cache-floor: a prompt of exactly the floor counted as below it" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_prompt_at_the_floor_is_not_below_it_and_one_token_less_is" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            if c.prompt_tokens < floor as u64 {", "            if c.prompt_tokens <= floor as u64 {")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            if prompt < floor as u64 {", "            if prompt <= floor as u64 {")')" \
 	"a_prompt_at_the_floor_is_not_below_it_and_one_token_less_is ... FAILED"
 
 run_case "cache-floor: cached tokens left out of a prompt" fail \
