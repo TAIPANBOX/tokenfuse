@@ -1311,7 +1311,7 @@ run_case "cache-floor: the window floored while the page rounds it" fail \
 # regional row priced at the global endpoint's rate.
 run_case "bedrock-euc1: the regional Nova 2 Lite row at the global rate" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate" \
-	"$(py 'edit("crates/gateway/src/pricebook.rs", "    (\"eu.amazon.nova-2-lite-v1:0\", (429_000, 3_597_000, 107_250, 0, 0)),", "    (\"eu.amazon.nova-2-lite-v1:0\", (390_000, 3_270_000, 97_500, 0, 0)),")')" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (429_000, 3_597_000, 107_250, 0, 0),", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (390_000, 3_270_000, 97_500, 0, 0),")')" \
 	"bedrock_eu_central_1_ids_price_at_the_regions_rate ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------

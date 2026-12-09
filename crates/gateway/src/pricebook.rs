@@ -798,6 +798,84 @@ const FIRST_PARTY: &[(&str, Rates)] = &[
     ),
 ];
 
+/// Amazon Bedrock in Europe (Frankfurt), eu-central-1, one rate per id.
+///
+/// From AWS's Price List offer file for the region,
+/// <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/eu-central-1/index.json>,
+/// publication 2026-12-04, read 2026-12-09 (the file quotes USD per 1K tokens;
+/// the columns here are per Mtok). aws.amazon.com and docs.aws.amazon.com did
+/// not resolve from the machine that read it, so the ids follow AWS's model-id
+/// convention rather than a table, and no cache floor could be read.
+///
+/// - Nova 2 Lite: in-region (the bare id and the `eu.` profile) 0.429 /
+///   3.597, cache read 0.10725, cache write 0.00; the `global.` profile
+///   (`...-cross-region-global` SKUs) 0.39 / 3.27 / 0.0975 / 0.00.
+/// - Nova Micro 0.046 / 0.184 / 0.0115, Nova Lite 0.078 / 0.312 / 0.0195,
+///   Nova Pro 1.05 / 4.20 / 0.2625: the file has no cache-write SKU for them,
+///   so a write is priced at the input rate.
+/// - gpt-oss-20b 0.09 / 0.40 and gpt-oss-120b 0.20 / 0.79, the same on the
+///   Bedrock endpoint and the OpenAI-compatible one (`...-mantle-...-standard`
+///   SKUs); no cache SKU, so both cache columns are the input rate.
+///
+/// An id that names no region is priced at Frankfurt's rate, which is above
+/// us-east-1's; that it is above every region's is not proven. Nova 2 Pro and
+/// Nova 2 Omni are sold in Frankfurt only through the global endpoint and are
+/// not here.
+const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
+    (
+        "amazon.nova-2-lite-v1:0",
+        (429_000, 3_597_000, 107_250, 0, 0),
+    ),
+    (
+        "eu.amazon.nova-2-lite-v1:0",
+        (429_000, 3_597_000, 107_250, 0, 0),
+    ),
+    (
+        "global.amazon.nova-2-lite-v1:0",
+        (390_000, 3_270_000, 97_500, 0, 0),
+    ),
+    (
+        "amazon.nova-micro-v1:0",
+        (46_000, 184_000, 11_500, 46_000, 46_000),
+    ),
+    (
+        "eu.amazon.nova-micro-v1:0",
+        (46_000, 184_000, 11_500, 46_000, 46_000),
+    ),
+    (
+        "amazon.nova-lite-v1:0",
+        (78_000, 312_000, 19_500, 78_000, 78_000),
+    ),
+    (
+        "eu.amazon.nova-lite-v1:0",
+        (78_000, 312_000, 19_500, 78_000, 78_000),
+    ),
+    (
+        "amazon.nova-pro-v1:0",
+        (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+    ),
+    (
+        "eu.amazon.nova-pro-v1:0",
+        (1_050_000, 4_200_000, 262_500, 1_050_000, 1_050_000),
+    ),
+    (
+        "openai.gpt-oss-20b-1:0",
+        (90_000, 400_000, 90_000, 90_000, 90_000),
+    ),
+    (
+        "openai.gpt-oss-20b",
+        (90_000, 400_000, 90_000, 90_000, 90_000),
+    ),
+    (
+        "openai.gpt-oss-120b-1:0",
+        (200_000, 790_000, 200_000, 200_000, 200_000),
+    ),
+    (
+        "openai.gpt-oss-120b",
+        (200_000, 790_000, 200_000, 200_000, 200_000),
+    ),
+];
+
 /// The minimum cacheable prompt (invariant 155) of every Gemini id in
 /// [`GEMINI_API`] and [`GEMINI`], in tokens. A prompt below it is never cached
 /// on that platform.
@@ -1028,6 +1106,10 @@ pub fn default_price_book() -> PriceBook {
     for (id, r) in FIRST_PARTY {
         book.insert(*id, rates(*r));
     }
+    // Amazon Bedrock in eu-central-1 (see `BEDROCK_EU_CENTRAL_1`).
+    for (id, r) in BEDROCK_EU_CENTRAL_1 {
+        book.insert(*id, rates(*r));
+    }
     insert_cache_floors(&mut book);
     book
 }
@@ -1055,6 +1137,9 @@ fn insert_cache_floors(book: &mut PriceBook) {
         book.insert_cache_floor(&format!("{OPENROUTER_OPENAI}{id}"), floor);
     }
     for (id, _) in FIRST_PARTY {
+        book.insert_cache_floor(id, CacheFloor::NotStated);
+    }
+    for (id, _) in BEDROCK_EU_CENTRAL_1 {
         book.insert_cache_floor(id, CacheFloor::NotStated);
     }
     for id in ["claude-sonnet", "claude-haiku", "gpt"] {
