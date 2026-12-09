@@ -18,8 +18,14 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
   minimum the row says so rather than carrying a guess; an OpenRouter id that
   may reach either Anthropic or Bedrock takes the higher of their floors; a
   workload is short when half or more of its calls are below the floor; the
-  yearly figure is the steady state, scaled from the trace's window, with the
-  dynamic tail an operator names paid at the input rate.
+  yearly figure is scaled from the trace's window, with the dynamic tail an
+  operator names paid at the input rate.
+
+  @claude 2026-12-09, after a review of the first version: a padded prefix is
+  read only while the platform keeps it, so a call that follows its
+  workload's previous call within the cache lifetime reads it and any other
+  call writes it, at the write rate; the lifetimes are printed beside each
+  workload, and a figure where padding costs more is shown negative.
 
   # @test:every_row_in_the_shipped_book_has_a_cache_floor
   # @test:cache_floors_are_the_vendors_written_out_by_hand
@@ -35,14 +41,66 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     When a reader looks up an id's floor
     Then it finds one floor per priced id, sorted by model
 
-  # @test:the_inbox_workload_is_short_of_the_floor_with_its_yearly_cost
+  # @test:a_sparse_workload_writes_on_every_call_and_padding_does_not_pay
   # @test:the_binary_flags_the_workload_short_of_its_cache_floor_with_its_yearly_cost
   # @test:the_table_says_short_and_names_the_yearly_cost
-  Scenario: The rerouted Gemini workload is flagged with its yearly cost
-    Given ten 2,900-token prompts a day to gemini-2.5-pro on the Gemini API
+  Scenario: Ten calls a day to the rerouted Gemini id are short, and padding them does not pay
+    Given ten 2,900-token prompts a day to gemini-2.5-pro on the Gemini API, 2.4 hours apart
     When the cache-floor report reads the trace
     Then the workload is short of its 4,096 floor
-    And the yearly cost of leaving it there is 6,817,470 micro-USD
+    And every padded call would write the prefix, so the yearly figure is -3,274,050 micro-USD
+    And the report says padding does not pay
+
+  # @test:a_dense_stream_reads_the_padded_prefix_on_every_call_but_the_first
+  # @test:a_dense_stream_in_the_trace_pays_for_its_padding
+  Scenario: A dense stream at Inbox Hero's rate pays for its padding
+    Given 2,900-token prompts to gemini-2.5-pro at 9.5 calls a second, 300 million a year
+    When the cache-floor report reads the trace
+    Then every call after the first five seconds would read the padded prefix
+    And each read saves 2,900 x 0.75 - 4,096 x 0.075 = 1,867.8 micro-USD
+
+  # @test:calls_sent_together_all_write_the_prefix
+  # @test:calls_are_judged_in_time_order_not_trace_order
+  Scenario: Calls sent together cannot read what none of them has written yet
+    Given a hundred calls to claude-haiku-4-5 sent together once an hour
+    When the report judges them
+    Then all of them write the padded prefix and padding does not pay
+    And a call ten seconds after a burst reads it, in time order whatever order the trace gives
+
+  # @test:a_call_one_lifetime_after_the_last_writes_and_one_millisecond_sooner_reads
+  # @test:each_platform_has_its_cache_lifetime
+  Scenario: A read needs the previous call inside the platform's cache lifetime
+    Given two calls 299.999 seconds apart and two calls 300 seconds apart to a Gemini id
+    When the report judges them against Gemini's assumed 5-minute lifetime
+    Then the first pair reads and the second writes, and an OpenAI id keeps its prefix 30 minutes
+    And a call less than 5 seconds after the last one writes, because that answer has not begun
+
+  # @test:a_workload_mixing_long_and_short_prompts_prices_only_the_short_ones
+  # @test:a_call_that_wrote_to_the_cache_is_priced_at_the_write_rate
+  # @test:a_one_hour_cache_write_is_priced_at_the_one_hour_rate
+  # @test:the_traces_one_hour_cache_writes_are_priced_at_their_rate
+  Scenario: Today's cost is what the counters say, writes and 1-hour writes included
+    Given a workload with long and short prompts, and short calls that wrote to the cache
+    When the report prices them
+    Then only the short calls are priced, and a long call still keeps the prefix alive
+    And a write costs the write rate and a 1-hour write the 1-hour rate
+
+  # @test:a_row_with_no_cached_rate_is_unpriced_never_free
+  # @test:a_write_rate_below_the_input_rate_is_taken_at_the_input_rate
+  Scenario: A row with no cached rate cannot make padding free
+    Given an operator's row for gemini-2.5-pro with a cached rate of zero
+    When the report prices its calls below the floor
+    Then they are counted as unpriced and add nothing to the yearly figure
+    And a write rate of zero is taken at the input rate, so a padded write is never free
+
+  # @test:every_hiding_or_field_forging_character_is_printed_as_a_question_mark
+  # @test:a_hostile_id_cannot_write_to_the_operators_terminal
+  # @test:the_json_escapes_what_could_hide_text_and_keeps_the_id
+  # @test:the_json_never_writes_a_hiding_character_raw
+  Scenario: A caller's id cannot write to the operator's terminal
+    Given an agent id carrying an escape, a C1 control and a bidirectional override
+    When the report prints the table or the JSON
+    Then the table shows each as a question mark and the JSON escapes it, keeping the id
 
   # @test:a_prompt_at_the_floor_is_not_below_it_and_one_token_less_is
   Scenario: A prompt of exactly the floor is cacheable
@@ -64,12 +122,13 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Then neither is short of a floor and neither has a yearly figure
 
   # @test:the_dynamic_tail_is_paid_at_the_input_rate
-  # @test:padding_that_costs_more_than_it_saves_saves_nothing
+  # @test:a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt
+  # @test:padding_that_costs_more_than_it_saves_is_reported_as_not_paying
   # @test:the_window_is_scaled_to_a_year
-  Scenario: The yearly figure is the saving, never negative, scaled from the window
-    Given an uncached tail per call, a prompt too small to be worth padding, and a ten-day trace
+  Scenario: The yearly figure is the saving with its sign, scaled from the window
+    Given an uncached tail per call, a tail longer than the prompt, a prompt too small to be worth padding, and a ten-day trace
     When the saving is priced
-    Then the tail is paid at the input rate, the small prompt saves nothing, and ten days scale by 36.5
+    Then the tail is paid at the input rate up to the prompt, the small prompt is reported as not paying, and ten days scale by 36.5
 
   # @test:a_workload_is_short_when_half_or_more_of_its_calls_are
   # @test:workloads_are_grouped_by_key_agent_and_model
@@ -87,17 +146,17 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
 
   # @test:arguments_are_read_or_refused_by_name
   # @test:an_unknown_argument_is_refused_and_a_missing_trace_is_no_calls
-  # @test:hostile_traces_never_panic_or_go_negative
+  # @test:hostile_traces_never_panic_or_miscount
   Scenario: Bad arguments and hostile traces are refused or survived
     Given an unknown argument, a missing trace, and 200 seeded hostile traces
     When the report runs
-    Then the argument is refused by name, the missing trace reads as no calls, and nothing panics or goes negative
+    Then the argument is refused by name, the missing trace reads as no calls, and nothing panics or miscounts
 
   # @test:a_call_already_read_from_the_cache_is_priced_at_what_it_cost
   Scenario: A call that was cached anyway is priced at what it cost
     Given a 2,900-token prompt to gemini-2.5-pro of which 2,800 were read from the cache
     When the report prices padding it to the 4,096 floor
-    Then it saves nothing, because the call already cost less than the padded one would
+    Then it is priced at what it cost, 285 micro-USD, not as 2,900 uncached tokens
 
   # @test:a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt
   Scenario: A call settled without usage is unmeasured, not a short prompt
