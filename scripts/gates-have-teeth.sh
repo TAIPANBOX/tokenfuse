@@ -1312,7 +1312,7 @@ run_case "cache-floor: the window floored while the page rounds it" fail \
 
 run_case "cache-floor: every padded call priced as a read" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_sparse_workload_writes_on_every_call_and_padding_does_not_pay" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < i64::MAX")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.max(i64::MAX)")')" \
 	"a_sparse_workload_writes_on_every_call_and_padding_does_not_pay ... FAILED"
 
 run_case "cache-floor: every padded call priced as a write" fail \
