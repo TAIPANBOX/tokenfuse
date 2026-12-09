@@ -210,8 +210,12 @@ impl PriceFile {
             if book.long_context(model).is_some() {
                 applied.dropped_long_context_models.push(model.clone());
             }
-            // red first: the dropped schedule is not reported yet
-            let _ = book.schedule(model);
+            if matches!(
+                book.schedule(model),
+                Some(tokenfuse_core::Schedule::Steps(_))
+            ) {
+                applied.dropped_schedule_models.push(model.clone());
+            }
             if book.is_known(model) {
                 applied.overridden += 1;
                 applied.overridden_models.push(model.clone());

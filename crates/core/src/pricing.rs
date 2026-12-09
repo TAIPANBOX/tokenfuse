@@ -555,7 +555,7 @@ impl PriceBook {
                     // Two windows a day apart overlap, so a step in its
                     // window does not end the walk: the next may be too.
                     Phase::Window => current = current.max(step.cost(usage)),
-                    Phase::After => {}
+                    Phase::After => current = step.cost(usage),
                 }
             }
         }
