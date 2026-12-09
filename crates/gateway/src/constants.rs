@@ -286,6 +286,14 @@ fn price_book() -> serde_json::Value {
                 row
             })
             .collect::<Vec<_>>(),
+        // Invariant 155, additive: the shortest prompt each id's platform
+        // caches, `null` where the vendor names none. Not a price: nothing
+        // here changes what a call costs.
+        "cache_floor": book
+            .cache_floor_entries()
+            .into_iter()
+            .map(|(model, f)| json!({ "model": model, "min_prompt_tokens": f.tokens() }))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -586,6 +594,37 @@ mod tests {
             .unwrap();
         assert_eq!(base["input_per_mtok_microusd"], 100_000);
         assert_eq!(base["output_per_mtok_microusd"], 500_000);
+    }
+
+    /// Invariant 155: every row's cache floor is published beside the rates,
+    /// sorted by model, one entry per priced id, `null` where the vendor names
+    /// none. Two written out by hand: Gemini 3.8 Flash on the Gemini API
+    /// (4,096) and DeepSeek Flash (none named).
+    #[test]
+    fn cache_floors_are_published_beside_the_rates() {
+        let doc = document();
+        let floors = doc["price_book"]["cache_floor"].as_array().unwrap();
+        let ids: Vec<&str> = floors
+            .iter()
+            .map(|f| f["model"].as_str().unwrap())
+            .collect();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(ids, sorted, "sorted by model, so the file is stable");
+        assert_eq!(
+            floors.len(),
+            doc["price_book"]["models"].as_array().unwrap().len(),
+            "one floor per priced id"
+        );
+        let floor = |id: &str| floors.iter().find(|f| f["model"] == id).cloned();
+        assert_eq!(
+            floor("gemini-3.8-flash"),
+            Some(serde_json::json!({"model": "gemini-3.8-flash", "min_prompt_tokens": 4_096}))
+        );
+        assert_eq!(
+            floor("deepseek-flash"),
+            Some(serde_json::json!({"model": "deepseek-flash", "min_prompt_tokens": null}))
+        );
     }
 
     /// The FOCUS export's columns are what a FinOps console reads (CostCrew's

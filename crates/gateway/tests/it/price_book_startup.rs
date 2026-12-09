@@ -243,6 +243,15 @@ async fn the_price_book_route_names_the_operators_rows_and_the_fallback() {
     assert_eq!(plain["operator_file"], false, "{plain}");
     assert_eq!(plain["overridden"], 0, "{plain}");
     assert_eq!(plain["added"], 0, "{plain}");
+    // Invariant 155: one cache floor per built-in row, Gemini 3.8 Flash's
+    // 4,096 among them.
+    let floors = plain["cache_floor"].as_array().expect("cache_floor");
+    assert_eq!(floors.len() as u64, built_in, "{plain}");
+    assert!(
+        floors
+            .contains(&serde_json::json!({"model": "gemini-3.8-flash", "min_prompt_tokens": 4096})),
+        "{plain}"
+    );
 
     let book = scratch(
         "report.json",
@@ -280,6 +289,19 @@ async fn the_price_book_route_names_the_operators_rows_and_the_fallback() {
     assert_eq!(
         before["added_models"],
         serde_json::json!(["my-local-model"]),
+        "{before}"
+    );
+    // The operator's row for claude-sonnet-5 keeps its 1,024 floor, and the
+    // id only the operator names has none.
+    let floors = before["cache_floor"].as_array().expect("cache_floor");
+    assert_eq!(floors.len() as u64, built_in, "{before}");
+    assert!(
+        floors
+            .contains(&serde_json::json!({"model": "claude-sonnet-5", "min_prompt_tokens": 1024})),
+        "{before}"
+    );
+    assert!(
+        !floors.iter().any(|f| f["model"] == "my-local-model"),
         "{before}"
     );
     assert_eq!(

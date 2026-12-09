@@ -30,7 +30,7 @@
 //! the standard one, carry the standard (dearer) one. DeepSeek bills by time of
 //! day; the row is the peak rate.
 
-use tokenfuse_core::{LongContext, Microusd, ModelPrice, PriceBook};
+use tokenfuse_core::{CacheFloor, LongContext, Microusd, ModelPrice, PriceBook};
 
 /// A Claude model's list rate (USD per Mtok: input, output, cache read,
 /// 5-minute cache write; the 1-hour write is the derived 1.6x, which is
@@ -46,6 +46,10 @@ struct Claude {
     /// The long-prompt rate and the prompt length it starts ABOVE, same
     /// columns as `rate`; a regional id's tier is list plus 10 percent too.
     long: Option<(u64, (f64, f64, f64, f64))>,
+    /// The shortest prompt the model caches (invariant 155), `(Claude API and
+    /// Claude on Google Cloud, Amazon Bedrock)`; `None` where the vendor's page
+    /// names no minimum for the model. See [`claude_floor`].
+    floor: (Option<u32>, Option<u32>),
 }
 
 /// Anthropic's model lineup on 2026-10-13 and the ids each model answers to.
@@ -122,6 +126,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-fable-5-2",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Fable 5.1: 10 / 50, cache hits 0.25 (0.025x), writes 12.50 / 20.
     Claude {
@@ -139,6 +144,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-fable-5-1",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Fable 5: 10 / 50, cache hits 1, writes 12.50 / 20.
     Claude {
@@ -156,6 +162,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-fable-5",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Opus 5.5: 4 / 20, cache hits 0.20 (0.05x), writes 5 / 8.
     Claude {
@@ -173,6 +180,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-opus-5-5",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Opus 5: 5 / 25, cache hits 0.50, writes 6.25 / 10.
     Claude {
@@ -190,6 +198,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-opus-5",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Opus 4.8: as Opus 5.
     Claude {
@@ -197,6 +206,7 @@ const CLAUDE: &[Claude] = &[
         list: &["claude-opus-4-8", "anthropic/claude-opus-4.8"],
         regional: &["anthropic.claude-opus-4-8"],
         long: None,
+        floor: (Some(1024), Some(1024)),
     },
     // Claude Opus 4.7: as Opus 5.
     Claude {
@@ -204,6 +214,7 @@ const CLAUDE: &[Claude] = &[
         list: &["claude-opus-4-7", "anthropic/claude-opus-4.7"],
         regional: &["anthropic.claude-opus-4-7"],
         long: None,
+        floor: (Some(2048), Some(4096)),
     },
     // Claude Opus 4.6: as Opus 5. Bedrock profiles: global, us, eu, jp, apac.
     Claude {
@@ -221,6 +232,7 @@ const CLAUDE: &[Claude] = &[
             "apac.anthropic.claude-opus-4-6-v1",
         ],
         long: None,
+        floor: (Some(4096), Some(4096)),
     },
     // Claude Opus 4.5: as Opus 5 (a 67 percent cut from Opus 4.1's 15 / 75).
     // `claude-opus-4-5` is the Claude API alias of the dated snapshot; the
@@ -240,6 +252,7 @@ const CLAUDE: &[Claude] = &[
             "eu.anthropic.claude-opus-4-5-20251101-v1:0",
         ],
         long: None,
+        floor: (Some(4096), Some(4096)),
     },
     // Claude Sonnet 5.5: 2 / 10, cache hits 0.10 (footnote 2: "Cache hits and
     // refreshes on Claude Opus 5.5 and Claude Sonnet 5.5 are priced at 0.05x
@@ -260,6 +273,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-sonnet-5-5",
         ],
         long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Sonnet 5: 2 / 10, cache hits 0.20, writes 2.50 / 4. The page's footnote: the 2 / 10
     // launch price "is now the standard price" and the increase to 3 / 15
@@ -279,6 +293,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-sonnet-5",
         ],
         long: None,
+        floor: (Some(1024), Some(1024)),
     },
     // Claude Sonnet 4.6: 3 / 15, cache hits 0.30, writes 3.75 / 6. Bedrock:
     // global, us, eu, jp.
@@ -296,6 +311,7 @@ const CLAUDE: &[Claude] = &[
             "jp.anthropic.claude-sonnet-4-6",
         ],
         long: None,
+        floor: (Some(1024), Some(1024)),
     },
     // Claude Sonnet 4.5 (deprecated): as Sonnet 4.6. Bedrock: global, us, eu, jp.
     Claude {
@@ -313,6 +329,7 @@ const CLAUDE: &[Claude] = &[
             "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
         ],
         long: None,
+        floor: (None, None),
     },
     // Claude Haiku 5.5, priced by prompt length: up to 100,000 tokens 0.10 /
     // 0.50, cache hits 0.01, writes 0.125 / 0.20; over 100,000, 0.50 / 2.50,
@@ -337,6 +354,7 @@ const CLAUDE: &[Claude] = &[
             "au.anthropic.claude-haiku-5-5",
         ],
         long: Some((100_000, (0.50, 2.50, 0.05, 0.625))),
+        floor: (Some(512), Some(512)),
     },
     // Claude Haiku 4.5: 1 / 5, cache hits 0.10, writes 1.25 / 2. Bedrock
     // Messages-API id `anthropic.claude-haiku-4-5`; InvokeModel profiles:
@@ -356,6 +374,7 @@ const CLAUDE: &[Claude] = &[
             "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
         ],
         long: None,
+        floor: (Some(4096), Some(4096)),
     },
 ];
 
@@ -779,6 +798,96 @@ const FIRST_PARTY: &[(&str, Rates)] = &[
     ),
 ];
 
+/// The minimum cacheable prompt (invariant 155) of every Gemini id in
+/// [`GEMINI_API`] and [`GEMINI`], in tokens. A prompt below it is never cached
+/// on that platform.
+///
+/// - **Gemini API**: <https://ai.google.dev/gemini-api/docs/caching>, which
+///   redirects to <https://aistudio.google.com/docs/caching>, read 2026-12-09:
+///   4,096 for Gemini 4 and Gemini 3 models, 2,048 for Gemini 2.5 ("Requests
+///   need at least 4,096 input tokens on Gemini 4 and Gemini 3 models, or
+///   2,048 tokens on Gemini 2.5 models"). An id the API reroutes is served by
+///   a Gemini 3 model, so `gemini-2.5-pro` and `gemini-2.5-flash` carry 4,096:
+///   a 2,900-token prompt to `gemini-2.5-pro` was cacheable until 2026-12-01
+///   and has not been since.
+/// - **Vertex AI**: <https://cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview>
+///   (redirects to `docs.cloud.google.com`), read 2026-12-09: 4,096 for Gemini
+///   3 and 4, 6,144 for "Gemini 3.0 Flash Preview, 3.1 Pro Preview, 3.7 Flash,
+///   and 3.8 Flash", 2,048 for the Gemini 2 family. 3.8 Flash Cyber is not
+///   named; it is priced as 3.8 Flash and takes its higher floor.
+const GEMINI_CACHE_FLOOR: &[(&str, u32)] = &[
+    ("gemini-4-carbon", 4_096),
+    ("gemini-4-argon", 4_096),
+    ("gemini-4-neon", 4_096),
+    ("gemini-4-hydrogen", 4_096),
+    ("gemini-3.8-flash", 4_096),
+    ("gemini-3.7-flash", 4_096),
+    ("gemini-3.6-flash", 4_096),
+    ("gemini-3.5-flash", 4_096),
+    ("gemini-3.5-flash-lite", 4_096),
+    ("gemini-3.1-flash-lite", 4_096),
+    ("gemini-3.1-pro-preview", 4_096),
+    ("gemini-2.5-pro", 4_096),
+    ("gemini-2.5-flash", 4_096),
+    ("gemini-2.5-flash-lite", 2_048),
+    ("google/gemini-4-carbon", 4_096),
+    ("google/gemini-4-argon", 4_096),
+    ("google/gemini-4-neon", 4_096),
+    ("google/gemini-4-hydrogen", 4_096),
+    ("google/gemini-3.8-flash", 6_144),
+    ("google/gemini-3.8-flash-cyber", 6_144),
+    ("google/gemini-3.7-flash", 6_144),
+    ("google/gemini-3.6-flash", 4_096),
+    ("google/gemini-3.5-flash", 4_096),
+    ("google/gemini-3.5-flash-lite", 4_096),
+    ("google/gemini-3.1-flash-lite", 4_096),
+    ("google/gemini-3.1-pro-preview", 6_144),
+    ("google/gemini-2.5-pro", 2_048),
+    ("google/gemini-2.5-flash", 2_048),
+    ("google/gemini-2.5-flash-lite", 2_048),
+];
+
+/// The OpenAI ids with a stated minimum cacheable prompt of 1,024 tokens
+/// (invariant 155): <https://developers.openai.com/api/docs/guides/prompt-caching>,
+/// read 2026-12-09, "The minimum cacheable token length is 1,024 tokens for
+/// GPT-5.6 and later and varies by request settings for earlier models." Every
+/// other id in [`OPENAI`] is [`CacheFloor::NotStated`]; each carries the same
+/// floor under its `openai/` name.
+const OPENAI_CACHE_FLOOR_1024: &[&str] = &[
+    "gpt-6-astra",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+];
+
+/// A Claude id's cache floor on the platform the id reaches. Anthropic's
+/// <https://platform.claude.com/docs/en/build-with-claude/prompt-caching>
+/// (read 2026-12-09) states the minimum for the Claude API and Claude Models on
+/// Google Cloud (Google managed), and sends Bedrock readers to
+/// <https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html>
+/// (read the same day), whose table agrees except Opus 4.7 (2,048 against
+/// 4,096 on Bedrock). A bare or prefixed Bedrock id (`anthropic.`,
+/// `global.anthropic.`, `us.anthropic.` ...) takes Bedrock's; an OpenRouter id
+/// (`anthropic/`), which may be served by either, takes the higher, so a
+/// workload is never told it reaches a cache it may not; every other id
+/// (the Claude API's and Google Cloud's) takes the Claude API's.
+fn claude_floor(id: &str, (api, bedrock): (Option<u32>, Option<u32>)) -> CacheFloor {
+    let floor = |n: Option<u32>| n.map_or(CacheFloor::NotStated, CacheFloor::Tokens);
+    if id.starts_with("anthropic/") {
+        floor(api).higher(floor(bedrock))
+    } else if id.starts_with("anthropic.") || id.contains(".anthropic.") {
+        floor(bedrock)
+    } else {
+        floor(api)
+    }
+}
+
 /// A row from five integer columns.
 fn rates(r: Rates) -> ModelPrice {
     ModelPrice {
@@ -875,6 +984,10 @@ pub fn default_price_book() -> PriceBook {
                 );
             }
         }
+        // After the rows: a floor is kept only for an id the book prices.
+        for id in m.list.iter().chain(m.regional) {
+            book.insert_cache_floor(id, claude_floor(id, m.floor));
+        }
     }
     // Google, on the Gemini API (see `GEMINI_API`) and on Vertex AI's
     // OpenAI-compatible endpoint (see `GEMINI`).
@@ -915,7 +1028,38 @@ pub fn default_price_book() -> PriceBook {
     for (id, r) in FIRST_PARTY {
         book.insert(*id, rates(*r));
     }
+    insert_cache_floors(&mut book);
     book
+}
+
+/// Every row's cache floor (invariant 155). Claude's are set in the loop that
+/// writes its rows; this sets the rest. DeepSeek
+/// (<https://api-docs.deepseek.com/guides/kv_cache>), Moonshot
+/// (<https://platform.kimi.ai/docs/guide/use-context-caching-feature-of-kimi-api>)
+/// and Z.ai (<https://docs.z.ai/guides/capabilities/cache>), read 2026-12-09,
+/// cache automatically and name no minimum length, and the illustrative
+/// generic rows name no platform, so all of those are
+/// [`CacheFloor::NotStated`]. `every_row_in_the_shipped_book_has_a_cache_floor`
+/// holds that no row is left without one.
+fn insert_cache_floors(book: &mut PriceBook) {
+    for (id, n) in GEMINI_CACHE_FLOOR {
+        book.insert_cache_floor(id, CacheFloor::Tokens(*n));
+    }
+    for (id, _, _) in OPENAI {
+        let floor = if OPENAI_CACHE_FLOOR_1024.contains(id) {
+            CacheFloor::Tokens(1_024)
+        } else {
+            CacheFloor::NotStated
+        };
+        book.insert_cache_floor(id, floor);
+        book.insert_cache_floor(&format!("{OPENROUTER_OPENAI}{id}"), floor);
+    }
+    for (id, _) in FIRST_PARTY {
+        book.insert_cache_floor(id, CacheFloor::NotStated);
+    }
+    for id in ["claude-sonnet", "claude-haiku", "gpt"] {
+        book.insert_cache_floor(id, CacheFloor::NotStated);
+    }
 }
 
 /// The word a call's price basis is named by, `known` when `book` has a row
@@ -2039,6 +2183,94 @@ mod tests {
         // `long_context_entries` answers in id order.
         want.sort();
         assert_eq!(got, want);
+    }
+
+    /// Invariant 155: no row in the shipped book is left without a cache
+    /// floor, so the book answers "how long must a prompt be to reach the
+    /// cached rate" for every id it prices, with a number or with "the vendor
+    /// names none". A row added without one fails here by name.
+    #[test]
+    fn every_row_in_the_shipped_book_has_a_cache_floor() {
+        let book = default_price_book();
+        let missing: Vec<&str> = book
+            .entries()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| book.cache_floor(id).is_none())
+            .collect();
+        assert!(book.entries().len() > 150, "the shipped book was read");
+        assert!(missing.is_empty(), "no cache floor: {missing:?}");
+    }
+
+    /// Every id the floor tables name is an id the book prices, so a typo in a
+    /// table cannot drop a floor silently (`insert_cache_floor` keeps nothing
+    /// for an unpriced id).
+    #[test]
+    fn every_id_the_floor_tables_name_is_priced() {
+        let book = default_price_book();
+        let named = GEMINI_CACHE_FLOOR
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(OPENAI_CACHE_FLOOR_1024.iter().copied());
+        let unpriced: Vec<&str> = named.filter(|id| !book.is_known(id)).collect();
+        assert!(
+            unpriced.is_empty(),
+            "floor for an unpriced id: {unpriced:?}"
+        );
+    }
+
+    /// The floors written out by hand from the vendors' pages read 2026-12-09
+    /// (invariant 155): Anthropic's and Bedrock's prompt-caching pages, the
+    /// Gemini API's and Vertex AI's context-caching pages, OpenAI's
+    /// prompt-caching guide, DeepSeek's, Moonshot's and Z.ai's caching guides
+    /// (none names a minimum). `None` is "the vendor names none".
+    #[test]
+    fn cache_floors_are_the_vendors_written_out_by_hand() {
+        let book = default_price_book();
+        let want: Vec<(&str, Option<u32>)> = vec![
+            ("claude-fable-5-2", Some(512)),
+            ("global.anthropic.claude-sonnet-5-5", Some(512)),
+            ("claude-haiku-5-5", Some(512)),
+            ("claude-opus-4-8", Some(1_024)),
+            ("claude-sonnet-5", Some(1_024)),
+            // Opus 4.7: 2,048 on the Claude API, 4,096 on Bedrock, and the
+            // higher on OpenRouter, which may route to either.
+            ("claude-opus-4-7", Some(2_048)),
+            ("anthropic.claude-opus-4-7", Some(4_096)),
+            ("anthropic/claude-opus-4.7", Some(4_096)),
+            ("claude-haiku-4-5", Some(4_096)),
+            ("us.anthropic.claude-haiku-4-5-20251001-v1:0", Some(4_096)),
+            ("claude-sonnet-4-5", None),
+            ("gemini-4-carbon", Some(4_096)),
+            ("gemini-3.8-flash", Some(4_096)),
+            // Served by gemini-3.8-flash since 2026-12-01.
+            ("gemini-2.5-pro", Some(4_096)),
+            ("gemini-2.5-flash-lite", Some(2_048)),
+            ("google/gemini-3.8-flash", Some(6_144)),
+            ("google/gemini-3.7-flash", Some(6_144)),
+            ("google/gemini-3.1-pro-preview", Some(6_144)),
+            ("google/gemini-3.6-flash", Some(4_096)),
+            ("google/gemini-4-neon", Some(4_096)),
+            ("google/gemini-2.5-pro", Some(2_048)),
+            ("gpt-6.1-sol", Some(1_024)),
+            ("openai/gpt-6.1-sol", Some(1_024)),
+            ("gpt-5.6-luna", Some(1_024)),
+            ("gpt-5.5", None),
+            ("gpt-4o", None),
+            ("openai/gpt-4o", None),
+            ("deepseek-flash", None),
+            ("kimi-k3", None),
+            ("glm-5.3", None),
+            ("claude-sonnet", None),
+        ];
+        let mut wrong = Vec::new();
+        for (id, floor) in want {
+            let got = book.cache_floor(id).map(CacheFloor::tokens);
+            if got != Some(floor) {
+                wrong.push(format!("{id}: got {got:?}, the page says {floor:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

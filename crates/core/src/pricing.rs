@@ -201,6 +201,45 @@ pub struct LongContext {
     pub price: ModelPrice,
 }
 
+/// The shortest prompt a vendor caches for a model on the platform an id
+/// reaches (invariant 155). A prompt below it is processed with no caching and
+/// no error, so the provider reports zero cached tokens however often the
+/// same prefix is sent: Anthropic, "Shorter prompts cannot be cached, even if
+/// marked with `cache_control`"; Google and OpenAI state the same. A floor is a
+/// fact about the platform, not a price: it never changes what a call costs,
+/// and an operator's price row (`TOKENFUSE_PRICE_BOOK`) does not remove it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheFloor {
+    /// A prompt shorter than this many tokens is never cached.
+    Tokens(u32),
+    /// The vendor's page states no minimum, or says it varies by request.
+    NotStated,
+}
+
+impl CacheFloor {
+    /// The higher of two floors, for an id that may reach either of two
+    /// platforms (an OpenRouter id served by Anthropic or by Bedrock). A
+    /// stated floor outranks an unstated one, because the stated one is the
+    /// only figure there is.
+    pub fn higher(self, other: CacheFloor) -> CacheFloor {
+        match (self, other) {
+            (CacheFloor::Tokens(a), CacheFloor::Tokens(b)) => CacheFloor::Tokens(a.max(b)),
+            (CacheFloor::Tokens(a), CacheFloor::NotStated)
+            | (CacheFloor::NotStated, CacheFloor::Tokens(a)) => CacheFloor::Tokens(a),
+            (CacheFloor::NotStated, CacheFloor::NotStated) => CacheFloor::NotStated,
+        }
+    }
+
+    /// The floor in tokens, `None` when the vendor states none.
+    pub fn tokens(self) -> Option<u32> {
+        match self {
+            CacheFloor::Tokens(n) => Some(n),
+            CacheFloor::NotStated => None,
+        }
+    }
+}
+
 /// A lookup of model name -> price, with an optional conservative fallback for
 /// unknown models (ADR-8: unknown model -> price at the most expensive known
 /// model, so we never under-charge a run we can't identify).
@@ -212,6 +251,7 @@ pub struct LongContext {
 pub struct PriceBook {
     prices: HashMap<String, ModelPrice>,
     long_context: HashMap<String, LongContext>,
+    cache_floor: HashMap<String, CacheFloor>,
     fallback: Option<ModelPrice>,
 }
 
@@ -257,6 +297,37 @@ impl PriceBook {
             },
         );
         self
+    }
+
+    /// Give a model in the book its cache floor, replacing any it had.
+    /// Ignored for a model with no base row, as a tier is: an unknown model
+    /// is priced at the fallback and nothing is known about its platform
+    /// (returns whether the floor was kept). [`PriceBook::insert`] leaves a
+    /// floor in place, because a floor is not a price.
+    pub fn insert_cache_floor(&mut self, model: &str, floor: CacheFloor) -> bool {
+        if !self.prices.contains_key(model) {
+            return false;
+        }
+        self.cache_floor.insert(model.to_string(), floor);
+        true
+    }
+
+    /// The model's cache floor, `None` when the book holds none for it (an
+    /// unknown model, or a row nobody gave one).
+    pub fn cache_floor(&self, model: &str) -> Option<CacheFloor> {
+        self.cache_floor.get(model).copied()
+    }
+
+    /// Every cache floor in the book, sorted by model name (for the published
+    /// artifact and `GET /v1/price-book`).
+    pub fn cache_floor_entries(&self) -> Vec<(&str, CacheFloor)> {
+        let mut out: Vec<(&str, CacheFloor)> = self
+            .cache_floor
+            .iter()
+            .map(|(m, f)| (m.as_str(), *f))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out
     }
 
     /// The model's long-prompt tier, if it has one. An unknown model has none.
@@ -344,6 +415,37 @@ impl PriceBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price() {
+        let mut book = PriceBook::new().with("m", sonnet());
+        assert!(book.insert_cache_floor("m", CacheFloor::Tokens(1024)));
+        assert!(!book.insert_cache_floor("unknown", CacheFloor::Tokens(1024)));
+        assert_eq!(book.cache_floor("unknown"), None);
+        book.insert("m", sonnet());
+        assert_eq!(book.cache_floor("m"), Some(CacheFloor::Tokens(1024)));
+        book.insert("a", sonnet());
+        book.insert_cache_floor("a", CacheFloor::NotStated);
+        assert_eq!(
+            book.cache_floor_entries(),
+            vec![
+                ("a", CacheFloor::NotStated),
+                ("m", CacheFloor::Tokens(1024))
+            ]
+        );
+    }
+
+    #[test]
+    fn the_higher_of_two_floors_prefers_a_stated_one() {
+        use CacheFloor::{NotStated, Tokens};
+        assert_eq!(Tokens(2048).higher(Tokens(4096)), Tokens(4096));
+        assert_eq!(Tokens(4096).higher(Tokens(2048)), Tokens(4096));
+        assert_eq!(NotStated.higher(Tokens(512)), Tokens(512));
+        assert_eq!(Tokens(512).higher(NotStated), Tokens(512));
+        assert_eq!(NotStated.higher(NotStated), NotStated);
+        assert_eq!(Tokens(512).tokens(), Some(512));
+        assert_eq!(NotStated.tokens(), None);
+    }
 
     fn sonnet() -> ModelPrice {
         // Illustrative rates ($/Mtok): input 3, output 15, cache read 0.3, write 3.75.

@@ -1246,6 +1246,65 @@ run_case "gemini-api: a rerouted id priced at its own old rate" fail \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "    (\"gemini-2.5-pro\", (750_000, 3_750_000, 75_000), None),", "    (\"gemini-2.5-pro\", (1_250_000, 10_000_000, 125_000), None),")')" \
 	"a_rerouted_gemini_api_id_costs_what_its_replacement_costs ... FAILED"
 
+# --- invariant 155: every row has a cache floor, and a short workload is flagged
+#
+# Not a scripts/*.sh gate: held by cargo test. The mutants: Claude's floors
+# never written (rows left without one), an OpenRouter id given the lower of
+# two platforms' floors, a prompt of exactly the floor counted as below it,
+# the cached tokens left out of a prompt's length, the padded call priced
+# as free (the cache-read rate dropped from the saving), and a new price row
+# (an operator's) wiping the floor. Each planted text
+# compiles under CI's `RUSTFLAGS=-D warnings`.
+run_case "cache-floor: Claude rows left without a floor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_in_the_shipped_book_has_a_cache_floor" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "            book.insert_cache_floor(id, claude_floor(id, m.floor));", "            let _ = claude_floor(id, m.floor);")')" \
+	"every_row_in_the_shipped_book_has_a_cache_floor ... FAILED"
+
+run_case "cache-floor: an OpenRouter id takes the lower floor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::cache_floors_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        floor(api).higher(floor(bedrock))", "        floor(api)")')" \
+	"cache_floors_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "cache-floor: a prompt of exactly the floor counted as below it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_prompt_at_the_floor_is_not_below_it_and_one_token_less_is" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            if prompt < floor as u64 {", "            if prompt <= floor as u64 {")')" \
+	"a_prompt_at_the_floor_is_not_below_it_and_one_token_less_is ... FAILED"
+
+run_case "cache-floor: cached tokens left out of a prompt" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_prompt_counts_its_cache_reads_and_writes" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    input.saturating_add(cache_read).saturating_add(cache_write)", "    input.saturating_add(cache_read.min(0)).saturating_add(cache_write)")')" \
+	"a_prompt_counts_its_cache_reads_and_writes ... FAILED"
+
+run_case "cache-floor: the padded call priced as free" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_inbox_workload_is_short_of_the_floor_with_its_yearly_cost" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        .saturating_mul(read)", "        .saturating_mul(read.min(0))")')" \
+	"the_inbox_workload_is_short_of_the_floor_with_its_yearly_cost ... FAILED"
+
+run_case "cache-floor: a new price row drops the floor" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.long_context.remove(&model);\n        self.prices.insert(model, price);", "        self.long_context.remove(&model);\n        self.cache_floor.remove(&model);\n        self.prices.insert(model, price);")')" \
+	"a_cache_floor_is_kept_only_for_a_known_model_and_survives_a_new_price ... FAILED"
+
+run_case "cache-floor: a row with no counts judged as a prompt of zero" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        if c.is_unmeasured() {", "        if c.is_unmeasured() && c.model.is_empty() {")')" \
+	"a_row_with_no_token_counts_is_unmeasured_not_a_short_prompt ... FAILED"
+
+run_case "cache-floor: a cached call priced as if uncached" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::a_call_already_read_from_the_cache_is_priced_at_what_it_cost" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        .saturating_add((c.cache_read_tokens as i128).saturating_mul(read))", "        .saturating_add((c.cache_read_tokens as i128).saturating_mul(input))")')" \
+	"a_call_already_read_from_the_cache_is_priced_at_what_it_cost ... FAILED"
+
+run_case "cache-floor: a trace that cannot be read reported as empty" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::a_trace_that_cannot_be_read_is_an_error_not_an_empty_report" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        load_calls(dir).await?", "        load_calls(dir).await.unwrap_or_default()")')" \
+	"a_trace_that_cannot_be_read_is_an_error_not_an_empty_report ... FAILED"
+
+run_case "cache-floor: the window floored while the page rounds it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::the_window_printed_is_the_window_scaled_by" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);", "    let days = (span / DAY_MILLIS).max(1);")')" \
+	"the_window_printed_is_the_window_scaled_by ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI
