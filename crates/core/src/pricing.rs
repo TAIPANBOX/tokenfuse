@@ -223,9 +223,12 @@ impl CacheFloor {
     /// stated floor outranks an unstated one, because the stated one is the
     /// only figure there is.
     pub fn higher(self, other: CacheFloor) -> CacheFloor {
-        // RED-FIRST STUB: replaced by the implementation in the next commit.
-        let _ = other;
-        self
+        match (self, other) {
+            (CacheFloor::Tokens(a), CacheFloor::Tokens(b)) => CacheFloor::Tokens(a.max(b)),
+            (CacheFloor::Tokens(a), CacheFloor::NotStated)
+            | (CacheFloor::NotStated, CacheFloor::Tokens(a)) => CacheFloor::Tokens(a),
+            (CacheFloor::NotStated, CacheFloor::NotStated) => CacheFloor::NotStated,
+        }
     }
 
     /// The floor in tokens, `None` when the vendor states none.
@@ -302,9 +305,11 @@ impl PriceBook {
     /// (returns whether the floor was kept). [`PriceBook::insert`] leaves a
     /// floor in place, because a floor is not a price.
     pub fn insert_cache_floor(&mut self, model: &str, floor: CacheFloor) -> bool {
-        // RED-FIRST STUB: replaced by the implementation in the next commit.
-        let _ = (model, floor);
-        false
+        if !self.prices.contains_key(model) {
+            return false;
+        }
+        self.cache_floor.insert(model.to_string(), floor);
+        true
     }
 
     /// The model's cache floor, `None` when the book holds none for it (an

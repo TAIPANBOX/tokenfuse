@@ -299,9 +299,21 @@ const MAX_SHOWN: usize = 128;
 /// at [`MAX_SHOWN`] characters and marked. The JSON form carries the id as
 /// sent, escaped by the encoder.
 fn shown(id: &str) -> String {
-    // RED-FIRST STUB: replaced by the implementation in the next commit.
-    let _ = MAX_SHOWN;
-    id.to_string()
+    let hidden = |c: char| {
+        c.is_control()
+            || ('\u{200b}'..='\u{200f}').contains(&c)
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c)
+    };
+    let mut out: String = id
+        .chars()
+        .take(MAX_SHOWN)
+        .map(|c| if hidden(c) { '?' } else { c })
+        .collect();
+    if id.chars().nth(MAX_SHOWN).is_some() {
+        out.push_str("...");
+    }
+    out
 }
 
 /// The human table.
