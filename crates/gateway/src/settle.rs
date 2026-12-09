@@ -1449,8 +1449,11 @@ mod tests {
             answered_models: Vec::new(),
         });
         let estimate = Microusd::from_usd(0.004);
-        let (actual, _, basis) =
-            settle_amount(&prices, "amazon.nova-2-lite-v1:0", parsed, estimate, 1_000);
+        // An id no row will ever carry: the test is about an unknown model,
+        // so it says so rather than trusting that a real id stays unpriced.
+        let unknown = "no-vendor-sells-this-model-x9";
+        assert!(!prices.is_known(unknown));
+        let (actual, _, basis) = settle_amount(&prices, unknown, parsed, estimate, 1_000);
         assert_eq!(actual, estimate);
         assert_eq!(basis, CostBasis::EstimateNoUsage);
     }

@@ -1307,12 +1307,24 @@ run_case "cache-floor: the window floored while the page rounds it" fail \
 
 # --- Bedrock eu-central-1 rows (invariant 79, 2026-12-09) ---------------------
 #
-# Not a scripts/*.sh gate: held by cargo test. The mutant: Nova 2 Lite's
-# regional row priced at the global endpoint's rate.
+# Not a scripts/*.sh gate: held by cargo test. The mutants: Nova 2 Lite's
+# regional row priced at the global endpoint's rate, a gpt-oss row read as
+# per-Mtok where the file quotes per-1K (a thousand times too cheap), and
+# the Nova cache floor left unstated.
 run_case "bedrock-euc1: the regional Nova 2 Lite row at the global rate" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate" \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (429_000, 3_597_000, 107_250, 0, 0),", "        \"eu.amazon.nova-2-lite-v1:0\",\n        (390_000, 3_270_000, 97_500, 0, 0),")')" \
 	"bedrock_eu_central_1_ids_price_at_the_regions_rate ... FAILED"
+
+run_case "bedrock-euc1: a gpt-oss row off by the 1K-to-1M factor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::bedrock_eu_central_1_ids_price_at_the_regions_rate" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "(200_000, 790_000, 200_000, 200_000, 200_000)", "(200, 790, 200, 200, 200)")')" \
+	"bedrock_eu_central_1_ids_price_at_the_regions_rate ... FAILED"
+
+run_case "bedrock-euc1: the Nova cache floor left unstated" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::cache_floors_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::Tokens(1_000);", "const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::NotStated;")')" \
+	"cache_floors_are_the_vendors_written_out_by_hand ... FAILED"
 
 # --- invariant 156: retired models and the model that answered --------------
 #

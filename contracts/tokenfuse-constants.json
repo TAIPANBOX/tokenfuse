@@ -249,19 +249,19 @@
   "price_book": {
     "cache_floor": [
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "amazon.nova-2-lite-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "amazon.nova-lite-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "amazon.nova-micro-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "amazon.nova-pro-v1:0"
       },
       {
@@ -525,19 +525,19 @@
         "model": "deepseek-v4-pro"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "eu.amazon.nova-2-lite-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "eu.amazon.nova-lite-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "eu.amazon.nova-micro-v1:0"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "eu.amazon.nova-pro-v1:0"
       },
       {
@@ -657,7 +657,7 @@
         "model": "glm-5.3"
       },
       {
-        "min_prompt_tokens": null,
+        "min_prompt_tokens": 1000,
         "model": "global.amazon.nova-2-lite-v1:0"
       },
       {
@@ -2938,24 +2938,24 @@
       },
       {
         "cache_read_per_mtok_microusd": 19500,
-        "cache_write_1h_per_mtok_microusd": 78000,
-        "cache_write_per_mtok_microusd": 78000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 78000,
         "model": "amazon.nova-lite-v1:0",
         "output_per_mtok_microusd": 312000
       },
       {
         "cache_read_per_mtok_microusd": 11500,
-        "cache_write_1h_per_mtok_microusd": 46000,
-        "cache_write_per_mtok_microusd": 46000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 46000,
         "model": "amazon.nova-micro-v1:0",
         "output_per_mtok_microusd": 184000
       },
       {
         "cache_read_per_mtok_microusd": 262500,
-        "cache_write_1h_per_mtok_microusd": 1050000,
-        "cache_write_per_mtok_microusd": 1050000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 1050000,
         "model": "amazon.nova-pro-v1:0",
         "output_per_mtok_microusd": 4200000
@@ -3490,24 +3490,24 @@
       },
       {
         "cache_read_per_mtok_microusd": 19500,
-        "cache_write_1h_per_mtok_microusd": 78000,
-        "cache_write_per_mtok_microusd": 78000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 78000,
         "model": "eu.amazon.nova-lite-v1:0",
         "output_per_mtok_microusd": 312000
       },
       {
         "cache_read_per_mtok_microusd": 11500,
-        "cache_write_1h_per_mtok_microusd": 46000,
-        "cache_write_per_mtok_microusd": 46000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 46000,
         "model": "eu.amazon.nova-micro-v1:0",
         "output_per_mtok_microusd": 184000
       },
       {
         "cache_read_per_mtok_microusd": 262500,
-        "cache_write_1h_per_mtok_microusd": 1050000,
-        "cache_write_per_mtok_microusd": 1050000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
         "input_per_mtok_microusd": 1050000,
         "model": "eu.amazon.nova-pro-v1:0",
         "output_per_mtok_microusd": 4200000
