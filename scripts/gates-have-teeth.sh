@@ -1377,6 +1377,63 @@ run_case "retired: any suffix read as a dated snapshot" fail \
 	"$(py 'edit("crates/gateway/src/modelwatch.rs", "        && suffix[1..].chars().all(|c| c.is_ascii_digit() || c == '\''-'\'')\n", "")')" \
 	"a_snapshot_or_a_prefix_names_the_same_model_and_a_longer_name_does_not ... FAILED"
 
+# --- invariant 157: a row's price follows its schedule --------------------
+#
+# Not a scripts/*.sh gate: held by cargo test (and by invariant 156's gate,
+# which keeps production on the dated path). Five mutants, each silent on the
+# money: a step never taken, a step's window priced as its far side, an
+# operator's row still following the vendor's schedule, a step's tier
+# ignored, and a dated cache write dropped from the data.
+run_case "dated: a step never taken" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::After => current = step.cost(usage),", "                    Phase::After => {}")')" \
+	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: a step's window priced as its far side" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_scheduled_price_takes_effect_on_its_date" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::Window => current = current.max(step.cost(usage)),", "                    Phase::Window => current = step.cost(usage),")')" \
+	"a_scheduled_price_takes_effect_on_its_date ... FAILED"
+
+run_case "dated: an operator's row still follows the schedule" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_scheduled_price_takes_effect_on_its_date" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        self.schedule.remove(&model);\n", "")')" \
+	"a_scheduled_price_takes_effect_on_its_date ... FAILED"
+
+run_case "dated: a step's long-prompt tier ignored" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => t.price.cost(usage),", "            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => self.price.cost(usage),")')" \
+	"steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id ... FAILED"
+
+run_case "dated: Vertex Neon's dated cache write dropped" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        (3_300_000, 16_500_000, 165_000, 4_125_000, 4_125_000),", "        (3_300_000, 16_500_000, 165_000, 3_300_000, 3_300_000),")')" \
+	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: a step in its window ends the walk" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::overlapping_windows_charge_the_dearest_step_in_reach" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::Window => current = current.max(step.cost(usage)),", "                    Phase::Window => {\n                        current = current.max(step.cost(usage));\n                        break;\n                    }")')" \
+	"overlapping_windows_charge_the_dearest_step_in_reach ... FAILED"
+
+run_case "dated: two steps on one date accepted" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::overlapping_windows_charge_the_dearest_step_in_reach" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                if steps.windows(2).any(|w| w[0].from == w[1].from) {", "                if steps.windows(2).any(|w| w[0].from == w[1].from && false) {")')" \
+	"overlapping_windows_charge_the_dearest_step_in_reach ... FAILED"
+
+run_case "dated: a step may drop the row's long tier" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_step_that_would_drop_the_rows_long_tier_is_refused" \
+	"$(py 'edit("crates/core/src/pricing.rs", "steps.iter().any(|s| s.long.is_none())", "steps.iter().all(|s| s.long.is_none() && false)")')" \
+	"a_step_that_would_drop_the_rows_long_tier_is_refused ... FAILED"
+
+run_case "dated: an operator's row drops a schedule silently" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricefile::tests::an_operator_row_replaces_the_base_rate_and_drops_the_tier" \
+	"$(py 'edit("crates/gateway/src/pricefile.rs", "                applied.dropped_schedule_models.push(model.clone());\n", "")')" \
+	"an_operator_row_replaces_the_base_rate_and_drops_the_tier ... FAILED"
+
+run_case "dated: a rerouted id priced without the schedule" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::dated_prices_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/core/src/pricing.rs", "        let own = self.own_cost_at(model, usage, at_millis)?;", "        let own = self.cost(model, usage)?;")')" \
+	"dated_prices_are_the_vendors_written_out_by_hand ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI

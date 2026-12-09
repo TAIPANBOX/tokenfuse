@@ -484,6 +484,12 @@ async fn the_price_book_route_lists_the_tiers_and_an_operator_row_drops_one() {
         serde_json::json!(["claude-haiku-5-5"]),
         "{over}"
     );
+    // Haiku 5.5 has no dated schedule, so none is reported dropped.
+    assert_eq!(
+        over["schedule_dropped_models"],
+        serde_json::json!([]),
+        "{over}"
+    );
     // The log is coloured; drop the escape sequences before reading a field.
     let plain_text = |l: &str| {
         let mut out = String::new();
@@ -503,7 +509,9 @@ async fn the_price_book_route_lists_the_tiers_and_an_operator_row_drops_one() {
     };
     assert!(
         lines.iter().map(|l| plain_text(l)).any(|l| {
-            l.contains("TOKENFUSE_PRICE_BOOK") && l.contains("long_context_dropped=1")
+            l.contains("TOKENFUSE_PRICE_BOOK")
+                && l.contains("long_context_dropped=1")
+                && l.contains("schedule_dropped=0")
         }),
         "the startup line must count the dropped tier: {lines:?}"
     );

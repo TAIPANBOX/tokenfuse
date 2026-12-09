@@ -25,6 +25,7 @@ mod cache_floor_report;
 mod check_tool_call_answers_its_callers_runs;
 mod closure_reaches_the_cloud;
 mod codex_money_review;
+mod dated_prices;
 mod declared_tool_pins;
 mod declared_tools_are_read;
 mod delegated_parent_by_chain;

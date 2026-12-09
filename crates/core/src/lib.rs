@@ -48,7 +48,7 @@ pub use outcomes::{compute_outcomes, OutcomeRow};
 pub use policy::{evaluate, Decision, Evaluation, Mode, Policy};
 pub use pricing::{
     AfterRetirement, CacheFloor, Day, Lifecycle, LongContext, ModelPrice, Phase, PriceBook,
-    Retirement, Usage, MAX_SERVED_BY_DEPTH,
+    PriceStep, Retirement, Schedule, Usage, MAX_SERVED_BY_DEPTH,
 };
 pub use savings::{compute_savings, SavingsReport};
 pub use secretbroker::{
