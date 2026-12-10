@@ -249,6 +249,22 @@
   "price_book": {
     "cache_floor": [
       {
+        "min_prompt_tokens": 1000,
+        "model": "amazon.nova-2-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "amazon.nova-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "amazon.nova-micro-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "amazon.nova-pro-v1:0"
+      },
+      {
         "min_prompt_tokens": 512,
         "model": "anthropic.claude-fable-5"
       },
@@ -509,6 +525,22 @@
         "model": "deepseek-v4-pro"
       },
       {
+        "min_prompt_tokens": 1000,
+        "model": "eu.amazon.nova-2-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "eu.amazon.nova-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "eu.amazon.nova-micro-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "eu.amazon.nova-pro-v1:0"
+      },
+      {
         "min_prompt_tokens": 512,
         "model": "eu.anthropic.claude-fable-5"
       },
@@ -623,6 +655,10 @@
       {
         "min_prompt_tokens": null,
         "model": "glm-5.3"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "global.amazon.nova-2-lite-v1:0"
       },
       {
         "min_prompt_tokens": 512,
@@ -863,6 +899,22 @@
       {
         "min_prompt_tokens": null,
         "model": "o1"
+      },
+      {
+        "min_prompt_tokens": null,
+        "model": "openai.gpt-oss-120b"
+      },
+      {
+        "min_prompt_tokens": null,
+        "model": "openai.gpt-oss-120b-1:0"
+      },
+      {
+        "min_prompt_tokens": null,
+        "model": "openai.gpt-oss-20b"
+      },
+      {
+        "min_prompt_tokens": null,
+        "model": "openai.gpt-oss-20b-1:0"
       },
       {
         "min_prompt_tokens": null,
@@ -1282,6 +1334,38 @@
       }
     ],
     "models": [
+      {
+        "cache_read_per_mtok_microusd": 107250,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 429000,
+        "model": "amazon.nova-2-lite-v1:0",
+        "output_per_mtok_microusd": 3597000
+      },
+      {
+        "cache_read_per_mtok_microusd": 19500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 78000,
+        "model": "amazon.nova-lite-v1:0",
+        "output_per_mtok_microusd": 312000
+      },
+      {
+        "cache_read_per_mtok_microusd": 11500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 46000,
+        "model": "amazon.nova-micro-v1:0",
+        "output_per_mtok_microusd": 184000
+      },
+      {
+        "cache_read_per_mtok_microusd": 262500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 1050000,
+        "model": "amazon.nova-pro-v1:0",
+        "output_per_mtok_microusd": 4200000
+      },
       {
         "cache_read_per_mtok_microusd": 1100000,
         "cache_write_1h_per_mtok_microusd": 22000000,
@@ -1803,6 +1887,38 @@
         "output_per_mtok_microusd": 3960000
       },
       {
+        "cache_read_per_mtok_microusd": 107250,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 429000,
+        "model": "eu.amazon.nova-2-lite-v1:0",
+        "output_per_mtok_microusd": 3597000
+      },
+      {
+        "cache_read_per_mtok_microusd": 19500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 78000,
+        "model": "eu.amazon.nova-lite-v1:0",
+        "output_per_mtok_microusd": 312000
+      },
+      {
+        "cache_read_per_mtok_microusd": 11500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 46000,
+        "model": "eu.amazon.nova-micro-v1:0",
+        "output_per_mtok_microusd": 184000
+      },
+      {
+        "cache_read_per_mtok_microusd": 262500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 1050000,
+        "model": "eu.amazon.nova-pro-v1:0",
+        "output_per_mtok_microusd": 4200000
+      },
+      {
         "cache_read_per_mtok_microusd": 1100000,
         "cache_write_1h_per_mtok_microusd": 22000000,
         "cache_write_per_mtok_microusd": 13750000,
@@ -2033,6 +2149,14 @@
         "input_per_mtok_microusd": 1400000,
         "model": "glm-5.3",
         "output_per_mtok_microusd": 4400000
+      },
+      {
+        "cache_read_per_mtok_microusd": 97500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 390000,
+        "model": "global.amazon.nova-2-lite-v1:0",
+        "output_per_mtok_microusd": 3270000
       },
       {
         "cache_read_per_mtok_microusd": 1000000,
@@ -2513,6 +2637,38 @@
         "input_per_mtok_microusd": 15000000,
         "model": "o1",
         "output_per_mtok_microusd": 60000000
+      },
+      {
+        "cache_read_per_mtok_microusd": 200000,
+        "cache_write_1h_per_mtok_microusd": 200000,
+        "cache_write_per_mtok_microusd": 200000,
+        "input_per_mtok_microusd": 200000,
+        "model": "openai.gpt-oss-120b",
+        "output_per_mtok_microusd": 790000
+      },
+      {
+        "cache_read_per_mtok_microusd": 200000,
+        "cache_write_1h_per_mtok_microusd": 200000,
+        "cache_write_per_mtok_microusd": 200000,
+        "input_per_mtok_microusd": 200000,
+        "model": "openai.gpt-oss-120b-1:0",
+        "output_per_mtok_microusd": 790000
+      },
+      {
+        "cache_read_per_mtok_microusd": 90000,
+        "cache_write_1h_per_mtok_microusd": 90000,
+        "cache_write_per_mtok_microusd": 90000,
+        "input_per_mtok_microusd": 90000,
+        "model": "openai.gpt-oss-20b",
+        "output_per_mtok_microusd": 400000
+      },
+      {
+        "cache_read_per_mtok_microusd": 90000,
+        "cache_write_1h_per_mtok_microusd": 90000,
+        "cache_write_per_mtok_microusd": 90000,
+        "input_per_mtok_microusd": 90000,
+        "model": "openai.gpt-oss-20b-1:0",
+        "output_per_mtok_microusd": 400000
       },
       {
         "cache_read_per_mtok_microusd": 500000,
