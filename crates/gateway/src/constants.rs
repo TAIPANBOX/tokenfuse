@@ -813,8 +813,8 @@ mod tests {
                 "ChargePeriodEnd",
                 "ChargeCategory",
                 "ChargeDescription",
-                "ProviderName",
-                "PublisherName",
+                "ServiceProviderName",
+                "HostProviderName",
                 "InvoiceIssuerName",
                 "ServiceName",
                 "ServiceCategory",
@@ -843,6 +843,7 @@ mod tests {
                 "x_reasoning_tokens",
                 "x_cache_write_1h_tokens",
                 "x_reasoning_basis",
+                "x_model_publisher",
             ]
         );
         assert_eq!(doc["focus_export"]["spec_1_5"]["flag"], "--spec 1.5");
