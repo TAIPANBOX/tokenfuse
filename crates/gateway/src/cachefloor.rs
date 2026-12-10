@@ -698,6 +698,149 @@ mod tests {
         assert_eq!(early.findings[0].would_read_calls, 0);
     }
 
+    /// The Inbox Hero trace of 2027-01-12, as `tokenfuse sql` writes it:
+    /// 820,800 calls in a day to each of `gemini-3.8-flash` and
+    /// `gemini-2.5-pro` (which the Gemini API serves with 3.8 Flash), one
+    /// every 2/19 of a second (9.5 a second), 2,900-token prompts, 1,400 of
+    /// them assumed uncached. On that date 3.8 Flash costs 1.50 a Mtok in,
+    /// 0.15 cached (the step of 2027-01-01). A call costs 2,900 x 1.50 =
+    /// 4,350 micro-USD today; padded, the 48 calls of the first five seconds
+    /// write the prefix, 4,096 x 1.50 + 1,400 x 1.50 = 8,244 (saving -3,894),
+    /// and the other 820,752 read it, 4,096 x 0.15 + 2,100 = 2,714.4 (saving
+    /// 1,635.6): 820,752 x 1,635.6 - 48 x 3,894 = 1,342,235,059.2 for the
+    /// day, $489,915.796608 a year. At December's 0.75 the same trace gives
+    /// half, $244,957.898304, which is what the report printed when it read
+    /// the undated row.
+    #[test]
+    fn the_inbox_hero_january_trace_is_priced_at_the_january_rate() {
+        let base: i64 = 1_799_712_000_000;
+        let mut calls = Vec::with_capacity(2 * 820_800);
+        for i in 0..820_800i64 {
+            for (model, key) in [
+                ("gemini-3.8-flash", "inbox-key-flash"),
+                ("gemini-2.5-pro", "inbox-key-pro"),
+            ] {
+                let mut c = call(base + (i * 1_000 * 2) / 19, model, 2_900);
+                c.key_id = key.into();
+                c.agent_id = "agent://synthetic/inbox-hero".into();
+                calls.push(c);
+            }
+        }
+        let r = analyze(&calls, &default_price_book(), 1_400);
+        assert_eq!(r.window_days, 1);
+        assert_eq!(r.findings.len(), 2);
+        for f in &r.findings {
+            println!(
+                "Inbox Hero 2027-01-12 {}: yearly {}, {}/{} reads",
+                f.model,
+                dollars(f.yearly_saving_microusd),
+                f.would_read_calls,
+                f.below_floor_calls
+            );
+            assert_eq!(f.floor_tokens, Some(4_096), "{}", f.model);
+            assert_eq!(
+                (f.below_floor_calls, f.would_read_calls),
+                (820_800, 820_752),
+                "{}",
+                f.model
+            );
+            assert_eq!(f.window_saving_microusd, 1_342_235_059, "{}", f.model);
+            assert_eq!(f.yearly_saving_microusd, 489_915_796_608, "{}", f.model);
+        }
+    }
+
+    /// One call on each side of 3.8 Flash's step, outside its window: on
+    /// 2026-12-30 a lone 2,900-token call writes at December's 0.75, 2,175 -
+    /// 3,072 = -897; on 2027-01-02 at January's 1.50, 4,350 - 6,144 = -1,794.
+    /// `gemini-3.1-flash-lite` (0.25) is served by `gemini-3.5-flash-lite`
+    /// (0.30) from 2027-05-07: 725 - 1,024 = -299 on 2027-05-06, and 870 -
+    /// 1,228.8 = -358.8, rounded down to -359, on 2027-05-08.
+    #[test]
+    fn each_call_is_priced_at_its_own_date_and_by_what_serves_it() {
+        let book = default_price_book();
+        let lone = |ts: i64, model: &str| {
+            analyze(&[call(ts, model, 2_900)], &book, 0).findings[0].window_saving_microusd
+        };
+        assert_eq!(lone(1_798_632_000_000, "gemini-3.8-flash"), -897);
+        assert_eq!(lone(1_798_891_200_000, "gemini-3.8-flash"), -1_794);
+        assert_eq!(lone(1_798_891_200_000, "gemini-2.5-pro"), -1_794);
+        assert_eq!(lone(1_809_561_600_000, "gemini-3.1-flash-lite"), -299);
+        assert_eq!(lone(1_809_777_600_000, "gemini-3.1-flash-lite"), -359);
+    }
+
+    /// A call is judged by the floor of the model serving the id at its
+    /// instant: a 2,000-token prompt to `old` (floor 1,024) is not short
+    /// before `old` is rerouted to `new` (floor 4,096) and is short after.
+    #[test]
+    fn a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day() {
+        use tokenfuse_core::{AfterRetirement, Day, Lifecycle, Retirement};
+        let on = Day::new(2027, 1, 1);
+        let mut book = tokenfuse_core::PriceBook::new()
+            .with("old", ModelPrice::per_mtok_usd(1.0, 5.0, 0.1, 1.25))
+            .with("new", ModelPrice::per_mtok_usd(1.0, 5.0, 0.1, 1.25));
+        assert!(book.insert_cache_floor("old", CacheFloor::Tokens(1_024)));
+        assert!(book.insert_cache_floor("new", CacheFloor::Tokens(4_096)));
+        assert!(book.insert_lifecycle(
+            "old",
+            Lifecycle::Retires(Retirement {
+                on: Some(on),
+                then: AfterRetirement::ServedBy("new".into()),
+                replacement: None,
+            })
+        ));
+        let before = analyze(&[call(on.earliest_millis() - 1, "old", 2_000)], &book, 0);
+        assert_eq!(before.findings[0].floor_tokens, Some(1_024));
+        assert_eq!(before.findings[0].below_floor_calls, 0);
+        let after = analyze(&[call(on.latest_millis(), "old", 2_000)], &book, 0);
+        assert_eq!(after.findings[0].floor_tokens, Some(4_096));
+        assert_eq!(after.findings[0].below_floor_calls, 1);
+    }
+
+    /// A workload that began on the last day of a thirty-day trace is scaled
+    /// from its own day: two calls ten seconds apart save 1,867.8 - 897 =
+    /// 970.8, which is 354,342 a year, not the 11,811 that spreading it over
+    /// the trace's thirty days gave.
+    #[test]
+    fn a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace() {
+        let mut other = call(0, "gemini-3.8-flash", 9_000);
+        other.agent_id = "agent://acme/other".into();
+        let mut other_end = other.clone();
+        other_end.ts_millis = 30 * DAY_MILLIS - 1;
+        let r = analyze(
+            &[
+                other,
+                call(29 * DAY_MILLIS, "gemini-2.5-pro", 2_900),
+                call(29 * DAY_MILLIS + 10_000, "gemini-2.5-pro", 2_900),
+                other_end,
+            ],
+            &default_price_book(),
+            0,
+        );
+        assert_eq!(r.window_days, 30);
+        let late = r
+            .findings
+            .iter()
+            .find(|f| f.model == "gemini-2.5-pro")
+            .unwrap();
+        assert_eq!(late.window_saving_microusd, 970);
+        assert_eq!(late.yearly_saving_microusd, 354_342);
+    }
+
+    /// A read refreshes the prefix: calls at 0, 299 and 302 seconds on a
+    /// 5-minute platform. The second reads what the first wrote and keeps it
+    /// alive, so the third, 302 seconds after the write but 3 after the
+    /// read, reads it too.
+    #[test]
+    fn a_read_refreshes_the_padded_prefix() {
+        let calls = [
+            call(0, "gemini-2.5-pro", 2_900),
+            call(299_000, "gemini-2.5-pro", 2_900),
+            call(302_000, "gemini-2.5-pro", 2_900),
+        ];
+        let r = analyze(&calls, &default_price_book(), 0);
+        assert_eq!(r.findings[0].would_read_calls, 2);
+    }
+
     /// A hundred calls sent together each hour: none can read what the others
     /// have not yet written, so all write, and padding does not pay. A call
     /// ten seconds after a burst reads what the burst wrote.
