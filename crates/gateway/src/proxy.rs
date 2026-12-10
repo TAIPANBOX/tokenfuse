@@ -8662,7 +8662,11 @@ pub(crate) mod tests {
         // cap: 511 characters and then one `≥` stops at 511.
         let edge = format!("{}≥", "a".repeat(HEADER_TEXT_MAX_CHARS - 1));
         let cut = header_text(&edge);
-        assert!(cut.chars().count() <= HEADER_TEXT_MAX_CHARS, "{}", cut.len());
+        assert!(
+            cut.chars().count() <= HEADER_TEXT_MAX_CHARS,
+            "{}",
+            cut.len()
+        );
         assert_eq!(cut, "a".repeat(HEADER_TEXT_MAX_CHARS - 1));
     }
 
