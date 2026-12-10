@@ -576,6 +576,81 @@ mod schedule_tests {
         assert!(twin.steps.is_empty());
     }
 
+    /// A chain of reroutes publishes the price each link charges: `old` is
+    /// served by `mid` from 2027-01-15 and `mid` by `new` from 2027-06-01, so
+    /// `old` pays `mid`'s 0.30 from 2027-01-15, `mid`'s own step to 0.35 on
+    /// 2027-03-01, `new`'s 0.50 from 2027-06-01 and `new`'s step to 0.60 on
+    /// 2027-09-01. Each published step is what `cost_at` charges once its
+    /// date has begun everywhere, and the day before it the previous price.
+    #[test]
+    fn a_chain_of_reroutes_publishes_what_each_link_charges() {
+        use tokenfuse_core::{
+            AfterRetirement, Lifecycle, ModelPrice, PriceBook, PriceStep, Retirement, Schedule,
+            Usage,
+        };
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd * 6.0, usd / 10.0, usd);
+        let mut book = PriceBook::new()
+            .with("old", p(0.25))
+            .with("mid", p(0.30))
+            .with("new", p(0.50));
+        for id in ["old", "mid", "new"] {
+            book.insert_schedule(id, Schedule::NotAnnounced);
+        }
+        let step = |from: Day, usd: f64| {
+            Schedule::Steps(vec![PriceStep {
+                from,
+                price: p(usd),
+                long: None,
+            }])
+        };
+        assert!(book.insert_schedule("mid", step(Day::new(2027, 3, 1), 0.35)));
+        assert!(book.insert_schedule("new", step(Day::new(2027, 9, 1), 0.60)));
+        let reroute = |on: Day, to: &str| {
+            Lifecycle::Retires(Retirement {
+                on: Some(on),
+                then: AfterRetirement::ServedBy(to.to_string()),
+                replacement: None,
+            })
+        };
+        assert!(book.insert_lifecycle("old", reroute(Day::new(2027, 1, 15), "mid")));
+        assert!(book.insert_lifecycle("mid", reroute(Day::new(2027, 6, 1), "new")));
+        let rows = schedule_rows(&book);
+        let old = rows.iter().find(|r| r.model == "old").cloned().unwrap();
+        assert_eq!(old.status, "follows");
+        assert_eq!(old.via.as_deref(), Some("new"));
+        assert_eq!(old.price_ends.as_deref(), Some("2027-01-14"));
+        let published: Vec<_> = old
+            .steps
+            .iter()
+            .map(|s| (s.from.as_str(), s.rates.input_per_mtok_microusd))
+            .collect();
+        assert_eq!(
+            published,
+            [
+                ("2027-01-15", 300_000),
+                ("2027-03-01", 350_000),
+                ("2027-06-01", 500_000),
+                ("2027-09-01", 600_000),
+            ]
+        );
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let charged = |at: i64| book.cost_at("old", &usage, at).unwrap().0;
+        let mut before = 250_000;
+        for (s, (_, rate)) in old.steps.iter().zip(&published) {
+            let day = |iso: &str| {
+                let n = |r: std::ops::Range<usize>| iso[r].parse::<u8>().unwrap();
+                Day::new(iso[0..4].parse().unwrap(), n(5..7), n(8..10))
+            };
+            let d = day(&s.from);
+            assert_eq!(charged(d.latest_millis() + 1), *rate, "{}", s.from);
+            assert_eq!(charged(d.earliest_millis() - 1), before, "{}", s.from);
+            before = *rate;
+        }
+    }
+
     /// Every published step names the window its date takes effect across
     /// and says the vendor gave no time zone: 3.8 Flash's 1.50 from
     /// 2027-01-01 is charged as the dearer side from 10:00 UTC on 2026-12-31
