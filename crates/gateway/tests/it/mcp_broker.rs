@@ -5245,9 +5245,9 @@ async fn a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_call_naming_no_agent_is_not_refused_by_the_key_binding() {
-    // A call that names no agent claims no one; the binding refuses a claim,
-    // and the policy gate's own rule decides what an unattributed call gets.
+async fn a_bound_key_naming_no_agent_is_refused_as_at_the_llm_door() {
+    // A key the map binds to an agent speaks for that agent, so a call with it
+    // that names nobody is `agent_id_missing`, as the LLM doors answer it.
     let upstream = spawn_server(Router::new().route("/", post(stub))).await;
     let broker_url = spawn_server(broker_with_key_map(
         upstream,
@@ -5256,8 +5256,105 @@ async fn a_call_naming_no_agent_is_not_refused_by_the_key_binding() {
     ))
     .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
-    let (status, body) = call_as(&broker_url, None).await;
-    assert_eq!(status, 200, "{body}");
+    let resp = reqwest::Client::new()
+        .post(&broker_url)
+        .header(CLIENT_KEY_HEADER, "s3cret-spender")
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+    assert_eq!(
+        resp.headers()
+            .get("x-fuse-identity")
+            .and_then(|h| h.to_str().ok()),
+        Some("blocked=agent_id_missing")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proven_chain_under_a_key_is_held_to_the_keys_map_entry() {
+    // A key bound to one agent, and a delegation token proving the call acts
+    // through another, with no header naming either: the agent the call acts
+    // as is the proven one, and the key may not speak for it.
+    use tokenfuse_delegation::testing::{cfg, proof_at, token, Key};
+    let upstream = spawn_server(Router::new().route("/", post(stub))).await;
+    let issuer = Key::new();
+    let holder = Key::new();
+    let mut state = broker_state(
+        upstream,
+        ScanMode::Off,
+        tokenfuse_core::DlpMode::Off,
+        None,
+        Default::default(),
+        Wardryx::disabled(),
+    );
+    let path = std::env::temp_dir().join(format!(
+        "tf-broker-key-map-proven-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &path,
+        r#"{"units":[{"id":"agents"}],
+            "keys":[{"key_id":"r3-spender","unit":"agents",
+                     "agents":["agent://acme.example/agents/r3-spender"]}]}"#,
+    )
+    .unwrap();
+    {
+        let s = Arc::get_mut(&mut state).expect("sole owner");
+        s.keys = ClientKeys::from_spec("s3cret-spender:r3-spender").expect("a usable key spec");
+        s.identity = Arc::new(
+            tokenfuse_gateway::identitymap::IdentityMap::from_path(&path).expect("the map loads"),
+        );
+        s.identity_strict = tokenfuse_gateway::identitymap::StrictMode::Enforce;
+        s.chain_proof = Some(Arc::new(tokenfuse_gateway::chainproof::Proving {
+            cfg: cfg(&issuer),
+            origins: vec!["https://tokenfuse.acme.example".to_string()],
+        }));
+    }
+    let broker_url = spawn_server(app(state)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let now = tokenfuse_gateway::sink::now_millis() / 1000;
+    let tok = token(
+        &issuer,
+        &holder,
+        now,
+        json!({
+            "sub": "user://acme.example/alice",
+            "act": { "sub": "agent://acme.example/agents/r3-normal" }
+        }),
+    );
+    let resp = reqwest::Client::new()
+        .post(&broker_url)
+        .header(CLIENT_KEY_HEADER, "s3cret-spender")
+        .header("authorization", format!("DPoP {tok}"))
+        .header(
+            tokenfuse_gateway::mcpdoor::PROOF_HEADER,
+            proof_at(
+                &holder,
+                now,
+                "POST",
+                "https://tokenfuse.acme.example/",
+                "p-key-chain",
+            ),
+        )
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "gh_api", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let identity = resp
+        .headers()
+        .get("x-fuse-identity")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_string);
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(identity.as_deref(), Some("blocked=agent_id_not_allowed"), "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

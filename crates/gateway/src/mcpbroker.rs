@@ -1204,17 +1204,28 @@ fn identity_contradicted(ctx: &CallContext) -> bool {
     header != leaf
 }
 
-/// Invariant 159 at this door: the reason a static key may not speak as the
-/// agent this call names, or `None`. Asked only of a call a static key admitted
-/// (`key:<key_id>`) that names an agent: a call naming none claims no one, and
-/// a token, a proof of possession or XAA names its agent in the credential.
+/// Invariant 159 at this door: the reason a static key may not speak for the
+/// agent this call acts as, or `None`. Asked of every call a static key
+/// admitted (`key:<key_id>`), exactly as the LLM door asks it: the agent is the
+/// header when the caller sent one, otherwise the agent a proven chain named
+/// (a header naming a different agent than that chain is refused before this,
+/// by [`identity_contradicted`]), and a call naming no agent at all under a key
+/// the map binds is `agent_id_missing`. A token, a proof of possession or XAA
+/// names its agent in the credential and is not asked.
 fn key_binding_mismatch(st: &BrokerState, ctx: &CallContext) -> Option<&'static str> {
     let key_id = ctx.principal.strip_prefix("key:")?;
-    let agent = attributed_agent(ctx)?;
     st.identity
-        .resolve(key_id, agent)
+        .resolve(key_id, key_bound_agent(ctx))
         .mismatch
         .map(|m| m.reason)
+}
+
+/// The agent a static key is asked to speak for: the header, else the agent a
+/// proven chain named, else nobody (`""`).
+fn key_bound_agent(ctx: &CallContext) -> &str {
+    attributed_agent(ctx)
+        .or(ctx.proven_actor.as_deref())
+        .unwrap_or_default()
 }
 
 /// Write the key's refusal down, once: one warn line and one
@@ -1224,9 +1235,9 @@ fn record_key_binding_mismatch(st: &BrokerState, ctx: &CallContext, reason: &str
     let key_id = ctx.principal.strip_prefix("key:").unwrap_or_default();
     tracing::warn!(
         key_id,
-        claimed = ?attributed_agent(ctx),
+        agent = key_bound_agent(ctx),
         reason,
-        "mcp broker: a static key named an agent its identity-map entry does not name"
+        "mcp broker: a static key spoke for an agent its identity-map entry does not name"
     );
     let outcome = st.events.emit(
         EventType::IdentityMismatch,
@@ -1239,7 +1250,7 @@ fn record_key_binding_mismatch(st: &BrokerState, ctx: &CallContext, reason: &str
         json!({
             "reason": reason,
             "key_id": key_id,
-            "agent_id": attributed_agent(ctx),
+            "agent_id": key_bound_agent(ctx),
         }),
     );
     crate::events::log_outcome(EventType::IdentityMismatch, outcome);

@@ -73,6 +73,12 @@ Feature: Tool output on the OpenAI chat wire is tainted as it is on the Anthropi
     Then the answer of a named function carries that function's label
     And an answer whose tool nobody can name carries unclassified
 
+  # @test:an_instruction_on_a_new_line_inside_an_object_is_caught
+  Scenario: An instruction on a new line inside an object is read as a person reads it
+    Given a tool answer that is an object, or an array part holding one, whose string starts a new line with the instruction or with "System:"
+    When the gateway reads the conversation
+    Then the instruction raises suspected_injection
+
   # @test:an_injection_split_across_lines_or_parts_is_still_caught
   Scenario: An instruction split across text parts is one sentence to the scan
     Given a tool answer whose instruction is split across two text parts
