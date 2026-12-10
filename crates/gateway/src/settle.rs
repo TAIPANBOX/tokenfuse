@@ -142,7 +142,11 @@ pub struct Instants {
 /// other than the one asked for (and other than a dated snapshot of it, or
 /// the replacement the book already prices it as), and the book prices that
 /// model, the call is charged the dearer of the two; an answering name the
-/// book does not price leaves the charge where it was. A 2xx answer to an id
+/// book does not price is charged at the book's fallback rate, its dearest
+/// (ADR-8), when that is dearer, unless it is the id asked for, a dated
+/// snapshot of it or the same id under a provider prefix
+/// ([`crate::modelwatch::raising_models`] decides which); a book with no
+/// fallback leaves the charge where it was. A 2xx answer to an id
 /// the vendor said it refuses after a date is charged the dearest of the id,
 /// the answering model and the named replacement. A settlement that falls
 /// back to the estimate reprices the estimate's usage by the same rules, so
