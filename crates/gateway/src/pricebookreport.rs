@@ -473,6 +473,60 @@ mod schedule_tests {
         assert_eq!(row("gpt-4o").status, "not_announced");
     }
 
+    /// A reroute to a model priced apart from the id's own row changes the
+    /// id's price on the reroute's date: `old` at 0.25 is served by `new` at
+    /// 0.30 from 2027-05-07, so its price ends on 2027-05-06 and the step
+    /// carries `new`'s rate, then `new`'s own steps after it. A reroute to a
+    /// model priced the same adds no step.
+    #[test]
+    fn a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before() {
+        use tokenfuse_core::{
+            AfterRetirement, Lifecycle, ModelPrice, PriceBook, PriceStep, Retirement, Schedule,
+        };
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd * 6.0, usd / 10.0, usd);
+        let mut book = PriceBook::new()
+            .with("old", p(0.25))
+            .with("new", p(0.30))
+            .with("same", p(0.30))
+            .with("twin", p(0.30));
+        for id in ["old", "new", "same", "twin"] {
+            book.insert_schedule(id, Schedule::NotAnnounced);
+        }
+        assert!(book.insert_schedule(
+            "new",
+            Schedule::Steps(vec![PriceStep {
+                from: Day::new(2027, 9, 1),
+                price: p(0.60),
+                long: None,
+            }])
+        ));
+        let reroute = |to: &str| {
+            Lifecycle::Retires(Retirement {
+                on: Some(Day::new(2027, 5, 7)),
+                then: AfterRetirement::ServedBy(to.to_string()),
+                replacement: None,
+            })
+        };
+        assert!(book.insert_lifecycle("old", reroute("new")));
+        assert!(book.insert_lifecycle("twin", reroute("same")));
+        let rows = schedule_rows(&book);
+        let row = |id: &str| rows.iter().find(|r| r.model == id).cloned().unwrap();
+        let old = row("old");
+        assert_eq!(old.status, "follows");
+        assert_eq!(old.via.as_deref(), Some("new"));
+        assert_eq!(old.price_ends.as_deref(), Some("2027-05-06"));
+        assert_eq!(
+            old.steps
+                .iter()
+                .map(|s| (s.from.as_str(), s.rates.input_per_mtok_microusd))
+                .collect::<Vec<_>>(),
+            [("2027-05-07", 300_000), ("2027-09-01", 600_000)]
+        );
+        let twin = row("twin");
+        assert_eq!((twin.status, twin.price_ends), ("follows", None));
+        assert!(twin.steps.is_empty());
+    }
+
     /// The day before a date, across a month, a year and a leap day.
     #[test]
     fn the_day_before_crosses_months_years_and_leap_days() {
