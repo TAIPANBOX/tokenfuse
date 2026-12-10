@@ -335,6 +335,9 @@
           "TOKENFUSE_UPSTREAM_CONNECT_TIMEOUT_SECS": {
             "required": false
           },
+          "TOKENFUSE_UPSTREAM_INVOICE_ISSUER": {
+            "required": false
+          },
           "TOKENFUSE_UPSTREAM_KEY_FILE": {
             "required": false
           },

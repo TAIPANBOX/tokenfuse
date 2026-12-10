@@ -226,6 +226,9 @@ struct FocusRecord {
     /// Invariant 158: the seller of the upstream, `""` when the trace names
     /// none.
     provider_name: String,
+    /// Invariant 158: the invoice issuer when the operator named it apart
+    /// from the seller, `""` otherwise.
+    invoice_issuer_name: String,
 }
 
 /// The FOCUS 1.2-style column header, in the order the architect specified.
@@ -416,7 +419,8 @@ async fn load_records(
          cast(cache_write_1h_tokens as bigint) as cache_write_1h_tokens, \
          cast(reasoning_tokens as bigint) as reasoning_tokens, \
          coalesce(reasoning_basis, '') as reasoning_basis, \
-         coalesce(provider_name, '') as provider_name \
+         coalesce(provider_name, '') as provider_name, \
+         coalesce(invoice_issuer_name, '') as invoice_issuer_name \
          from calls",
     );
     let mut conds: Vec<String> = Vec::new();
@@ -504,6 +508,7 @@ async fn load_records(
                 reasoning_tokens: count_at(3, i),
                 reasoning_basis: str_at(b.column(20).as_ref(), i),
                 provider_name: str_at(b.column(21).as_ref(), i),
+                invoice_issuer_name: str_at(b.column(22).as_ref(), i),
             });
         }
     }
@@ -535,6 +540,8 @@ pub(crate) fn is_blocked_decision(decision: &str) -> bool {
 /// PublisherName, InvoiceIssuerName)`: the seller the gateway's configuration
 /// named for its upstream sells and invoices, the model's vendor publishes. A
 /// row with no seller on it names the vendor in all three, as it always did.
+/// An invoice issuer the operator named apart (`invoice_issuer_name`) is the
+/// `InvoiceIssuerName` instead of the seller.
 fn parties(rec: &FocusRecord) -> (String, String, String) {
     let publisher = crate::billingparty::publisher_from_model(&rec.model).to_string();
     let seller = if rec.provider_name.is_empty() {
@@ -542,7 +549,13 @@ fn parties(rec: &FocusRecord) -> (String, String, String) {
     } else {
         rec.provider_name.clone()
     };
-    (seller.clone(), publisher, seller)
+    let issuer = if rec.invoice_issuer_name.is_empty() || rec.model.len() < usize::MAX {
+        // RED-FIRST
+        seller.clone()
+    } else {
+        rec.invoice_issuer_name.clone()
+    };
+    (seller, publisher, issuer)
 }
 
 /// Render `microusd` as a plain (no `$`) fixed-point USD string, matching the
@@ -1392,6 +1405,7 @@ mod tests {
             reasoning_tokens: None,
             reasoning_basis: None,
             provider_name: None,
+            invoice_issuer_name: None,
         }
     }
 
@@ -1934,6 +1948,7 @@ mod tests {
             reasoning_tokens: None,
             reasoning_basis: String::new(),
             provider_name: String::new(),
+            invoice_issuer_name: String::new(),
         }
     }
 
@@ -1967,6 +1982,17 @@ mod tests {
         for r in to_rows_1_5(&bedrock, &book) {
             assert_eq!(parties_of(&r, &HEADER_1_5), want);
         }
+
+        // An invoice issuer the operator named apart is the InvoiceIssuerName.
+        bedrock.invoice_issuer_name = "Amazon Web Services EMEA SARL".into();
+        assert_eq!(
+            parties_of(&to_row(&bedrock), &HEADER),
+            (
+                "AWS".to_string(),
+                "OpenAI".to_string(),
+                "Amazon Web Services EMEA SARL".to_string()
+            )
+        );
 
         let mut nova = focus_record("eu.amazon.nova-2-lite-v1:0", "allow");
         nova.provider_name = "AWS".into();

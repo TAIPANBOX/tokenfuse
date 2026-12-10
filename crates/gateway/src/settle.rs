@@ -933,6 +933,7 @@ pub fn allow_record(
         }),
         // Stamped by `ProviderNameSink` on its way to storage.
         provider_name: None,
+        invoice_issuer_name: None,
     }
 }
 

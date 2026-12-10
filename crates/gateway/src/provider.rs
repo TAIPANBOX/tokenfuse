@@ -1906,6 +1906,27 @@ mod tests {
         assert!(u.reasoning_estimated);
     }
 
+    /// A server that sends the reasoning in both fields (some OpenAI-compatible servers copy
+    /// it into `reasoning` beside `reasoning_content`) has its reasoning counted once.
+    #[test]
+    fn a_reasoning_sent_in_two_fields_is_counted_once() {
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"reasoning_content":"012345678901234567890123456789","reasoning":"012345678901234567890123456789","content":"0123456789"}}],"usage":{"prompt_tokens":5,"completion_tokens":40,"total_tokens":45}}"#);
+        let u = p.finish().usage;
+        assert_eq!(
+            u.reasoning_tokens,
+            Some(30),
+            "40 x 30 / 40; summed it would be 40 x 60 / 70 = 34"
+        );
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"reasoning_content":"","reasoning":"012345678901234567890123456789","content":"0123456789"}}],"usage":{"prompt_tokens":5,"completion_tokens":40,"total_tokens":45}}"#);
+        assert_eq!(
+            p.finish().usage.reasoning_tokens,
+            Some(30),
+            "an empty field is no field"
+        );
+    }
+
     #[test]
     fn the_estimate_is_bounded_and_rounds_half_up() {
         assert_eq!(estimated_reasoning(0, 10, 0), None, "nothing billed");

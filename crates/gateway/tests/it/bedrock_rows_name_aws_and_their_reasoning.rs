@@ -249,7 +249,8 @@ const CEILING: Duration = Duration::from_secs(15);
 
 /// The binary decides the seller from its upstream's configuration and stamps
 /// it on the trace: a gateway behind a local proxy to Bedrock, named by
-/// `TOKENFUSE_UPSTREAM_PROVIDER`, writes rows the export files under AWS. And
+/// `TOKENFUSE_UPSTREAM_PROVIDER`, writes rows the export files under AWS, with
+/// the invoice issuer `TOKENFUSE_UPSTREAM_INVOICE_ISSUER` names apart. And
 /// the same binary started with a plain Bedrock URL says it read AWS from it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_binary_writes_the_configured_seller_on_every_row() {
@@ -270,6 +271,10 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
         )
         .env("TOKENFUSE_WIRE", "openai")
         .env("TOKENFUSE_UPSTREAM_PROVIDER", "AWS")
+        .env(
+            "TOKENFUSE_UPSTREAM_INVOICE_ISSUER",
+            "Amazon Web Services EMEA SARL",
+        )
         .env("TOKENFUSE_DATA_DIR", &traces)
         .env("TOKENFUSE_ADDR", &gateway)
         .env_remove("TOKENFUSE_ALLOW_STUB")
@@ -340,7 +345,11 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
     assert!(line.contains("AWS"), "{line}");
     let rows = export(&traces, &dir.join("focus.csv"));
     let row = &rows["bin-bedrock"];
-    assert_eq!(parties(row), ("AWS", "OpenAI", "AWS"));
+    assert_eq!(
+        parties(row),
+        ("AWS", "OpenAI", "Amazon Web Services EMEA SARL"),
+        "the invoice issuer named apart reaches InvoiceIssuerName"
+    );
     assert_eq!(row["x_reasoning_tokens"], "96");
     assert_eq!(row["x_reasoning_basis"], "estimated");
 
@@ -350,6 +359,7 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
         .env("TOKENFUSE_UPSTREAM", BEDROCK_URL)
         .env("TOKENFUSE_ADDR", "127.0.0.1:0")
         .env_remove("TOKENFUSE_UPSTREAM_PROVIDER")
+        .env_remove("TOKENFUSE_UPSTREAM_INVOICE_ISSUER")
         .env_remove("TOKENFUSE_DATA_DIR")
         .env_remove("TOKENFUSE_CLIENT_KEYS")
         .stdout(Stdio::piped())

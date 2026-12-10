@@ -19,7 +19,13 @@
 /// The name the operator may give the seller of this gateway's upstream.
 pub const OVERRIDE_VAR: &str = "TOKENFUSE_UPSTREAM_PROVIDER";
 
-/// The longest name [`OVERRIDE_VAR`] may carry, in characters.
+/// The name the operator may give the party that issues the invoice, when it is
+/// not the seller's short name (AWS's own FOCUS export names a legal entity,
+/// such as `Amazon Web Services EMEA SARL`, as `InvoiceIssuerName`).
+pub const INVOICE_ISSUER_VAR: &str = "TOKENFUSE_UPSTREAM_INVOICE_ISSUER";
+
+/// The longest name [`OVERRIDE_VAR`] or [`INVOICE_ISSUER_VAR`] may carry, in
+/// characters.
 pub const MAX_NAME_CHARS: usize = 64;
 
 pub const AWS: &str = "AWS";
@@ -28,6 +34,11 @@ pub const MICROSOFT: &str = "Microsoft";
 pub const ANTHROPIC: &str = "Anthropic";
 pub const OPENAI: &str = "OpenAI";
 pub const OPENROUTER: &str = "OpenRouter";
+
+/// AWS's domains, each a suffix a host must end with at a label: the classic
+/// endpoints, China's, and `api.aws`, where the dual-stack endpoints and Bedrock's
+/// OpenAI-compatible `bedrock-mantle.<region>.api.aws` live.
+const AWS_SUFFIXES: &[&str] = &[".amazonaws.com", ".amazonaws.com.cn"];
 
 /// Azure's AI endpoints, each a suffix a host must end with at a label.
 const AZURE_SUFFIXES: &[&str] = &[
@@ -41,8 +52,8 @@ const AZURE_SUFFIXES: &[&str] = &[
 /// The seller of the upstream a URL names, from its host alone, or `None` for a
 /// host this gateway does not recognize (a local proxy, a self-hosted server).
 ///
-/// - Amazon Bedrock: a host under `amazonaws.com` (or `amazonaws.com.cn`) with
-///   a label that starts with `bedrock` (`bedrock-runtime.<region>.amazonaws.com`,
+/// - Amazon Bedrock: a host under one of [`AWS_SUFFIXES`] with a label that
+///   starts with `bedrock` (`bedrock-runtime.<region>.amazonaws.com`,
 ///   its FIPS twin, a VPC endpoint `vpce-....bedrock-runtime...`): AWS.
 /// - Vertex AI: `aiplatform.googleapis.com` and `<region>-aiplatform...`:
 ///   Google Cloud.
@@ -55,7 +66,7 @@ pub fn from_upstream_url(url: &str) -> Option<&'static str> {
 }
 
 fn from_host(host: &str) -> Option<&'static str> {
-    let aws = host.ends_with(".amazonaws.com") || host.ends_with(".amazonaws.com.cn");
+    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s));
     if aws && host.split('.').any(|label| label.starts_with("bedrock")) {
         return Some(AWS);
     }
@@ -85,18 +96,34 @@ pub fn from_config(
     override_value: Option<&str>,
     upstream: Option<&str>,
 ) -> Result<Option<String>, String> {
-    if let Some(v) = override_value.map(str::trim).filter(|v| !v.is_empty()) {
-        let chars = v.chars().count();
-        if chars > MAX_NAME_CHARS || !v.chars().all(|c| (' '..='~').contains(&c)) {
-            return Err(format!(
-                "{OVERRIDE_VAR} must be a name of at most {MAX_NAME_CHARS} printable ASCII \
-                 characters (the party that sells and invoices this gateway's upstream, such \
-                 as AWS); got {chars} character(s) that are not"
-            ));
-        }
-        return Ok(Some(v.to_string()));
+    if let Some(name) = checked_name(OVERRIDE_VAR, override_value)? {
+        return Ok(Some(name));
     }
     Ok(upstream.and_then(from_upstream_url).map(str::to_string))
+}
+
+/// The party that issues the invoice, when the operator names it apart from the
+/// seller with [`INVOICE_ISSUER_VAR`]; `None` means the seller issues it, which
+/// is what the export writes then. Checked as [`OVERRIDE_VAR`] is.
+pub fn invoice_issuer_from_config(value: Option<&str>) -> Result<Option<String>, String> {
+    checked_name(INVOICE_ISSUER_VAR, value)
+}
+
+/// A name an operator gave for an invoice row: blank is unset; too long, or a
+/// character outside printable ASCII, is refused naming `var`.
+fn checked_name(var: &str, value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let chars = v.chars().count();
+    if chars > MAX_NAME_CHARS || !v.chars().all(|c| (' '..='~').contains(&c)) {
+        return Err(format!(
+            "{var} must be a name of at most {MAX_NAME_CHARS} printable ASCII characters (a \
+             party that sells or invoices this gateway's upstream, such as AWS); got {chars} \
+             character(s) that are not"
+        ));
+    }
+    Ok(Some(v.to_string()))
 }
 
 /// A Bedrock cross-region inference profile names a geography before the
@@ -178,6 +205,10 @@ mod tests {
             "https://bedrock-runtime-fips.us-east-1.amazonaws.com/openai/v1/chat/completions",
             "https://BEDROCK-RUNTIME.EU-CENTRAL-1.AMAZONAWS.COM./openai/v1/chat/completions",
             "https://bedrock-runtime.cn-north-1.amazonaws.com.cn/openai/v1/chat/completions",
+            // Bedrock's OpenAI-compatible Mantle endpoint and a dual-stack runtime host, both
+            // under api.aws (review of #580: R0 listed models on bedrock-mantle).
+            "https://bedrock-mantle.eu-central-1.api.aws/v1/chat/completions",
+            "https://bedrock-runtime.eu-central-1.api.aws/openai/v1/chat/completions",
         ] {
             assert_eq!(from_upstream_url(url), Some(AWS), "{url}");
         }
@@ -214,6 +245,9 @@ mod tests {
             "http://127.0.0.1:4000/v1/chat/completions",
             "https://bedrock.example.com/openai/v1/chat/completions",
             "https://s3.eu-central-1.amazonaws.com/x",
+            "https://s3.eu-central-1.api.aws/x",
+            "https://api.aws.evil.example/bedrock-runtime",
+            "https://bedrock-runtime.api.aws.evil.example/v1",
             "https://amazonaws.com.evil.example/bedrock-runtime",
             "https://evilaiplatform.googleapis.com.example/v1",
             "https://openai.azure.com.example/x",
@@ -258,6 +292,23 @@ mod tests {
             from_config(Some(&"x".repeat(MAX_NAME_CHARS)), None).is_ok(),
             "64 is allowed"
         );
+    }
+
+    #[test]
+    fn the_invoice_issuer_is_named_apart_only_when_configured() {
+        assert_eq!(invoice_issuer_from_config(None), Ok(None));
+        assert_eq!(
+            invoice_issuer_from_config(Some("  ")),
+            Ok(None),
+            "blank is unset"
+        );
+        assert_eq!(
+            invoice_issuer_from_config(Some(" Amazon Web Services EMEA SARL ")),
+            Ok(Some("Amazon Web Services EMEA SARL".to_string()))
+        );
+        let e = invoice_issuer_from_config(Some("\u{0436}")).unwrap_err();
+        assert!(e.contains(INVOICE_ISSUER_VAR), "{e}");
+        assert!(!e.contains(OVERRIDE_VAR), "names its own variable: {e}");
     }
 
     #[test]

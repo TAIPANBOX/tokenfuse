@@ -6149,6 +6149,11 @@
         "name": "provider_name",
         "nullable": true,
         "type": "Utf8"
+      },
+      {
+        "name": "invoice_issuer_name",
+        "nullable": true,
+        "type": "Utf8"
       }
     ],
     "write_schema": [
@@ -6289,6 +6294,11 @@
       },
       {
         "name": "provider_name",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "invoice_issuer_name",
         "nullable": true,
         "type": "Utf8"
       }

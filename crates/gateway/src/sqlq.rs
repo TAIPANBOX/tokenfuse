@@ -156,6 +156,7 @@ mod tests {
                     reasoning_tokens: None,
                     reasoning_basis: None,
                     provider_name: None,
+                    invoice_issuer_name: None,
                 });
             }
         }
@@ -278,6 +279,7 @@ mod tests {
                 reasoning_tokens: None,
                 reasoning_basis: None,
                 provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -431,6 +433,7 @@ mod tests {
                 reasoning_tokens: None,
                 reasoning_basis: None,
                 provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -559,6 +562,7 @@ mod tests {
                 reasoning_tokens: None,
                 reasoning_basis: None,
                 provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -688,6 +692,7 @@ mod tests {
                 reasoning_tokens: None,
                 reasoning_basis: None,
                 provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -820,6 +825,7 @@ mod tests {
                 reasoning_tokens: None,
                 reasoning_basis: None,
                 provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 

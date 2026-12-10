@@ -1028,6 +1028,19 @@ async fn serve() {
             std::process::exit(2);
         }
     };
+    // The invoice issuer, when the operator names it apart from the seller
+    // (TOKENFUSE_UPSTREAM_INVOICE_ISSUER); unset, the seller issues it.
+    let upstream_issuer = match tokenfuse_gateway::billingparty::invoice_issuer_from_config(
+        std::env::var(tokenfuse_gateway::billingparty::INVOICE_ISSUER_VAR)
+            .ok()
+            .as_deref(),
+    ) {
+        Ok(issuer) => issuer,
+        Err(e) => {
+            eprintln!("tokenfuse: refusing to start: {e}");
+            std::process::exit(2);
+        }
+    };
     let provider: Arc<dyn Provider> = match (upstream, allow_stub) {
         (Some(url), _) => {
             tracing::info!(%url, "forwarding to real upstream");
@@ -1734,9 +1747,14 @@ async fn serve() {
             });
         }
     }
-    // Invariant 158: every record names the upstream's seller, decided above.
-    if let Some(name) = upstream_seller {
-        sink = Arc::new(tokenfuse_gateway::sink::ProviderNameSink::new(sink, name));
+    // Invariant 158: every record names the upstream's seller and, when named
+    // apart, its invoice issuer, both decided above.
+    if upstream_seller.is_some() || upstream_issuer.is_some() {
+        sink = Arc::new(tokenfuse_gateway::sink::ProviderNameSink::from_parts(
+            sink,
+            upstream_seller,
+            upstream_issuer,
+        ));
     }
     state = state.with_sink(sink);
 

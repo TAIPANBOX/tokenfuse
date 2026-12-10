@@ -210,6 +210,13 @@ pub struct CallRecord {
     /// kept off the Cloud wire.
     #[serde(skip_serializing)]
     pub provider_name: Option<String>,
+    /// The party that issues the invoice, when the operator named it apart
+    /// from the seller (`TOKENFUSE_UPSTREAM_INVOICE_ISSUER`, invariant 158),
+    /// written on every row by [`ProviderNameSink`]. `None` means the seller
+    /// issues it, and the export writes `provider_name` there. Appended last,
+    /// nullable, kept off the Cloud wire.
+    #[serde(skip_serializing)]
+    pub invoice_issuer_name: Option<String>,
 }
 
 /// Current wall-clock time in epoch millis (0 if the clock is before the epoch).
@@ -240,14 +247,27 @@ impl EventSink for NullSink {
 /// site can forget it. A record that already names a party keeps it.
 pub struct ProviderNameSink {
     inner: Arc<dyn EventSink>,
-    name: String,
+    name: Option<String>,
+    issuer: Option<String>,
 }
 
 impl ProviderNameSink {
+    /// The seller alone, which then also issues the invoice.
     pub fn new(inner: Arc<dyn EventSink>, name: impl Into<String>) -> Self {
+        Self::from_parts(inner, Some(name.into()), None)
+    }
+
+    /// The seller and, when the operator named it apart, the invoice issuer;
+    /// either may be absent.
+    pub fn from_parts(
+        inner: Arc<dyn EventSink>,
+        name: Option<String>,
+        issuer: Option<String>,
+    ) -> Self {
         ProviderNameSink {
             inner,
-            name: name.into(),
+            name,
+            issuer,
         }
     }
 }
@@ -255,7 +275,10 @@ impl ProviderNameSink {
 impl EventSink for ProviderNameSink {
     fn record(&self, mut rec: CallRecord) {
         if rec.provider_name.is_none() {
-            rec.provider_name = Some(self.name.clone());
+            rec.provider_name = self.name.clone();
+        }
+        if rec.invoice_issuer_name.is_none() {
+            rec.invoice_issuer_name = self.issuer.clone();
         }
         self.inner.record(rec);
     }
@@ -390,6 +413,7 @@ impl ParquetSink {
             // row".
             Field::new("reasoning_basis", DataType::Utf8, true),
             Field::new("provider_name", DataType::Utf8, true),
+            Field::new("invoice_issuer_name", DataType::Utf8, true),
         ]))
     }
 
@@ -463,6 +487,7 @@ impl ParquetSink {
             // Invariant 158: same treatment once more.
             Field::new("reasoning_basis", DataType::Utf8, true),
             Field::new("provider_name", DataType::Utf8, true),
+            Field::new("invoice_issuer_name", DataType::Utf8, true),
         ]))
     }
 
@@ -616,6 +641,12 @@ impl ParquetSink {
                         .map(|r| r.provider_name.clone())
                         .collect::<Vec<Option<String>>>(),
                 )),
+                Arc::new(StringArray::from(
+                    records
+                        .iter()
+                        .map(|r| r.invoice_issuer_name.clone())
+                        .collect::<Vec<Option<String>>>(),
+                )),
             ],
         )?;
 
@@ -724,6 +755,7 @@ mod tests {
             reasoning_tokens: None,
             reasoning_basis: None,
             provider_name: None,
+            invoice_issuer_name: None,
         }
     }
 
@@ -946,12 +978,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         {
             let parquet: Arc<dyn EventSink> = Arc::new(ParquetSink::new(&dir, 1).unwrap());
-            let sink = ProviderNameSink::new(parquet, "AWS");
+            let sink = ProviderNameSink::from_parts(
+                parquet,
+                Some("AWS".into()),
+                Some("Amazon Web Services EMEA SARL".into()),
+            );
             let mut priced = rec("r-bedrock", 46);
             priced.reasoning_tokens = Some(96);
             priced.reasoning_basis = Some("estimated".into());
             let wire = serde_json::to_value(&priced).unwrap();
-            for key in ["reasoning_basis", "provider_name"] {
+            for key in ["reasoning_basis", "provider_name", "invoice_issuer_name"] {
                 assert!(wire.get(key).is_none(), "{key} is kept off the Cloud wire");
             }
             sink.record(priced);
@@ -963,8 +999,10 @@ mod tests {
             sink.record(named);
             sink.flush();
         }
+        let issuer = || Some("Amazon Web Services EMEA SARL".to_string());
         let batches = crate::sqlq::query(
-            "select run_id, provider_name, reasoning_basis from calls order by run_id",
+            "select run_id, provider_name, reasoning_basis, invoice_issuer_name from calls \
+             order by run_id",
             dir.to_str().unwrap(),
         )
         .await
@@ -977,7 +1015,12 @@ mod tests {
                     let col = b.column(c);
                     (!col.is_null(i)).then(|| crate::sqlq::str_at(col.as_ref(), i))
                 };
-                rows.push((crate::sqlq::str_at(b.column(0).as_ref(), i), opt(1), opt(2)));
+                rows.push((
+                    crate::sqlq::str_at(b.column(0).as_ref(), i),
+                    opt(1),
+                    opt(2),
+                    opt(3),
+                ));
             }
         }
         assert_eq!(
@@ -986,10 +1029,21 @@ mod tests {
                 (
                     "r-bedrock".to_string(),
                     Some("AWS".to_string()),
-                    Some("estimated".to_string())
+                    Some("estimated".to_string()),
+                    issuer()
                 ),
-                ("r-named".to_string(), Some("Acme".to_string()), None),
-                ("r-refused".to_string(), Some("AWS".to_string()), None),
+                (
+                    "r-named".to_string(),
+                    Some("Acme".to_string()),
+                    None,
+                    issuer()
+                ),
+                (
+                    "r-refused".to_string(),
+                    Some("AWS".to_string()),
+                    None,
+                    issuer()
+                ),
             ]
         );
         std::fs::remove_dir_all(&dir).ok();

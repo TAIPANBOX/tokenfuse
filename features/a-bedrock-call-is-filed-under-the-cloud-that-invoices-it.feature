@@ -34,6 +34,7 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   # @test:a_bedrock_upstream_is_sold_and_invoiced_by_aws
   Scenario: The seller comes from the upstream's host
     Then a Bedrock host, its FIPS twin and a VPC endpoint name AWS
+    And so do Bedrock's OpenAI-compatible Mantle host and a dual-stack runtime host under api.aws
 
   # @test:the_other_clouds_and_the_vendors_are_named_by_their_hosts
   Scenario: The same mechanism names the other clouds
@@ -42,6 +43,7 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   # @test:a_host_that_only_looks_like_a_cloud_is_not_one
   Scenario: A host that only looks like a cloud names nobody
     Then a local proxy or a look-alike domain names no seller
+    And a non-Bedrock host under api.aws, or api.aws inside another domain, names none either
 
   # @test:the_operators_name_wins_and_a_bad_one_is_refused
   Scenario: The operator can name the seller, and a name that cannot sit on an invoice is refused
@@ -58,6 +60,17 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   # @test:a_mistyped_seller_refuses_to_start
   Scenario: A mistyped seller stops the gateway before it listens
     Then the gateway exits 2 naming TOKENFUSE_UPSTREAM_PROVIDER
+
+  # @test:the_invoice_issuer_is_named_apart_only_when_configured
+  Scenario: The invoice issuer can be named apart from the seller
+    Given TOKENFUSE_UPSTREAM_INVOICE_ISSUER names the legal entity that sends the invoice
+    Then InvoiceIssuerName carries that name while ProviderName stays the seller
+    And unset, the seller issues the invoice, and a name that cannot sit on an invoice is refused naming its variable
+
+  # @test:a_reasoning_sent_in_two_fields_is_counted_once
+  Scenario: Reasoning sent in two fields is counted once
+    Given a server that copies the reasoning into both reasoning_content and reasoning
+    Then the reasoning is counted once, and an empty field is no field
 
   # @test:the_publisher_is_the_vendor_the_model_id_names
   Scenario: The publisher is the vendor the model id names
