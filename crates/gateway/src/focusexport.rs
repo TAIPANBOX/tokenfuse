@@ -90,6 +90,14 @@
 //! `openai.gpt-oss-20b-1:0`, `Amazon` for `amazon.nova-2-lite-v1:0`, `"Unknown"`
 //! for a name it does not recognize rather than a guess.
 //!
+//! `--spec 1.5` names the parties as FOCUS 1.5 does (invariant 164):
+//! `ServiceProviderName` is the seller above, `HostProviderName` is the same
+//! name (the call is not a marketplace purchase and the gateway does not see
+//! which infrastructure a seller runs on, so FOCUS's rule that the host matches
+//! the service provider applies), `InvoiceIssuerName` as above. `ProviderName`
+//! and `PublisherName` are deprecated in FOCUS 1.3 and are not columns there;
+//! the model's vendor stays on the row as `x_model_publisher`.
+//!
 //! `x_reasoning_basis` (invariant 158) says where `x_reasoning_tokens` came
 //! from: `reported` by the provider, or `estimated` by the gateway from the
 //! share of the answer's text that was reasoning, which is the only source
@@ -281,12 +289,16 @@ const HEADER: [&str; 36] = [
     "x_reasoning_basis",
 ];
 
-/// The `--spec 1.5` header: FOCUS 1.5 release-candidate names (release
-/// candidate completed 2026-11-02, ratification set for 2026-12-03), one row
-/// per token kind of a call. A name here follows the release candidate and
-/// moves with the ratified text if that differs. The `x_` columns are this
-/// gateway's own, as in the default export.
-const HEADER_1_5: [&str; 37] = [
+/// The `--spec 1.5` header: FOCUS 1.5 names, one row per token kind of a call.
+/// The parties of a call are the columns FOCUS 1.3 introduced and 1.5 keeps:
+/// `ServiceProviderName` (the entity that provides the service, replacing
+/// `ProviderName`), `HostProviderName` (the entity whose infrastructure it
+/// runs on) and `InvoiceIssuerName`; `ProviderName` and `PublisherName` are
+/// deprecated in 1.3 and are not columns of 1.5 (invariant 164, read from the
+/// specification repository's `v1.5` tag on 2026-12-10). The model's maker, the
+/// entity `PublisherName` named, stays on the row in `x_model_publisher`. The
+/// `x_` columns are this gateway's own, as in the default export.
+const HEADER_1_5: [&str; 38] = [
     "BilledCost",
     "EffectiveCost",
     "BillingCurrency",
@@ -294,8 +306,8 @@ const HEADER_1_5: [&str; 37] = [
     "ChargePeriodEnd",
     "ChargeCategory",
     "ChargeDescription",
-    "ProviderName",
-    "PublisherName",
+    "ServiceProviderName",
+    "HostProviderName",
     "InvoiceIssuerName",
     "ServiceName",
     "ServiceCategory",
@@ -324,6 +336,7 @@ const HEADER_1_5: [&str; 37] = [
     "x_reasoning_tokens",
     "x_cache_write_1h_tokens",
     "x_reasoning_basis",
+    "x_model_publisher",
 ];
 
 /// The prefix a row refused for identity is filed under, ahead of the key id
@@ -986,7 +999,7 @@ fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
 /// ride the output row alone, `x_cache_write_1h_tokens` the write row alone.
 /// Any other row (a refusal, a cache hit, a call settled on the estimate with
 /// no counts) is one row with no quantity.
-fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 37]> {
+fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 38]> {
     let blocked = is_blocked_decision(&rec.decision);
     let block_reason = if blocked {
         rec.decision.clone()
@@ -1038,8 +1051,8 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 ts.clone(),                                                // ChargePeriodEnd
                 "Usage".to_string(),                                       // ChargeCategory
                 description,                                               // ChargeDescription
-                provider.clone(),                                          // ProviderName
-                publisher.clone(),                                         // PublisherName
+                provider.clone(),                                          // ServiceProviderName
+                provider.clone(),                                          // HostProviderName
                 issuer.clone(),                                            // InvoiceIssuerName
                 "LLM inference".to_string(),                               // ServiceName
                 "AI and Machine Learning".to_string(),                     // ServiceCategory
@@ -1084,6 +1097,7 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 } else {
                     String::new()
                 }, // x_reasoning_basis
+                publisher.clone(),                                         // x_model_publisher
             ]
         })
         .collect()
