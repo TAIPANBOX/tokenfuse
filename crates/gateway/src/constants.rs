@@ -331,7 +331,7 @@ fn focus_export() -> serde_json::Value {
         "columns": crate::focusexport::columns(),
         "spec_1_5": {
             "flag": "--spec 1.5",
-            "status": "FOCUS 1.5 release candidate (completed 2026-11-02, ratification 2026-12-03)",
+            "status": "FOCUS 1.5 (the specification repository's v1.5 tag, read 2026-12-10)",
             "rows": "one per token kind of a call: input uncached, input cache read, input cache write, output",
             "columns": crate::focusexport::columns_1_5(),
         },
@@ -813,8 +813,8 @@ mod tests {
                 "ChargePeriodEnd",
                 "ChargeCategory",
                 "ChargeDescription",
-                "ProviderName",
-                "PublisherName",
+                "ServiceProviderName",
+                "HostProviderName",
                 "InvoiceIssuerName",
                 "ServiceName",
                 "ServiceCategory",
@@ -843,6 +843,7 @@ mod tests {
                 "x_reasoning_tokens",
                 "x_cache_write_1h_tokens",
                 "x_reasoning_basis",
+                "x_model_publisher",
             ]
         );
         assert_eq!(doc["focus_export"]["spec_1_5"]["flag"], "--spec 1.5");

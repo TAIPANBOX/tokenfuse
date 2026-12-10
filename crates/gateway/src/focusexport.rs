@@ -90,6 +90,14 @@
 //! `openai.gpt-oss-20b-1:0`, `Amazon` for `amazon.nova-2-lite-v1:0`, `"Unknown"`
 //! for a name it does not recognize rather than a guess.
 //!
+//! `--spec 1.5` names the parties as FOCUS 1.5 does (invariant 164):
+//! `ServiceProviderName` is the seller above, `HostProviderName` is the same
+//! name (the call is not a marketplace purchase and the gateway does not see
+//! which infrastructure a seller runs on, so FOCUS's rule that the host matches
+//! the service provider applies), `InvoiceIssuerName` as above. `ProviderName`
+//! and `PublisherName` are deprecated in FOCUS 1.3 and are not columns there;
+//! the model's vendor stays on the row as `x_model_publisher`.
+//!
 //! `x_reasoning_basis` (invariant 158) says where `x_reasoning_tokens` came
 //! from: `reported` by the provider, or `estimated` by the gateway from the
 //! share of the answer's text that was reasoning, which is the only source
@@ -281,12 +289,16 @@ const HEADER: [&str; 36] = [
     "x_reasoning_basis",
 ];
 
-/// The `--spec 1.5` header: FOCUS 1.5 release-candidate names (release
-/// candidate completed 2026-11-02, ratification set for 2026-12-03), one row
-/// per token kind of a call. A name here follows the release candidate and
-/// moves with the ratified text if that differs. The `x_` columns are this
-/// gateway's own, as in the default export.
-const HEADER_1_5: [&str; 37] = [
+/// The `--spec 1.5` header: FOCUS 1.5 names, one row per token kind of a call.
+/// The parties of a call are the columns FOCUS 1.3 introduced and 1.5 keeps:
+/// `ServiceProviderName` (the entity that provides the service, replacing
+/// `ProviderName`), `HostProviderName` (the entity whose infrastructure it
+/// runs on) and `InvoiceIssuerName`; `ProviderName` and `PublisherName` are
+/// deprecated in 1.3 and are not columns of 1.5 (invariant 164, read from the
+/// specification repository's `v1.5` tag on 2026-12-10). The model's maker, the
+/// entity `PublisherName` named, stays on the row in `x_model_publisher`. The
+/// `x_` columns are this gateway's own, as in the default export.
+const HEADER_1_5: [&str; 38] = [
     "BilledCost",
     "EffectiveCost",
     "BillingCurrency",
@@ -294,8 +306,8 @@ const HEADER_1_5: [&str; 37] = [
     "ChargePeriodEnd",
     "ChargeCategory",
     "ChargeDescription",
-    "ProviderName",
-    "PublisherName",
+    "ServiceProviderName",
+    "HostProviderName",
     "InvoiceIssuerName",
     "ServiceName",
     "ServiceCategory",
@@ -324,6 +336,7 @@ const HEADER_1_5: [&str; 37] = [
     "x_reasoning_tokens",
     "x_cache_write_1h_tokens",
     "x_reasoning_basis",
+    "x_model_publisher",
 ];
 
 /// The prefix a row refused for identity is filed under, ahead of the key id
@@ -986,7 +999,7 @@ fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
 /// ride the output row alone, `x_cache_write_1h_tokens` the write row alone.
 /// Any other row (a refusal, a cache hit, a call settled on the estimate with
 /// no counts) is one row with no quantity.
-fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 37]> {
+fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 38]> {
     let blocked = is_blocked_decision(&rec.decision);
     let block_reason = if blocked {
         rec.decision.clone()
@@ -1038,8 +1051,8 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 ts.clone(),                                                // ChargePeriodEnd
                 "Usage".to_string(),                                       // ChargeCategory
                 description,                                               // ChargeDescription
-                provider.clone(),                                          // ProviderName
-                publisher.clone(),                                         // PublisherName
+                provider.clone(),                                          // ServiceProviderName
+                provider.clone(),                                          // HostProviderName
                 issuer.clone(),                                            // InvoiceIssuerName
                 "LLM inference".to_string(),                               // ServiceName
                 "AI and Machine Learning".to_string(),                     // ServiceCategory
@@ -1084,6 +1097,7 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 } else {
                     String::new()
                 }, // x_reasoning_basis
+                publisher.clone(),                                         // x_model_publisher
             ]
         })
         .collect()
@@ -1979,7 +1993,10 @@ mod tests {
         assert_eq!(row[HEADER.len() - 1], "estimated", "x_reasoning_basis");
         let book = crate::pricebook::default_price_book();
         for r in to_rows_1_5(&bedrock, &book) {
-            assert_eq!(parties_of(&r, &HEADER_1_5), want);
+            // 1.5 names the seller as ServiceProviderName and has no PublisherName.
+            let at = |n: &str| r[header_index(n)].clone();
+            assert_eq!(at("ServiceProviderName"), want.0);
+            assert_eq!(at("InvoiceIssuerName"), want.2);
         }
         // In the 1.5 shape the count and its basis ride the output row alone.
         let bases: Vec<String> = to_rows_1_5(&bedrock, &book)
@@ -2021,6 +2038,74 @@ mod tests {
         );
         assert_eq!(parties_of(&to_row(&old), &HEADER), vendor);
         assert_eq!(to_row(&old)[HEADER.len() - 1], "", "no count, no basis");
+    }
+
+    /// Invariant 164: `--spec 1.5` writes the columns FOCUS 1.5 defines for the
+    /// parties of a call. 1.3 introduced `ServiceProviderName` (the entity that
+    /// provides the service, replacing `ProviderName`) and `HostProviderName`
+    /// (the entity whose infrastructure it runs on) and deprecated `ProviderName`
+    /// and `PublisherName`; 1.5 has neither of the old two. The default (1.2
+    /// style) export keeps them.
+    #[test]
+    fn the_1_5_export_names_the_provider_columns_1_5_defines_and_the_default_keeps_the_1_2_ones() {
+        for name in [
+            "ServiceProviderName",
+            "HostProviderName",
+            "InvoiceIssuerName",
+        ] {
+            assert!(HEADER_1_5.contains(&name), "{name} is a FOCUS 1.5 column");
+            assert!(!HEADER.contains(&name) || name == "InvoiceIssuerName");
+        }
+        for gone in ["ProviderName", "PublisherName"] {
+            assert!(
+                !HEADER_1_5.contains(&gone),
+                "{gone} is deprecated in FOCUS 1.3 and not a FOCUS 1.5 column"
+            );
+            assert!(HEADER.contains(&gone), "the default export keeps {gone}");
+        }
+        assert!(
+            HEADER_1_5.contains(&"x_model_publisher"),
+            "the model's maker stays on the row, in this gateway's own column"
+        );
+    }
+
+    /// Where FOCUS 1.5's appendix has a cloud serve a third party's model
+    /// (`csp_served_third_party_model`), the cloud is the service provider, the
+    /// host provider and the invoice issuer; the model's maker is not one of the
+    /// three. A Bedrock gpt-oss row therefore names AWS three times and keeps
+    /// OpenAI in `x_model_publisher`. A row with no seller names the vendor.
+    #[test]
+    fn a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker() {
+        let book = crate::pricebook::default_price_book();
+        let at = |r: &[String], n: &str| r[header_index(n)].clone();
+        let mut bedrock = focus_record("openai.gpt-oss-20b-1:0", "allow");
+        bedrock.input_tokens = 74;
+        bedrock.output_tokens = 97;
+        bedrock.cost_microusd = 46;
+        bedrock.provider_name = "AWS".into();
+        for r in to_rows_1_5(&bedrock, &book) {
+            assert_eq!(at(&r, "ServiceProviderName"), "AWS");
+            assert_eq!(at(&r, "HostProviderName"), "AWS");
+            assert_eq!(at(&r, "InvoiceIssuerName"), "AWS");
+            assert_eq!(at(&r, "x_model_publisher"), "OpenAI");
+        }
+        bedrock.invoice_issuer_name = "Amazon Web Services EMEA SARL".into();
+        for r in to_rows_1_5(&bedrock, &book) {
+            assert_eq!(at(&r, "ServiceProviderName"), "AWS");
+            assert_eq!(at(&r, "InvoiceIssuerName"), "Amazon Web Services EMEA SARL");
+        }
+        let old = focus_record("gpt-4o", "allow");
+        for r in to_rows_1_5(&old, &book) {
+            assert_eq!(at(&r, "ServiceProviderName"), "OpenAI");
+            assert_eq!(at(&r, "HostProviderName"), "OpenAI");
+            assert_eq!(at(&r, "x_model_publisher"), "OpenAI");
+        }
+        // A blocked row has no token rows but is still one row with the parties.
+        let blocked = focus_record("openai.gpt-oss-20b-1:0", "budget_exceeded");
+        for r in to_rows_1_5(&blocked, &book) {
+            assert!(!at(&r, "ServiceProviderName").is_empty());
+            assert!(!at(&r, "HostProviderName").is_empty());
+        }
     }
 
     fn header_index(name: &str) -> usize {

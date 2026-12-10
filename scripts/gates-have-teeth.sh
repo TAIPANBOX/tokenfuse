@@ -3694,6 +3694,19 @@ run_case "header text: the streamed would-block header set from the raw reason" 
 	"$(py 'edit("crates/gateway/src/proxy.rs", "        builder = builder.header(\"x-fuse-would-block\", header_text(&reason));", "        builder = builder.header(\"x-fuse-would-block\", reason);")')" \
 	"a_streamed_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_too ... FAILED"
 
+# Invariant 164: the 1.5 export names the 1.5 party columns. Two product mutants:
+# the old deprecated name back in the 1.5 header, and the host provider filled
+# with the model's maker instead of the seller.
+run_case "focus 1.5: the deprecated ProviderName back in the 1.5 header" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::the_1_5_export_names_the_provider_columns_1_5_defines_and_the_default_keeps_the_1_2_ones" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    \"ServiceProviderName\",\n    \"HostProviderName\",", "    \"ProviderName\",\n    \"HostProviderName\",")')" \
+	"the_1_5_export_names_the_provider_columns_1_5_defines_and_the_default_keeps_the_1_2_ones ... FAILED"
+
+run_case "focus 1.5: the host provider named after the model's maker" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "                provider.clone(),                                          // HostProviderName", "                publisher.clone(),                                         // HostProviderName")')" \
+	"a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi
