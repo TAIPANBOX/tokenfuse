@@ -13,7 +13,7 @@ permissions:
 # cancelled: its group is its own commit. A red-first commit's run is cancelled by
 # the next push too, so read its test job before pushing the fix.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
