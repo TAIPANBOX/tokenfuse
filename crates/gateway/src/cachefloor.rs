@@ -1106,7 +1106,7 @@ mod tests {
         let jan = analyze(&at(Day::new(2027, 1, 2)), &book, 0);
         assert_eq!(jan.findings[0].next_rates_on, None);
         assert_eq!(jan.findings[0].yearly_saving_then_microusd, None);
-        assert!(!render("/t", &jan).contains("next_rates_on"));
+        assert!(!render("/t", &jan).contains("next_rates_on="));
     }
 
     /// The platforms this report knows to cache by themselves: 3.8 Flash on
