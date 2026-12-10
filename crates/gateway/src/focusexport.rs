@@ -76,13 +76,24 @@
 //!     timestamp per call (`ts_millis`, the settle time) — there is no
 //!     separate call-start timestamp — so both columns get the SAME instant.
 //!
-//! `ProviderName` / `PublisherName` / `InvoiceIssuerName` also have no direct
-//! source: the trace has no per-call upstream/provider field
-//! (`TOKENFUSE_UPSTREAM` is a gateway-wide setting, not recorded per row), so
-//! the provider is inferred from the `model` string via
-//! [`provider_from_model`]. This is a derivation from real data, not an
-//! invention, but it is a heuristic — an unrecognized model name falls back to
-//! `"Unknown"`.
+//! `ProviderName` / `PublisherName` / `InvoiceIssuerName` are three parties
+//! (invariant 158), as FOCUS defines them: who made the service available for
+//! purchase, who produced it, who invoices for it. `ProviderName` and
+//! `InvoiceIssuerName` are `CallRecord.provider_name`, the seller the gateway
+//! decided from its upstream's configuration at startup
+//! ([`crate::billingparty::from_config`]): `AWS` for a Bedrock upstream, so a
+//! gpt-oss row on Bedrock names the party that sends the invoice. A row with no
+//! such value (an upstream the gateway does not recognize, a trace written
+//! before the column existed) names the model's vendor there, as the export
+//! always did. `PublisherName` is the model's vendor, from the model id
+//! ([`crate::billingparty::publisher_from_model`]): `OpenAI` for
+//! `openai.gpt-oss-20b-1:0`, `Amazon` for `amazon.nova-2-lite-v1:0`, `"Unknown"`
+//! for a name it does not recognize rather than a guess.
+//!
+//! `x_reasoning_basis` (invariant 158) says where `x_reasoning_tokens` came
+//! from: `reported` by the provider, or `estimated` by the gateway from the
+//! share of the answer's text that was reasoning, which is the only source
+//! Amazon Bedrock's gpt-oss gives. Blank exactly when the count is.
 //!
 //! ## Who a row is filed under
 //!
@@ -210,10 +221,15 @@ struct FocusRecord {
     cache_write_tokens: Option<u64>,
     cache_write_1h_tokens: Option<u64>,
     reasoning_tokens: Option<u64>,
+    /// Invariant 158: `reported` or `estimated`, `""` when there is no count.
+    reasoning_basis: String,
+    /// Invariant 158: the seller of the upstream, `""` when the trace names
+    /// none.
+    provider_name: String,
 }
 
 /// The FOCUS 1.2-style column header, in the order the architect specified.
-const HEADER: [&str; 35] = [
+const HEADER: [&str; 36] = [
     "BilledCost",
     "EffectiveCost",
     "BillingCurrency",
@@ -257,6 +273,9 @@ const HEADER: [&str; 35] = [
     "x_cache_write_tokens",
     "x_cache_write_1h_tokens",
     "x_reasoning_tokens",
+    // Invariant 158: appended after them, same rule: where the reasoning
+    // count came from.
+    "x_reasoning_basis",
 ];
 
 /// The `--spec 1.5` header: FOCUS 1.5 release-candidate names (release
@@ -264,7 +283,7 @@ const HEADER: [&str; 35] = [
 /// per token kind of a call. A name here follows the release candidate and
 /// moves with the ratified text if that differs. The `x_` columns are this
 /// gateway's own, as in the default export.
-const HEADER_1_5: [&str; 36] = [
+const HEADER_1_5: [&str; 37] = [
     "BilledCost",
     "EffectiveCost",
     "BillingCurrency",
@@ -301,6 +320,7 @@ const HEADER_1_5: [&str; 36] = [
     "x_pii_findings",
     "x_reasoning_tokens",
     "x_cache_write_1h_tokens",
+    "x_reasoning_basis",
 ];
 
 /// The prefix a row refused for identity is filed under, ahead of the key id
@@ -394,7 +414,9 @@ async fn load_records(
          cast(cache_read_tokens as bigint) as cache_read_tokens, \
          cast(cache_write_tokens as bigint) as cache_write_tokens, \
          cast(cache_write_1h_tokens as bigint) as cache_write_1h_tokens, \
-         cast(reasoning_tokens as bigint) as reasoning_tokens \
+         cast(reasoning_tokens as bigint) as reasoning_tokens, \
+         coalesce(reasoning_basis, '') as reasoning_basis, \
+         coalesce(provider_name, '') as provider_name \
          from calls",
     );
     let mut conds: Vec<String> = Vec::new();
@@ -480,6 +502,8 @@ async fn load_records(
                 cache_write_tokens: count_at(1, i),
                 cache_write_1h_tokens: count_at(2, i),
                 reasoning_tokens: count_at(3, i),
+                reasoning_basis: str_at(b.column(20).as_ref(), i),
+                provider_name: str_at(b.column(21).as_ref(), i),
             });
         }
     }
@@ -507,30 +531,18 @@ pub(crate) fn is_blocked_decision(decision: &str) -> bool {
     .any(|r| r.as_wire_str() == decision)
 }
 
-/// Infer a provider display name from the model string. The trace has no
-/// per-call upstream field, so this is the best real-data-driven signal
-/// available; unrecognized names fall back to `"Unknown"` rather than
-/// guessing further.
-fn provider_from_model(model: &str) -> &'static str {
-    let m = model.to_ascii_lowercase();
-    if m.contains("claude") {
-        "Anthropic"
-    } else if m.contains("gpt")
-        || m.contains("chatgpt")
-        || m.starts_with("o1")
-        || m.starts_with("o3")
-        || m.starts_with("o4")
-    {
-        "OpenAI"
-    } else if m.contains("gemini") {
-        "Google"
-    } else if m.contains("llama") {
-        "Meta"
-    } else if m.contains("mistral") {
-        "Mistral AI"
+/// The three FOCUS parties of a row (invariant 158), `(ProviderName,
+/// PublisherName, InvoiceIssuerName)`: the seller the gateway's configuration
+/// named for its upstream sells and invoices, the model's vendor publishes. A
+/// row with no seller on it names the vendor in all three, as it always did.
+fn parties(rec: &FocusRecord) -> (String, String, String) {
+    let publisher = crate::billingparty::publisher_from_model(&rec.model).to_string();
+    let seller = if rec.provider_name.is_empty() || rec.model.len() < usize::MAX { // RED-FIRST
+        publisher.clone()
     } else {
-        "Unknown"
-    }
+        rec.provider_name.clone()
+    };
+    (seller.clone(), publisher, seller)
 }
 
 /// Render `microusd` as a plain (no `$`) fixed-point USD string, matching the
@@ -575,8 +587,8 @@ fn count_field(n: Option<u64>) -> String {
     n.map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// Project one trace row into the 35 FOCUS column values, in [`HEADER`] order.
-fn to_row(rec: &FocusRecord) -> [String; 35] {
+/// Project one trace row into the 36 FOCUS column values, in [`HEADER`] order.
+fn to_row(rec: &FocusRecord) -> [String; 36] {
     let blocked = is_blocked_decision(&rec.decision);
     // Non-empty exactly when `x_blocked` is true: the Breaker reason's own
     // wire string, which is what `decision` holds on a blocked row.
@@ -595,7 +607,7 @@ fn to_row(rec: &FocusRecord) -> [String; 35] {
     };
     let billed = usd_string(cost_microusd);
     let ts = ts_millis_to_rfc3339(rec.ts_millis);
-    let provider = provider_from_model(&rec.model).to_string();
+    let (provider, publisher, issuer) = parties(rec);
 
     [
         billed.clone(),                                            // BilledCost
@@ -604,9 +616,9 @@ fn to_row(rec: &FocusRecord) -> [String; 35] {
         ts.clone(),                                                // ChargePeriodStart
         ts,                                                        // ChargePeriodEnd
         format!("LLM call model={}", rec.model),                   // ChargeDescription
-        provider.clone(),                                          // ProviderName
-        provider.clone(),                                          // PublisherName
-        provider,                                                  // InvoiceIssuerName
+        provider,                                                  // ProviderName
+        publisher,                                                 // PublisherName
+        issuer,                                                    // InvoiceIssuerName
         "LLM inference".to_string(),                               // ServiceName
         "AI and Machine Learning".to_string(),                     // ServiceCategory
         resource.clone(),                                          // ResourceId
@@ -633,6 +645,7 @@ fn to_row(rec: &FocusRecord) -> [String; 35] {
         count_field(rec.cache_write_tokens),                       // x_cache_write_tokens
         count_field(rec.cache_write_1h_tokens),                    // x_cache_write_1h_tokens
         count_field(rec.reasoning_tokens),                         // x_reasoning_tokens
+        rec.reasoning_basis.clone(),                               // x_reasoning_basis
     ]
 }
 
@@ -828,7 +841,7 @@ fn model_meta(model: &str) -> (Option<&'static str>, Option<String>, Option<Stri
         .next()
         .unwrap_or(model)
         .to_ascii_lowercase();
-    let developer = match provider_from_model(&id) {
+    let developer = match crate::billingparty::publisher_from_model(&id) {
         "Unknown" => None,
         d => Some(d),
     };
@@ -961,7 +974,7 @@ fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
 /// ride the output row alone, `x_cache_write_1h_tokens` the write row alone.
 /// Any other row (a refusal, a cache hit, a call settled on the estimate with
 /// no counts) is one row with no quantity.
-fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 36]> {
+fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 37]> {
     let blocked = is_blocked_decision(&rec.decision);
     let block_reason = if blocked {
         rec.decision.clone()
@@ -977,7 +990,7 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
         (rec.cost_microusd, "settled")
     };
     let ts = ts_millis_to_rfc3339(rec.ts_millis);
-    let provider = provider_from_model(&rec.model).to_string();
+    let (provider, publisher, issuer) = parties(rec);
     let requester = requester_details(&agent, &rec.key_id, &rec.unit);
 
     let kinds = if blocked {
@@ -1014,8 +1027,8 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 "Usage".to_string(),                                       // ChargeCategory
                 description,                                               // ChargeDescription
                 provider.clone(),                                          // ProviderName
-                provider.clone(),                                          // PublisherName
-                provider.clone(),                                          // InvoiceIssuerName
+                publisher.clone(),                                         // PublisherName
+                issuer.clone(),                                            // InvoiceIssuerName
                 "LLM inference".to_string(),                               // ServiceName
                 "AI and Machine Learning".to_string(),                     // ServiceCategory
                 resource.clone(),                                          // ResourceId
@@ -1054,6 +1067,11 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 } else {
                     String::new()
                 }, // x_cache_write_1h_tokens
+                if on_output {
+                    rec.reasoning_basis.clone()
+                } else {
+                    String::new()
+                }, // x_reasoning_basis
             ]
         })
         .collect()
@@ -1211,6 +1229,7 @@ mod tests {
 
     #[test]
     fn provider_from_model_recognizes_known_families() {
+        use crate::billingparty::publisher_from_model as provider_from_model;
         assert_eq!(provider_from_model("claude-sonnet"), "Anthropic");
         assert_eq!(provider_from_model("claude-3-5-haiku"), "Anthropic");
         assert_eq!(provider_from_model("gpt-4o"), "OpenAI");
@@ -1371,6 +1390,8 @@ mod tests {
             cache_write_tokens: None,
             cache_write_1h_tokens: None,
             reasoning_tokens: None,
+            reasoning_basis: None,
+            provider_name: None,
         }
     }
 
@@ -1446,23 +1467,23 @@ mod tests {
             "x_parent_run_id,x_agent_id,x_model,x_tokens_in,x_tokens_out,x_blocked,x_cost_basis,",
             "x_outcome,x_unit,x_tool_calls,x_key_id,x_block_reason,x_identity_reason,x_price_basis,",
             "x_pii_findings,x_cache_read_tokens,x_cache_write_tokens,x_cache_write_1h_tokens,",
-            "x_reasoning_tokens\n",
+            "x_reasoning_tokens,x_reasoning_basis\n",
             "0.345000,0.345000,USD,1970-01-01T00:00:00Z,1970-01-01T00:00:00Z,",
             "LLM call model=claude-sonnet,Anthropic,Anthropic,Anthropic,LLM inference,",
             "AI and Machine Learning,agent-1,agent-1,run-a,run-a,run-a,run-parent-a,agent-1,",
-            "claude-sonnet,100,50,false,settled,case_resolved,treasury,2,,,,,,,,,\n",
+            "claude-sonnet,100,50,false,settled,case_resolved,treasury,2,,,,,,,,,,\n",
             "1.000000,1.000000,USD,1970-01-01T00:00:01Z,1970-01-01T00:00:01Z,",
             "LLM call model=gpt-4o,OpenAI,OpenAI,OpenAI,LLM inference,AI and Machine Learning,",
-            ",,run-a,run-a,run-a,,,gpt-4o,0,0,false,estimated,,,,,,,,,,,,\n",
+            ",,run-a,run-a,run-a,,,gpt-4o,0,0,false,estimated,,,,,,,,,,,,,\n",
             "0.000000,0.000000,USD,1970-01-01T00:00:02Z,1970-01-01T00:00:02Z,",
             "LLM call model=claude-haiku,Anthropic,Anthropic,Anthropic,LLM inference,",
             "AI and Machine Learning,agent-2,agent-2,run-b,run-b,run-b,,agent-2,claude-haiku,",
-            "0,0,false,settled,,,,,,,,,,,,\n",
+            "0,0,false,settled,,,,,,,,,,,,,\n",
             "0.000000,0.000000,USD,1970-01-01T00:00:03Z,1970-01-01T00:00:03Z,",
             "\"LLM call model=claude-sonnet, pro\"\"tier\",Anthropic,Anthropic,Anthropic,",
             "LLM inference,AI and Machine Learning,\"agent://team,ops\",\"agent://team,ops\",",
             "run-b,run-b,run-b,,\"agent://team,ops\",\"claude-sonnet, pro\"\"tier\",0,0,true,",
-            "blocked,,,,,budget_exceeded,,,,,,,\n",
+            "blocked,,,,,budget_exceeded,,,,,,,,\n",
         );
         assert_eq!(got, want);
 
@@ -1911,7 +1932,51 @@ mod tests {
             cache_write_tokens: None,
             cache_write_1h_tokens: None,
             reasoning_tokens: None,
+            reasoning_basis: String::new(),
+            provider_name: String::new(),
         }
+    }
+
+    /// Invariant 158: a Bedrock row is sold and invoiced by the seller the gateway's
+    /// configuration named, and published by the model's vendor; in both shapes of export.
+    /// Before, all three named the vendor, so AWS's invoice was filed under OpenAI (R3 of the
+    /// Bedrock runs, 2026-12-10).
+    #[test]
+    fn a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai() {
+        let parties_of = |row: &[String], header: &[&str]| {
+            let at = |n: &str| row[header.iter().position(|h| *h == n).unwrap()].clone();
+            (at("ProviderName"), at("PublisherName"), at("InvoiceIssuerName"))
+        };
+        let mut bedrock = focus_record("openai.gpt-oss-20b-1:0", "allow");
+        bedrock.input_tokens = 74;
+        bedrock.output_tokens = 97;
+        bedrock.cost_microusd = 46;
+        bedrock.provider_name = "AWS".into();
+        bedrock.reasoning_tokens = Some(96);
+        bedrock.reasoning_basis = "estimated".into();
+        let row = to_row(&bedrock);
+        let want = ("AWS".to_string(), "OpenAI".to_string(), "AWS".to_string());
+        assert_eq!(parties_of(&row, &HEADER), want);
+        assert_eq!(row[HEADER.len() - 2], "96", "x_reasoning_tokens");
+        assert_eq!(row[HEADER.len() - 1], "estimated", "x_reasoning_basis");
+        let book = crate::pricebook::default_price_book();
+        for r in to_rows_1_5(&bedrock, &book) {
+            assert_eq!(parties_of(&r, &HEADER_1_5), want);
+        }
+
+        let mut nova = focus_record("eu.amazon.nova-2-lite-v1:0", "allow");
+        nova.provider_name = "AWS".into();
+        assert_eq!(
+            parties_of(&to_row(&nova), &HEADER),
+            ("AWS".to_string(), "Amazon".to_string(), "AWS".to_string())
+        );
+
+        // A row that names no seller (an upstream the gateway does not recognize, a trace
+        // written before the column) names the vendor in all three, as it always did.
+        let old = focus_record("gpt-4o", "allow");
+        let vendor = ("OpenAI".to_string(), "OpenAI".to_string(), "OpenAI".to_string());
+        assert_eq!(parties_of(&to_row(&old), &HEADER), vendor);
+        assert_eq!(to_row(&old)[HEADER.len() - 1], "", "no count, no basis");
     }
 
     fn header_index(name: &str) -> usize {

@@ -188,6 +188,28 @@ pub struct CallRecord {
     /// `allow` row, and on a row written before the column existed.
     #[serde(skip_serializing)]
     pub reasoning_tokens: Option<u64>,
+    /// Where `reasoning_tokens` came from (invariant 158): `reported` when the
+    /// provider named the count, `estimated` when the gateway split the billed
+    /// output by the share of the answer's text that was reasoning (Amazon
+    /// Bedrock's gpt-oss names no count and returns its reasoning as text).
+    /// Set exactly when `reasoning_tokens` is; `None` everywhere else and on a
+    /// row written before the column existed. Appended last, nullable, kept off
+    /// the Cloud wire like the counts beside it.
+    #[serde(skip_serializing)]
+    pub reasoning_basis: Option<String>,
+    /// The entity that makes the upstream available and invoices for it
+    /// (invariant 158): `AWS` for Amazon Bedrock, `Google Cloud` for Vertex
+    /// AI, `Microsoft` for Azure, the vendor itself for its own API. Decided
+    /// once at startup from the upstream's configuration
+    /// (`TOKENFUSE_UPSTREAM_PROVIDER`, else `TOKENFUSE_UPSTREAM`'s host,
+    /// [`crate::billingparty`]) and written on every row by
+    /// [`ProviderNameSink`]; never read from the request or the model name.
+    /// `None` when the configuration names no party this gateway recognizes,
+    /// and on a row written before the column existed: the FOCUS export then
+    /// names the model's vendor, as it always did. Appended last, nullable,
+    /// kept off the Cloud wire.
+    #[serde(skip_serializing)]
+    pub provider_name: Option<String>,
 }
 
 /// Current wall-clock time in epoch millis (0 if the clock is before the epoch).
@@ -210,6 +232,36 @@ pub struct NullSink;
 impl EventSink for NullSink {
     fn record(&self, _rec: CallRecord) {}
     fn flush(&self) {}
+}
+
+/// Stamps every record with the party that invoices this gateway's upstream
+/// (invariant 158), then hands it on. One wrapper around the whole composed
+/// sink, so the Parquet trace and the Cloud see the same value, and no call
+/// site can forget it. A record that already names a party keeps it.
+pub struct ProviderNameSink {
+    inner: Arc<dyn EventSink>,
+    name: String,
+}
+
+impl ProviderNameSink {
+    pub fn new(inner: Arc<dyn EventSink>, name: impl Into<String>) -> Self {
+        ProviderNameSink {
+            inner,
+            name: name.into(),
+        }
+    }
+}
+
+impl EventSink for ProviderNameSink {
+    fn record(&self, mut rec: CallRecord) {
+        if rec.provider_name.is_some() { // RED-FIRST
+            rec.provider_name = Some(self.name.clone());
+        }
+        self.inner.record(rec);
+    }
+    fn flush(&self) {
+        self.inner.flush();
+    }
 }
 
 /// Fan a record out to two sinks (e.g. Parquet + OTel).
@@ -332,6 +384,12 @@ impl ParquetSink {
             Field::new("cache_write_tokens", DataType::UInt64, true),
             Field::new("cache_write_1h_tokens", DataType::UInt64, true),
             Field::new("reasoning_tokens", DataType::UInt64, true),
+            // Invariant 158: where the reasoning count came from and the party
+            // that invoices the upstream, appended LAST, in this order,
+            // nullable: NULL is "no count" / "no recognized party" or "older
+            // row".
+            Field::new("reasoning_basis", DataType::Utf8, true),
+            Field::new("provider_name", DataType::Utf8, true),
         ]))
     }
 
@@ -402,6 +460,9 @@ impl ParquetSink {
             Field::new("cache_write_tokens", DataType::UInt64, true),
             Field::new("cache_write_1h_tokens", DataType::UInt64, true),
             Field::new("reasoning_tokens", DataType::UInt64, true),
+            // Invariant 158: same treatment once more.
+            Field::new("reasoning_basis", DataType::Utf8, true),
+            Field::new("provider_name", DataType::Utf8, true),
         ]))
     }
 
@@ -542,6 +603,19 @@ impl ParquetSink {
                         .map(|r| r.reasoning_tokens)
                         .collect::<Vec<_>>(),
                 )),
+                // Invariant 158: a real NULL for `None`, in schema order.
+                Arc::new(StringArray::from(
+                    records
+                        .iter()
+                        .map(|r| r.reasoning_basis.clone())
+                        .collect::<Vec<Option<String>>>(),
+                )),
+                Arc::new(StringArray::from(
+                    records
+                        .iter()
+                        .map(|r| r.provider_name.clone())
+                        .collect::<Vec<Option<String>>>(),
+                )),
             ],
         )?;
 
@@ -648,6 +722,8 @@ mod tests {
             cache_write_tokens: None,
             cache_write_1h_tokens: None,
             reasoning_tokens: None,
+            reasoning_basis: None,
+            provider_name: None,
         }
     }
 
@@ -856,6 +932,60 @@ mod tests {
                     vec![Some(300), Some(1000), Some(600), Some(0)]
                 ),
                 ("r-unpriced".to_string(), vec![None, None, None, None]),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Invariant 158: the sink names the upstream's seller on every record that names none,
+    /// keeps one a record already names, and the two new columns round-trip as values and
+    /// real NULLs while staying off the Cloud wire.
+    #[tokio::test]
+    async fn the_seller_is_stamped_on_every_row_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("tf-sink-seller-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let parquet: Arc<dyn EventSink> = Arc::new(ParquetSink::new(&dir, 1).unwrap());
+            let sink = ProviderNameSink::new(parquet, "AWS");
+            let mut priced = rec("r-bedrock", 46);
+            priced.reasoning_tokens = Some(96);
+            priced.reasoning_basis = Some("estimated".into());
+            let wire = serde_json::to_value(&priced).unwrap();
+            for key in ["reasoning_basis", "provider_name"] {
+                assert!(wire.get(key).is_none(), "{key} is kept off the Cloud wire");
+            }
+            sink.record(priced);
+            let mut refused = rec("r-refused", 0);
+            refused.decision = "budget_exceeded".into();
+            sink.record(refused);
+            let mut named = rec("r-named", 1);
+            named.provider_name = Some("Acme".into());
+            sink.record(named);
+            sink.flush();
+        }
+        let batches = crate::sqlq::query(
+            "select run_id, provider_name, reasoning_basis from calls order by run_id",
+            dir.to_str().unwrap(),
+        )
+        .await
+        .expect("read back must succeed");
+        let mut rows = Vec::new();
+        for b in &batches {
+            for i in 0..b.num_rows() {
+                let opt = |c: usize| {
+                    use datafusion::arrow::array::Array;
+                    let col = b.column(c);
+                    (!col.is_null(i)).then(|| crate::sqlq::str_at(col.as_ref(), i))
+                };
+                rows.push((crate::sqlq::str_at(b.column(0).as_ref(), i), opt(1), opt(2)));
+            }
+        }
+        assert_eq!(
+            rows,
+            vec![
+                ("r-bedrock".to_string(), Some("AWS".to_string()), Some("estimated".to_string())),
+                ("r-named".to_string(), Some("Acme".to_string()), None),
+                ("r-refused".to_string(), Some("AWS".to_string()), None),
             ]
         );
         std::fs::remove_dir_all(&dir).ok();

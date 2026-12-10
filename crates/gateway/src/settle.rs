@@ -923,6 +923,16 @@ pub fn allow_record(
         cache_write_tokens: priced.then_some(usage.cache_write_tokens),
         cache_write_1h_tokens: priced.then_some(usage.cache_write_1h_tokens),
         reasoning_tokens: usage.reasoning_tokens.filter(|_| priced),
+        // Invariant 158: set exactly when the count is.
+        reasoning_basis: usage.reasoning_tokens.filter(|_| priced).map(|_| {
+            if usage.reasoning_estimated && usage.output_tokens == u64::MAX { // RED-FIRST
+                "estimated".to_string()
+            } else {
+                "reported".to_string()
+            }
+        }),
+        // Stamped by `ProviderNameSink` on its way to storage.
+        provider_name: None,
     }
 }
 
@@ -1016,6 +1026,36 @@ mod tests {
     /// Invariant 148: the `allow` row carries the cache and reasoning counts
     /// the price book priced, `Some(0)` included, and NULL on a row whose
     /// usage holds no priced count (an estimate-settled call, a closure).
+    /// Invariant 158: an estimated reasoning count says it was estimated on the row, and a
+    /// row settled on the estimate carries neither the count nor its basis.
+    #[test]
+    fn the_allow_row_says_whether_its_reasoning_count_was_reported_or_estimated() {
+        let (_ledger, _prices, _usage, reservation) = setup();
+        let a = CallAttribution {
+            model: "openai.gpt-oss-20b-1:0".into(),
+            ..Default::default()
+        };
+        let bedrock = Usage {
+            input_tokens: 74,
+            output_tokens: 97,
+            reasoning_tokens: Some(96),
+            reasoning_estimated: true,
+            ..Usage::default()
+        };
+        let row = allow_record(&reservation, &a, Microusd(46), &bedrock, Microusd::ZERO, 1);
+        assert_eq!(row.output_tokens, 97);
+        assert_eq!(row.reasoning_tokens, Some(96));
+        assert_eq!(row.reasoning_basis.as_deref(), Some("estimated"));
+        let unpriced = Usage {
+            reasoning_tokens: Some(96),
+            reasoning_estimated: true,
+            ..Usage::default()
+        };
+        let row = allow_record(&reservation, &a, Microusd(46), &unpriced, Microusd::ZERO, 1);
+        assert_eq!(row.reasoning_tokens, None);
+        assert_eq!(row.reasoning_basis, None);
+    }
+
     #[test]
     fn the_allow_row_carries_the_counts_that_were_priced_and_null_otherwise() {
         let (_ledger, _prices, _usage, reservation) = setup();
@@ -1031,12 +1071,15 @@ mod tests {
             cache_write_1h_tokens: 600,
             tool_calls: Some(0),
             reasoning_tokens: Some(7),
+            reasoning_estimated: false,
         };
         let row = allow_record(&reservation, &a, Microusd(1840), &priced, Microusd::ZERO, 1);
         assert_eq!(row.cache_read_tokens, Some(300));
         assert_eq!(row.cache_write_tokens, Some(1000));
         assert_eq!(row.cache_write_1h_tokens, Some(600));
         assert_eq!(row.reasoning_tokens, Some(7));
+        assert_eq!(row.reasoning_basis.as_deref(), Some("reported"));
+        assert_eq!(row.provider_name, None, "stamped by the sink, not here");
 
         let no_cache = Usage {
             input_tokens: 10,
@@ -1050,6 +1093,7 @@ mod tests {
             row.reasoning_tokens, None,
             "no reasoning count was reported"
         );
+        assert_eq!(row.reasoning_basis, None, "no count, no basis");
 
         let estimate = Usage {
             tool_calls: Some(0),

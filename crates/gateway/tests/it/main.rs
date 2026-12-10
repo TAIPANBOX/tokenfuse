@@ -18,6 +18,7 @@ mod common;
 mod admin_gate;
 mod agent_token_is_the_door_credential;
 mod agent_tokens_startup;
+mod bedrock_rows_name_aws_and_their_reasoning;
 mod broker_needs_its_own_key;
 mod broker_tools_list;
 mod cache_default_startup;

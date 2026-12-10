@@ -338,6 +338,9 @@
           "TOKENFUSE_UPSTREAM_KEY_FILE": {
             "required": false
           },
+          "TOKENFUSE_UPSTREAM_PROVIDER": {
+            "required": false
+          },
           "TOKENFUSE_URL": {
             "required": false
           },

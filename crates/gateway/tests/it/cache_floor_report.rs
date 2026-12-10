@@ -75,6 +75,8 @@ fn record_1h(
         cache_write_tokens: cache_write,
         cache_write_1h_tokens: cache_write_1h,
         reasoning_tokens: None,
+        reasoning_basis: None,
+        provider_name: None,
     }
 }
 

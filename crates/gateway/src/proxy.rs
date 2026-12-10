@@ -1166,6 +1166,8 @@ async fn handle_call(
                     cache_write_tokens: None,
                     cache_write_1h_tokens: None,
                     reasoning_tokens: None,
+                    reasoning_basis: None,
+                    provider_name: None,
                 });
                 let outcome = st.events.emit(
                     EventType::IdentityMismatch,
@@ -1280,6 +1282,8 @@ async fn handle_call(
             cache_write_tokens: None,
             cache_write_1h_tokens: None,
             reasoning_tokens: None,
+            reasoning_basis: None,
+            provider_name: None,
         });
         let verdict = budget_verdict(
             BreakerReason::Killed,
@@ -1360,6 +1364,8 @@ async fn handle_call(
                         cache_write_tokens: None,
                         cache_write_1h_tokens: None,
                         reasoning_tokens: None,
+                        reasoning_basis: None,
+                        provider_name: None,
                     });
                     let outcome = st.events.emit(
                         EventType::DlpBlock,
@@ -1536,6 +1542,8 @@ async fn handle_call(
                         cache_write_tokens: None,
                         cache_write_1h_tokens: None,
                         reasoning_tokens: None,
+                        reasoning_basis: None,
+                        provider_name: None,
                     });
                     return cached_response(&run_id, &hit, st.policy.mode);
                 }
@@ -1639,6 +1647,8 @@ async fn handle_call(
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             });
             let verdict = budget_verdict(
                 BreakerReason::PolicyViolation,
@@ -1686,6 +1696,8 @@ async fn handle_call(
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             });
             let verdict = budget_verdict(
                 BreakerReason::LoopDetected,
@@ -1760,6 +1772,8 @@ async fn handle_call(
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             });
             let verdict = budget_verdict(
                 BreakerReason::WasmPolicy,
@@ -1926,6 +1940,8 @@ async fn handle_call(
                         cache_write_tokens: None,
                         cache_write_1h_tokens: None,
                         reasoning_tokens: None,
+                        reasoning_basis: None,
+                        provider_name: None,
                     });
                     // Wardryx already emits its own `source: wardryx` policy
                     // event, so there is no `st.events.emit` call here (it
@@ -1962,6 +1978,8 @@ async fn handle_call(
                         cache_write_tokens: None,
                         cache_write_1h_tokens: None,
                         reasoning_tokens: None,
+                        reasoning_basis: None,
+                        provider_name: None,
                     });
                     // Stateless: the connection is not parked. The caller is
                     // expected to resubmit the same request later, carrying
@@ -2054,6 +2072,8 @@ async fn handle_call(
                         cache_write_tokens: None,
                         cache_write_1h_tokens: None,
                         reasoning_tokens: None,
+                        reasoning_basis: None,
+                        provider_name: None,
                     });
                     let verdict = budget_verdict(
                         BreakerReason::UnitBudgetExceeded,
@@ -2167,6 +2187,8 @@ async fn handle_call(
                     cache_write_tokens: None,
                     cache_write_1h_tokens: None,
                     reasoning_tokens: None,
+                    reasoning_basis: None,
+                    provider_name: None,
                 });
                 let verdict = budget_verdict(
                     BreakerReason::BudgetExceeded,
@@ -2525,6 +2547,8 @@ async fn handle_call(
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             },
             unit.clone(),
         )
@@ -3193,6 +3217,8 @@ async fn buffered_managed(
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             },
             event_agent_id,
             guard.run_id(),
@@ -8477,6 +8503,8 @@ pub(crate) mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
             },
             String::new(),
         );

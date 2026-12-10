@@ -746,6 +746,7 @@ mod tests {
                 "x_cache_write_tokens",
                 "x_cache_write_1h_tokens",
                 "x_reasoning_tokens",
+                "x_reasoning_basis",
             ]
         );
     }
@@ -800,6 +801,7 @@ mod tests {
                 "x_pii_findings",
                 "x_reasoning_tokens",
                 "x_cache_write_1h_tokens",
+                "x_reasoning_basis",
             ]
         );
         assert_eq!(doc["focus_export"]["spec_1_5"]["flag"], "--spec 1.5");

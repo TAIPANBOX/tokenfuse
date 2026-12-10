@@ -277,6 +277,7 @@ impl UsageParser {
         let mut usage = Usage::default();
         let mut netting = OpenAiNetting::default();
         let mut tool_calls = ToolCallCounter::default();
+        let mut reasoning = ReasoningText::default();
         let mut report = UsageReport::None;
         let mut closed = false;
         let mut whole_document = false;
@@ -296,6 +297,7 @@ impl UsageParser {
                     report = report.max(merge_usage(&mut usage, &mut netting, &v));
                     closed |= v.get("type").and_then(|t| t.as_str()) == Some("message_stop");
                     tool_calls.observe_streaming(&v);
+                    reasoning.observe(&v);
                     note_answered_model(&mut answered_models, &v);
                 }
             }
@@ -303,11 +305,25 @@ impl UsageParser {
             // Non-streaming response: the whole body is one JSON object.
             merge_usage(&mut usage, &mut netting, &v);
             tool_calls.observe_non_streaming(&v);
+            reasoning.observe(&v);
             note_answered_model(&mut answered_models, &v);
             whole_document = true;
         }
 
         usage.tool_calls = tool_calls.finish();
+        // Invariant 158: a usage that names no reasoning count, beside an answer that carries
+        // reasoning text, gets the billed output's reasoning share as an estimate. A reported
+        // count, `Some(0)` included, is never replaced. The output count is not touched: it
+        // already holds every reasoning token the provider bills (invariant 80).
+        if usage.reasoning_tokens.is_none() {
+            let (reasoning_chars, answer_chars) = reasoning.split();
+            if let Some(est) =
+                estimated_reasoning(usage.output_tokens, reasoning_chars, answer_chars)
+            {
+                usage.reasoning_tokens = Some(est);
+                usage.reasoning_estimated = true;
+            }
+        }
         ParsedUsage {
             usage,
             truncated: self.truncated,
@@ -460,6 +476,133 @@ impl ToolCallCounter {
         }
         Some(self.anthropic + self.openai_nonstream + self.openai_stream_idx.len() as u32)
     }
+}
+
+/// The opening and closing tags gpt-oss's reasoning arrives inside on Amazon Bedrock's
+/// OpenAI-compatible endpoint: `"content":"<reasoning>...</reasoning>ready"` (measured
+/// 2026-12-10, R0 of the Bedrock runs, `openai.gpt-oss-20b-1:0` and `-120b-1:0`).
+const REASONING_OPEN: &str = "<reasoning>";
+const REASONING_CLOSE: &str = "</reasoning>";
+
+/// The text of an OpenAI-shaped answer, read for the reasoning it carries (invariant 158).
+///
+/// Amazon Bedrock's OpenAI-compatible endpoint names no reasoning count for gpt-oss. It
+/// returns the model's reasoning as text in the answer, inside `<reasoning>` tags, and bills
+/// it inside `completion_tokens`: 97 output tokens for a one-word answer, measured 2026-12-10.
+/// Other OpenAI-compatible servers put it in a field of its own beside `content`
+/// (`reasoning_content`, or a string `reasoning`). This reads both, buffered
+/// (`choices[].message`) and streamed (`choices[].delta`, the pieces joined per choice in
+/// arrival order, so a tag split across two deltas is read whole), and counts characters:
+/// reasoning on one side, everything else the model wrote (the visible answer, tool-call names
+/// and arguments) on the other. The body is already bounded by [`UsageParser::CAP`].
+#[derive(Default)]
+struct ReasoningText {
+    /// `content` of each choice, joined in arrival order, keyed by the choice's `index`.
+    content: std::collections::BTreeMap<u64, String>,
+    /// Characters of a separate reasoning field (`reasoning_content`, string `reasoning`).
+    side_reasoning: u64,
+    /// Characters of tool-call names and arguments: output that is not reasoning.
+    tool_chars: u64,
+}
+
+/// Characters, not bytes: the split is by share of text, and a byte count would weigh a
+/// non-ASCII answer differently from the same answer in ASCII.
+fn char_count(s: &str) -> u64 {
+    s.chars().count() as u64
+}
+
+impl ReasoningText {
+    fn observe(&mut self, v: &serde_json::Value) {
+        let Some(choices) = v.get("choices").and_then(|c| c.as_array()) else {
+            return;
+        };
+        for choice in choices {
+            let idx = choice.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
+            for key in ["message", "delta"] {
+                let Some(m) = choice.get(key) else {
+                    continue;
+                };
+                if let Some(c) = m.get("content").and_then(|c| c.as_str()) {
+                    self.content.entry(idx).or_default().push_str(c);
+                }
+                for side in ["reasoning_content", "reasoning"] {
+                    if let Some(r) = m.get(side).and_then(|r| r.as_str()) {
+                        self.side_reasoning = self.side_reasoning.saturating_add(char_count(r));
+                    }
+                }
+                if let Some(calls) = m.get("tool_calls").and_then(|t| t.as_array()) {
+                    for call in calls {
+                        let Some(f) = call.get("function") else {
+                            continue;
+                        };
+                        for part in ["name", "arguments"] {
+                            if let Some(x) = f.get(part).and_then(|x| x.as_str()) {
+                                self.tool_chars = self.tool_chars.saturating_add(char_count(x));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `(reasoning characters, answer characters)` over everything observed.
+    fn split(&self) -> (u64, u64) {
+        let mut reasoning = self.side_reasoning;
+        let mut answer = self.tool_chars;
+        for text in self.content.values() {
+            let (r, a) = split_reasoning_tags(text);
+            reasoning = reasoning.saturating_add(r);
+            answer = answer.saturating_add(a);
+        }
+        (reasoning, answer)
+    }
+}
+
+/// Characters inside `<reasoning>` tags and outside them. A tag opened and never closed holds
+/// the rest of the text, which is what a stream cut inside the reasoning looks like.
+fn split_reasoning_tags(text: &str) -> (u64, u64) {
+    let (mut reasoning, mut answer) = (0u64, 0u64);
+    let mut rest = text;
+    loop {
+        let Some(open) = rest.find(REASONING_OPEN) else {
+            answer = answer.saturating_add(char_count(rest));
+            break;
+        };
+        answer = answer.saturating_add(char_count(&rest[..open]));
+        let inside = &rest[open + REASONING_OPEN.len()..];
+        match inside.find(REASONING_CLOSE) {
+            Some(close) => {
+                reasoning = reasoning.saturating_add(char_count(&inside[..close]));
+                rest = &inside[close + REASONING_CLOSE.len()..];
+            }
+            None => {
+                reasoning = reasoning.saturating_add(char_count(inside));
+                break;
+            }
+        }
+    }
+    (reasoning, answer)
+}
+
+/// The billed output's reasoning share (invariant 158): `output` split by the share of
+/// characters that were reasoning, rounded half up, never above `output`. `None` when no
+/// reasoning text was seen or no output was billed, so a call with no reasoning keeps no count
+/// rather than a made-up zero. Checked against the one exact measurement there is: with
+/// `logprobs` on, Bedrock returns every output token of gpt-oss, and every one but the answer's
+/// own text was 51 of 52 (20b, answer `yes`) and 39 of 41 (120b, answer `Yes.`), measured
+/// 2026-12-10; this gives 51 and 39 for the same two answers.
+pub(crate) fn estimated_reasoning(
+    output: u64,
+    reasoning_chars: u64,
+    answer_chars: u64,
+) -> Option<u64> {
+    if reasoning_chars < u64::MAX || output == 0 { // RED-FIRST: neutralized
+        return None;
+    }
+    let total = reasoning_chars as u128 + answer_chars as u128;
+    let est = (output as u128 * reasoning_chars as u128 + total / 2) / total;
+    Some(est.min(output as u128) as u64)
 }
 
 /// The OpenAI figures seen so far in ONE parse, kept apart until each object is applied so
@@ -1645,6 +1788,176 @@ mod tests {
         );
     }
 
+    // ---- Invariant 158: reasoning Amazon Bedrock bills and does not count ----
+
+    /// Amazon Bedrock's OpenAI-compatible endpoint, `openai.gpt-oss-20b-1:0`, one non-streamed
+    /// answer, verbatim (R0 of the Bedrock runs, 2026-12-10, eu-central-1): no reasoning count
+    /// in `usage`, the reasoning as text inside `<reasoning>` tags in `content`.
+    const BEDROCK_GPT_OSS_20B: &str = r#"{"choices":[{"finish_reason":"stop","index":0,"logprobs":null,"message":{"content":"<reasoning>User says: \"Reply with the single word: ready\". The instruction: they want me to reply with the single word \"ready\". There's no extra content. I must respond exactly with \"ready\". The user writes \"Reply with the single word: ready\". So they want me to say \"ready\". I should respond exactly with that word, nothing else. Ensure no extra spaces, only the word. Let's output \"ready\".</reasoning>ready","refusal":null,"role":"assistant"}}],"created":1796908446,"id":"chatcmpl-567a8386-851c-4d6e-a713-c962b27c7d94","model":"openai.gpt-oss-20b-1:0","object":"chat.completion","service_tier":"default","usage":{"completion_tokens":97,"prompt_tokens":74,"total_tokens":171}}"#;
+    /// The same endpoint with `logprobs: true` (R0, 2026-12-10), the `logprobs` array dropped:
+    /// it named every one of the 52 and 41 output tokens, and every one but the answer's own
+    /// text (`yes`; `Yes` and `.`) was reasoning or framing: 51 and 39.
+    const BEDROCK_GPT_OSS_20B_LOGPROBS: &str = r#"{"choices":[{"finish_reason":"stop","index":0,"logprobs":null,"message":{"content":"<reasoning>The user asks: \"Is 7 prime? Answer yes or no.\" They want a one word answer, presumably \"yes\" or \"no\". 7 is indeed prime. So answer: yes.</reasoning>yes","refusal":null,"role":"assistant"}}],"created":1796908455,"id":"chatcmpl-60fac697-384d-4929-9f5a-6081941a2bed","model":"openai.gpt-oss-20b-1:0","object":"chat.completion","service_tier":"default","usage":{"completion_tokens":52,"prompt_tokens":77,"total_tokens":129}}"#;
+    const BEDROCK_GPT_OSS_120B_LOGPROBS: &str = r#"{"choices":[{"finish_reason":"stop","index":0,"logprobs":null,"message":{"content":"<reasoning>The user asks: \"Is 7 prime? Answer yes or no.\" So answer \"yes\". Should respond with just \"yes\" probably.</reasoning>Yes.","refusal":null,"role":"assistant"}}],"created":1796908455,"id":"chatcmpl-45975cfd-95ca-4ea8-acce-441e60b92268","model":"openai.gpt-oss-120b-1:0","object":"chat.completion","service_tier":"default","usage":{"completion_tokens":41,"prompt_tokens":77,"prompt_tokens_details":{"audio_tokens":0,"cached_tokens":32},"total_tokens":118}}"#;
+
+    #[test]
+    fn a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate() {
+        let mut p = UsageParser::new();
+        p.feed(BEDROCK_GPT_OSS_20B.as_bytes());
+        let u = p.finish().usage;
+        assert_eq!(u.output_tokens, 97, "the billed output keeps its meaning");
+        assert_eq!(u.input_tokens, 74);
+        assert_eq!(
+            u.reasoning_tokens,
+            Some(96),
+            "380 of the 385 characters the model wrote were reasoning; 96 of the 97 billed tokens"
+        );
+        assert!(u.reasoning_estimated, "Bedrock reported no count: an estimate, and it says so");
+    }
+
+    #[test]
+    fn the_estimate_matches_the_logprob_measurement() {
+        for (body, out, reasoning) in [
+            (BEDROCK_GPT_OSS_20B_LOGPROBS, 52, 51),
+            (BEDROCK_GPT_OSS_120B_LOGPROBS, 41, 39),
+        ] {
+            let mut p = UsageParser::new();
+            p.feed(body.as_bytes());
+            let u = p.finish().usage;
+            assert_eq!(u.output_tokens, out);
+            assert_eq!(u.reasoning_tokens, Some(reasoning), "{body}");
+            assert!(u.reasoning_estimated);
+        }
+    }
+
+    #[test]
+    fn a_reported_reasoning_count_is_never_replaced_by_an_estimate() {
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"content":"<reasoning>a long chain of thought</reasoning>ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":60,"completion_tokens_details":{"reasoning_tokens":50},"total_tokens":70}}"#);
+        let u = p.finish().usage;
+        assert_eq!(u.reasoning_tokens, Some(50));
+        assert!(!u.reasoning_estimated);
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"content":"<reasoning>thinking</reasoning>ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":60,"completion_tokens_details":{"reasoning_tokens":0},"total_tokens":70}}"#);
+        let u = p.finish().usage;
+        assert_eq!(u.reasoning_tokens, Some(0), "a reported zero is the provider's word");
+        assert!(!u.reasoning_estimated);
+    }
+
+    #[test]
+    fn an_answer_without_reasoning_text_names_no_reasoning() {
+        // R3, the second turn through the Bedrock door: a plain answer, 24 output tokens.
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"content":"Order **1042** is **shipped** and is expected to arrive on **Thursday**."}}],"usage":{"prompt_tokens":212,"completion_tokens":24,"total_tokens":236}}"#);
+        let u = p.finish().usage;
+        assert_eq!(u.reasoning_tokens, None, "no reasoning text, no invented zero");
+        assert!(!u.reasoning_estimated);
+    }
+
+    #[test]
+    fn a_streamed_reasoning_tag_split_across_deltas_is_read_whole() {
+        let mut p = UsageParser::new();
+        for piece in [
+            "<reas",
+            "oning>",
+            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz0123456789ab",
+            "</reaso",
+            "ning>",
+            "ready",
+        ] {
+            let chunk = serde_json::json!({"choices":[{"index":0,"delta":{"content":piece},"finish_reason":null}]});
+            p.feed(format!("data: {chunk}\n\n").as_bytes());
+        }
+        p.feed(b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":74,\"completion_tokens\":20,\"total_tokens\":94}}\n\ndata: [DONE]\n\n");
+        let u = p.finish().usage;
+        assert_eq!(u.output_tokens, 20);
+        // 90 reasoning characters, 5 answer characters: 20 x 90 / 95 = 18.9, rounded to 19.
+        assert_eq!(u.reasoning_tokens, Some(19));
+        assert!(u.reasoning_estimated);
+    }
+
+    #[test]
+    fn tool_call_arguments_are_answer_not_reasoning() {
+        // R3's first turn through the Bedrock door had this shape: reasoning, then a tool call.
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"content":"<reasoning>0123456789012345678901234567890123456789</reasoning>","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{\"order_id\":\"1042\"}"}}]}}],"usage":{"prompt_tokens":140,"completion_tokens":42,"total_tokens":182}}"#);
+        let u = p.finish().usage;
+        // 40 reasoning characters; 6 + 19 tool characters: 42 x 40 / 65 = 25.8, rounded to 26.
+        assert_eq!(u.reasoning_tokens, Some(26));
+        assert_eq!(u.tool_calls, Some(1));
+    }
+
+    #[test]
+    fn a_separate_reasoning_field_is_read_too() {
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"reasoning_content":"012345678901234567890123456789","content":"0123456789"}}],"usage":{"prompt_tokens":5,"completion_tokens":40,"total_tokens":45}}"#);
+        let u = p.finish().usage;
+        assert_eq!(u.reasoning_tokens, Some(30), "40 x 30 / 40");
+        assert!(u.reasoning_estimated);
+    }
+
+    #[test]
+    fn the_estimate_is_bounded_and_rounds_half_up() {
+        assert_eq!(estimated_reasoning(0, 10, 0), None, "nothing billed");
+        assert_eq!(estimated_reasoning(10, 0, 10), None, "no reasoning text");
+        assert_eq!(estimated_reasoning(10, 10, 0), Some(10), "all reasoning");
+        assert_eq!(estimated_reasoning(3, 1, 1), Some(2), "1.5 rounds up");
+        assert_eq!(estimated_reasoning(u64::MAX, u64::MAX, u64::MAX), Some(u64::MAX / 2 + 1));
+        assert_eq!(
+            split_reasoning_tags("a<reasoning>bc"),
+            (2, 1),
+            "an unclosed tag holds the rest"
+        );
+        assert_eq!(
+            split_reasoning_tags("x<reasoning>ab</reasoning>y<reasoning>c</reasoning>z"),
+            (3, 3)
+        );
+        assert_eq!(split_reasoning_tags("</reasoning>ab"), (0, 14), "a stray close is text");
+        assert_eq!(
+            split_reasoning_tags("<reasoning>\u{0436}\u{0436}</reasoning>\u{0436}"),
+            (2, 1),
+            "characters, not bytes"
+        );
+    }
+
+    #[test]
+    fn hostile_reasoning_text_never_panics_and_stays_within_the_output() {
+        let pieces = [
+            "<reasoning>",
+            "</reasoning>",
+            "<reas",
+            "oning>",
+            "\u{0436}",
+            "a",
+            "\"",
+            "\\",
+            "\n",
+            "",
+        ];
+        let mut seed: u64 = 0x2026_1210;
+        for round in 0..200 {
+            let mut text = String::new();
+            for _ in 0..(seed % 40) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                text.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let out = (seed >> 40) % 5000;
+            let body = serde_json::json!({
+                "choices": [{"index": 0, "message": {"content": text}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": out, "total_tokens": 7 + out}
+            });
+            let mut p = UsageParser::new();
+            p.feed(body.to_string().as_bytes());
+            let u = p.finish().usage;
+            assert_eq!(u.output_tokens, out, "round {round}");
+            if let Some(r) = u.reasoning_tokens {
+                assert!(r <= out, "round {round}: {r} > {out}");
+                assert!(u.reasoning_estimated);
+            }
+        }
+    }
+
     /// Invariant 148: the reasoning count is informational and prices
     /// nothing, so a usage with and without it costs the same.
     #[test]
@@ -2356,6 +2669,7 @@ mod tests {
                 cache_write_1h_tokens: 0,
                 tool_calls: Some(1),
                 reasoning_tokens: None,
+                reasoning_estimated: false,
             },
             truncated: false,
             complete: true,
