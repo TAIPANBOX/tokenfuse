@@ -1696,7 +1696,7 @@ run_case "seller: ProviderName read off the model again" fail \
 
 run_case "seller: a Bedrock host is not recognized" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
-	"$(py 'edit("crates/gateway/src/billingparty.rs", "    if aws && host.split(\x27.\x27).any(|label| label.starts_with(\"bedrock\")) {", "    if false {")')" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    if aws && host.split(\x27.\x27).any(|label| label.starts_with(\"bedrock\")) {", "    if aws && host.is_empty() {")')" \
 	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
 
 run_case "seller: a look-alike host is taken for AWS" fail \
