@@ -1726,7 +1726,7 @@ run_case "seller: an unusable override is accepted" fail \
 
 run_case "seller: a Bedrock host under api.aws is not recognized" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
-	"$(py 'edit("crates/gateway/src/billingparty.rs", "\".amazonaws.com.cn\", \".api.aws\"]", "\".amazonaws.com.cn\"]")')" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    \".api.aws\",\n", "")')" \
 	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
 
 run_case "seller: the European Sovereign Cloud is not recognized" fail \
