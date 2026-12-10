@@ -1006,6 +1006,59 @@ async fn serve() {
     // The provider key the gateway holds for the upstream, if the operator gave one (invariant
     // 122). Refuses to start on a key file it cannot use.
     let upstream_key = upstream_key_from_env(upstream_url.is_some(), wire);
+    // Invariant 158: the party that sells and invoices this gateway's upstream,
+    // from its configuration (TOKENFUSE_UPSTREAM_PROVIDER, else the upstream's
+    // host), later stamped on every trace row so the FOCUS export names AWS,
+    // not the model's vendor, for a Bedrock call. Set and unusable, it refuses
+    // to start, before anything else is opened.
+    let upstream_seller = match tokenfuse_gateway::billingparty::from_config(
+        std::env::var(tokenfuse_gateway::billingparty::OVERRIDE_VAR)
+            .ok()
+            .as_deref(),
+        upstream_url.as_deref(),
+    ) {
+        Ok(Some(name)) => {
+            tracing::info!(provider = %name, "the upstream's seller and invoice issuer, written on every trace row");
+            Some(name)
+        }
+        Ok(None) => {
+            // Invariant 158: an upstream this gateway does not recognize (a custom domain, a
+            // CNAME, a proxy, an IP address) leaves every row naming the model's vendor as
+            // seller and invoice issuer, which is wrong when a cloud sells it. Said loudly,
+            // naming the host, unless there is no upstream at all (the stub).
+            if let Some(url) = upstream_url.as_deref() {
+                let host = reqwest::Url::parse(url.trim())
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_string))
+                    .unwrap_or_else(|| "an unparsable URL".to_string());
+                tracing::warn!(
+                    %host,
+                    "TOKENFUSE_UPSTREAM's host is not one this gateway recognizes as a seller; \
+                     the FOCUS export names the model's vendor as ProviderName and \
+                     InvoiceIssuerName. Behind a custom domain, a CNAME, a proxy or an IP \
+                     address in front of a cloud, set TOKENFUSE_UPSTREAM_PROVIDER"
+                );
+            }
+            None
+        }
+        Err(e) => {
+            eprintln!("tokenfuse: refusing to start: {e}");
+            std::process::exit(2);
+        }
+    };
+    // The invoice issuer, when the operator names it apart from the seller
+    // (TOKENFUSE_UPSTREAM_INVOICE_ISSUER); unset, the seller issues it.
+    let upstream_issuer = match tokenfuse_gateway::billingparty::invoice_issuer_from_config(
+        std::env::var(tokenfuse_gateway::billingparty::INVOICE_ISSUER_VAR)
+            .ok()
+            .as_deref(),
+    ) {
+        Ok(issuer) => issuer,
+        Err(e) => {
+            eprintln!("tokenfuse: refusing to start: {e}");
+            std::process::exit(2);
+        }
+    };
     let provider: Arc<dyn Provider> = match (upstream, allow_stub) {
         (Some(url), _) => {
             tracing::info!(%url, "forwarding to real upstream");
@@ -1701,6 +1754,15 @@ async fn serve() {
                 second: cloud,
             });
         }
+    }
+    // Invariant 158: every record names the upstream's seller and, when named
+    // apart, its invoice issuer, both decided above.
+    if upstream_seller.is_some() || upstream_issuer.is_some() {
+        sink = Arc::new(tokenfuse_gateway::sink::ProviderNameSink::from_parts(
+            sink,
+            upstream_seller,
+            upstream_issuer,
+        ));
     }
     state = state.with_sink(sink);
 

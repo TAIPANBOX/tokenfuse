@@ -199,7 +199,8 @@
       "x_cache_read_tokens",
       "x_cache_write_tokens",
       "x_cache_write_1h_tokens",
-      "x_reasoning_tokens"
+      "x_reasoning_tokens",
+      "x_reasoning_basis"
     ],
     "spec_1_5": {
       "columns": [
@@ -238,7 +239,8 @@
         "x_price_basis",
         "x_pii_findings",
         "x_reasoning_tokens",
-        "x_cache_write_1h_tokens"
+        "x_cache_write_1h_tokens",
+        "x_reasoning_basis"
       ],
       "flag": "--spec 1.5",
       "rows": "one per token kind of a call: input uncached, input cache read, input cache write, output",
@@ -6137,6 +6139,21 @@
         "name": "reasoning_tokens",
         "nullable": true,
         "type": "UInt64"
+      },
+      {
+        "name": "reasoning_basis",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "provider_name",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "invoice_issuer_name",
+        "nullable": true,
+        "type": "Utf8"
       }
     ],
     "write_schema": [
@@ -6269,6 +6286,21 @@
         "name": "reasoning_tokens",
         "nullable": true,
         "type": "UInt64"
+      },
+      {
+        "name": "reasoning_basis",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "provider_name",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "invoice_issuer_name",
+        "nullable": true,
+        "type": "Utf8"
       }
     ]
   }
