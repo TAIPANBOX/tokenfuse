@@ -30,7 +30,10 @@
 //! the standard one, carry the standard (dearer) one. DeepSeek bills by time of
 //! day; the row is the peak rate.
 
-use tokenfuse_core::{CacheFloor, LongContext, Microusd, ModelPrice, PriceBook};
+use tokenfuse_core::{
+    AfterRetirement, CacheFloor, Day, Lifecycle, LongContext, Microusd, ModelPrice, PriceBook,
+    Retirement,
+};
 
 /// A Claude model's list rate (USD per Mtok: input, output, cache read,
 /// 5-minute cache write; the 1-hour write is the derived 1.6x, which is
@@ -1106,7 +1109,162 @@ pub fn default_price_book() -> PriceBook {
         book.insert(*id, rates(*r));
     }
     insert_cache_floors(&mut book);
+    insert_lifecycles(&mut book);
     book
+}
+
+/// What a vendor does with a retired id, as [`RETIREMENTS`] writes it.
+enum Then {
+    /// The vendor serves the id with this model and bills its price.
+    ServedBy(&'static str),
+    /// The vendor refuses the id (404); the recommended replacement, if any.
+    Refused(Option<&'static str>),
+}
+
+/// Every retirement a vendor has announced for an id the book prices
+/// (invariant 156), read 2026-12-09. `None` for the date is a retirement
+/// already in effect when it was read; a date is the vendor's earliest ("no
+/// earlier than"). Every other row is [`Lifecycle::NotAnnounced`].
+///
+/// - **Gemini API** (<https://aistudio.google.com/docs/deprecations>): it
+///   reroutes a retired id to its replacement and bills the replacement's
+///   price. `gemini-2.5-pro` and `gemini-2.5-flash` were shut down on
+///   2026-12-01; their rows already carry the replacement's rate, so the step
+///   changes the figure only through the replacement's own dated price.
+/// - **Vertex AI** (`google/` ids, Google Cloud's model-versions page): a
+///   retired model is refused. Gemini 2.5 Pro, Flash and Flash-Lite since
+///   2026-10-20; 3.6 and 3.7 Flash from 2027-01-28, replacement Gemini 4
+///   Hydrogen.
+/// - **OpenAI** (<https://developers.openai.com/api/docs/deprecations>): a
+///   shut-down model is refused. The `openai/` names on OpenRouter are not
+///   listed: OpenRouter may keep serving them through another provider.
+/// - **Anthropic** (<https://platform.claude.com/docs/en/about-claude/model-deprecations>):
+///   a retired model answers 404 on the Claude API. Only the Claude API's own
+///   ids are listed; Bedrock, Google Cloud and OpenRouter announce their own
+///   dates, and Sonnet 4.5 is still sold on Bedrock.
+const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
+    (
+        "gemini-2.5-pro",
+        Some(Day::new(2026, 12, 1)),
+        Then::ServedBy("gemini-3.8-flash"),
+    ),
+    (
+        "gemini-2.5-flash",
+        Some(Day::new(2026, 12, 1)),
+        Then::ServedBy("gemini-3.5-flash-lite"),
+    ),
+    ("gemini-3.7-flash", None, Then::ServedBy("gemini-3.8-flash")),
+    ("gemini-3.5-flash", None, Then::ServedBy("gemini-3.6-flash")),
+    (
+        "gemini-3.1-flash-lite",
+        Some(Day::new(2027, 5, 7)),
+        Then::ServedBy("gemini-3.5-flash-lite"),
+    ),
+    (
+        "gemini-4-argon",
+        Some(Day::new(2026, 12, 15)),
+        Then::ServedBy("gemini-4-carbon"),
+    ),
+    (
+        "google/gemini-2.5-pro",
+        Some(Day::new(2026, 10, 20)),
+        Then::Refused(Some("google/gemini-3.8-flash")),
+    ),
+    (
+        "google/gemini-2.5-flash",
+        Some(Day::new(2026, 10, 20)),
+        Then::Refused(Some("google/gemini-3.5-flash")),
+    ),
+    (
+        "google/gemini-2.5-flash-lite",
+        Some(Day::new(2026, 10, 20)),
+        Then::Refused(Some("google/gemini-3.5-flash-lite")),
+    ),
+    (
+        "google/gemini-3.6-flash",
+        Some(Day::new(2027, 1, 28)),
+        Then::Refused(Some("google/gemini-4-hydrogen")),
+    ),
+    (
+        "google/gemini-3.7-flash",
+        Some(Day::new(2027, 1, 28)),
+        Then::Refused(Some("google/gemini-4-hydrogen")),
+    ),
+    (
+        "gpt-4o",
+        Some(Day::new(2027, 1, 14)),
+        Then::Refused(Some("gpt-6-luna")),
+    ),
+    (
+        "gpt-4o-mini",
+        Some(Day::new(2027, 1, 14)),
+        Then::Refused(Some("gpt-6-luna")),
+    ),
+    (
+        "gpt-4.1",
+        Some(Day::new(2027, 1, 14)),
+        Then::Refused(Some("gpt-6-luna")),
+    ),
+    (
+        "gpt-4.1-mini",
+        Some(Day::new(2027, 1, 14)),
+        Then::Refused(Some("gpt-6-luna")),
+    ),
+    ("o1", Some(Day::new(2026, 10, 23)), Then::Refused(None)),
+    (
+        "gpt-4.1-nano",
+        Some(Day::new(2026, 10, 23)),
+        Then::Refused(None),
+    ),
+    (
+        "claude-opus-4-5",
+        Some(Day::new(2027, 1, 22)),
+        Then::Refused(Some("claude-opus-5-5")),
+    ),
+    (
+        "claude-opus-4-5-20251101",
+        Some(Day::new(2027, 1, 22)),
+        Then::Refused(Some("claude-opus-5-5")),
+    ),
+    (
+        "claude-sonnet-4-5",
+        Some(Day::new(2026, 11, 30)),
+        Then::Refused(None),
+    ),
+    (
+        "claude-sonnet-4-5-20250929",
+        Some(Day::new(2026, 11, 30)),
+        Then::Refused(None),
+    ),
+];
+
+/// Every row's lifecycle (invariant 156): [`RETIREMENTS`] where a vendor has
+/// announced one, [`Lifecycle::NotAnnounced`] for the rest.
+/// `every_row_in_the_shipped_book_has_a_lifecycle` holds that none is left
+/// without one.
+fn insert_lifecycles(book: &mut PriceBook) {
+    let ids: Vec<String> = book
+        .entries()
+        .into_iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    for id in &ids {
+        book.insert_lifecycle(id, Lifecycle::NotAnnounced);
+    }
+    for (id, on, then) in RETIREMENTS {
+        let (then, replacement) = match then {
+            Then::ServedBy(t) => (AfterRetirement::ServedBy(t.to_string()), None),
+            Then::Refused(r) => (AfterRetirement::Refused, r.map(str::to_string)),
+        };
+        book.insert_lifecycle(
+            id,
+            Lifecycle::Retires(Retirement {
+                on: *on,
+                then,
+                replacement,
+            }),
+        );
+    }
 }
 
 /// Every row's cache floor (invariant 155). Claude's are set in the loop that
@@ -2285,6 +2443,209 @@ mod tests {
             .collect();
         assert!(book.entries().len() > 150, "the shipped book was read");
         assert!(missing.is_empty(), "no cache floor: {missing:?}");
+    }
+
+    /// Invariant 156: no row in the shipped book is left without a lifecycle,
+    /// so the book answers "is this model retiring, and what happens then"
+    /// for every id it prices.
+    #[test]
+    fn every_row_in_the_shipped_book_has_a_lifecycle() {
+        let book = default_price_book();
+        let missing: Vec<&str> = book
+            .entries()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| book.lifecycle(id).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no lifecycle: {missing:?}");
+        let unpriced: Vec<&str> = RETIREMENTS
+            .iter()
+            .map(|(id, _, _)| *id)
+            .filter(|id| !book.is_known(id))
+            .collect();
+        assert!(
+            unpriced.is_empty(),
+            "a retirement for an unpriced id: {unpriced:?}"
+        );
+    }
+
+    /// Every reroute ends at an id the book prices with no retirement of its
+    /// own announced as a reroute (no chain, no cycle), and every named
+    /// replacement is priced.
+    #[test]
+    fn every_reroute_ends_at_a_priced_id_and_every_replacement_is_priced() {
+        let book = default_price_book();
+        let mut wrong = Vec::new();
+        for (id, l) in book.lifecycle_entries() {
+            if let Lifecycle::Retires(r) = l {
+                if let AfterRetirement::ServedBy(t) = &r.then {
+                    if !book.is_known(t) {
+                        wrong.push(format!("{id} -> {t}: unpriced"));
+                    }
+                    if let Some(Lifecycle::Retires(Retirement {
+                        then: AfterRetirement::ServedBy(next),
+                        ..
+                    })) = book.lifecycle(t)
+                    {
+                        wrong.push(format!("{id} -> {t} -> {next}: a chain"));
+                    }
+                }
+                if let Some(rep) = &r.replacement {
+                    if !book.is_known(rep) {
+                        wrong.push(format!("{id}: replacement {rep} unpriced"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The retirements written out by hand from the vendors' pages read
+    /// 2026-12-09: `(id, date or None for in effect, served-by or None for a
+    /// refusal, replacement)`.
+    #[test]
+    fn retirements_are_the_vendors_written_out_by_hand() {
+        let book = default_price_book();
+        let d = |y, m, dd| Some(Day::new(y, m, dd));
+        type Want = (
+            &'static str,
+            Option<Day>,
+            Option<&'static str>,
+            Option<&'static str>,
+        );
+        let want: &[Want] = &[
+            (
+                "gemini-2.5-pro",
+                d(2026, 12, 1),
+                Some("gemini-3.8-flash"),
+                None,
+            ),
+            (
+                "gemini-2.5-flash",
+                d(2026, 12, 1),
+                Some("gemini-3.5-flash-lite"),
+                None,
+            ),
+            ("gemini-3.7-flash", None, Some("gemini-3.8-flash"), None),
+            ("gemini-3.5-flash", None, Some("gemini-3.6-flash"), None),
+            (
+                "gemini-3.1-flash-lite",
+                d(2027, 5, 7),
+                Some("gemini-3.5-flash-lite"),
+                None,
+            ),
+            (
+                "gemini-4-argon",
+                d(2026, 12, 15),
+                Some("gemini-4-carbon"),
+                None,
+            ),
+            (
+                "google/gemini-2.5-pro",
+                d(2026, 10, 20),
+                None,
+                Some("google/gemini-3.8-flash"),
+            ),
+            (
+                "google/gemini-3.6-flash",
+                d(2027, 1, 28),
+                None,
+                Some("google/gemini-4-hydrogen"),
+            ),
+            (
+                "google/gemini-3.7-flash",
+                d(2027, 1, 28),
+                None,
+                Some("google/gemini-4-hydrogen"),
+            ),
+            ("gpt-4o", d(2027, 1, 14), None, Some("gpt-6-luna")),
+            ("gpt-4.1-mini", d(2027, 1, 14), None, Some("gpt-6-luna")),
+            ("o1", d(2026, 10, 23), None, None),
+            ("gpt-4.1-nano", d(2026, 10, 23), None, None),
+            (
+                "claude-opus-4-5",
+                d(2027, 1, 22),
+                None,
+                Some("claude-opus-5-5"),
+            ),
+            ("claude-sonnet-4-5-20250929", d(2026, 11, 30), None, None),
+        ];
+        let mut wrong = Vec::new();
+        for (id, on, served_by, replacement) in want {
+            let got = match book.lifecycle(id) {
+                Some(Lifecycle::Retires(r)) => (
+                    r.on,
+                    match &r.then {
+                        AfterRetirement::ServedBy(t) => Some(t.as_str()),
+                        AfterRetirement::Refused => None,
+                    },
+                    r.replacement.as_deref(),
+                ),
+                other => {
+                    wrong.push(format!("{id}: {other:?}"));
+                    continue;
+                }
+            };
+            if got != (*on, *served_by, *replacement) {
+                wrong.push(format!("{id}: got {got:?}"));
+            }
+        }
+        // Not announced: a current model, an OpenRouter twin of a retiring
+        // OpenAI model, Sonnet 4.5 on Bedrock, and 2.5 Flash-Lite on the
+        // Gemini API.
+        for id in [
+            "gpt-6-luna",
+            "openai/gpt-4o",
+            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "gemini-2.5-flash-lite",
+        ] {
+            if book.lifecycle(id) != Some(&Lifecycle::NotAnnounced) {
+                wrong.push(format!("{id}: {:?}, none announced", book.lifecycle(id)));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// `gemini-2.5-pro` on the Gemini API is billed as `gemini-3.8-flash`
+    /// after 2026-12-01: through the step, the row follows its replacement.
+    #[test]
+    fn a_rerouted_gemini_id_is_priced_as_its_replacement_after_the_date() {
+        let book = default_price_book();
+        let u = Usage {
+            input_tokens: 2_900,
+            ..Usage::default()
+        };
+        let after = Day::new(2026, 12, 2).latest_millis();
+        // The row already carries 3.8 Flash's rate, so the two costs agree on
+        // any date: this pins the row, not the reroute. The reroute is held by
+        // the served-by answer below, the 3.1 Flash-Lite step at the end, and
+        // `tests/it/retired_models.rs`'s book whose rates differ.
+        assert_eq!(book.price("gemini-2.5-pro"), book.price("gemini-3.8-flash"));
+        assert_eq!(
+            book.cost_at("gemini-2.5-pro", &u, after),
+            book.cost_at("gemini-3.8-flash", &u, after)
+        );
+        assert_eq!(
+            book.served_by_at("gemini-2.5-pro", after).as_deref(),
+            Some("gemini-3.8-flash")
+        );
+        assert_eq!(book.served_by_at("gemini-3.1-flash-lite", after), None);
+        // A reroute between different rates: 3.1 Flash-Lite (0.25 / 1.50) is
+        // served by 3.5 Flash-Lite (0.30 / 2.50) from 2027-05-07.
+        let later = Day::new(2027, 5, 8).latest_millis();
+        let lite = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        assert_eq!(
+            book.cost_at("gemini-3.1-flash-lite", &lite, after),
+            Some(Microusd(1_750_000))
+        );
+        assert_eq!(
+            book.cost_at("gemini-3.1-flash-lite", &lite, later),
+            Some(Microusd(2_800_000))
+        );
     }
 
     /// Every id the floor tables name is an id the book prices, so a typo in a

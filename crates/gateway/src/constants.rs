@@ -294,6 +294,9 @@ fn price_book() -> serde_json::Value {
             .into_iter()
             .map(|(model, f)| json!({ "model": model, "min_prompt_tokens": f.tokens() }))
             .collect::<Vec<_>>(),
+        // Invariant 156, additive: every row's retirement as the vendor
+        // announced it, `not_announced` where it announced none.
+        "lifecycle": crate::modelwatch::lifecycle_rows(&book),
     })
 }
 
@@ -625,6 +628,33 @@ mod tests {
             floor("deepseek-flash"),
             Some(serde_json::json!({"model": "deepseek-flash", "min_prompt_tokens": null}))
         );
+    }
+
+    /// Invariant 156: every row's lifecycle is published, one per priced id,
+    /// sorted; a reroute and a refusal written out by hand.
+    #[test]
+    fn lifecycles_are_published_beside_the_rates() {
+        let doc = document();
+        let rows = doc["price_book"]["lifecycle"].as_array().unwrap();
+        assert_eq!(
+            rows.len(),
+            doc["price_book"]["models"].as_array().unwrap().len(),
+            "one lifecycle per priced id"
+        );
+        let row = |id: &str| rows.iter().find(|r| r["model"] == id).cloned().unwrap();
+        assert_eq!(
+            row("gemini-2.5-pro"),
+            serde_json::json!({"model": "gemini-2.5-pro", "status": "retires",
+                "retires_on": "2026-12-01", "after": "served_by",
+                "served_by": "gemini-3.8-flash", "replacement": null})
+        );
+        assert_eq!(
+            row("gpt-4o"),
+            serde_json::json!({"model": "gpt-4o", "status": "retires",
+                "retires_on": "2027-01-14", "after": "refused",
+                "served_by": null, "replacement": "gpt-6-luna"})
+        );
+        assert_eq!(row("gpt-6-luna")["status"], "not_announced");
     }
 
     /// The FOCUS export's columns are what a FinOps console reads (CostCrew's

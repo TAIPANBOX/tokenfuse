@@ -237,6 +237,42 @@ impl Router {
         max_tokens: Option<u64>,
         completions: u64,
     ) -> RouteDecision {
+        self.route_with(requested_model, task_class, |model: &str| {
+            estimate_cost(prices, model, body_len, max_tokens, completions)
+        })
+    }
+
+    /// [`Router::route`] with every candidate priced on the date the call is
+    /// admitted (invariant 156). The production path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_at(
+        &self,
+        requested_model: &str,
+        task_class: &str,
+        prices: &PriceBook,
+        body_len: usize,
+        max_tokens: Option<u64>,
+        completions: u64,
+        at_millis: i64,
+    ) -> RouteDecision {
+        self.route_with(requested_model, task_class, |model: &str| {
+            crate::estimate::estimate_cost_at(
+                prices,
+                model,
+                body_len,
+                max_tokens,
+                completions,
+                at_millis,
+            )
+        })
+    }
+
+    fn route_with(
+        &self,
+        requested_model: &str,
+        task_class: &str,
+        cost_of: impl Fn(&str) -> Option<Microusd>,
+    ) -> RouteDecision {
         let Some(rule) = self.resolve_class(task_class) else {
             return RouteDecision::kept(requested_model);
         };
@@ -248,10 +284,6 @@ impl Router {
         if eligible.is_empty() {
             return RouteDecision::kept(requested_model);
         }
-
-        let cost_of = |model: &str| -> Option<Microusd> {
-            estimate_cost(prices, model, body_len, max_tokens, completions)
-        };
 
         // A rule explicitly requiring a higher tier than the requested model
         // is known to provide is the one case the router picks something

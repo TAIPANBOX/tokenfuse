@@ -36,6 +36,7 @@ pub mod mcpclient;
 pub mod mcpdoor;
 pub mod mcpexposure_probe;
 pub mod mcpsession;
+pub mod modelwatch;
 pub mod obs;
 pub mod observedact;
 pub mod otel;

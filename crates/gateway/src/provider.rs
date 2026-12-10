@@ -30,11 +30,41 @@ use tokenfuse_core::Usage;
 /// an opening figure or a running total. See [`UsageParser::finish`] for what
 /// counts as the last word, and `crate::settle::settle_amount` for what a call
 /// is charged without it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedUsage {
     pub usage: Usage,
     pub truncated: bool,
     pub complete: bool,
+    /// The model names the provider said answered (invariant 156): an
+    /// OpenAI body's or chunk's `model`, an Anthropic message's `model` or
+    /// `message_start`'s `message.model`. Distinct, in the order first seen,
+    /// at most [`MAX_ANSWERED_MODELS`], each cut to [`MAX_MODEL_NAME_BYTES`].
+    pub answered_models: Vec<String>,
+}
+
+/// The most distinct answering model names one body is read for.
+pub const MAX_ANSWERED_MODELS: usize = 4;
+/// The longest answering model name kept, in bytes (cut at a character).
+pub const MAX_MODEL_NAME_BYTES: usize = 256;
+
+/// Note the model name an event carries, bounded and deduplicated.
+fn note_answered_model(names: &mut Vec<String>, v: &serde_json::Value) {
+    let name = v.get("model").and_then(|m| m.as_str()).or_else(|| {
+        v.get("message")
+            .and_then(|m| m.get("model"))
+            .and_then(|m| m.as_str())
+    });
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return;
+    };
+    let mut cut = name.len().min(MAX_MODEL_NAME_BYTES);
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let name = &name[..cut];
+    if names.len() < MAX_ANSWERED_MODELS && !names.iter().any(|n| n == name) {
+        names.push(name.to_string());
+    }
 }
 
 /// Shared slot filled with what the parser read once a provider stream ends or
@@ -250,6 +280,7 @@ impl UsageParser {
         let mut report = UsageReport::None;
         let mut closed = false;
         let mut whole_document = false;
+        let mut answered_models = Vec::new();
 
         let sse = split_sse_events(&text);
         if sse.saw_data_field {
@@ -265,12 +296,14 @@ impl UsageParser {
                     report = report.max(merge_usage(&mut usage, &mut netting, &v));
                     closed |= v.get("type").and_then(|t| t.as_str()) == Some("message_stop");
                     tool_calls.observe_streaming(&v);
+                    note_answered_model(&mut answered_models, &v);
                 }
             }
         } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim()) {
             // Non-streaming response: the whole body is one JSON object.
             merge_usage(&mut usage, &mut netting, &v);
             tool_calls.observe_non_streaming(&v);
+            note_answered_model(&mut answered_models, &v);
             whole_document = true;
         }
 
@@ -281,6 +314,7 @@ impl UsageParser {
             complete: whole_document
                 || report == UsageReport::Final
                 || (closed && report == UsageReport::Running),
+            answered_models,
         }
     }
 }
@@ -1104,7 +1138,7 @@ impl Provider for StubProvider {
             } else {
                 (usage, true)
             };
-            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete });
+            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete, answered_models: Vec::new() });
         };
 
         Ok(ProviderResponse {
@@ -1119,6 +1153,34 @@ impl Provider for StubProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Invariant 156: the parser keeps the model names the provider says
+    /// answered, from an OpenAI body or chunk and from Anthropic's
+    /// `message_start`, distinct, at most four, each cut to 256 bytes.
+    #[test]
+    fn the_answering_model_is_read_from_both_wires_and_bounded() {
+        let parse = |body: &str| {
+            let mut p = UsageParser::new();
+            p.feed(body.as_bytes());
+            p.finish().answered_models
+        };
+        assert_eq!(
+            parse(r#"{"model":"gpt-6-luna-2026-11-01","usage":{"prompt_tokens":1}}"#),
+            vec!["gpt-6-luna-2026-11-01".to_string()]
+        );
+        assert_eq!(
+            parse("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1}}}\n\n"),
+            vec!["claude-opus-5-5".to_string()]
+        );
+        let many: String = (0..9)
+            .map(|i| format!("data: {{\"model\":\"m{i}\"}}\n\ndata: {{\"model\":\"m{i}\"}}\n\n"))
+            .collect();
+        assert_eq!(parse(&many), vec!["m0", "m1", "m2", "m3"]);
+        let long = format!(r#"{{"model":"{}"}}"#, "\u{e9}".repeat(200));
+        let got = parse(&long);
+        assert!(got[0].len() <= MAX_MODEL_NAME_BYTES && got[0].starts_with('\u{e9}'));
+        assert!(parse(r#"{"model":""}"#).is_empty());
+    }
     use crate::pricebook::default_price_book;
     use axum::http::HeaderValue;
     use tokenfuse_core::{Microusd, ModelPrice};
@@ -1867,7 +1929,7 @@ mod tests {
         assert!(text.contains("message_start"));
         assert!(text.contains("[DONE]"));
         // Usage slot is populated after the stream is drained.
-        let parsed = resp.usage.lock().unwrap().unwrap();
+        let parsed = resp.usage.lock().unwrap().clone().unwrap();
         assert_eq!(parsed.usage.input_tokens, 100);
         assert_eq!(parsed.usage.output_tokens, 50);
         assert!(
@@ -2297,6 +2359,7 @@ mod tests {
             },
             truncated: false,
             complete: true,
+            answered_models: Vec::new(),
         };
         let mut seed: u64 = 0x2026_0918;
         for _ in 0..200 {
@@ -2691,7 +2754,7 @@ mod tests {
             };
             let resp = stub.send(HeaderMap::new(), Bytes::new()).await.unwrap();
             let _: Vec<_> = resp.body.collect().await;
-            let got = resp.usage.lock().unwrap().unwrap();
+            let got = resp.usage.lock().unwrap().clone().unwrap();
             assert_eq!(got.complete, want, "{body}");
         }
     }

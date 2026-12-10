@@ -46,6 +46,7 @@ impl Provider for StubOkProvider {
             usage,
             truncated: false,
             complete: true,
+            answered_models: Vec::new(),
         })));
         let chunk = Bytes::from_static(br#"{"stub":true}"#);
         let stream = futures::stream::once(async move { Ok(chunk) });
@@ -135,6 +136,7 @@ impl Provider for CapturingProvider {
             usage,
             truncated: false,
             complete: true,
+            answered_models: Vec::new(),
         })));
         let chunk = Bytes::from_static(b"data: {\"choices\":[]}\n\ndata: [DONE]\n\n");
         let stream = futures::stream::once(async move { Ok(chunk) });

@@ -47,19 +47,56 @@ pub fn estimate_cost(
     max_tokens: Option<u64>,
     completions: u64,
 ) -> Option<Microusd> {
-    let input_tokens = (body_len as u64) / CHARS_PER_TOKEN;
-    let output_tokens = output_cap_tokens(max_tokens, completions);
+    estimate_with(
+        |u: &Usage| prices.cost(model, u),
+        body_len,
+        max_tokens,
+        completions,
+    )
+}
 
-    let usage = Usage {
-        input_tokens,
-        output_tokens,
+/// [`estimate_cost`] for a call admitted at `at_millis` (invariant 156): the
+/// book's price on that date, a retired id priced as the model that serves
+/// it. Every production estimate goes through here.
+pub fn estimate_cost_at(
+    prices: &PriceBook,
+    model: &str,
+    body_len: usize,
+    max_tokens: Option<u64>,
+    completions: u64,
+    at_millis: i64,
+) -> Option<Microusd> {
+    estimate_with(
+        |u: &Usage| prices.cost_at(model, u, at_millis),
+        body_len,
+        max_tokens,
+        completions,
+    )
+}
+
+fn estimate_with(
+    price: impl Fn(&Usage) -> Option<Microusd>,
+    body_len: usize,
+    max_tokens: Option<u64>,
+    completions: u64,
+) -> Option<Microusd> {
+    price(&estimate_usage(body_len, max_tokens, completions)).map(with_margin)
+}
+
+/// The usage an estimate prices: the body length over [`CHARS_PER_TOKEN`] as
+/// input and the output cap as output. A settlement that falls back to the
+/// estimate prices this again at its own instants (invariant 156).
+pub fn estimate_usage(body_len: usize, max_tokens: Option<u64>, completions: u64) -> Usage {
+    Usage {
+        input_tokens: (body_len as u64) / CHARS_PER_TOKEN,
+        output_tokens: output_cap_tokens(max_tokens, completions),
         ..Default::default()
-    };
+    }
+}
 
-    prices.cost(model, &usage).map(|raw| {
-        // Apply the conservative margin.
-        Microusd((raw.0 as f64 * MARGIN).ceil() as i64)
-    })
+/// A raw estimate with the conservative margin applied.
+pub fn with_margin(raw: Microusd) -> Microusd {
+    Microusd((raw.0 as f64 * MARGIN).ceil() as i64)
 }
 
 #[cfg(test)]
