@@ -604,7 +604,7 @@ pub fn refusal_event(
         "message": reason,
         "retryable": false,
     });
-    // Invariant 161: the call was settled before the refusal, and a stream's
+    // Invariant 162: the call was settled before the refusal, and a stream's
     // headers left before the price was known, so the event names it, in the
     // format of `x-fuse-cost-usd`.
     if let (Some(cost), Some(e)) = (charged, error.as_object_mut()) {
@@ -632,7 +632,7 @@ pub fn refusal_event(
 mod tests {
     use super::*;
 
-    /// Invariant 161: the refusal names what the call cost when the gateway
+    /// Invariant 162: the refusal names what the call cost when the gateway
     /// knows it, on both wires, and says nothing of a price it does not know.
     #[test]
     fn a_refusal_event_names_the_price_it_was_charged() {

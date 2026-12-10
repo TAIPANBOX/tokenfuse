@@ -300,6 +300,18 @@ fn price_book() -> serde_json::Value {
         // Invariant 157, additive: when each row's price ends and the dated
         // prices that follow, `not_announced` where the vendor announced none.
         "schedule": crate::pricebookreport::schedule_rows(&book),
+        // Invariant 161, additive: the vendor page and the day behind each
+        // row's three answers, and what the page says where it gives no
+        // number or date.
+        "answers": book
+            .entries()
+            .into_iter()
+            .map(|(model, _)| {
+                let mut row = json!(crate::pricebook::answers(&book, model));
+                row["model"] = json!(model);
+                row
+            })
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -631,6 +643,35 @@ mod tests {
             floor("deepseek-flash"),
             Some(serde_json::json!({"model": "deepseek-flash", "min_prompt_tokens": null}))
         );
+    }
+
+    /// Invariant 161: every row's three answers are published, one per
+    /// priced id, each with the vendor page and the day it was read.
+    #[test]
+    fn answers_are_published_beside_the_rates() {
+        let doc = document();
+        let rows = doc["price_book"]["answers"].as_array().unwrap();
+        assert_eq!(
+            rows.len(),
+            doc["price_book"]["models"].as_array().unwrap().len(),
+            "one set of answers per priced id"
+        );
+        let row = |id: &str| rows.iter().find(|r| r["model"] == id).cloned().unwrap();
+        let page = |url: &str| serde_json::json!({"url": url, "read": "2026-12-10"});
+        assert_eq!(
+            row("gpt-4o"),
+            serde_json::json!({"model": "gpt-4o", "platform": "openai",
+                "schedule": {"source": page("https://developers.openai.com/api/docs/pricing"), "note": null},
+                "lifecycle": {"source": page("https://developers.openai.com/api/docs/deprecations"), "note": null},
+                "cache_floor": {"source": page("https://developers.openai.com/api/docs/guides/prompt-caching"),
+                    "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings"}})
+        );
+        assert_eq!(
+            row("gemini-3.8-flash")["cache_floor"]["note"],
+            serde_json::Value::Null
+        );
+        assert_eq!(row("gpt")["platform"], "illustrative");
+        assert_eq!(row("gpt")["schedule"]["source"], serde_json::Value::Null);
     }
 
     /// Invariant 156: every row's lifecycle is published, one per priced id,

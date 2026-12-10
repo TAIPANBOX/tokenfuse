@@ -8,7 +8,7 @@ Feature: An answer the provider was already paid for names its price
   @claude 2026-12-10, the shape this change was asked to take: every response
   the provider was paid for carries its price, a 403 or a 402 included. No
   402 is answered after the provider is asked, so a 402 is priced by nothing.
-  Invariant 161.
+  Invariant 162.
 
   # @test:a_buffered_refusal_after_the_answer_names_what_the_call_cost
   Scenario: A buffered answer refused after the provider answered names its price

@@ -3142,7 +3142,7 @@ async fn buffered_managed(
                 DependencyEffect::CallFailed,
                 &e.to_string(),
             );
-            // Invariant 161: the provider was paid, so the answer names it.
+            // Invariant 162: the provider was paid, so the answer names it.
             let answer = upstream_error(e);
             return match charged {
                 Some(actual) => {
@@ -3275,7 +3275,7 @@ async fn buffered_managed(
             unit,
         );
         match verdict {
-            // Invariant 161: the call was settled above, so the refusal names
+            // Invariant 162: the call was settled above, so the refusal names
             // what it cost, as the answer it withholds would have.
             ToolCallVerdict::Blocked(reason) => {
                 return with_price(
@@ -4207,7 +4207,7 @@ fn header_text(s: &str) -> String {
     out
 }
 
-/// Invariant 161: an answer the provider was already paid for names that
+/// Invariant 162: an answer the provider was already paid for names that
 /// price, whatever its status: what this call cost, what the run has spent,
 /// and whether the price came from the book or the fallback. The same three
 /// headers, in the same format, an answer that was let through carries.
@@ -8580,7 +8580,7 @@ pub(crate) mod tests {
         st
     }
 
-    /// Invariant 161's neighbour, measured 2026-12-10 (home-lab wave A): the
+    /// Invariant 163, measured 2026-12-10 (home-lab wave A): the
     /// growth detector's reason reads "context grew ≥2.0x ...", `≥` is not
     /// legal in a header value, and shadow mode puts that reason in
     /// `x-fuse-would-block`, so `Response::builder` failed and the `expect`
@@ -11591,7 +11591,7 @@ pub(crate) mod tests {
         assert_eq!(found[0]["data"]["stage"], "response_body");
     }
 
-    /// Invariant 161: a 2xx whose body broke was charged (the estimate, or
+    /// Invariant 162: a 2xx whose body broke was charged (the estimate, or
     /// what the provider reported before breaking), so the 502 that tells the
     /// caller names that price and the run's spend, as a whole answer does.
     #[tokio::test]

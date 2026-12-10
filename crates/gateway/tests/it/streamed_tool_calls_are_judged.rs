@@ -614,7 +614,7 @@ async fn a_buffered_answer_the_gateway_cannot_parse_is_refused_after_untrusted_i
     );
 }
 
-// --- invariant 161: a refusal the provider was already paid for names its price ---
+// --- invariant 162: a refusal the provider was already paid for names its price ---
 
 /// One call on `run`, as [`post`], with the answer's headers kept.
 async fn post_with_headers(

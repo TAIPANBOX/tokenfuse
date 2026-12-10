@@ -6,7 +6,7 @@ Feature: A reason with a sign outside ASCII is a header, not a panic
   after the provider had been paid.
 
   @claude 2026-12-10, the shape asked for: no panic, and a cut at a character
-  boundary. Invariant 162.
+  boundary. Invariant 163.
 
   # @test:a_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_not_a_panic
   # @test:a_streamed_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_too

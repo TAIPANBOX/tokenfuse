@@ -1402,7 +1402,7 @@ run_case "cache-floor: a trace that cannot be read reported as empty" fail \
 
 run_case "cache-floor: the window floored while the page rounds it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::the_window_printed_is_the_window_scaled_by" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);", "    let days = (span / DAY_MILLIS).max(1);")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1)\n", "    (span / DAY_MILLIS).max(1)\n")')" \
 	"the_window_printed_is_the_window_scaled_by ... FAILED"
 
 run_case "cache-floor: a burst of calls read as reads" fail \
@@ -1425,6 +1425,26 @@ run_case "cache-floor: every padded call priced as a read" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.max(i64::MAX)")')" \
 	"a_sparse_workload_writes_on_every_call_and_padding_does_not_pay ... FAILED"
 
+run_case "cache-floor: the platform cache left out of what a call costs today" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        Some(ic) if reads && prompt >= ic.from_prompt_tokens => {", "        Some(ic) if reads && prompt > u64::MAX - ic.from_prompt_tokens => {")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: the platform model preferred to the counters" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            counted.min(own)", "            own")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: a padded read with no trailing window" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_padded_gemini_4_read_leaves_its_trailing_window_uncached" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let window = implicit.map_or(0, |ic| ic.uncached_tail_tokens);", "    let window = implicit.map_or(0, |_| 0);")')" \
+	"a_padded_gemini_4_read_leaves_its_trailing_window_uncached ... FAILED"
+
+run_case "cache-floor: the platform cache of the id, not of the model serving it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_platform_caches_of_the_gemini_api_are_named" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    implicit_cache(served.as_deref().unwrap_or(model))", "    implicit_cache(served.as_deref().map_or(model, |_| model))")')" \
+	"the_platform_caches_of_the_gemini_api_are_named ... FAILED"
+
 run_case "cache-floor: every padded call priced as a write" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dense_stream_reads_the_padded_prefix_on_every_call_but_the_first" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.min(0)")')" \
@@ -1432,7 +1452,7 @@ run_case "cache-floor: every padded call priced as a write" fail \
 
 run_case "cache-floor: the uncached tail not cut to the prompt" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "dynamic.min(c.prompt_tokens())", "dynamic.max(c.prompt_tokens().min(0))")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let dynamic = dynamic.min(prompt);", "    let dynamic = dynamic.max(prompt.min(0));")')" \
 	"a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt ... FAILED"
 
 run_case "cache-floor: a 1-hour write priced at the 5-minute rate" fail \
@@ -1455,10 +1475,51 @@ run_case "cache-floor: a hiding character written raw to the JSON" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        if is_hiding(c) && !c.is_ascii() {", "        if is_hiding(c) && !c.is_ascii() && c.is_ascii() {")')" \
 	"the_json_escapes_what_could_hide_text_and_keeps_the_id ... FAILED"
 
+# From the review of 2026-12-10 (the Inbox Hero figure of January read at
+# December's rate): a call priced at the undated row, a call judged by the
+# row's own floor after the vendor reroutes the id, every workload scaled by
+# the whole trace's window, and a read that does not refresh the prefix.
+run_case "cache-floor: a call priced at the undated row" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_inbox_hero_january_trace_is_priced_at_the_january_rate" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let p = book.rate_at(&c.model, &c.usage(), c.ts_millis)?;", "    let p = book.price(&c.model)?;")')" \
+	"the_inbox_hero_january_trace_is_priced_at_the_january_rate ... FAILED"
+
+run_case "cache-floor: a rerouted id judged by its own floor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        .and_then(|served| book.cache_floor(&served))", "        .and_then(|_: String| None::<CacheFloor>)")')" \
+	"a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day ... FAILED"
+
+run_case "cache-floor: every workload scaled by the whole trace" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "let own_first = a.calls.first().map_or(first, |c| c.ts_millis);", "let own_first = a.calls.first().map_or(first, |_| first);")')" \
+	"a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace ... FAILED"
+
+run_case "cache-floor: a read that does not refresh the prefix" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_read_refreshes_the_padded_prefix" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "                touched = Some(c.ts_millis);", "                if !reads {\n                    touched = Some(c.ts_millis);\n                }")')" \
+	"a_read_refreshes_the_padded_prefix ... FAILED"
+
+run_case "pricing: rate_at drifts from cost_at in a window" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::rate_at_bills_what_cost_at_charges" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::Window => current = dearer_for(usage, current, rate),", "                    Phase::Window => current = rate,")')" \
+	"rate_at_bills_what_cost_at_charges ... FAILED"
+
 run_case "cache-floor: the table's id cleaning reduced to spaces" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::every_hiding_or_field_forging_character_is_printed_as_a_question_mark" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let hidden = |c: char| is_hiding(c) || c.is_whitespace();", "    let hidden = |c: char| c.is_whitespace();")')" \
 	"every_hiding_or_field_forging_character_is_printed_as_a_question_mark ... FAILED"
+
+# A December trace scaled by December's rate past a step the book holds, and
+# a row that publishes its written floor without what its platform caches.
+run_case "cache-floor: the next rate change looked for before the trace" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let later = |d: &Day| d.earliest_millis() > after_millis;", "    let later = |d: &Day| d.earliest_millis() < after_millis;")')" \
+	"a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after ... FAILED"
+
+run_case "cache-floor: a row's platform cache judged by the id, not what serves it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::a_row_publishes_how_its_platform_caches_beside_the_written_floor" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().unwrap_or(id)),", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().map_or(id, |_| id)),")')" \
+	"a_row_publishes_how_its_platform_caches_beside_the_written_floor ... FAILED"
 
 # --- Bedrock eu-central-1 rows (invariant 79, 2026-12-09) ---------------------
 #
@@ -1501,7 +1562,7 @@ run_case "prices-dated: a comment naming the undated form" pass \
 
 run_case "prices-dated: an allowance that excuses nothing" fail \
 	"./scripts/production-prices-name-their-instant.sh" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "book.price(&c.model)", "book.price(&c.model.clone())")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "price_for(&rec.model, &usage)", "price_for(&rec.model.clone(), &usage)")')" \
 	"STALE ALLOWANCE"
 
 run_case "prices-dated: an undated call rustfmt split over lines" fail \
@@ -1672,6 +1733,73 @@ run_case "dated: a tier given after a tierless schedule" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused" \
 	"$(py 'edit("crates/core/src/pricing.rs", "            if steps.iter().any(|step| step.long.is_none()) {", "            if steps.iter().any(|step| step.long.is_none()) && model.is_empty() {")')" \
 	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
+
+# --- invariant 161: every row answers three questions from a page ----------
+#
+# A row whose platform no table names, and a platform whose page names no
+# number while its rows carry no note, each leave a row unanswered.
+run_case "answers: a row whose platform no table names" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "    } else if id.starts_with(\"kimi-\") {", "    } else if id.starts_with(\"kimi-x\") {")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: a row with no floor and no note" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        no_floor: Some(\"Z.ai caches automatically and names no minimum prompt length\"),", "        no_floor: None,")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+# A source whose address names no page, and a read date that is no date,
+# each leave an answer read from nowhere.
+run_case "answers: a source with no page" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        prices: \"https://docs.z.ai/guides/overview/pricing\",", "        prices: \"https://\",")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: a read date that is no date" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        name: \"zai\",\n        read: \"2026-12-10\",", "        name: \"zai\",\n        read: \"2026-02-30\",")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+# One platform's page left unread when every other was read again.
+run_case "answers: one platform's read date left behind the others" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        name: \"zai\",\n        read: \"2026-12-10\",", "        name: \"zai\",\n        read: \"2026-06-01\",")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: an OpenRouter row silent on its vendor's retirement" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::an_openrouter_id_names_its_vendors_announced_retirement" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        id.strip_prefix(\"anthropic/\").map(|m| m.replace(\x27.\x27, \"-\"))", "        id.strip_prefix(\"anthropic/\").map(|m| m.to_string())")')" \
+	"an_openrouter_id_names_its_vendors_announced_retirement ... FAILED"
+
+run_case "dated: Vertex 3.7 Flash without its standard-rate step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.7-flash\",\n        Day::new(2027, 1, 1),", "        \"google/gemini-3.5-flash\",\n        Day::new(2027, 1, 1),")')" \
+	"vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices ... FAILED"
+
+run_case "dated: Vertex 3.6 Flash without its standard-rate step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.6-flash\",\n        Day::new(2027, 1, 1),\n        (1_650_000", "        \"google/gemini-3.5-flash\",\n        Day::new(2027, 1, 1),\n        (1_650_000")')" \
+	"vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices ... FAILED"
+
+run_case "answers: a shutdown booked as a reroute" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::retirements_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        Then::Refused(Some(\"gemini-3.5-flash-lite\")),", "        Then::ServedBy(\"gemini-3.5-flash-lite\"),")')" \
+	"retirements_are_the_vendors_written_out_by_hand ... FAILED"
+
+run_case "dated: a reroute to a model priced apart adds no step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && (own_step || now == before) {")')" \
+	"a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before ... FAILED"
+
+run_case "dated: a reroute chain published at its last link's price" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_chain_of_reroutes_publishes_what_each_link_charges" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        let now = price_on(book, &chain[serving(d)].0, d)?;", "        let now = price_on(book, &via, d)?;")')" \
+	"a_chain_of_reroutes_publishes_what_each_link_charges ... FAILED"
+
+run_case "dated: a step published without its window" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::each_step_publishes_its_window_and_says_the_vendor_named_no_zone" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "                window_starts_utc: ts_millis_to_rfc3339(s.from.earliest_millis()),", "                window_starts_utc: ts_millis_to_rfc3339(s.from.latest_millis()),")')" \
+	"each_step_publishes_its_window_and_says_the_vendor_named_no_zone ... FAILED"
 
 run_case "dated: the dropped schedule's note names no rerouted id" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricefile::tests::an_operator_row_replaces_the_base_rate_and_drops_the_tier" \
@@ -3534,7 +3662,7 @@ run_case "anonymous refusals: an unnamed call spends the model's one fallback ev
 	"$(py 'edit("crates/gateway/src/proxy.rs", "    if event_agent_id.is_empty() {\n        st.note_price_fallback_unreported();", "    if false {\n        st.note_price_fallback_unreported();")')" \
 	"a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call ... FAILED"
 
-# Invariant 161: an answer the provider was paid for names its price. Three
+# Invariant 162: an answer the provider was paid for names its price. Three
 # product mutants, each silent: the buffered 403 losing its price headers, the
 # broken 2xx's 502 losing them, and the streamed refusal event losing cost_usd.
 run_case "a paid refusal: the buffered 403 names no price" fail \
@@ -3553,7 +3681,7 @@ run_case "a paid refusal: the streamed refusal event names no price" fail \
 	"$(py 'edit("crates/gateway/src/proxy.rs", "                        &reason,\n                        charged,\n                    ));", "                        &reason,\n                        charged.filter(|_| false),\n                    ));")')" \
 	"a_streamed_refusal_names_what_the_call_cost ... FAILED"
 
-# Invariant 162: header text is made legal. Two product mutants: the conversion
+# Invariant 163: header text is made legal. Two product mutants: the conversion
 # turned into the identity (a sign outside ASCII reaches the builder and panics),
 # and the streamed answer's would-block header set from the raw reason again.
 run_case "header text: the conversion lets a sign outside ASCII through" fail \
