@@ -1425,6 +1425,26 @@ run_case "cache-floor: every padded call priced as a read" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.max(i64::MAX)")')" \
 	"a_sparse_workload_writes_on_every_call_and_padding_does_not_pay ... FAILED"
 
+run_case "cache-floor: the platform cache left out of what a call costs today" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        Some(ic) if reads && prompt >= ic.from_prompt_tokens => {", "        Some(ic) if reads && prompt > u64::MAX - ic.from_prompt_tokens => {")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: the platform model preferred to the counters" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            counted.min(own)", "            own")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: a padded read with no trailing window" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_padded_gemini_4_read_leaves_its_trailing_window_uncached" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let window = implicit.map_or(0, |ic| ic.uncached_tail_tokens);", "    let window = implicit.map_or(0, |_| 0);")')" \
+	"a_padded_gemini_4_read_leaves_its_trailing_window_uncached ... FAILED"
+
+run_case "cache-floor: the platform cache of the id, not of the model serving it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_platform_caches_of_the_gemini_api_are_named" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    implicit_cache(served.as_deref().unwrap_or(model))", "    implicit_cache(model)")')" \
+	"the_platform_caches_of_the_gemini_api_are_named ... FAILED"
+
 run_case "cache-floor: every padded call priced as a write" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dense_stream_reads_the_padded_prefix_on_every_call_but_the_first" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.min(0)")')" \
@@ -1432,7 +1452,7 @@ run_case "cache-floor: every padded call priced as a write" fail \
 
 run_case "cache-floor: the uncached tail not cut to the prompt" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "dynamic.min(c.prompt_tokens())", "dynamic.max(c.prompt_tokens().min(0))")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let dynamic = dynamic.min(prompt);", "    let dynamic = dynamic.max(prompt.min(0));")')" \
 	"a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt ... FAILED"
 
 run_case "cache-floor: a 1-hour write priced at the 5-minute rate" fail \

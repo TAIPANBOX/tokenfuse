@@ -232,7 +232,10 @@ impl LongContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheFloor {
-    /// A prompt shorter than this many tokens is never cached.
+    /// The vendor writes that a prompt shorter than this many tokens is not
+    /// cached. A platform may cache more than its page says (`tokenfuse
+    /// cache-floor` prices the Gemini API as measured); the book keeps the
+    /// written figure.
     Tokens(u32),
     /// The vendor's page states no minimum, or says it varies by request.
     NotStated,

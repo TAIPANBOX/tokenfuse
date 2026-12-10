@@ -879,8 +879,11 @@ const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
 const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::Tokens(1_000);
 
 /// The minimum cacheable prompt (invariant 155) of every Gemini id in
-/// [`GEMINI_API`] and [`GEMINI`], in tokens. A prompt below it is never cached
-/// on that platform.
+/// [`GEMINI_API`] and [`GEMINI`], in tokens, as Google writes it. The Gemini
+/// API caches 3.8 Flash below it: on 2026-12-10 every repeated prompt from
+/// 2,540 tokens up, all but its last 2,030 to 2,041 tokens. The book keeps
+/// the written figure; `tokenfuse cache-floor` prices the measured behaviour
+/// (`cachefloor::implicit_cache`).
 ///
 /// - **Gemini API**: <https://ai.google.dev/gemini-api/docs/caching>, which
 ///   redirects to <https://aistudio.google.com/docs/caching>, read 2026-12-09:
