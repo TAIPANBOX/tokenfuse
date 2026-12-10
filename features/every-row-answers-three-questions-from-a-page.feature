@@ -58,3 +58,17 @@ Feature: Every row of the price book answers three questions from a vendor page
     And openai/o1, which OpenRouter's catalogue no longer lists
     When the book is asked when they retire
     Then the first two are not announced and openai/o1 is refused, replaced by openai/gpt-5.6-sol
+
+  # @test:an_openrouter_id_names_its_vendors_announced_retirement
+  Scenario: An OpenRouter id says when its model's own vendor retires it
+    Given openai/gpt-4o, which OpenRouter lists with no expiration date, while OpenAI shuts gpt-4o down on 2027-01-14
+    When the book is asked when openai/gpt-4o retires
+    Then it still answers not announced, from OpenRouter's catalogue
+    And its answer carries a note that the model's own vendor has announced a retirement
+    And an OpenRouter id whose vendor announced nothing carries no such note
+
+  # @test:every_row_answers_all_three_questions_from_a_page
+  Scenario: An answer read from nowhere fails the check
+    Given a platform whose page address names no page, or whose read date is no calendar day
+    When the check reads every row's answers
+    Then it fails, naming the row and the answer

@@ -475,11 +475,13 @@ type GeminiRate = (i64, i64, i64);
 ///   row is the non-global rate, the rule invariant 79 applies to Claude on
 ///   the clouds. The Gemini 2.5 tables list one rate.
 /// - **Introductory pricing.** Gemini 3.6, 3.7 and 3.8 Flash are "offered with
-///   introductory pricing" of 0.75 / 3.75 through 2026-12-31, "provided
-///   through 50% credits back on net spend"; the standard 1.50 / 7.50 (1.65 /
-///   8.25 non-global) is the rate billed before the credit and the only one
-///   from 2027-01-01. The row is the standard rate, so until the year ends it
-///   is twice what the credit leaves.
+///   introductory pricing" of 0.75 / 3.75 through 2026-12-31 (0.825 / 4.125
+///   non-global), "provided through 50% credits back on net spend"; the
+///   standard 1.50 / 7.50 (1.65 / 8.25 non-global) applies from 2027-01-01.
+///   The 3.8 and 3.7 Flash rows carry both: the introductory rate here, the
+///   standard one as a dated step in [`SCHEDULES`]. The 3.6 Flash row is the
+///   standard rate, so until the year ends it is twice what the credit
+///   leaves.
 /// - **Modality.** Rows price text input. Where a model lists audio input
 ///   above text (2.5 Flash 1.00, 2.5 Flash-Lite 0.30, 3.1 Flash-Lite 0.55
 ///   non-global) an audio prompt is under-charged; that operator sets the rate
@@ -525,11 +527,12 @@ const GEMINI: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
         (1_650_000, 8_250_000, 82_500),
         None,
     ),
-    // Gemini 3.8 Flash: standard 1.50 / 7.50, cached 0.15 global;
-    // 1.65 / 8.25, cached 0.165 non-global.
+    // Gemini 3.8 Flash: introductory 0.75 / 3.75, cached 0.075 global,
+    // 0.825 / 4.125 / 0.0825 non-global, through 2026-12-31; the standard
+    // rate from 2027-01-01 is its step in SCHEDULES.
     (
         "google/gemini-3.8-flash",
-        (1_650_000, 8_250_000, 165_000),
+        (825_000, 4_125_000, 82_500),
         None,
     ),
     // Gemini 3.8 Flash Cyber: as 3.8 Flash's standard rate.
@@ -538,10 +541,11 @@ const GEMINI: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
         (1_650_000, 8_250_000, 165_000),
         None,
     ),
-    // Gemini 3.7 Flash, 3.6 Flash: as 3.8 Flash.
+    // Gemini 3.7 Flash: as 3.8 Flash, with the same step. Gemini 3.6 Flash:
+    // the standard rate, 1.65 / 8.25 / 0.165 non-global.
     (
         "google/gemini-3.7-flash",
-        (1_650_000, 8_250_000, 165_000),
+        (825_000, 4_125_000, 82_500),
         None,
     ),
     (
@@ -1341,17 +1345,28 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
 /// week after it ended). For the Gemini API rows it also replaces the choice
 /// of invariant 99's decision 2 to carry the dearer of two dated rates: the
 /// introductory rate is the price until its date, and the standard rate the
-/// price after it. Vertex AI's 3.x Flash introductory rate is a credit
-/// returned on a bill at the standard rate, so those rows stay standard.
+/// price after it.
+///
+/// `@decided 2026-12-10`: Vertex AI's Gemini 3.8 and 3.7 Flash carry both
+/// dated prices its page lists, the introductory one through 2026-12-31 and
+/// the standard one from 2027-01-01, each read from that page. This replaces,
+/// for these two rows only, the choice of 2026-12-09 to hold Vertex AI's 3.x
+/// Flash at the standard rate because the introductory one is paid as a
+/// credit; Vertex AI's 3.6 Flash keeps that choice.
 ///
 /// - **Gemini API** (<https://aistudio.google.com/docs/pricing>):
 ///   `gemini-3.8-flash` and `gemini-3.6-flash` 0.75 / 3.75 / 0.075 to
 ///   2026-12-31, 1.50 / 7.50 / 0.15 from 2027-01-01. The ids rerouted to them
 ///   (2.5 Pro, 3.7 Flash to 3.8; 3.5 Flash to 3.6) follow through their
 ///   lifecycle.
-/// - **Vertex AI** (`google/`, non-global): Gemini 4 Neon's cache write 4.125
-///   and Hydrogen's 2.0625 from 2027-01-12 (3.75 and 1.875 global); until then
-///   no write fee is listed and a write is priced at the input rate.
+/// - **Vertex AI** (`google/`, non-global,
+///   <https://cloud.google.com/vertex-ai/generative-ai/pricing>, read
+///   2026-12-10): `google/gemini-3.8-flash` and `google/gemini-3.7-flash`
+///   0.825 / 4.125 / 0.0825 through 2026-12-31, 1.65 / 8.25 / 0.165 from
+///   2027-01-01 (0.75 and 1.50 a Mtok in global). Gemini 4 Neon's cache write
+///   4.125 and Hydrogen's 2.0625 from 2027-01-12 (3.75 and 1.875 global);
+///   until then no write fee is listed and a write is priced at the input
+///   rate.
 const SCHEDULES: &[(&str, Day, Rates)] = &[
     (
         "gemini-3.8-flash",
@@ -1362,6 +1377,16 @@ const SCHEDULES: &[(&str, Day, Rates)] = &[
         "gemini-3.6-flash",
         Day::new(2027, 1, 1),
         (1_500_000, 7_500_000, 150_000, 1_500_000, 1_500_000),
+    ),
+    (
+        "google/gemini-3.8-flash",
+        Day::new(2027, 1, 1),
+        (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000),
+    ),
+    (
+        "google/gemini-3.7-flash",
+        Day::new(2027, 1, 1),
+        (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000),
     ),
     (
         "google/gemini-4-neon",
@@ -1477,9 +1502,6 @@ fn insert_cache_floors(book: &mut PriceBook) {
     }
 }
 
-/// The day every page behind [`PLATFORMS`] was read in full.
-pub const ANSWERS_READ: &str = "2026-12-10";
-
 /// Where a row's answer was read: the vendor's page and the day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Source {
@@ -1520,6 +1542,10 @@ const NO_FLOOR_OPENAI: &str =
 /// The pages a platform's rows are answered from.
 struct Platform {
     name: &'static str,
+    /// The day this platform's three pages were last read in full,
+    /// `YYYY-MM-DD`. Each platform carries its own, so re-reading one
+    /// platform's pages moves one date.
+    read: &'static str,
     /// The price page: a dated price change would be announced here.
     prices: &'static str,
     /// The retirement page.
@@ -1533,7 +1559,7 @@ struct Platform {
 }
 
 /// Every platform the shipped book prices, with the pages its rows'
-/// answers come from, each read in full on [`ANSWERS_READ`].
+/// answers come from and the day they were read in full.
 ///
 /// - **OpenRouter** publishes, per id, today's rate and an
 ///   `expiration_date` (`null` for every `openai/` and `anthropic/` id the
@@ -1550,6 +1576,7 @@ struct Platform {
 const PLATFORMS: &[Platform] = &[
     Platform {
         name: "gemini-api",
+        read: "2026-12-10",
         prices: "https://aistudio.google.com/docs/pricing",
         lifecycle: "https://aistudio.google.com/docs/deprecations",
         cache: "https://aistudio.google.com/docs/caching",
@@ -1557,6 +1584,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "vertex-ai",
+        read: "2026-12-10",
         prices: "https://cloud.google.com/vertex-ai/generative-ai/pricing",
         lifecycle: "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions",
         cache: "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview",
@@ -1564,6 +1592,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "anthropic",
+        read: "2026-12-10",
         prices: "https://platform.claude.com/docs/en/about-claude/pricing",
         lifecycle: "https://platform.claude.com/docs/en/about-claude/model-deprecations",
         cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
@@ -1571,6 +1600,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "google-cloud-claude",
+        read: "2026-12-10",
         prices: "https://cloud.google.com/vertex-ai/generative-ai/pricing",
         lifecycle: "https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models",
         cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
@@ -1578,6 +1608,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "bedrock",
+        read: "2026-12-10",
         prices: "https://aws.amazon.com/bedrock/pricing/",
         lifecycle: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html",
         cache: "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
@@ -1585,6 +1616,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openrouter-anthropic",
+        read: "2026-12-10",
         prices: "https://openrouter.ai/api/v1/models",
         lifecycle: "https://openrouter.ai/api/v1/models",
         cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
@@ -1592,6 +1624,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openrouter-openai",
+        read: "2026-12-10",
         prices: "https://openrouter.ai/api/v1/models",
         lifecycle: "https://openrouter.ai/api/v1/models",
         cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -1599,6 +1632,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openai",
+        read: "2026-12-10",
         prices: "https://developers.openai.com/api/docs/pricing",
         lifecycle: "https://developers.openai.com/api/docs/deprecations",
         cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -1606,6 +1640,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "deepseek",
+        read: "2026-12-10",
         prices: "https://api-docs.deepseek.com/quick_start/pricing",
         lifecycle: "https://api-docs.deepseek.com/quick_start/pricing",
         cache: "https://api-docs.deepseek.com/guides/kv_cache",
@@ -1613,6 +1648,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "moonshot",
+        read: "2026-12-10",
         prices: "https://platform.kimi.ai/docs/pricing/chat",
         lifecycle: "https://platform.kimi.ai/docs/models",
         cache: "https://platform.kimi.ai/docs/guide/use-context-caching-feature-of-kimi-api",
@@ -1620,6 +1656,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "zai",
+        read: "2026-12-10",
         prices: "https://docs.z.ai/guides/overview/pricing",
         lifecycle: "https://docs.z.ai/guides/overview/pricing",
         cache: "https://docs.z.ai/guides/capabilities/cache",
@@ -1688,10 +1725,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
     let name = platform_of(id)?;
     let p = PLATFORMS.iter().find(|p| p.name == name)?;
     let read = |url| Answer {
-        source: Some(Source {
-            url,
-            read: ANSWERS_READ,
-        }),
+        source: Some(Source { url, read: p.read }),
         note: None,
     };
     let cache_floor = match floor {
@@ -1701,12 +1735,39 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
             ..read(p.cache)
         },
     };
+    let retires = |up: String| matches!(book.lifecycle(&up), Some(Lifecycle::Retires(_)));
+    let unannounced = matches!(book.lifecycle(id), Some(Lifecycle::NotAnnounced));
+    let lifecycle = if unannounced && upstream_of(id).is_some_and(retires) {
+        Answer {
+            note: Some(UPSTREAM_RETIRES),
+            ..read(p.lifecycle)
+        }
+    } else {
+        read(p.lifecycle)
+    };
     Some(RowAnswers {
         platform: p.name,
         schedule: read(p.prices),
-        lifecycle: read(p.lifecycle),
+        lifecycle,
         cache_floor,
     })
+}
+
+/// What an OpenRouter row answers on its lifecycle when OpenRouter lists no
+/// expiration date for it (its lifecycle is not announced) but the model's
+/// own vendor has announced a retirement.
+const UPSTREAM_RETIRES: &str =
+    "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform";
+
+/// The id an OpenRouter row's model has on its own vendor's platform
+/// (`openai/gpt-4o` is `gpt-4o`, `anthropic/claude-opus-4.5` is
+/// `claude-opus-4-5`), `None` for any other id.
+fn upstream_of(id: &str) -> Option<String> {
+    if let Some(m) = id.strip_prefix("openai/") {
+        Some(m.to_string())
+    } else {
+        id.strip_prefix("anthropic/").map(|m| m.replace('.', "-"))
+    }
 }
 
 /// The word a call's price basis is named by, `known` when `book` has a row
@@ -2902,6 +2963,34 @@ mod tests {
         }
     }
 
+    /// An `https://` address with a host that has a dot and a path after it.
+    fn names_a_page(url: &str) -> bool {
+        let Some(rest) = url.strip_prefix("https://") else {
+            return false;
+        };
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host_ok = host.contains('.') && !host.starts_with('.') && !host.ends_with('.');
+        host_ok && !path.trim_matches('/').is_empty()
+    }
+
+    /// A calendar day written `YYYY-MM-DD`, from 2026 on.
+    fn is_a_day(s: &str) -> bool {
+        let field = |r: std::ops::Range<usize>| s.get(r).and_then(|f| f.parse::<u32>().ok());
+        let shape = s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-';
+        let (Some(y), Some(m), Some(d)) = (field(0..4), field(5..7), field(8..10)) else {
+            return false;
+        };
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+        let days = match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap => 29,
+            2 => 28,
+            _ => return false,
+        };
+        shape && y >= 2026 && (1..=days).contains(&d)
+    }
+
     /// Invariant 158: every row of the shipped book answers all three
     /// questions (when its price ends, where calls go after it retires, the
     /// shortest prompt its platform caches) from a vendor page read on a
@@ -2926,7 +3015,7 @@ mod tests {
             ] {
                 match (ans.source, ans.note) {
                     (Some(src), _) => {
-                        if !src.url.starts_with("https://") || src.read != ANSWERS_READ {
+                        if !names_a_page(src.url) || !is_a_day(src.read) {
                             wrong.push(format!("{id}: {q} source {src:?}"));
                         }
                     }

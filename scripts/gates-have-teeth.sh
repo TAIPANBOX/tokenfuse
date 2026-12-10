@@ -1723,6 +1723,21 @@ run_case "answers: a source with no page" fail \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        prices: \"https://docs.z.ai/guides/overview/pricing\",", "        prices: \"https://\",")')" \
 	"every_row_answers_all_three_questions_from_a_page ... FAILED"
 
+run_case "answers: a read date that is no date" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        name: \"zai\",\n        read: \"2026-12-10\",", "        name: \"zai\",\n        read: \"2026-02-30\",")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: an OpenRouter row silent on its vendor's retirement" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::an_openrouter_id_names_its_vendors_announced_retirement" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        id.strip_prefix(\"anthropic/\").map(|m| m.replace(\x27.\x27, \"-\"))", "        id.strip_prefix(\"anthropic/\").map(|m| m.to_string())")')" \
+	"an_openrouter_id_names_its_vendors_announced_retirement ... FAILED"
+
+run_case "dated: Vertex 3.7 Flash without its standard-rate step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::vertex_3_8_and_3_7_flash_carry_their_introductory_and_standard_prices" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.7-flash\",\n        Day::new(2027, 1, 1),", "        \"google/gemini-3.6-flash\",\n        Day::new(2027, 1, 1),")')" \
+	"vertex_3_8_and_3_7_flash_carry_their_introductory_and_standard_prices ... FAILED"
+
 run_case "answers: a shutdown booked as a reroute" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::retirements_are_the_vendors_written_out_by_hand" \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        Then::Refused(Some(\"gemini-3.5-flash-lite\")),", "        Then::ServedBy(\"gemini-3.5-flash-lite\"),")')" \
