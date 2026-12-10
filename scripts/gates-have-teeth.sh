@@ -1442,7 +1442,7 @@ run_case "cache-floor: a padded read with no trailing window" fail \
 
 run_case "cache-floor: the platform cache of the id, not of the model serving it" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_platform_caches_of_the_gemini_api_are_named" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    implicit_cache(served.as_deref().unwrap_or(model))", "    implicit_cache(model)")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    implicit_cache(served.as_deref().unwrap_or(model))", "    implicit_cache(served.as_deref().map_or(model, |_| model))")')" \
 	"the_platform_caches_of_the_gemini_api_are_named ... FAILED"
 
 run_case "cache-floor: every padded call priced as a write" fail \
