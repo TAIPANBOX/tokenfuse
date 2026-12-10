@@ -2009,9 +2009,6 @@ mod tests {
             book.rate_at("old", &short, d3.latest_millis()),
             Some(p(0.5, 9.0, 0.05, 0.5))
         );
-        assert_eq!(
-            book.rate_at("old", &short, 0),
-            Some(p(3.0, 2.0, 0.3, 3.75))
-        );
+        assert_eq!(book.rate_at("old", &short, 0), Some(p(3.0, 2.0, 0.3, 3.75)));
     }
 }
