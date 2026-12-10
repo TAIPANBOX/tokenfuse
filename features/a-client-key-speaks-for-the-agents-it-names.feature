@@ -36,3 +36,18 @@ Feature: A client key speaks for one agent unless the identity map says it is sh
     When the gateway starts and a call names any agent the entry matches
     Then the call resolves as it did before
     And startup names the key as shared
+
+  # @test:a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker
+  # @test:a_call_naming_no_agent_is_not_refused_by_the_key_binding
+  Scenario: The MCP broker holds the same binding
+    Given a broker reading the same identity map, a static key bound to one agent
+    When a tools/call with that key names another agent
+    Then it is refused 403 identity_mismatch and nothing is forwarded
+    And the same key naming its own agent, or naming no agent, is served
+
+  # @test:startup_warnings_name_each_shared_key_and_a_strict_mode_that_does_not_refuse
+  # @test:with_strict_off_the_broker_lets_the_key_name_another_agent
+  Scenario: A mode that does not refuse is said at startup
+    Given a map that binds keys and a strict mode of off or warn
+    When the process starts
+    Then a warning says a key used with an agent it does not name is not refused

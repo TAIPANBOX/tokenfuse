@@ -63,3 +63,18 @@ Feature: Tool output on the OpenAI chat wire is tainted as it is on the Anthropi
     Given an answer whose tool call names no tool in any shape the gateway knows
     When the gateway judges the answer
     Then the call is judged as an unclassified action, not read as no call
+
+  # @test:an_answer_whose_call_is_not_in_the_request_marks_the_run_on_either_wire
+  # @test:a_function_answer_with_no_call_carries_its_tools_label
+  # @test:an_answer_whose_call_is_in_the_request_adds_nothing_new
+  Scenario: A tool's answer carries its tool's label even without its call
+    Given a conversation whose tool answer has no call in the request, on either wire
+    When the model then asks for an action the run's labels deny
+    Then the answer of a named function carries that function's label
+    And an answer whose tool nobody can name carries unclassified
+
+  # @test:an_injection_split_across_lines_or_parts_is_still_caught
+  Scenario: An instruction split across text parts is one sentence to the scan
+    Given a tool answer whose instruction is split across two text parts
+    When the gateway reads the conversation
+    Then the instruction raises suspected_injection

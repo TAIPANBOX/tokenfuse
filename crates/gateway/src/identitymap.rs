@@ -2003,7 +2003,10 @@ mod tests {
         .expect("loads");
         let w = shared.startup_warnings(StrictMode::Enforce);
         assert_eq!(w.len(), 1, "{w:?}");
-        assert!(w[0].contains("`agents`") && w[0].contains("is shared"), "{w:?}");
+        assert!(
+            w[0].contains("`agents`") && w[0].contains("is shared"),
+            "{w:?}"
+        );
 
         let one = IdentityMap::parse(
             r#"{"units": [{"id": "u"}],

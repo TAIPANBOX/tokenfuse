@@ -1211,7 +1211,10 @@ fn identity_contradicted(ctx: &CallContext) -> bool {
 fn key_binding_mismatch(st: &BrokerState, ctx: &CallContext) -> Option<&'static str> {
     let key_id = ctx.principal.strip_prefix("key:")?;
     let agent = attributed_agent(ctx)?;
-    st.identity.resolve(key_id, agent).mismatch.map(|m| m.reason)
+    st.identity
+        .resolve(key_id, agent)
+        .mismatch
+        .map(|m| m.reason)
 }
 
 /// Write the key's refusal down, once: one warn line and one

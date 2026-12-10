@@ -5239,8 +5239,7 @@ async fn a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker() {
     );
 
     // The same key naming its own agent is served as before.
-    let (status, body) =
-        call_as(&broker_url, Some("agent://acme.example/agents/r3-spender")).await;
+    let (status, body) = call_as(&broker_url, Some("agent://acme.example/agents/r3-spender")).await;
     assert_eq!(status, 200, "{body}");
     assert!(body["result"]["echo"].is_object(), "{body}");
 }
