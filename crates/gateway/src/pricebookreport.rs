@@ -236,11 +236,7 @@ fn followed(book: &PriceBook, model: &str) -> Option<(String, Vec<PriceStep>)> {
 
 /// A row's price and long-prompt tier as its schedule has them on day `d`
 /// (the latest step from `d` or before, else the row), by the vendor's date.
-fn price_on(
-    book: &PriceBook,
-    model: &str,
-    d: Day,
-) -> Option<(ModelPrice, Option<LongContext>)> {
+fn price_on(book: &PriceBook, model: &str, d: Day) -> Option<(ModelPrice, Option<LongContext>)> {
     let mut current = (book.price(model)?, book.long_context(model));
     if let Some(Schedule::Steps(steps)) = book.schedule(model) {
         for s in steps.iter().take_while(|s| s.from <= d) {
