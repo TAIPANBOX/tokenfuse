@@ -1135,13 +1135,44 @@ build)`, `cloud apns (feature build)`.
    an open residual until the run existed. The measurement is of that run and
    that image: an apt-get that stopped taking the flag would be a fix to the
    verb, not to the approach.
+
+   **The musl linker no longer comes from the snapshot service.** The release
+   workflow's two musl legs installed `musl-tools` with `apt-get --snapshot`,
+   and on 2026-12-09 and 2026-12-10 snapshot.ubuntu.com failed for hours (502
+   on one snapshot date, 500 and 503 on another), which held up every pull
+   request touching a workflow. A snapshot pins the archive, but it is still a
+   pin on one service being up. `@decided 2026-12-10`, paraphrased: the musl
+   linker comes from immutable pinned packages rather than a dated archive
+   service. The musl legs now link with zig through cargo-zigbuild: zig from
+   PyPI, `ziglang==X.Y.Z` with a `--hash=sha256:` per wheel in
+   `.github/requirements/ziglang.txt`, installed with `pip install
+   --require-hashes`, and cargo-zigbuild with `cargo install --version X.Y.Z
+   --locked`. Neither registry lets a published version be replaced, so the pin
+   names bytes rather than a service, and the hash makes pip refuse any other
+   bytes. The release workflow runs no apt step and carries no `APT_SNAPSHOT`;
+   ci.yml (the radar job's clang and libelf) and bench.yml (wrk) still use the
+   snapshot, as above. The release legs also assert, with `file` and `ldd`,
+   that both binaries are statically linked, because a linker change is what
+   could quietly undo the reason a musl binary is shipped.
+   `@claude` 2026-12-10, under delegated authority: zig 0.17.1 and
+   cargo-zigbuild 0.24.1, the newest stable releases on ziglang.org, PyPI and
+   crates.io that day; only the two manylinux wheels the runners use are
+   hashed, so any other platform's wheel is refused rather than trusted.
    *(gate: `scripts/pinned-installs.sh`; verified against eight mutants: a
    `cargo install` losing its version, one losing `--locked`, a `pip install`
    losing its `==`, an `apt-get install` losing its snapshot, a `runs-on` back
    to a `-latest` label, and two that must NOT fire, `rustup toolchain install`
    and the comment above the radar step which quotes the old unpinned command
    verbatim. The eighth takes the subject away: with no install command left it
-   must say it measured nothing rather than report OK)*
+   must say it measured nothing rather than report OK. Since 2026-12-10 it also
+   REQUIRES both musl-linker pins wherever `cargo zigbuild` runs, with nine
+   more teeth cases: zig installed without `--require-hashes`, the
+   requirements file losing its hashes, losing its `==`, zig installed by name
+   instead of from that file, zig from a download instead of PyPI,
+   cargo-zigbuild losing its version, losing `--locked`, and `cargo zigbuild`
+   running with the zig install or the cargo-zigbuild install removed. Red
+   first: the gate as it stood passed seven of those nine; the two
+   cargo-zigbuild cases were already caught by the `cargo install` rule)*
 
 23. **A door with something behind it still has to check who is knocking.**
    Invariant 20 closed who may reach the broker's port; this closes a
