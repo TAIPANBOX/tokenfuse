@@ -2182,7 +2182,15 @@ mod tests {
     /// in the healthy case and would fail
     /// `record_and_flush_return_without_waiting_for_the_control_plane`'s own
     /// assertion that a still-in-flight, not-yet-failed send is not queued.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    ///
+    /// One thread, on purpose. On two workers the send `ship()` spawned ran at
+    /// once on the other one, port 1 refused it within microseconds, and the
+    /// failed batch went back to the front of the queue before the assertion
+    /// read `queued()`: the test then read 1 and failed while the code was
+    /// right (CI, 2026-12-10). On one thread the spawned send cannot run until
+    /// this test yields, and it never yields before both reads, so they see
+    /// what `ship()` decided and nothing the network did afterwards.
+    #[tokio::test(flavor = "current_thread")]
     async fn a_ship_call_with_no_drain_in_progress_still_takes_the_fast_path() {
         // Holds the log lock: its sink can write the outage line into the
         // process-wide capture another test is counting (a CI flake of
@@ -2196,6 +2204,11 @@ mod tests {
             0,
             "with no drain in progress, ship() must still send directly rather \
              than queuing first"
+        );
+        assert_eq!(
+            sink.queue.in_flight.load(Ordering::SeqCst),
+            1,
+            "the record is on the fast path, in flight, not lost"
         );
     }
 
