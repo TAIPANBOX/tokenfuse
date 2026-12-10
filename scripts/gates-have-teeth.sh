@@ -1530,7 +1530,7 @@ run_case "prices-dated: a comment naming the undated form" pass \
 
 run_case "prices-dated: an allowance that excuses nothing" fail \
 	"./scripts/production-prices-name-their-instant.sh" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "book.price(&c.model)", "book.price(&c.model.clone())")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "price_for(&rec.model, &usage)", "price_for(&rec.model.clone(), &usage)")')" \
 	"STALE ALLOWANCE"
 
 run_case "prices-dated: an undated call rustfmt split over lines" fail \
