@@ -1517,7 +1517,7 @@ run_case "dated: an operator's row still follows the schedule" fail \
 
 run_case "dated: a step's long-prompt tier ignored" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id" \
-	"$(py 'edit("crates/core/src/pricing.rs", "            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => t.price.cost(usage),", "            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => self.price.cost(usage),")')" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            Some(t) if t.applies(usage) => t.price.cost(usage),", "            Some(t) if t.applies(usage) => self.price.cost(usage),")')" \
 	"steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id ... FAILED"
 
 run_case "dated: Vertex Neon's dated cache write dropped" fail \
@@ -1595,7 +1595,7 @@ run_case "dated: the dropped schedule's note names no rerouted id" fail \
 # every name it touched, so it compiles under CI's `RUSTFLAGS=-D warnings`.
 run_case "long-prompt: the tier ignored in cost" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_prompt_at_the_threshold_is_base_and_one_token_over_is_long" \
-	"$(py 'edit("crates/core/src/pricing.rs", "if usage.prompt_tokens() > t.above_prompt_tokens =>", "if usage.prompt_tokens() > t.above_prompt_tokens.saturating_mul(1_000_000) =>")')" \
+	"$(py 'edit("crates/core/src/pricing.rs", "            Some(t) if t.applies(usage) => Some(t.price),", "            Some(t) if t.applies(usage) => self.price(model),")')" \
 	"a_prompt_at_the_threshold_is_base_and_one_token_over_is_long ... FAILED"
 
 run_case "long-prompt: a prompt AT the threshold priced long" fail \
