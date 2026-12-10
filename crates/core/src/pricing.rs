@@ -201,6 +201,16 @@ pub struct LongContext {
     pub price: ModelPrice,
 }
 
+impl LongContext {
+    /// Whether this usage is priced at the long rate: its prompt is strictly
+    /// ABOVE the threshold, so a prompt of exactly the threshold is the base
+    /// rate. The one copy of the rule: an undated row's tier and a dated
+    /// step's tier both ask it.
+    pub fn applies(&self, usage: &Usage) -> bool {
+        usage.prompt_tokens() > self.above_prompt_tokens
+    }
+}
+
 /// The shortest prompt a vendor caches for a model on the platform an id
 /// reaches (invariant 155). A prompt below it is processed with no caching and
 /// no error, so the provider reports zero cached tokens however often the
@@ -359,7 +369,7 @@ pub struct PriceStep {
 impl PriceStep {
     fn cost(&self, usage: &Usage) -> Microusd {
         match self.long {
-            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => t.price.cost(usage),
+            Some(t) if t.applies(usage) => t.price.cost(usage),
             _ => self.price.cost(usage),
         }
     }
@@ -770,7 +780,7 @@ impl PriceBook {
     /// else the base rate, else the fallback.
     pub fn price_for(&self, model: &str, usage: &Usage) -> Option<ModelPrice> {
         match self.long_context.get(model) {
-            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => Some(t.price),
+            Some(t) if t.applies(usage) => Some(t.price),
             _ => self.price(model),
         }
     }
@@ -1028,6 +1038,39 @@ mod tests {
             Some(p(2.0).cost(&short))
         );
         assert_eq!(book.schedule_entries().len(), 1);
+    }
+
+    /// A dated step's own tier starts one token over its threshold, as an
+    /// undated row's does: a prompt of exactly the threshold is the step's
+    /// base rate. The rule is one function (`LongContext::applies`), and this
+    /// is the test that reads it through a step rather than an undated row.
+    #[test]
+    fn a_dated_steps_tier_starts_one_token_over_its_threshold() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let d = Day::new(2027, 1, 1);
+        let mut book = PriceBook::new().with("m", p(1.0));
+        assert!(book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: d,
+                price: p(2.0),
+                long: Some(LongContext {
+                    above_prompt_tokens: 100_000,
+                    price: p(4.0),
+                }),
+            }])
+        ));
+        let at = Usage {
+            input_tokens: 100_000,
+            ..Usage::default()
+        };
+        let over = Usage {
+            input_tokens: 100_001,
+            ..Usage::default()
+        };
+        let after = d.latest_millis();
+        assert_eq!(book.cost_at("m", &at, after), Some(Microusd(200_000)));
+        assert_eq!(book.cost_at("m", &over, after), Some(Microusd(400_004)));
     }
 
     /// Two steps a day apart overlap for two hours of their windows; a call

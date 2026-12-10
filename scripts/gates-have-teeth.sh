@@ -1600,8 +1600,15 @@ run_case "long-prompt: the tier ignored in cost" fail \
 
 run_case "long-prompt: a prompt AT the threshold priced long" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_prompt_at_the_threshold_is_base_and_one_token_over_is_long" \
-	"$(py 'edit("crates/core/src/pricing.rs", "if usage.prompt_tokens() > t.above_prompt_tokens =>", "if usage.prompt_tokens() >= t.above_prompt_tokens =>")')" \
+	"$(py 'edit("crates/core/src/pricing.rs", "usage.prompt_tokens() > self.above_prompt_tokens", "usage.prompt_tokens() >= self.above_prompt_tokens")')" \
 	"a_prompt_at_the_threshold_is_base_and_one_token_over_is_long ... FAILED"
+
+# The same rule read through a dated step (invariant 157): the threshold is one
+# function, so a step's tier cannot keep a copy of its own that drifts.
+run_case "long-prompt: a dated step's prompt AT the threshold priced long" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::a_dated_steps_tier_starts_one_token_over_its_threshold" \
+	"$(py 'edit("crates/core/src/pricing.rs", "usage.prompt_tokens() > self.above_prompt_tokens", "usage.prompt_tokens() >= self.above_prompt_tokens")')" \
+	"a_dated_steps_tier_starts_one_token_over_its_threshold ... FAILED"
 
 run_case "long-prompt: an OpenAI cache write not netted out of input" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::an_openai_cache_write_is_priced_as_a_write" \

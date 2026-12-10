@@ -63,6 +63,12 @@ Feature: A row's price follows its dated schedule
     Then the schedule is refused, so a long prompt is never priced at the step's base rate
     And a tier given after such a schedule is refused too, and a schedule with no steps is not one
 
+  # @test:a_dated_steps_tier_starts_one_token_over_its_threshold
+  Scenario: A dated step's long-prompt tier starts one token over its threshold
+    Given a dated step with its own tier above 100,000 prompt tokens
+    When a call after the step's date sends exactly 100,000 tokens, and another 100,001
+    Then the first is charged the step's base rate and the second the step's long rate
+
   # @test:an_operator_row_replaces_the_base_rate_and_drops_the_tier
   Scenario: An operator's row that drops a dated schedule says so
     Given TOKENFUSE_PRICE_BOOK sets a row for gemini-3.8-flash
