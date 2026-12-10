@@ -397,6 +397,16 @@ pub enum Schedule {
     Steps(Vec<PriceStep>),
 }
 
+/// Of two rates, the one that costs `usage` more; the first on a tie, as
+/// `Microusd::max` keeps either of two equal costs.
+fn dearer_for(usage: &Usage, a: ModelPrice, b: ModelPrice) -> ModelPrice {
+    if b.cost(usage) > a.cost(usage) {
+        b
+    } else {
+        a
+    }
+}
+
 /// The longest chain of `ServedBy` the book follows; a longer chain, or a
 /// cycle, is priced as the id itself.
 pub const MAX_SERVED_BY_DEPTH: u8 = 4;
@@ -666,6 +676,76 @@ impl PriceBook {
         match self.walk(model, usage, at_millis, &mut visited)? {
             Ok(c) | Err(c) => Some(c),
         }
+    }
+
+    /// The rate [`PriceBook::cost_at`] bills `usage` at, at `at_millis`: the
+    /// row's own price by its schedule, followed through a reroute to the
+    /// model that serves the id that day, and inside a step's window the side
+    /// that costs this usage more. A report that prices something other than
+    /// the call itself (`tokenfuse cache-floor` prices a padded prompt beside
+    /// the one that was sent) asks this for the rates of the call's own date;
+    /// the cost of the usage at the rate answered is always `cost_at`'s
+    /// (`rate_at_bills_what_cost_at_charges` holds the two together).
+    pub fn rate_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<ModelPrice> {
+        let mut visited = Vec::new();
+        match self.walk_rate(model, usage, at_millis, &mut visited)? {
+            Ok(p) | Err(p) => Some(p),
+        }
+    }
+
+    /// The row's own rate at `at_millis`, without following a reroute; the
+    /// rate [`PriceBook::own_cost_at`] prices `usage` at.
+    pub fn own_rate_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<ModelPrice> {
+        let mut current = self.price_for(model, usage)?;
+        if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
+            for step in steps {
+                let rate = match step.long {
+                    Some(t) if t.applies(usage) => t.price,
+                    _ => step.price,
+                };
+                match Phase::of(Some(step.from), at_millis) {
+                    Phase::Before => break,
+                    Phase::Window => current = dearer_for(usage, current, rate),
+                    Phase::After => current = rate,
+                }
+            }
+        }
+        Some(current)
+    }
+
+    /// [`PriceBook::walk`] answering the rate instead of the cost.
+    fn walk_rate(
+        &self,
+        model: &str,
+        usage: &Usage,
+        at_millis: i64,
+        visited: &mut Vec<String>,
+    ) -> Option<Result<ModelPrice, ModelPrice>> {
+        let own = self.own_rate_at(model, usage, at_millis)?;
+        visited.push(model.to_string());
+        let Some(Lifecycle::Retires(Retirement {
+            on,
+            then: AfterRetirement::ServedBy(target),
+            ..
+        })) = self.lifecycle.get(model)
+        else {
+            return Some(Ok(own));
+        };
+        let phase = Phase::of(*on, at_millis);
+        if phase == Phase::Before || !self.priced_by_replacement.contains(model) {
+            return Some(Ok(own));
+        }
+        if visited.len() > MAX_SERVED_BY_DEPTH as usize
+            || visited.iter().any(|v| v == target)
+            || !self.prices.contains_key(target)
+        {
+            return Some(Err(own));
+        }
+        Some(match self.walk_rate(target, usage, at_millis, visited)? {
+            Ok(served) if phase == Phase::Window => Ok(dearer_for(usage, own, served)),
+            Ok(served) => Ok(served),
+            Err(dearest) => Err(dearer_for(usage, own, dearest)),
+        })
     }
 
     /// Whether two ids carry the same price: the same base row, the same
@@ -1822,5 +1902,113 @@ mod tests {
             assert_eq!(book.cost("m", &usage), Some(want), "{usage:?}");
             assert!(want >= base.cost(&usage));
         }
+    }
+
+    /// `rate_at` is the rate `cost_at` bills at: over a book with dated
+    /// steps (windows overlapping), a long-prompt tier, reroutes before, in
+    /// and after their window, a cycle and an unpriced target, the cost of a
+    /// usage at the rate answered is `cost_at`'s at every instant swept, and
+    /// the own rate is `own_cost_at`'s.
+    #[test]
+    fn rate_at_bills_what_cost_at_charges() {
+        let p = |i: f64, o: f64, r: f64, w: f64| ModelPrice::per_mtok_usd(i, o, r, w);
+        let (d1, d2, d3) = (
+            Day::new(2027, 1, 1),
+            Day::new(2027, 1, 2),
+            Day::new(2027, 3, 1),
+        );
+        let mut book = PriceBook::new()
+            .with("new", p(1.0, 5.0, 0.1, 1.25))
+            .with("old", p(3.0, 2.0, 0.3, 3.75))
+            .with("a", p(2.0, 2.0, 0.2, 2.0))
+            .with("b", p(4.0, 1.0, 0.4, 4.0))
+            .with("lost", p(6.0, 6.0, 0.6, 6.0))
+            .with_long_context("new", 50_000, p(2.0, 10.0, 0.2, 2.5));
+        assert!(book.insert_schedule(
+            "new",
+            Schedule::Steps(vec![
+                PriceStep {
+                    from: d1,
+                    price: p(1.5, 4.0, 0.15, 1.5),
+                    long: Some(LongContext {
+                        above_prompt_tokens: 50_000,
+                        price: p(3.0, 8.0, 0.3, 3.0),
+                    }),
+                },
+                PriceStep {
+                    from: d2,
+                    price: p(0.5, 9.0, 0.05, 0.5),
+                    long: Some(LongContext {
+                        above_prompt_tokens: 50_000,
+                        price: p(1.0, 18.0, 0.1, 1.0),
+                    }),
+                },
+            ])
+        ));
+        let retires = |to: &str, on: Option<Day>| {
+            Lifecycle::Retires(Retirement {
+                on,
+                then: AfterRetirement::ServedBy(to.to_string()),
+                replacement: None,
+            })
+        };
+        assert!(book.insert_lifecycle("old", retires("new", Some(d3))));
+        assert!(book.insert_lifecycle("a", retires("b", Some(d1))));
+        assert!(book.insert_lifecycle("b", retires("a", Some(d1))));
+        assert!(book.insert_lifecycle("lost", retires("nobody", None)));
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let instants = [
+            0,
+            d1.earliest_millis() - 1,
+            d1.earliest_millis(),
+            d2.earliest_millis(),
+            d1.latest_millis() - 1,
+            d1.latest_millis(),
+            d2.latest_millis(),
+            d3.earliest_millis(),
+            d3.latest_millis() - 1,
+            d3.latest_millis(),
+            i64::MAX,
+        ];
+        for _ in 0..200 {
+            let usage = Usage {
+                input_tokens: next() % 80_000,
+                output_tokens: next() % 20_000,
+                cache_read_tokens: next() % 20_000,
+                cache_write_tokens: next() % 10_000,
+                ..Default::default()
+            };
+            for model in ["new", "old", "a", "b", "lost", "unknown"] {
+                for &t in &instants {
+                    assert_eq!(
+                        book.rate_at(model, &usage, t).map(|r| r.cost(&usage)),
+                        book.cost_at(model, &usage, t),
+                        "{model} at {t} for {usage:?}"
+                    );
+                    assert_eq!(
+                        book.own_rate_at(model, &usage, t).map(|r| r.cost(&usage)),
+                        book.own_cost_at(model, &usage, t),
+                        "{model} own at {t} for {usage:?}"
+                    );
+                }
+            }
+        }
+        // The rerouted id is priced as what serves it: after its window the
+        // rate is `new`'s own on that day, the second step's.
+        let short = Usage {
+            input_tokens: 1_000,
+            ..Usage::default()
+        };
+        assert_eq!(
+            book.rate_at("old", &short, d3.latest_millis()),
+            Some(p(0.5, 9.0, 0.05, 0.5))
+        );
+        assert_eq!(book.rate_at("old", &short, 0), Some(p(3.0, 2.0, 0.3, 3.75)));
     }
 }

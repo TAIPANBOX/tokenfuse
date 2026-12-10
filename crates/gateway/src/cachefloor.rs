@@ -35,13 +35,27 @@
 //! an earlier call's answer has begun, so whether a call would read it or
 //! write it depends on when the workload called before. The report reads that
 //! from the trace: within a workload, sorted by `ts_millis`, a call READS the
-//! padded prefix when the latest earlier call at least [`MIN_READ_DELAY_SECONDS`]
-//! before it is less than the platform's cache lifetime ([`cache_ttl`])
-//! before it. Every other call WRITES it: the first, every call after a pause
-//! at least that long, and every call of a burst sent together, since none of
-//! them can read what the others have not yet written. The trace keeps no
-//! latency, so the delay is a fixed figure, printed with the report. For a
-//! call whose prompt `L` is below the floor `F`:
+//! padded prefix when the prefix is alive (the latest earlier call, which
+//! wrote or read it, is less than the platform's cache lifetime
+//! ([`cache_ttl`]) before it) and readable (the write that made it is at
+//! least [`MIN_READ_DELAY_SECONDS`] before it). A read refreshes the
+//! lifetime, as the vendors' pages say a cache hit does, so calls at 0, 299
+//! and 302 seconds read twice. Every other call WRITES it: the first, every
+//! call after a pause of a lifetime or more, and every call of a burst sent
+//! together, since none of them can read what the others have not yet
+//! written. The trace keeps no latency, so the delay is a fixed figure,
+//! printed with the report.
+//!
+//! Every call is priced at the rates of its own instant
+//! ([`tokenfuse_core::PriceBook::rate_at`], the rate `serve` charges): the
+//! row's dated schedule (Gemini 3.8 Flash at 0.75 a Mtok through 2026-12-31
+//! and 1.50 from 2027-01-01) and, for an id the vendor has rerouted, the
+//! model that serves it that day (`gemini-2.5-pro`, served by 3.8 Flash
+//! since 2026-12-01, at 3.8 Flash's 1.50 from 2027-01-01, though its own
+//! row holds 0.75). Inside a step's window,
+//! where a date with no time zone has begun somewhere and not everywhere
+//! (invariant 156), the call takes the side `serve` charges, the dearer for
+//! its own counters. For a call whose prompt `L` is below the floor `F`:
 //!
 //! - today it costs what its counters say: input at the input rate, cache
 //!   reads at the cached rate, cache writes at the write rate (the 1-hour
@@ -61,11 +75,15 @@
 //! the workload's calls below the floor. A dense workload reads on nearly
 //! every call and saves nearly `L x input - F x cache_read` a call; a sparse
 //! one writes on every call and padding costs more than it saves, which the
-//! report shows as a negative figure and "padding does not pay". The sum over
-//! the trace's window is scaled to 365 days; the window is the span from the
-//! first call to the last rounded UP to whole days, at least one, and that
-//! same number is printed. A periodic workload seen over few periods is
-//! overstated by up to N/(N-1). A vendor's cache storage fee is not counted.
+//! report shows as a negative figure and "padding does not pay". The sum is
+//! scaled to 365 days over the workload's own window: the span from its
+//! first call to the trace's last call, rounded UP to whole days, at least
+//! one, printed beside the workload. A workload that began on the last day of
+//! a thirty-day trace is scaled from its one day, not spread over thirty it
+//! did not exist for; one that went quiet keeps its silence in the window.
+//! The report also prints the trace's own span. A periodic workload seen over
+//! few periods is overstated by up to N/(N-1). A vendor's cache storage fee
+//! is not counted.
 //! Cost metering itself does not change: the provider bills what it bills,
 //! and the gateway settles what the provider reports.
 //!
@@ -84,14 +102,17 @@
 //!
 //! A row whose cached rate is zero (an operator's price row) cannot price a
 //! read: its calls are counted as unpriced and add nothing to the figure.
-//! A floor is the one the book holds today: calls made before a vendor moved
-//! it (`gemini-2.5-pro` on the Gemini API was 2,048 until 2026-12-01) are
-//! judged by today's.
+//! A call is judged by the floor of the model that serves the id at its
+//! instant ([`tokenfuse_core::PriceBook::served_by_at`]), else the row's own;
+//! the finding prints the floor at the workload's latest call. A floor the
+//! book holds is the one read on its date: calls made before a vendor moved
+//! the floor of a model it still serves itself are judged by today's (the
+//! book keeps one floor per row, not a dated history of floors).
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use tokenfuse_core::{CacheFloor, Microusd, PriceBook};
+use tokenfuse_core::{CacheFloor, Microusd, PriceBook, Usage};
 
 use crate::sqlq::{query, str_at};
 
@@ -130,6 +151,18 @@ impl Call {
     /// No usage was recorded for the call: its prompt is unknown.
     pub fn is_unmeasured(&self) -> bool {
         self.input_tokens == 0 && self.cache_read_tokens == 0 && self.cache_write_tokens == 0
+    }
+
+    /// The call's prompt counters as a usage, for the rate of its instant
+    /// (the output is the same padded or not, so it is left out).
+    pub fn usage(&self) -> Usage {
+        Usage {
+            input_tokens: self.input_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_write_tokens: self.cache_write_tokens,
+            cache_write_1h_tokens: self.cache_write_1h_tokens,
+            ..Usage::default()
+        }
     }
 }
 
@@ -185,8 +218,10 @@ pub struct Finding {
     pub key_id: String,
     pub agent_id: String,
     pub model: String,
-    /// The floor in tokens; `None` when the vendor names none or the book
-    /// has no row for the model, and then nothing is judged.
+    /// The floor in tokens at the workload's latest call, the floor of the
+    /// model serving the id then; `None` when the vendor names none or the
+    /// book has no row for the model, and then nothing is judged. Each call is
+    /// judged by the floor at its own instant.
     pub floor_tokens: Option<u32>,
     /// The cache lifetime the reads and writes were judged by.
     pub cache_ttl: CacheTtl,
@@ -207,7 +242,11 @@ pub struct Finding {
     /// Calls below the floor whose row has no cached rate, so a read cannot
     /// be priced: they add nothing to the figures.
     pub unpriced_calls: u64,
-    /// What padding to the floor would have saved over the trace's window,
+    /// The workload's own window, from its first call to the end of the
+    /// trace, rounded up to whole days, at least one: the number its yearly
+    /// figure is scaled by.
+    pub window_days: i64,
+    /// What padding to the floor would have saved over the workload's window,
     /// with its sign: negative when padding costs more than it saves.
     pub window_saving_microusd: i64,
     /// The same, scaled to a year.
@@ -221,8 +260,10 @@ pub struct Finding {
 /// The whole answer.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Report {
-    /// The window the trace covers, rounded up to whole days, at least one:
-    /// the number the yearly figures are scaled by.
+    /// The window the trace covers, rounded up to whole days, at least one.
+    /// Each workload is scaled by its own window ([`Finding::window_days`]),
+    /// from its first call to the end of the trace, which is this one for a
+    /// workload present from the trace's first day.
     pub window_days: i64,
     /// The uncached tail assumed per call.
     pub dynamic_tokens: u64,
@@ -241,7 +282,10 @@ struct Acc<'a> {
 /// What padding one below-floor call to `floor` saves, as a signed numerator
 /// in micro-USD x 1,000,000; `None` when the row cannot price a read. Today's
 /// cost is read from the call's own counters, so a call that was already
-/// cached is not priced as if it were not.
+/// cached is not priced as if it were not. Both sides are priced at the
+/// rates of the call's own instant ([`PriceBook::rate_at`]): the row's dated
+/// schedule, and the model that serves the id that day when the vendor has
+/// rerouted it, the same rates `serve` charged the call at.
 fn saving_numerator(
     book: &PriceBook,
     c: &Call,
@@ -249,7 +293,7 @@ fn saving_numerator(
     dynamic: u64,
     reads: bool,
 ) -> Option<i128> {
-    let p = book.price(&c.model)?;
+    let p = book.rate_at(&c.model, &c.usage(), c.ts_millis)?;
     if p.cache_read_per_mtok.0 <= 0 {
         return None;
     }
@@ -275,6 +319,22 @@ fn to_microusd(n: i128) -> i64 {
         .clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
+/// Whole days in a span of milliseconds, rounded up, at least one: the
+/// number a window is printed as and scaled by alike.
+pub fn window_days(span: i64) -> i64 {
+    let span = span.max(0);
+    (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1)
+}
+
+/// The floor that judges a call: the one of the model that serves the id at
+/// the call's instant ([`PriceBook::served_by_at`]), else the row's own.
+fn floor_at(book: &PriceBook, model: &str, at_millis: i64) -> Option<u32> {
+    book.served_by_at(model, at_millis)
+        .and_then(|served| book.cache_floor(&served))
+        .or_else(|| book.cache_floor(model))
+        .and_then(CacheFloor::tokens)
+}
+
 /// Group the calls, judge each workload against its floor, and price the
 /// shortfall. Pure: the CLI loads the calls and the book, then calls this.
 pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report {
@@ -287,7 +347,7 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
         last.saturating_sub(first)
     };
     // Rounded up to whole days, at least one; printed and scaled by alike.
-    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);
+    let days = window_days(span);
     let mut groups: BTreeMap<(String, String, String), Acc> = BTreeMap::new();
     for c in calls {
         groups
@@ -301,25 +361,32 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
         .map(|((key_id, agent_id, model), mut a)| {
             // Stable, so calls at one instant keep the trace's order.
             a.calls.sort_by_key(|c| c.ts_millis);
-            let floor_tokens = book.cache_floor(&model).and_then(CacheFloor::tokens);
             let ttl = cache_ttl(&model);
             let ttl_millis = (ttl.seconds as i64).saturating_mul(1_000);
             let (mut unmeasured, mut prompt_sum, mut below) = (0u64, 0u128, 0u64);
             let (mut reads_n, mut unpriced, mut saving_num) = (0u64, 0u64, 0i128);
             let delay_millis = (MIN_READ_DELAY_SECONDS as i64).saturating_mul(1_000);
-            // The latest earlier call whose answer had begun by this one,
-            // found with a pointer that only moves forward (the calls are
-            // sorted). Any call of the workload, measured or not, writes or
-            // refreshes the padded prefix.
-            let mut ready: Option<i64> = None;
-            let mut next = 0usize;
-            for (i, c) in a.calls.iter().enumerate() {
-                let cutoff = c.ts_millis.saturating_sub(delay_millis);
-                while next < i && a.calls[next].ts_millis <= cutoff {
-                    ready = Some(a.calls[next].ts_millis);
-                    next += 1;
+            // The padded prefix as the workload's calls leave it. A call
+            // that finds it alive (the last call that wrote or read it less
+            // than the lifetime ago) and readable (the write that made it at
+            // least the read delay ago) reads it, and a read refreshes it,
+            // as the vendors' pages say a hit does; every other call writes
+            // it: the first, every call after a pause of a lifetime or more,
+            // and every call of a burst sent together. Any call of the
+            // workload, measured or not, writes or refreshes the prefix.
+            let mut readable_from: Option<i64> = None;
+            let mut touched: Option<i64> = None;
+            let mut floor_tokens = None;
+            for c in a.calls.iter() {
+                let alive = touched.is_some_and(|p| c.ts_millis.saturating_sub(p) < ttl_millis);
+                let reads = alive && readable_from.is_some_and(|r| r <= c.ts_millis);
+                if !alive {
+                    readable_from = Some(c.ts_millis.saturating_add(delay_millis));
                 }
-                let reads = ready.is_some_and(|p| c.ts_millis.saturating_sub(p) < ttl_millis);
+                touched = Some(c.ts_millis);
+                // The floor of the model serving the id at this call; the
+                // finding carries the floor at the workload's latest call.
+                floor_tokens = floor_at(book, &model, c.ts_millis);
                 if c.is_unmeasured() {
                     unmeasured += 1;
                     continue;
@@ -340,7 +407,13 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
                 }
             }
             let calls_n = a.calls.len() as u64;
-            let yearly_num = saving_num.saturating_mul(YEAR_DAYS as i128) / days as i128;
+            // The workload's own window: from its first call to the end of
+            // the trace, so a workload that began late is not spread over
+            // days it did not exist, and one that went quiet keeps its
+            // silence in the figure.
+            let own_first = a.calls.first().map_or(first, |c| c.ts_millis);
+            let own_days = window_days(last.saturating_sub(own_first));
+            let yearly_num = saving_num.saturating_mul(YEAR_DAYS as i128) / own_days as i128;
             let measured = calls_n - unmeasured;
             let per = |n: u128| {
                 if measured == 0 {
@@ -360,6 +433,7 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
                 below_floor_permille: per(below as u128 * 1000) as u32,
                 would_read_calls: reads_n,
                 unpriced_calls: unpriced,
+                window_days: own_days,
                 window_saving_microusd: to_microusd(saving_num),
                 yearly_saving_microusd: yearly,
                 padding_pays: yearly > 0,
@@ -559,7 +633,7 @@ fn dollars(m: i64) -> String {
 /// The human table.
 pub fn render(dir: &str, r: &Report) -> String {
     let mut s = format!(
-        "TokenFuse cache floor, from {dir}: {} day window, {} uncached tokens per call assumed, a padded prefix readable {}s after the call that wrote it\n",
+        "TokenFuse cache floor, from {dir}: {} day window, {} uncached tokens per call assumed, a padded prefix readable {}s after the call that wrote it, each call priced at its own date\n",
         r.window_days, r.dynamic_tokens, r.min_read_delay_seconds
     );
     if r.findings.is_empty() {
@@ -580,7 +654,7 @@ pub fn render(dir: &str, r: &Report) -> String {
             " (padding does not pay)".to_string()
         };
         s.push_str(&format!(
-            "  {} key={} agent={} model={} floor={} ttl={}s calls={} unmeasured={} mean_prompt={} below={}.{}% would_read={}/{} yearly={}{}\n",
+            "  {} key={} agent={} model={} floor={} ttl={}s calls={} unmeasured={} mean_prompt={} below={}.{}% would_read={}/{} days={} yearly={}{}\n",
             if f.short_of_floor { "SHORT" } else { "ok   " },
             shown(&f.key_id),
             shown(&f.agent_id),
@@ -594,16 +668,19 @@ pub fn render(dir: &str, r: &Report) -> String {
             f.below_floor_permille % 10,
             f.would_read_calls,
             f.below_floor_calls,
+            f.window_days,
             dollars(f.yearly_saving_microusd),
             verdict,
         ));
     }
     s.push_str(
         "  SHORT: half or more of the calls are below the floor, so their prefix is never cached.\n  \
-         would_read: calls below the floor with an earlier call of the workload at least the read delay\n  \
-         and less than the platform's cache lifetime (ttl) before them; the rest would write it.\n  \
+         would_read: calls below the floor that find the padded prefix written at least the read delay\n  \
+         before them and used less than the platform's cache lifetime (ttl) before them; the rest write it.\n  \
+         days: the workload's window, from its first call to the end of the trace.\n  \
          yearly: what padding the stable prefix to the floor saves a year, reads at the cached rate,\n  \
-         writes at the write rate, the uncached tail at the input rate; negative when it costs more.\n",
+         writes at the write rate, the uncached tail at the input rate, each at the rates of the call's\n  \
+         date and of the model serving the id that day; negative when it costs more.\n",
     );
     s
 }
@@ -696,6 +773,156 @@ mod tests {
         assert_eq!(ready.findings[0].would_read_calls, 1);
         let early = analyze(&stream(2, 4_999, "gemini-2.5-pro", 2_900), &book, 0);
         assert_eq!(early.findings[0].would_read_calls, 0);
+    }
+
+    /// The Inbox Hero trace of 2027-01-12, as `tokenfuse sql` writes it:
+    /// 820,800 calls in a day to each of `gemini-3.8-flash` and
+    /// `gemini-2.5-pro` (which the Gemini API serves with 3.8 Flash), one
+    /// every 2/19 of a second (9.5 a second), 2,900-token prompts, 1,400 of
+    /// them assumed uncached. On that date 3.8 Flash costs 1.50 a Mtok in,
+    /// 0.15 cached (the step of 2027-01-01). A call costs 2,900 x 1.50 =
+    /// 4,350 micro-USD today; padded, the 48 calls of the first five seconds
+    /// write the prefix, 4,096 x 1.50 + 1,400 x 1.50 = 8,244 (saving -3,894),
+    /// and the other 820,752 read it, 4,096 x 0.15 + 2,100 = 2,714.4 (saving
+    /// 1,635.6): 820,752 x 1,635.6 - 48 x 3,894 = 1,342,235,059.2 for the
+    /// day, $489,915.796608 a year. At December's 0.75 the same trace gives
+    /// half, $244,957.898304, which is what the report printed when it read
+    /// the undated row.
+    #[test]
+    fn the_inbox_hero_january_trace_is_priced_at_the_january_rate() {
+        let base: i64 = 1_799_712_000_000;
+        let mut calls = Vec::with_capacity(2 * 820_800);
+        for i in 0..820_800i64 {
+            for (model, key) in [
+                ("gemini-3.8-flash", "inbox-key-flash"),
+                ("gemini-2.5-pro", "inbox-key-pro"),
+            ] {
+                let mut c = call(base + (i * 1_000 * 2) / 19, model, 2_900);
+                c.key_id = key.into();
+                c.agent_id = "agent://synthetic/inbox-hero".into();
+                calls.push(c);
+            }
+        }
+        let r = analyze(&calls, &default_price_book(), 1_400);
+        assert_eq!(r.window_days, 1);
+        assert_eq!(r.findings.len(), 2);
+        for f in &r.findings {
+            println!(
+                "Inbox Hero 2027-01-12 {}: yearly {} over {} day(s), {}/{} reads",
+                f.model,
+                dollars(f.yearly_saving_microusd),
+                f.window_days,
+                f.would_read_calls,
+                f.below_floor_calls
+            );
+            assert_eq!(f.floor_tokens, Some(4_096), "{}", f.model);
+            assert_eq!(f.window_days, 1, "{}", f.model);
+            assert_eq!(
+                (f.below_floor_calls, f.would_read_calls),
+                (820_800, 820_752),
+                "{}",
+                f.model
+            );
+            assert_eq!(f.window_saving_microusd, 1_342_235_059, "{}", f.model);
+            assert_eq!(f.yearly_saving_microusd, 489_915_796_608, "{}", f.model);
+        }
+    }
+
+    /// One call on each side of 3.8 Flash's step, outside its window: on
+    /// 2026-12-30 a lone 2,900-token call writes at December's 0.75, 2,175 -
+    /// 3,072 = -897; on 2027-01-02 at January's 1.50, 4,350 - 6,144 = -1,794.
+    /// `gemini-2.5-pro`, whose own row holds 0.75 and no step, is served by
+    /// 3.8 Flash since 2026-12-01 and so costs 1.50 on 2027-01-02 too.
+    #[test]
+    fn each_call_is_priced_at_its_own_date_and_by_what_serves_it() {
+        let book = default_price_book();
+        let lone = |ts: i64, model: &str| {
+            analyze(&[call(ts, model, 2_900)], &book, 0).findings[0].window_saving_microusd
+        };
+        assert_eq!(lone(1_798_632_000_000, "gemini-3.8-flash"), -897);
+        assert_eq!(lone(1_798_891_200_000, "gemini-3.8-flash"), -1_794);
+        assert_eq!(lone(1_798_632_000_000, "gemini-2.5-pro"), -897);
+        assert_eq!(lone(1_798_891_200_000, "gemini-2.5-pro"), -1_794);
+    }
+
+    /// A call is judged by the floor of the model serving the id at its
+    /// instant: a 2,000-token prompt to `old` (floor 1,024) is not short
+    /// before `old` is rerouted to `new` (floor 4,096) and is short after.
+    #[test]
+    fn a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day() {
+        use tokenfuse_core::{AfterRetirement, Day, Lifecycle, Retirement};
+        let on = Day::new(2027, 1, 1);
+        let mut book = tokenfuse_core::PriceBook::new()
+            .with("old", ModelPrice::per_mtok_usd(1.0, 5.0, 0.1, 1.25))
+            .with("new", ModelPrice::per_mtok_usd(1.0, 5.0, 0.1, 1.25));
+        assert!(book.insert_cache_floor("old", CacheFloor::Tokens(1_024)));
+        assert!(book.insert_cache_floor("new", CacheFloor::Tokens(4_096)));
+        assert!(book.insert_lifecycle(
+            "old",
+            Lifecycle::Retires(Retirement {
+                on: Some(on),
+                then: AfterRetirement::ServedBy("new".into()),
+                replacement: None,
+            })
+        ));
+        let before = analyze(&[call(on.earliest_millis() - 1, "old", 2_000)], &book, 0);
+        assert_eq!(before.findings[0].floor_tokens, Some(1_024));
+        assert_eq!(before.findings[0].below_floor_calls, 0);
+        let after = analyze(&[call(on.latest_millis(), "old", 2_000)], &book, 0);
+        assert_eq!(after.findings[0].floor_tokens, Some(4_096));
+        assert_eq!(after.findings[0].below_floor_calls, 1);
+    }
+
+    /// A workload that began on the last day of a thirty-day trace is scaled
+    /// from its own day: two calls ten seconds apart save 1,867.8 - 897 =
+    /// 970.8, which is 354,342 a year, not the 11,811 that spreading it over
+    /// the trace's thirty days gave.
+    #[test]
+    fn a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace() {
+        let mut other = call(0, "gemini-3.8-flash", 9_000);
+        other.agent_id = "agent://acme/other".into();
+        let mut other_end = other.clone();
+        other_end.ts_millis = 30 * DAY_MILLIS - 1;
+        let r = analyze(
+            &[
+                other,
+                call(29 * DAY_MILLIS, "gemini-2.5-pro", 2_900),
+                call(29 * DAY_MILLIS + 10_000, "gemini-2.5-pro", 2_900),
+                other_end,
+            ],
+            &default_price_book(),
+            0,
+        );
+        assert_eq!(r.window_days, 30);
+        let late = r
+            .findings
+            .iter()
+            .find(|f| f.model == "gemini-2.5-pro")
+            .unwrap();
+        assert_eq!(late.window_days, 1);
+        assert_eq!(late.window_saving_microusd, 970);
+        assert_eq!(late.yearly_saving_microusd, 354_342);
+        let early = r
+            .findings
+            .iter()
+            .find(|f| f.model == "gemini-3.8-flash")
+            .unwrap();
+        assert_eq!(early.window_days, 30);
+    }
+
+    /// A read refreshes the prefix: calls at 0, 299 and 302 seconds on a
+    /// 5-minute platform. The second reads what the first wrote and keeps it
+    /// alive, so the third, 302 seconds after the write but 3 after the
+    /// read, reads it too.
+    #[test]
+    fn a_read_refreshes_the_padded_prefix() {
+        let calls = [
+            call(0, "gemini-2.5-pro", 2_900),
+            call(299_000, "gemini-2.5-pro", 2_900),
+            call(302_000, "gemini-2.5-pro", 2_900),
+        ];
+        let r = analyze(&calls, &default_price_book(), 0);
+        assert_eq!(r.findings[0].would_read_calls, 2);
     }
 
     /// A hundred calls sent together each hour: none can read what the others
