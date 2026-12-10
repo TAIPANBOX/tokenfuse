@@ -38,7 +38,7 @@ pub const OPENROUTER: &str = "OpenRouter";
 /// AWS's domains, each a suffix a host must end with at a label: the classic
 /// endpoints, China's, and `api.aws`, where the dual-stack endpoints and Bedrock's
 /// OpenAI-compatible `bedrock-mantle.<region>.api.aws` live.
-const AWS_SUFFIXES: &[&str] = &[".amazonaws.com", ".amazonaws.com.cn"];
+const AWS_SUFFIXES: &[&str] = &[".amazonaws.com", ".amazonaws.com.cn", ".api.aws"];
 
 /// Azure's AI endpoints, each a suffix a host must end with at a label.
 const AZURE_SUFFIXES: &[&str] = &[

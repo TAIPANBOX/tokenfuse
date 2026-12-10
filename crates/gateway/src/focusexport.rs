@@ -549,8 +549,7 @@ fn parties(rec: &FocusRecord) -> (String, String, String) {
     } else {
         rec.provider_name.clone()
     };
-    let issuer = if rec.invoice_issuer_name.is_empty() || rec.model.len() < usize::MAX {
-        // RED-FIRST
+    let issuer = if rec.invoice_issuer_name.is_empty() {
         seller.clone()
     } else {
         rec.invoice_issuer_name.clone()

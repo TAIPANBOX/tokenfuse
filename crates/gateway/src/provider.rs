@@ -505,6 +505,11 @@ struct ReasoningText {
     tool_chars: u64,
 }
 
+/// A non-empty string field of a message, or `None`.
+fn text_field<'a>(m: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    m.get(key).and_then(|r| r.as_str()).filter(|r| !r.is_empty())
+}
+
 /// Characters, not bytes: the split is by share of text, and a byte count would weigh a
 /// non-ASCII answer differently from the same answer in ASCII.
 fn char_count(s: &str) -> u64 {
@@ -525,10 +530,12 @@ impl ReasoningText {
                 if let Some(c) = m.get("content").and_then(|c| c.as_str()) {
                     self.content.entry(idx).or_default().push_str(c);
                 }
-                for side in ["reasoning_content", "reasoning"] {
-                    if let Some(r) = m.get(side).and_then(|r| r.as_str()) {
-                        self.side_reasoning = self.side_reasoning.saturating_add(char_count(r));
-                    }
+                // One separate field per message, never the sum: some servers copy the
+                // reasoning into `reasoning` beside `reasoning_content`.
+                let side = text_field(m, "reasoning_content")
+                    .or_else(|| text_field(m, "reasoning"));
+                if let Some(r) = side {
+                    self.side_reasoning = self.side_reasoning.saturating_add(char_count(r));
                 }
                 if let Some(calls) = m.get("tool_calls").and_then(|t| t.as_array()) {
                     for call in calls {
