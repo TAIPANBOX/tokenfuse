@@ -48,7 +48,7 @@ env:
   # apt step resolves to whatever is newest when the job runs, so the commit
   # that passes today is the commit that fails tomorrow. Bump it deliberately,
   # in a commit that says what moved, the way a lockfile is bumped.
-  APT_SNAPSHOT: "20260820T000000Z"
+  APT_SNAPSHOT: "20261201T000000Z"
 
 permissions:
   contents: read

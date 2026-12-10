@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  APT_SNAPSHOT: "20260820T000000Z"
+  APT_SNAPSHOT: "20261201T000000Z"
 
 jobs:
   networked:
