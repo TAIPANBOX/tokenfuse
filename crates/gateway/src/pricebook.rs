@@ -2194,7 +2194,7 @@ mod tests {
             ("google/gemini-3.8-flash", flash_intro),
             ("google/gemini-3.8-flash-cyber", flash_3_8),
             ("google/gemini-3.7-flash", flash_intro),
-            ("google/gemini-3.6-flash", flash_3_8),
+            ("google/gemini-3.6-flash", flash_intro),
             (
                 "google/gemini-3.5-flash",
                 (1_650_000, 9_900_000, 165_000, 1_650_000, 1_650_000),
@@ -2913,22 +2913,26 @@ mod tests {
         assert!(missing.is_empty(), "no cache floor: {missing:?}");
     }
 
-    /// `@decided 2026-12-10`: Vertex AI's Gemini 3.8 and 3.7 Flash carry both
-    /// dated prices the page lists, the introductory one through 2026-12-31
+    /// `@decided 2026-12-10`: Vertex AI's Gemini 3.8, 3.7 and 3.6 Flash carry
+    /// both dated prices the page lists, the introductory one through 2026-12-31
     /// and the standard one from 2027-01-01, non-global as every `google/`
     /// row (0.825 then 1.65 a Mtok in; 0.75 then 1.50 global). A million
     /// input tokens cost 0.825 until 10:00 UTC on 2026-12-31, when the date
     /// has begun somewhere, and 1.65 from then: the dearer side through the
     /// published window to 12:00 UTC on 2027-01-01, and after it.
     #[test]
-    fn vertex_3_8_and_3_7_flash_carry_their_introductory_and_standard_prices() {
+    fn vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices() {
         let book = default_price_book();
         let usage = Usage {
             input_tokens: 1_000_000,
             ..Usage::default()
         };
         let new_year = Day::new(2027, 1, 1);
-        for id in ["google/gemini-3.8-flash", "google/gemini-3.7-flash"] {
+        for id in [
+            "google/gemini-3.8-flash",
+            "google/gemini-3.7-flash",
+            "google/gemini-3.6-flash",
+        ] {
             let at = |ms: i64| book.cost_at(id, &usage, ms);
             let (open, close) = (new_year.earliest_millis(), new_year.latest_millis());
             assert_eq!(at(open - 1), Some(Microusd(825_000)), "{id}");
@@ -3381,9 +3385,9 @@ mod tests {
     /// writes at the input rate) to 1.50 / 7.50 / 0.15 on 2027-01-01, and the
     /// ids rerouted to them follow; Vertex AI's non-global Gemini 4 Neon and
     /// Hydrogen keep their input, output and read and gain a cache write of
-    /// 4.125 and 2.0625 on 2027-01-12. Vertex AI's non-global 3.8 and 3.7
-    /// Flash go from 0.825 / 4.125 / 0.0825 to 1.65 / 8.25 / 0.165 on
-    /// 2027-01-01; its 3.6 Flash stays at the standard rate on both sides.
+    /// 4.125 and 2.0625 on 2027-01-12. Vertex AI's non-global 3.8, 3.7
+    /// and 3.6 Flash go from 0.825 / 4.125 / 0.0825 to 1.65 / 8.25 / 0.165 on
+    /// 2027-01-01.
     #[test]
     fn dated_prices_are_the_vendors_written_out_by_hand() {
         let book = default_price_book();
@@ -3427,12 +3431,14 @@ mod tests {
             ),
         ]);
         let vertex_intro: Rates = (825_000, 4_125_000, 82_500, 825_000, 825_000);
-        for id in ["google/gemini-3.8-flash", "google/gemini-3.7-flash"] {
+        for id in [
+            "google/gemini-3.8-flash",
+            "google/gemini-3.7-flash",
+            "google/gemini-3.6-flash",
+        ] {
             want.push((id, before, vertex_intro));
             want.push((id, jan, vertex_flash));
         }
-        want.push(("google/gemini-3.6-flash", before, vertex_flash));
-        want.push(("google/gemini-3.6-flash", mid_jan, vertex_flash));
         let wrong: Vec<String> = want
             .into_iter()
             .filter_map(|(id, at, r)| {
@@ -3440,10 +3446,6 @@ mod tests {
                 (got != Some(r)).then(|| format!("{id} at {at}: got {got:?}, want {r:?}"))
             })
             .collect();
-        assert_eq!(
-            book.schedule("google/gemini-3.6-flash"),
-            Some(&Schedule::NotAnnounced)
-        );
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
@@ -3460,6 +3462,7 @@ mod tests {
             ("gemini-3.6-flash", [true; 5]),
             ("google/gemini-3.8-flash", [true; 5]),
             ("google/gemini-3.7-flash", [true; 5]),
+            ("google/gemini-3.6-flash", [true; 5]),
             ("google/gemini-4-neon", [false, false, false, true, true]),
             (
                 "google/gemini-4-hydrogen",
