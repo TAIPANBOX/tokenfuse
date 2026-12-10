@@ -780,14 +780,17 @@ mod tests {
     /// `gemini-2.5-pro` (which the Gemini API serves with 3.8 Flash), one
     /// every 2/19 of a second (9.5 a second), 2,900-token prompts, 1,400 of
     /// them assumed uncached. On that date 3.8 Flash costs 1.50 a Mtok in,
-    /// 0.15 cached (the step of 2027-01-01). A call costs 2,900 x 1.50 =
-    /// 4,350 micro-USD today; padded, the 48 calls of the first five seconds
-    /// write the prefix, 4,096 x 1.50 + 1,400 x 1.50 = 8,244 (saving -3,894),
-    /// and the other 820,752 read it, 4,096 x 0.15 + 2,100 = 2,714.4 (saving
-    /// 1,635.6): 820,752 x 1,635.6 - 48 x 3,894 = 1,342,235,059.2 for the
-    /// day, $489,915.796608 a year. At December's 0.75 the same trace gives
-    /// half, $244,957.898304, which is what the report printed when it read
-    /// the undated row.
+    /// 0.15 cached (the step of 2027-01-01). The Gemini API caches these
+    /// prompts though they are below the 4,096 Google writes: all but the
+    /// last 2,030 tokens of a prompt from 2,540 up, as measured on 2026-12-10
+    /// ([`implicit_cache`]). So a call that follows the last within the
+    /// lifetime costs 870 x 0.15 + 2,030 x 1.50 = 3,175.5 micro-USD today,
+    /// not 4,350; padded to 4,096 + 1,400 it still leaves 2,030 uncached,
+    /// 3,466 x 0.15 + 2,030 x 1.50 = 3,564.9 (saving -389.4). The 48 calls of
+    /// the first five seconds write, 4,350 against 5,496 x 1.50 = 8,244
+    /// (saving -3,894): 820,752 x -389.4 - 48 x 3,894 = -319,787,740.8 for
+    /// the day, -$116,722.525392 a year. Padding does not pay. Priced as if
+    /// nothing below 4,096 were cached, the report gave +$489,915.796608.
     #[test]
     fn the_inbox_hero_january_trace_is_priced_at_the_january_rate() {
         let base: i64 = 1_799_712_000_000;
@@ -823,9 +826,65 @@ mod tests {
                 "{}",
                 f.model
             );
-            assert_eq!(f.window_saving_microusd, 1_342_235_059, "{}", f.model);
-            assert_eq!(f.yearly_saving_microusd, 489_915_796_608, "{}", f.model);
+            assert_eq!(f.window_saving_microusd, -319_787_741, "{}", f.model);
+            assert_eq!(f.yearly_saving_microusd, -116_722_525_392, "{}", f.model);
+            assert!(f.short_of_floor && !f.padding_pays, "{}", f.model);
         }
+        let text = render("/t", &r);
+        let verdict = "yearly=-$116722.525392 (padding does not pay)";
+        assert_eq!(text.matches(verdict).count(), 2, "{text}");
+    }
+
+    /// The Gemini API's own cache on 3.8 Flash in December (0.75 in, 0.075
+    /// cached): two 2,900-token calls ten seconds apart. The first writes:
+    /// 2,175 today, 4,096 x 0.75 = 3,072 padded (-897). The second finds the
+    /// prompt cached but for its last 2,030 tokens, 870 x 0.075 + 2,030 x
+    /// 0.75 = 1,587.75 today; padded it keeps the same 2,030 uncached,
+    /// 2,066 x 0.075 + 2,030 x 0.75 = 1,677.45 (-89.7): -986.7, so -987 for
+    /// the window. At 2,500 tokens, below the 2,540 the API was measured
+    /// caching from, the second call pays 1,875 today and padding saves
+    /// 197.55 on it: -1,197 + 197.55 = -999.45, so -1,000. A call whose
+    /// counters show more cached than the platform's model (2,000 of 2,900
+    /// read, 825 today) is priced by its counters: 825 - 1,677.45 = -852.45.
+    #[test]
+    fn a_platform_that_caches_below_the_floor_is_priced_as_it_caches() {
+        let book = default_price_book();
+        let dec = 1_798_632_000_000;
+        let pair = |prompt: u64| {
+            let calls = [
+                call(dec, "gemini-3.8-flash", prompt),
+                call(dec + 10_000, "gemini-3.8-flash", prompt),
+            ];
+            let f = analyze(&calls, &book, 0).findings[0].clone();
+            assert_eq!(f.would_read_calls, 1, "{prompt}");
+            f.window_saving_microusd
+        };
+        assert_eq!(pair(2_900), -987);
+        assert_eq!(pair(2_500), -1_000);
+        let mut cached = call(dec + 10_000, "gemini-3.8-flash", 900);
+        cached.cache_read_tokens = 2_000;
+        let alone = analyze(&[call(dec, "gemini-3.8-flash", 2_900), cached], &book, 0);
+        assert_eq!(alone.findings[0].window_saving_microusd, -897 - 853);
+    }
+
+    /// Gemini 4 on the Gemini API recomputes a trailing 2,050-token window
+    /// at the input rate on every request, as Google's caching page states,
+    /// so a padded read leaves those tokens uncached. Two 3,000-token calls
+    /// to `gemini-4-carbon` (4.00 in, 0.20 cached) ten seconds apart: the
+    /// write costs 12,000 today against 16,384 padded (-4,384); the read
+    /// 12,000 against 2,046 x 0.20 + 2,050 x 4.00 = 8,609.2 (+3,390.8), not
+    /// the 4,096 x 0.20 = 819.2 a read of the whole prefix would cost:
+    /// -993.2, so -994 for the window.
+    #[test]
+    fn a_padded_gemini_4_read_leaves_its_trailing_window_uncached() {
+        let calls = [
+            call(0, "gemini-4-carbon", 3_000),
+            call(10_000, "gemini-4-carbon", 3_000),
+        ];
+        let f = &analyze(&calls, &default_price_book(), 0).findings[0];
+        assert_eq!(f.floor_tokens, Some(4_096));
+        assert_eq!(f.would_read_calls, 1);
+        assert_eq!(f.window_saving_microusd, -994);
     }
 
     /// One call on each side of 3.8 Flash's step, outside its window: on
