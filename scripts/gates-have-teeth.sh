@@ -1704,8 +1704,13 @@ run_case "dated: a tier given after a tierless schedule" fail \
 
 run_case "dated: a reroute to a model priced apart adds no step" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before" \
-	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if served != own && !has_step_on_d {", "        if served != own && has_step_on_d {")')" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && own_step {")')" \
 	"a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before ... FAILED"
+
+run_case "dated: a reroute chain published at its last link's price" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_chain_of_reroutes_publishes_what_each_link_charges" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        let now = price_on(book, &chain[serving(d)].0, d)?;", "        let now = price_on(book, &via, d)?;")')" \
+	"a_chain_of_reroutes_publishes_what_each_link_charges ... FAILED"
 
 run_case "dated: a step published without its window" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::each_step_publishes_its_window_and_says_the_vendor_named_no_zone" \

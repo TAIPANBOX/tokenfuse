@@ -33,7 +33,8 @@ use axum::Json;
 use serde::Serialize;
 use tokenfuse_core::timefmt::ts_millis_to_rfc3339;
 use tokenfuse_core::{
-    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, PriceStep, Schedule,
+    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, PriceStep, Retirement,
+    Schedule, MAX_SERVED_BY_DEPTH,
 };
 
 /// How many fallback-priced model ids the report lists. They are caller
@@ -192,44 +193,74 @@ pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
 }
 
 /// The model a rerouted id is priced as once every reroute it is in has
-/// taken effect, and the steps its price takes from the reroute's date on:
-/// the reroute itself, when the model serving it is priced apart from the
-/// id's own row on that date (`gemini-3.1-flash-lite` at 0.25 served by
+/// taken effect, and the steps its price takes from the first reroute's date
+/// on, link by link along the chain `served_by_at` walks: each reroute, when
+/// the model serving the id from that date is priced apart from the one
+/// before it (`gemini-3.1-flash-lite` at 0.25 served by
 /// `gemini-3.5-flash-lite` at 0.30 would change price on the day of the
-/// reroute), then that model's own steps after it. `None` for an id the book
-/// does not price by its replacement (none announced, a refusal, or an
-/// operator's row).
+/// reroute), and each serving model's own steps while it serves. `None` for
+/// an id the book does not price by its replacement (none announced, a
+/// refusal, or an operator's row).
 fn followed(book: &PriceBook, model: &str) -> Option<(String, Vec<PriceStep>)> {
-    let on = match book.lifecycle(model)? {
-        Lifecycle::Retires(r) if matches!(r.then, AfterRetirement::ServedBy(_)) => r.on,
-        _ => return None,
-    };
-    if !book.priced_by_replacement(model) {
+    if !matches!(
+        book.lifecycle(model)?,
+        Lifecycle::Retires(Retirement {
+            then: AfterRetirement::ServedBy(_),
+            ..
+        })
+    ) || !book.priced_by_replacement(model)
+    {
         return None;
     }
     let via = book.served_by_at(model, i64::MAX)?;
-    let mut steps: Vec<PriceStep> = match book.schedule(&via) {
-        Some(Schedule::Steps(steps)) => steps
-            .iter()
-            .filter(|s| on.is_none_or(|d| s.from >= d))
-            .copied()
-            .collect(),
-        _ => Vec::new(),
-    };
-    if let Some(d) = on {
-        let served = price_on(book, &via, d)?;
-        let own = price_on(book, model, d)?;
-        let has_step_on_d = steps.first().is_some_and(|s| s.from == d);
-        if served != own && !has_step_on_d {
-            steps.insert(
-                0,
-                PriceStep {
-                    from: d,
-                    price: served.0,
-                    long: served.1,
-                },
-            );
+    // The chain, each link with the day it starts serving (`None`: already).
+    let mut chain: Vec<(String, Option<Day>)> = vec![(model.to_string(), None)];
+    while chain.len() <= usize::from(MAX_SERVED_BY_DEPTH) {
+        let current = &chain[chain.len() - 1].0;
+        let Some(Lifecycle::Retires(Retirement {
+            on,
+            then: AfterRetirement::ServedBy(next),
+            ..
+        })) = book.lifecycle(current)
+        else {
+            break;
+        };
+        let seen = chain.iter().any(|(id, _)| id == next);
+        if !book.priced_by_replacement(current) || !book.is_known(next) || seen {
+            break;
         }
+        chain.push((next.clone(), *on));
+    }
+    // The link serving the id on vendor day `d`: every reroute up to it has
+    // a date on or before `d`.
+    let serving = |d: Day| -> usize {
+        let started = |(_, on): &&(String, Option<Day>)| on.is_none_or(|o| o <= d);
+        chain.iter().skip(1).take_while(started).count()
+    };
+    // Every day the price can change: each reroute, and each link's own
+    // steps on days it serves.
+    let mut days: Vec<(Day, bool)> = Vec::new();
+    for (i, (id, on)) in chain.iter().enumerate().skip(1) {
+        days.extend(on.map(|d| (d, false)));
+        if let Some(Schedule::Steps(steps)) = book.schedule(id) {
+            let own = steps.iter().map(|s| s.from).filter(|d| serving(*d) == i);
+            days.extend(own.map(|d| (d, true)));
+        }
+    }
+    days.sort();
+    let mut steps: Vec<PriceStep> = Vec::new();
+    let mut before = price_on(book, model, Day::new(1970, 1, 1))?;
+    for (d, own_step) in days {
+        let now = price_on(book, &chain[serving(d)].0, d)?;
+        let already = steps.last().is_some_and(|s| s.from == d);
+        if !already && (own_step || now != before) {
+            steps.push(PriceStep {
+                from: d,
+                price: now.0,
+                long: now.1,
+            });
+        }
+        before = now;
     }
     Some((via, steps))
 }
