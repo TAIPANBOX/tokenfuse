@@ -478,10 +478,8 @@ type GeminiRate = (i64, i64, i64);
 ///   introductory pricing" of 0.75 / 3.75 through 2026-12-31 (0.825 / 4.125
 ///   non-global), "provided through 50% credits back on net spend"; the
 ///   standard 1.50 / 7.50 (1.65 / 8.25 non-global) applies from 2027-01-01.
-///   The 3.8 and 3.7 Flash rows carry both: the introductory rate here, the
-///   standard one as a dated step in [`SCHEDULES`]. The 3.6 Flash row is the
-///   standard rate, so until the year ends it is twice what the credit
-///   leaves.
+///   The 3.8, 3.7 and 3.6 Flash rows carry both: the introductory rate here,
+///   the standard one as a dated step in [`SCHEDULES`].
 /// - **Modality.** Rows price text input. Where a model lists audio input
 ///   above text (2.5 Flash 1.00, 2.5 Flash-Lite 0.30, 3.1 Flash-Lite 0.55
 ///   non-global) an audio prompt is under-charged; that operator sets the rate
@@ -541,8 +539,7 @@ const GEMINI: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
         (1_650_000, 8_250_000, 165_000),
         None,
     ),
-    // Gemini 3.7 Flash: as 3.8 Flash, with the same step. Gemini 3.6 Flash:
-    // the standard rate, 1.65 / 8.25 / 0.165 non-global.
+    // Gemini 3.7 Flash and 3.6 Flash: as 3.8 Flash, with the same step.
     (
         "google/gemini-3.7-flash",
         (825_000, 4_125_000, 82_500),
@@ -550,7 +547,7 @@ const GEMINI: &[(&str, GeminiRate, Option<GeminiRate>)] = &[
     ),
     (
         "google/gemini-3.6-flash",
-        (1_650_000, 8_250_000, 165_000),
+        (825_000, 4_125_000, 82_500),
         None,
     ),
     // Gemini 3.5 Flash: 1.50 / 9.00, cached 0.15 global; 1.65 / 9.90 / 0.165.
@@ -1347,12 +1344,12 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
 /// introductory rate is the price until its date, and the standard rate the
 /// price after it.
 ///
-/// `@decided 2026-12-10`: Vertex AI's Gemini 3.8 and 3.7 Flash carry both
-/// dated prices its page lists, the introductory one through 2026-12-31 and
-/// the standard one from 2027-01-01, each read from that page. This replaces,
-/// for these two rows only, the choice of 2026-12-09 to hold Vertex AI's 3.x
-/// Flash at the standard rate because the introductory one is paid as a
-/// credit; Vertex AI's 3.6 Flash keeps that choice.
+/// `@decided 2026-12-10`: Vertex AI's Gemini 3.8, 3.7 and 3.6 Flash carry
+/// both dated prices its page lists, the introductory one through 2026-12-31
+/// and the standard one from 2027-01-01, each read from that page. This
+/// replaces the choice of 2026-12-09 to hold Vertex AI's 3.x Flash at the
+/// standard rate because the introductory one is paid as a credit; 3.6 Flash
+/// follows 3.8 and 3.7 by the same decision.
 ///
 /// - **Gemini API** (<https://aistudio.google.com/docs/pricing>):
 ///   `gemini-3.8-flash` and `gemini-3.6-flash` 0.75 / 3.75 / 0.075 to
@@ -1361,8 +1358,8 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
 ///   lifecycle.
 /// - **Vertex AI** (`google/`, non-global,
 ///   <https://cloud.google.com/vertex-ai/generative-ai/pricing>, read
-///   2026-12-10): `google/gemini-3.8-flash` and `google/gemini-3.7-flash`
-///   0.825 / 4.125 / 0.0825 through 2026-12-31, 1.65 / 8.25 / 0.165 from
+///   2026-12-10): `google/gemini-3.8-flash`, `google/gemini-3.7-flash` and
+///   `google/gemini-3.6-flash` 0.825 / 4.125 / 0.0825 through 2026-12-31, 1.65 / 8.25 / 0.165 from
 ///   2027-01-01 (0.75 and 1.50 a Mtok in global). Gemini 4 Neon's cache write
 ///   4.125 and Hydrogen's 2.0625 from 2027-01-12 (3.75 and 1.875 global);
 ///   until then no write fee is listed and a write is priced at the input
@@ -1385,6 +1382,11 @@ const SCHEDULES: &[(&str, Day, Rates)] = &[
     ),
     (
         "google/gemini-3.7-flash",
+        Day::new(2027, 1, 1),
+        (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000),
+    ),
+    (
+        "google/gemini-3.6-flash",
         Day::new(2027, 1, 1),
         (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000),
     ),
@@ -2168,9 +2170,9 @@ mod tests {
     /// because the id does not say which endpoint served it (the location is
     /// in the URL); Gemini 2.5 Pro's base rate is its "<= 200K" one, the
     /// "> 200K" one being its long-prompt tier (invariant 99); Gemini 3.8 and
-    /// 3.7 Flash at the introductory rate the page lists through 2026-12-31
-    /// (their standard rate is a dated step, see [`SCHEDULES`]), 3.6 Flash
-    /// and 3.8 Flash Cyber at the standard rate. Gemini 4 read 2026-12-09
+    /// 3.7 and 3.6 Flash at the introductory rate the page lists through
+    /// 2026-12-31 (their standard rate is a dated step, see [`SCHEDULES`]),
+    /// 3.8 Flash Cyber at the standard rate. Gemini 4 read 2026-12-09
     /// from the same page: Carbon and Argon 4.40 / 22.00 / 0.22 non-global
     /// since 2026-12-01, Neon 3.30 / 16.50 / 0.165, Hydrogen 1.65 / 8.25 /
     /// 0.0825; their cache-write fee starts 2027-01-12, so the write columns

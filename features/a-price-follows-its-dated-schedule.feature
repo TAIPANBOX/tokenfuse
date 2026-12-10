@@ -99,8 +99,8 @@ Feature: A row's price follows its dated schedule
 
   # @test:vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices
   # @test:dated_prices_are_the_vendors_written_out_by_hand
-  Scenario: Vertex AI's Gemini 3.8 and 3.7 Flash carry both dated prices
-    Given the Vertex AI pricing page, read 2026-12-10, lists 3.8 and 3.7 Flash at an introductory rate through 2026-12-31 and the standard rate from 2027-01-01
+  Scenario: Vertex AI's Gemini 3.8, 3.7 and 3.6 Flash carry both dated prices
+    Given the Vertex AI pricing page, read 2026-12-10, lists 3.8, 3.7 and 3.6 Flash at an introductory rate through 2026-12-31 and the standard rate from 2027-01-01
     When a call of one million input tokens to google/gemini-3.8-flash is charged on 2026-12-31 before 10:00 UTC
     Then it pays 0.825 USD, the non-global introductory rate
     When the same call is charged from 10:00 UTC on 2026-12-31, inside the published window

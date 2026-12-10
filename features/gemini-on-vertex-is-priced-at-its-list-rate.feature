@@ -20,7 +20,7 @@ Feature: Gemini on Vertex AI is priced at the rate Google lists, not the fallbac
   not the introductory one Google pays back as a credit until 2026-12-31; text
   input, not the higher audio input rate some models list.
 
-  @decided 2026-12-10: Gemini 3.8 and 3.7 Flash carry both dated prices the
+  @decided 2026-12-10: Gemini 3.8, 3.7 and 3.6 Flash carry both dated prices the
   page lists, the introductory rate through 2026-12-31 and the standard rate
   from 2027-01-01 (features/a-price-follows-its-dated-schedule.feature).
 

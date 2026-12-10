@@ -1741,7 +1741,12 @@ run_case "answers: an OpenRouter row silent on its vendor's retirement" fail \
 
 run_case "dated: Vertex 3.7 Flash without its standard-rate step" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices" \
-	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.7-flash\",\n        Day::new(2027, 1, 1),", "        \"google/gemini-3.6-flash\",\n        Day::new(2027, 1, 1),")')" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.7-flash\",\n        Day::new(2027, 1, 1),", "        \"google/gemini-3.5-flash\",\n        Day::new(2027, 1, 1),")')" \
+	"vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices ... FAILED"
+
+run_case "dated: Vertex 3.6 Flash without its standard-rate step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        \"google/gemini-3.6-flash\",\n        Day::new(2027, 1, 1),\n        (1_650_000", "        \"google/gemini-3.5-flash\",\n        Day::new(2027, 1, 1),\n        (1_650_000")')" \
 	"vertex_3_8_3_7_and_3_6_flash_carry_their_introductory_and_standard_prices ... FAILED"
 
 run_case "answers: a shutdown booked as a reroute" fail \
