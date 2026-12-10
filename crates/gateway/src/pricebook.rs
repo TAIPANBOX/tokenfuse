@@ -2964,7 +2964,7 @@ mod tests {
         }
     }
 
-    /// Invariant 155 beside 158: a Gemini API row whose platform caches below
+    /// Invariant 155 beside 161: a Gemini API row whose platform caches below
     /// the floor its page writes publishes how it caches beside that floor,
     /// and from where: 3.8 Flash and the ids it serves as measured, Gemini 4
     /// as its page states. Vertex AI's 3.8 Flash and every other row publish
