@@ -363,3 +363,63 @@ async fn a_streamed_custom_tool_call_is_held_and_judged() {
 async fn a_streamed_legacy_function_call_is_held_and_judged() {
     streamed_refused(OPENAI_STREAM_LEGACY, "s-legacy").await;
 }
+
+/// An answer the scan finds nothing in, so a label on the run can only come
+/// from where the answer came from.
+const BENIGN: &str = "Order 1042 is shipped and arrives on Thursday.";
+
+#[tokio::test]
+async fn an_answer_whose_call_is_not_in_the_request_marks_the_run_on_either_wire() {
+    // A client that trims old turns sends the answer without its call. Nobody
+    // can name the tool, so the run carries `unclassified`, whatever the
+    // answer says.
+    let (st, bus) = gateway(Wire::OpenAi, &[OPENAI_SEND], "o-orphan");
+    let messages = json!([
+        {"role": "user", "content": ASK},
+        {"role": "tool", "tool_call_id": "call_trimmed", "content": BENIGN}
+    ]);
+    let (status, headers, body) = post(&st, Wire::OpenAi, "r3-orph-o", messages, false, None).await;
+    let openai_note = refused(status, &headers, &body);
+    assert!(openai_note.contains("unclassified"), "{openai_note}");
+    assert!(raised(&bus).contains(&"unclassified".to_string()));
+
+    let (st, _) = gateway(Wire::Anthropic, &[ANTHROPIC_SEND], "a-orphan");
+    let messages = json!([
+        {"role": "user", "content": ASK},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_trimmed", "content": BENIGN}
+        ]}
+    ]);
+    let (status, headers, body) =
+        post(&st, Wire::Anthropic, "r3-orph-a", messages, false, None).await;
+    let anthropic_note = refused(status, &headers, &body);
+    assert_eq!(anthropic_note, openai_note, "one decision on both doors");
+}
+
+#[tokio::test]
+async fn a_function_answer_with_no_call_carries_its_tools_label() {
+    // A `role: "function"` answer names its function, so it carries that
+    // function's label even when no `function_call` precedes it.
+    let (st, bus) = gateway(Wire::OpenAi, &[OPENAI_SEND], "o-fn-nocall");
+    let messages = json!([
+        {"role": "user", "content": ASK},
+        {"role": "function", "name": "web_search", "content": BENIGN}
+    ]);
+    let (status, headers, body) = post(&st, Wire::OpenAi, "r3-fn-nc", messages, false, None).await;
+    let note = refused(status, &headers, &body);
+    assert!(note.contains("web"), "{note}");
+    assert!(raised(&bus).contains(&"web".to_string()));
+}
+
+#[tokio::test]
+async fn an_answer_whose_call_is_in_the_request_adds_nothing_new() {
+    // The guard: a benign answer to a call the request carries supplies that
+    // call's label and nothing else, as before.
+    let (st, bus) = gateway(Wire::OpenAi, &[OPENAI_SEND], "o-paired");
+    let messages =
+        openai_turn_two(json!({"role": "tool", "tool_call_id": "call_1", "content": BENIGN}));
+    let (status, headers, body) = post(&st, Wire::OpenAi, "r3-paired", messages, false, None).await;
+    let note = refused(status, &headers, &body);
+    assert!(note.contains("[web]"), "only the search's label: {note}");
+    assert_eq!(raised(&bus), vec!["web".to_string()]);
+}

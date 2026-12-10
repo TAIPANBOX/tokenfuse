@@ -148,6 +148,7 @@ fn broker_state(
         chain_proof: None,
         revocations: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         upstream,
         named_upstreams,
         vault,
@@ -192,6 +193,7 @@ fn broker_with_dlp_pii(upstream: String, dlp_pii: tokenfuse_core::DlpMode) -> Ro
         chain_proof: None,
         revocations: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         upstream,
         named_upstreams: Default::default(),
         vault,
@@ -1188,6 +1190,7 @@ fn broker_state_with_vault(upstream: String, vault: SecretVault) -> Arc<BrokerSt
         chain_proof: None,
         revocations: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         upstream,
         named_upstreams: Default::default(),
         vault,
@@ -1511,6 +1514,7 @@ fn broker_with_taint(upstream: String, gateway: Option<String>, failclosed: bool
         chain_proof: None,
         revocations: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         upstream,
         named_upstreams: Default::default(),
         vault,
@@ -5153,4 +5157,121 @@ async fn the_broker_sends_arguments_to_the_check_and_oversized_ones_as_truncated
         seen[1].to_string().len()
     );
     assert_eq!(seen[1]["arguments_truncated"], true);
+}
+
+// --- invariant 159 at the broker: a static key speaks for the agents its map
+// entry names. Found by the review of the change that brought the rule to the
+// LLM door: the broker never asked the map, so a key it admitted could name any
+// agent and the policy plane judged the call about that agent.
+
+/// A keyed broker whose identity map binds the key `r3-spender` to exactly the
+/// agent of the same name, under `strict`.
+fn broker_with_key_map(
+    upstream: String,
+    strict: tokenfuse_gateway::identitymap::StrictMode,
+    label: &str,
+) -> Router {
+    let mut state = broker_state(
+        upstream,
+        ScanMode::Off,
+        tokenfuse_core::DlpMode::Off,
+        None,
+        Default::default(),
+        Wardryx::disabled(),
+    );
+    let path = std::env::temp_dir().join(format!(
+        "tf-broker-key-map-{label}-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &path,
+        r#"{"units":[{"id":"agents"}],
+            "keys":[{"key_id":"r3-spender","unit":"agents",
+                     "agents":["agent://acme.example/agents/r3-spender"]}]}"#,
+    )
+    .unwrap();
+    let s = Arc::get_mut(&mut state).expect("sole owner");
+    s.keys = ClientKeys::from_spec("s3cret-spender:r3-spender").expect("a usable key spec");
+    s.identity = Arc::new(
+        tokenfuse_gateway::identitymap::IdentityMap::from_path(&path).expect("the map loads"),
+    );
+    s.identity_strict = strict;
+    app(state)
+}
+
+async fn call_as(broker_url: &str, agent: Option<&str>) -> (u16, Value) {
+    let mut req = reqwest::Client::new()
+        .post(broker_url)
+        .header(CLIENT_KEY_HEADER, "s3cret-spender")
+        .header("x-fuse-run-id", "r3-broker");
+    if let Some(a) = agent {
+        req = req.header("x-fuse-agent-id", a);
+    }
+    let resp = req
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "gh_api", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker() {
+    let upstream = spawn_server(Router::new().route("/", post(stub))).await;
+    let broker_url = spawn_server(broker_with_key_map(
+        upstream,
+        tokenfuse_gateway::identitymap::StrictMode::Enforce,
+        "enforce",
+    ))
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let (status, body) = call_as(&broker_url, Some("agent://acme.example/agents/r3-normal")).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["type"], "identity_mismatch", "{body}");
+    assert!(
+        body.get("result").is_none(),
+        "nothing was forwarded upstream: {body}"
+    );
+
+    // The same key naming its own agent is served as before.
+    let (status, body) =
+        call_as(&broker_url, Some("agent://acme.example/agents/r3-spender")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["result"]["echo"].is_object(), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_naming_no_agent_is_not_refused_by_the_key_binding() {
+    // A call that names no agent claims no one; the binding refuses a claim,
+    // and the policy gate's own rule decides what an unattributed call gets.
+    let upstream = spawn_server(Router::new().route("/", post(stub))).await;
+    let broker_url = spawn_server(broker_with_key_map(
+        upstream,
+        tokenfuse_gateway::identitymap::StrictMode::Enforce,
+        "no-agent",
+    ))
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (status, body) = call_as(&broker_url, None).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_strict_off_the_broker_lets_the_key_name_another_agent() {
+    // The documented way back, and the reason the gateway says so at startup.
+    let upstream = spawn_server(Router::new().route("/", post(stub))).await;
+    let broker_url = spawn_server(broker_with_key_map(
+        upstream,
+        tokenfuse_gateway::identitymap::StrictMode::Off,
+        "off",
+    ))
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (status, body) = call_as(&broker_url, Some("agent://acme.example/agents/r3-normal")).await;
+    assert_eq!(status, 200, "{body}");
 }

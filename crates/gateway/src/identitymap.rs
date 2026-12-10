@@ -619,6 +619,56 @@ impl IdentityMap {
         !self.units.is_empty() || !self.keys.is_empty() || !self.prefixes.is_empty()
     }
 
+    /// `TOKENFUSE_IDENTITY_MAP`, read the same way in both processes (the LLM
+    /// door and the MCP broker): unset or blank is no map, set but unusable
+    /// exits 2 naming the variable, as a typo must never leave the binding
+    /// silently off. Named `from_env` so the both-processes gate discovers it.
+    pub fn from_env() -> Self {
+        match std::env::var("TOKENFUSE_IDENTITY_MAP") {
+            Ok(path) if !path.trim().is_empty() => {
+                match IdentityMap::from_path(Path::new(path.trim())) {
+                    Ok(map) => map,
+                    Err(e) => {
+                        eprintln!("tokenfuse: TOKENFUSE_IDENTITY_MAP: {e}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            _ => IdentityMap::default(),
+        }
+    }
+
+    /// The lines a process writes at startup about what its key bindings do
+    /// NOT hold (invariant 159), one per fact: each key the map marks shared,
+    /// and, when the map binds any key and `strict` is not `enforce`, that a key
+    /// used with an agent id its entry does not name is not refused. Empty for a
+    /// map that binds no key.
+    #[must_use]
+    pub fn startup_warnings(&self, strict: StrictMode) -> Vec<String> {
+        let mut out = Vec::new();
+        for id in self.shared_key_ids() {
+            out.push(format!(
+                "identity map key_id `{id}` is shared: whoever holds it may speak as any \
+                 agent its entry names, and spend under that agent's identity and budget; \
+                 give each agent its own key or an agent token to tell them apart"
+            ));
+        }
+        if !self.keys.is_empty() && strict != StrictMode::Enforce {
+            let what = if strict == StrictMode::Off {
+                "ignored"
+            } else {
+                "reported and let through"
+            };
+            out.push(format!(
+                "TOKENFUSE_IDENTITY_STRICT is {}: a client key used with an agent id its \
+                 keys[] entry does not name is {what}, not refused, so one agent's key can \
+                 speak as another; set it to enforce to hold the binding",
+                strict.as_wire_str()
+            ));
+        }
+        out
+    }
+
     /// The key ids whose entry says `"shared": true` (invariant 159), sorted.
     /// Read once at startup, to name each key that may speak as many agents.
     #[must_use]
@@ -1941,5 +1991,39 @@ mod tests {
                 "{other}"
             );
         }
+    }
+
+    #[test]
+    fn startup_warnings_name_each_shared_key_and_a_strict_mode_that_does_not_refuse() {
+        let shared = IdentityMap::parse(&SHARED_AGENTS_KEY.replacen(
+            r#""unit": "agents","#,
+            r#""unit": "agents", "shared": true,"#,
+            1,
+        ))
+        .expect("loads");
+        let w = shared.startup_warnings(StrictMode::Enforce);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("`agents`") && w[0].contains("is shared"), "{w:?}");
+
+        let one = IdentityMap::parse(
+            r#"{"units": [{"id": "u"}],
+                "keys": [{"key_id": "k1", "unit": "u", "agents": ["agent://a/one"]}]}"#,
+        )
+        .expect("loads");
+        assert!(one.startup_warnings(StrictMode::Enforce).is_empty());
+        for (mode, fate) in [
+            (StrictMode::Off, "ignored"),
+            (StrictMode::Warn, "reported and let through"),
+        ] {
+            let w = one.startup_warnings(mode);
+            assert_eq!(w.len(), 1, "{mode:?}: {w:?}");
+            assert!(
+                w[0].contains(mode.as_wire_str()) && w[0].contains(fate),
+                "{mode:?}: {w:?}"
+            );
+        }
+        assert!(IdentityMap::default()
+            .startup_warnings(StrictMode::Off)
+            .is_empty());
     }
 }

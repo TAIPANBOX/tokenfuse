@@ -163,6 +163,10 @@ pub struct BrokerState {
     /// is the estate's answer to "the credential and the claim disagree", and
     /// giving it a second name is how one question ends up with two answers.
     pub identity_strict: crate::identitymap::StrictMode,
+    /// `TOKENFUSE_IDENTITY_MAP`, the same map the LLM door reads (invariant
+    /// 159): a static key it names speaks only for the agents its entry names.
+    /// Empty (the default) binds nothing, as at the LLM door.
+    pub identity: Arc<crate::identitymap::IdentityMap>,
     /// The revocation list this door polls, or `None` when it polls none.
     /// `None` is the check being off, which is what both doors did for the
     /// whole life of the cache: they passed a literal `false`.
@@ -1200,6 +1204,44 @@ fn identity_contradicted(ctx: &CallContext) -> bool {
     header != leaf
 }
 
+/// Invariant 159 at this door: the reason a static key may not speak as the
+/// agent this call names, or `None`. Asked only of a call a static key admitted
+/// (`key:<key_id>`) that names an agent: a call naming none claims no one, and
+/// a token, a proof of possession or XAA names its agent in the credential.
+fn key_binding_mismatch(st: &BrokerState, ctx: &CallContext) -> Option<&'static str> {
+    let key_id = ctx.principal.strip_prefix("key:")?;
+    let agent = attributed_agent(ctx)?;
+    st.identity.resolve(key_id, agent).mismatch.map(|m| m.reason)
+}
+
+/// Write the key's refusal down, once: one warn line and one
+/// `identity_mismatch` on the bus naming the key, the agent it named and why,
+/// under `warn` as well as `enforce`, as the LLM door records it.
+fn record_key_binding_mismatch(st: &BrokerState, ctx: &CallContext, reason: &str) {
+    let key_id = ctx.principal.strip_prefix("key:").unwrap_or_default();
+    tracing::warn!(
+        key_id,
+        claimed = ?attributed_agent(ctx),
+        reason,
+        "mcp broker: a static key named an agent its identity-map entry does not name"
+    );
+    let outcome = st.events.emit(
+        EventType::IdentityMismatch,
+        crate::sink::now_millis(),
+        Some(crate::refusedkeys::subject_or_unidentified(
+            ctx.event_agent_id.as_deref().unwrap_or_default(),
+        )),
+        ctx.run_id.as_deref(),
+        chain_on_record(ctx),
+        json!({
+            "reason": reason,
+            "key_id": key_id,
+            "agent_id": attributed_agent(ctx),
+        }),
+    );
+    crate::events::log_outcome(EventType::IdentityMismatch, outcome);
+}
+
 /// JSON-RPC code for "this call names no agent, so the policy gate could not
 /// judge it". Distinct from `-32004` (the PDP denied or held) on purpose: a
 /// refusal because the gate could not RUN is a different fact from a refusal
@@ -1418,6 +1460,17 @@ async fn finish(st: &BrokerState, req: Value, ctx: CallContext) -> Response {
             attributed_agent(&ctx).unwrap_or_default(),
             ctx.proven_actor.as_deref().unwrap_or_default(),
         );
+    }
+    // Invariant 159: a static key speaks only for the agents its map entry
+    // names, before the policy is asked about the agent it named or anything
+    // is forwarded. The LLM door's own 403 and the same strict dial.
+    if let Some(reason) = key_binding_mismatch(st, &ctx) {
+        if st.identity_strict != crate::identitymap::StrictMode::Off {
+            record_key_binding_mismatch(st, &ctx, reason);
+        }
+        if st.identity_strict == crate::identitymap::StrictMode::Enforce {
+            return crate::proxy::identity_block(ctx.run_id.as_deref().unwrap_or_default(), reason);
+        }
     }
     let out = process_call(st, req, &ctx).await;
     http_answer(out, &ctx.principal)

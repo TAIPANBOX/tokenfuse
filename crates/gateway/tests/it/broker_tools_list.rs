@@ -334,6 +334,7 @@ fn broker(upstream: &str, wardryx: Wardryx) -> BrokerState {
         require_proof: false,
         chain_proof: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         revocations: None,
         client: reqwest::Client::new(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),

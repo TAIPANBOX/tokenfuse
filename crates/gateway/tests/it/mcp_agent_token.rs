@@ -98,6 +98,7 @@ impl Broker {
             })),
             revocations: None,
             identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+            identity: Default::default(),
             upstream,
             named_upstreams: Default::default(),
             vault: tokenfuse_core::SecretVault::new(),
