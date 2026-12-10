@@ -4183,6 +4183,9 @@ fn header_text(s: &str) -> String {
                 out.push(c);
                 n += 1;
             }
+            // A written-out sign is two characters, so it needs room for both:
+            // the cap is a cap, not a cap plus one.
+            '≥' | '≤' if n + 2 > HEADER_TEXT_MAX_CHARS => break,
             '≥' => {
                 out.push_str(">=");
                 n += 2;
@@ -8655,6 +8658,12 @@ pub(crate) mod tests {
         let cut = header_text(&long);
         assert_eq!(cut.chars().count(), HEADER_TEXT_MAX_CHARS);
         assert!(HeaderValue::from_str(&cut).is_ok());
+        // A sign that is written out as two characters does not step over the
+        // cap: 511 characters and then one `≥` stops at 511.
+        let edge = format!("{}≥", "a".repeat(HEADER_TEXT_MAX_CHARS - 1));
+        let cut = header_text(&edge);
+        assert!(cut.chars().count() <= HEADER_TEXT_MAX_CHARS, "{}", cut.len());
+        assert_eq!(cut, "a".repeat(HEADER_TEXT_MAX_CHARS - 1));
     }
 
     #[test]
