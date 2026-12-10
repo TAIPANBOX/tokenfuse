@@ -37,6 +37,11 @@
 #                    `==` or without hashes, an install without
 #                    --require-hashes, and zig from any other source
 #                    (setup-zig actions, ziglang.org downloads) all fail.
+#   container        (since 2026-12-10) a job's `container:` image, a
+#                    `services:` image and a `uses: docker://` step name the
+#                    image by digest (`@sha256:<64 hex>`). A tag alone, or a
+#                    variable this script cannot read, fails: a tag is a name
+#                    the registry can point at other bytes tomorrow.
 #   cargo zigbuild   a workflow that runs it must install cargo-zigbuild with
 #                    `cargo install --version X.Y.Z --locked` and zig as above,
 #                    in the same file. The two pins are REQUIRED, not merely
@@ -332,6 +337,55 @@ for path in WORKFLOWS:
                 "    install it with cargo install cargo-zigbuild --version X.Y.Z --locked.",
             )
 
+# --- container images ------------------------------------------------------
+#
+# A job that runs in a container gets its whole toolchain from that image, so
+# the image is the pin for every tool inside it. Only a digest holds still.
+
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+containers = 0
+
+
+def image_problem(ref):
+    ref = ref.strip().strip("'\"")
+    if "${{" in ref or ref.startswith("$"):
+        return "is named by a variable; name it literally so its digest can be read"
+    if not DIGEST.search(ref):
+        return "has no digest (@sha256:<64 hex>); a tag can be moved to other bytes"
+    return None
+
+
+for path in WORKFLOWS:
+    lines = [strip_comment(r) for r in open(path).read().split("\n")]
+    for i, line in enumerate(lines):
+        refs = []
+        m = re.match(r"^(?P<ind>\s*)(?:-\s+)?(?P<key>container|services):\s*(?P<val>\S.*)?$", line)
+        if m:
+            ind = len(m.group("ind"))
+            if m.group("key") == "container" and m.group("val"):
+                refs.append((i, m.group("val")))
+            else:
+                for j in range(i + 1, len(lines)):
+                    nxt = lines[j]
+                    if not nxt.strip():
+                        continue
+                    if len(nxt) - len(nxt.lstrip()) <= ind:
+                        break
+                    im = re.match(r"^\s*(?:-\s+)?image:\s*(?P<val>\S.*)$", nxt)
+                    if im:
+                        refs.append((j, im.group("val")))
+        d = re.search(r"\buses:\s*['\"]?docker://(?P<val>[^\s'\"]+)", line)
+        if d:
+            refs.append((i, d.group("val")))
+        for j, ref in refs:
+            containers += 1
+            why = image_problem(ref)
+            if why:
+                note(
+                    f"{path}:{j + 1} image floats: {ref.strip()}",
+                    f"    this container image {why}.",
+                )
+
 # --- the runner image ------------------------------------------------------
 #
 # A rolling image label is the same fault one layer out, and it is the layer a
@@ -373,7 +427,8 @@ if problems:
     sys.exit(1)
 
 print(
-    f"{checked} tool install(s), {zig_checked} zig check(s) and {runners} runner label(s) across "
+    f"{checked} tool install(s), {zig_checked} zig check(s), {containers} container image(s) "
+    f"and {runners} runner label(s) across "
     f"{len(WORKFLOWS)} workflow file(s), every one pinned."
 )
 PY

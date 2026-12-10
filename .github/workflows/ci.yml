@@ -18,9 +18,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # One archive snapshot for every apt step in this file. Bump it deliberately,
-  # in a commit that says what moved and why, the way a lockfile is bumped.
-  APT_SNAPSHOT: "20261201T000000Z"
+  # No apt step runs in this file since 2026-12-10, so it carries no
+  # APT_SNAPSHOT: the radar job's clang, llvm and libelf-dev come from the
+  # shared builder image, pinned by digest (see the radar job).
   RUSTFLAGS: "-D warnings"
 
 jobs:
@@ -410,8 +410,9 @@ jobs:
 
   # Decides whether the radar job below has anything to test. radar is its own
   # nested workspace with no path dependency on the rest of the repository, so
-  # a change outside crates/radar, this file and the apt probe cannot change
-  # what it builds. Until 2026-09-08 the job ran on every pull request anyway,
+  # a change outside crates/radar and this file cannot change what it builds
+  # (the apt probe was a third path until 2026-12-10, when the job stopped
+  # using apt). Until 2026-09-08 the job ran on every pull request anyway,
   # and on that day snapshot.ubuntu.com was down for hours: every open pull
   # request, most of them touching docs, the dashboard or an SDK, wore a red
   # `radar (eBPF build)` for an outage none of them could cause or fix. The
@@ -443,10 +444,10 @@ jobs:
           relevant=true; reason="could not diff against base '$BASE'; running to be safe"
           if [ -n "$BASE" ] && ! grep -Eq '^0+$' <<<"$BASE" && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             if files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-              if grep -Eq '^(crates/radar/|\.github/workflows/ci\.yml$|scripts/apt-snapshot-probe\.sh$)' <<<"$files"; then
-                relevant=true; reason="radar, this workflow or the apt probe changed"
+              if grep -Eq '^(crates/radar/|\.github/workflows/ci\.yml$)' <<<"$files"; then
+                relevant=true; reason="radar or this workflow changed"
               else
-                relevant=false; reason="nothing under crates/radar, this workflow or the apt probe changed ($(printf '%s\n' "$files" | grep -c .) file(s) elsewhere)"
+                relevant=false; reason="nothing under crates/radar or this workflow changed ($(printf '%s\n' "$files" | grep -c .) file(s) elsewhere)"
               fi
             fi
           fi
@@ -458,27 +459,19 @@ jobs:
     needs: changes
     if: needs.changes.outputs.radar == 'true'
     runs-on: ubuntu-24.04
+    # The shared builder image (TAIPANBOX/rust-builder), by digest. Until
+    # 2026-12-10 a `System deps` step installed clang, llvm and libelf-dev with
+    # apt-get from snapshot.ubuntu.com on every run, and that service failed
+    # for hours on 2026-09-08, 2026-12-09 and 2026-12-10, each time wearing a
+    # red check onto pull requests that could neither cause nor fix it. The
+    # image carries them, pinned by pkg=version at its own build, and is signed
+    # with cosign. A digest names bytes, so the job cannot drift under a tag;
+    # pinned-installs.sh refuses a container named by tag. To raise it, take
+    # the digest the image workflow publishes and change it here.
+    container:
+      image: ghcr.io/taipanbox/rust-builder@sha256:49d7b519a497e2a26d4f5dcaadec3703a031935099dc4a6afc9fae9ddca8cf80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: System deps
-        # A hard ceiling for a flapping snapshot service; the probe catches
-        # "down", apt's per-fetch bounds do not add up to a bound on the step.
-        timeout-minutes: 6
-        run: |
-          # The snapshot service is served from archive.ubuntu.com. The runner
-          # ships pointing at the azure mirror, which does not serve snapshots
-          # and has its own long record of missing content.
-          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
-                   /etc/apt/sources.list.d/*.list; do
-            # `if`, not `[ -f ] &&`: GitHub runs these blocks under `bash -e`, and a
-            # glob that matches nothing makes the && list exit 1 and kill the step.
-            if [ -f "$f" ]; then
-              sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' "$f"
-            fi
-          done
-          ./scripts/apt-snapshot-probe.sh
-          sudo apt-get update --snapshot "$APT_SNAPSHOT"
-          sudo apt-get install -y --snapshot "$APT_SNAPSHOT" clang llvm libelf-dev
       - name: Install Rust (stable + nightly + rust-src)
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
@@ -494,8 +487,8 @@ jobs:
       # the moment the job runs. bpf-linker 0.11.0 was published on 2026-08-12,
       # the day after the last green run of this job, and it links against
       # system LLVM dynamically: the step then died with `rust-lld: error:
-      # unable to find library -lLLVM`, because `System deps` above installs
-      # `llvm` and not `llvm-dev`. Nothing in this repository had changed, and
+      # unable to find library -lLLVM`, because `System deps` (a step above
+      # then, the builder image now) installs `llvm` and not `llvm-dev`. Nothing in this repository had changed, and
       # main went red on its own.
       #
       # 0.10.4 is the last 0.10.x and ships its own Cargo.lock, so `--locked`
