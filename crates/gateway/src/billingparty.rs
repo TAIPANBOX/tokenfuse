@@ -104,7 +104,7 @@ pub fn from_config(
     override_value: Option<&str>,
     upstream: Option<&str>,
 ) -> Result<Option<String>, String> {
-    if let Some(name) = checked_name(OVERRIDE_VAR, override_value)? {
+    if let Some(name) = checked_name(OVERRIDE_VAR, override_value, Alphabet::PrintableAscii)? {
         return Ok(Some(name));
     }
     Ok(upstream.and_then(from_upstream_url).map(str::to_string))
@@ -112,23 +112,63 @@ pub fn from_config(
 
 /// The party that issues the invoice, when the operator names it apart from the
 /// seller with [`INVOICE_ISSUER_VAR`]; `None` means the seller issues it, which
-/// is what the export writes then. Checked as [`OVERRIDE_VAR`] is.
+/// is what the export writes then. A legal entity's name need not be ASCII
+/// (`Amazon AWS Serviços Brasil Ltda.`), so any printable character is
+/// accepted; a control character and an over-long name are refused.
 pub fn invoice_issuer_from_config(value: Option<&str>) -> Result<Option<String>, String> {
-    checked_name(INVOICE_ISSUER_VAR, value)
+    checked_name(INVOICE_ISSUER_VAR, value, Alphabet::PrintableUnicode)
+}
+
+/// What a configured name may be written in: the seller is a short tag
+/// (`AWS`), the invoice issuer a legal entity's name in any script.
+#[derive(Clone, Copy)]
+enum Alphabet {
+    PrintableAscii,
+    PrintableUnicode,
+}
+
+impl Alphabet {
+    fn accepts(self, c: char) -> bool {
+        match self {
+            Alphabet::PrintableAscii => (' '..='~').contains(&c),
+            Alphabet::PrintableUnicode => {
+                !c.is_control() && !tokenfuse_core::injection::is_invisible(c)
+            }
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Alphabet::PrintableAscii => "printable ASCII",
+            Alphabet::PrintableUnicode => {
+                "printable characters (no control or invisible characters)"
+            }
+        }
+    }
 }
 
 /// A name an operator gave for an invoice row: blank is unset; too long, or a
-/// character outside printable ASCII, is refused naming `var`.
-fn checked_name(var: &str, value: Option<&str>) -> Result<Option<String>, String> {
+/// character outside `alphabet`, is refused naming `var` and what is wrong.
+fn checked_name(
+    var: &str,
+    value: Option<&str>,
+    alphabet: Alphabet,
+) -> Result<Option<String>, String> {
     let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
     let chars = v.chars().count();
-    if chars > MAX_NAME_CHARS || !v.chars().all(|c| (' '..='~').contains(&c)) {
+    if chars > MAX_NAME_CHARS {
         return Err(format!(
-            "{var} must be a name of at most {MAX_NAME_CHARS} printable ASCII characters (a \
-             party that sells or invoices this gateway's upstream, such as AWS); got {chars} \
-             character(s) that are not"
+            "{var} is {chars} characters long; a party that sells or invoices this gateway's \
+             upstream is named in at most {MAX_NAME_CHARS}"
+        ));
+    }
+    if let Some(bad) = v.chars().find(|c| !alphabet.accepts(*c)) {
+        return Err(format!(
+            "{var} carries U+{:04X}, which it does not accept: it takes {}",
+            bad as u32,
+            alphabet.words()
         ));
     }
     Ok(Some(v.to_string()))
@@ -318,9 +358,24 @@ mod tests {
             invoice_issuer_from_config(Some(" Amazon Web Services EMEA SARL ")),
             Ok(Some("Amazon Web Services EMEA SARL".to_string()))
         );
-        let e = invoice_issuer_from_config(Some("\u{0436}")).unwrap_err();
-        assert!(e.contains(INVOICE_ISSUER_VAR), "{e}");
-        assert!(!e.contains(OVERRIDE_VAR), "names its own variable: {e}");
+        assert_eq!(
+            invoice_issuer_from_config(Some("Amazon AWS Servi\u{00e7}os Brasil Ltda.")),
+            Ok(Some("Amazon AWS Servi\u{00e7}os Brasil Ltda.".to_string())),
+            "a legal entity's name need not be ASCII"
+        );
+        for bad in [
+            "a\tb",
+            "a\u{0007}b",
+            "a\u{202e}b",
+            &"x".repeat(MAX_NAME_CHARS + 1),
+        ] {
+            let e = invoice_issuer_from_config(Some(bad)).unwrap_err();
+            assert!(e.contains(INVOICE_ISSUER_VAR), "{e}");
+            assert!(!e.contains(OVERRIDE_VAR), "names its own variable: {e}");
+        }
+        assert!(invoice_issuer_from_config(Some("a\tb"))
+            .unwrap_err()
+            .contains("U+0009"));
     }
 
     #[test]

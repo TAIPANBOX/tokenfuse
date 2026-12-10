@@ -1981,6 +1981,17 @@ mod tests {
         for r in to_rows_1_5(&bedrock, &book) {
             assert_eq!(parties_of(&r, &HEADER_1_5), want);
         }
+        // In the 1.5 shape the count and its basis ride the output row alone.
+        let bases: Vec<String> = to_rows_1_5(&bedrock, &book)
+            .iter()
+            .map(|r| r[header_index("x_reasoning_basis")].clone())
+            .collect();
+        assert_eq!(
+            bases.iter().filter(|b| *b == "estimated").count(),
+            1,
+            "the basis rides the output row: {bases:?}"
+        );
+        assert!(bases.iter().all(|b| b.is_empty() || b == "estimated"));
 
         // An invoice issuer the operator named apart is the InvoiceIssuerName.
         bedrock.invoice_issuer_name = "Amazon Web Services EMEA SARL".into();

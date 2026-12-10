@@ -71,7 +71,13 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   Scenario: The invoice issuer can be named apart from the seller
     Given TOKENFUSE_UPSTREAM_INVOICE_ISSUER names the legal entity that sends the invoice
     Then InvoiceIssuerName carries that name while ProviderName stays the seller
-    And unset, the seller issues the invoice, and a name that cannot sit on an invoice is refused naming its variable
+    And a legal entity's name outside ASCII is accepted
+    And unset, the seller issues the invoice, and a control character or an over-long name is refused naming its variable
+
+  # @test:a_think_tag_is_reasoning_too
+  Scenario: A think tag is reasoning too
+    Given a reasoning model that writes its reasoning inside think tags
+    Then that text is reasoning, and a reasoning close inside it is text
 
   # @test:a_reasoning_sent_in_two_fields_is_counted_once
   Scenario: Reasoning sent in two fields is counted once

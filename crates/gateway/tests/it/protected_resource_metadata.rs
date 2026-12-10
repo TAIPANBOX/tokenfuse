@@ -69,6 +69,7 @@ impl Door {
             })),
             revocations: None,
             identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+            identity: Default::default(),
             upstream: "http://127.0.0.1:1".to_string(),
             named_upstreams: Default::default(),
             vault: tokenfuse_core::SecretVault::new(),

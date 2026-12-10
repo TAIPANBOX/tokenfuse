@@ -755,9 +755,14 @@ async fn mcp_broker() {
     // The SAME dial the LLM door reads, and read here through the same function,
     // so the two doors cannot drift into parsing one variable two ways.
     let identity_strict = tokenfuse_gateway::identitymap::StrictMode::from_env();
+    // Invariant 159 at this door too: a static key named in the map speaks only
+    // for the agents its entry names. The same file and parse as the LLM door.
+    let identity = tokenfuse_gateway::identitymap::IdentityMap::from_env();
+    print_identity_warnings(&identity, identity_strict);
     let state = Arc::new(BrokerState {
         chain_proof,
         identity_strict,
+        identity: Arc::new(identity),
         revocations,
         upstream: upstream.clone(),
         named_upstreams,
@@ -1238,20 +1243,7 @@ async fn serve() {
     // identity off, exactly as before. Set-but-unusable exits instead of
     // falling back to "off", mirroring TOKENFUSE_CLIENT_KEYS above: a typo in
     // an env var must never silently disable what the operator believes is on.
-    let identity_map = match std::env::var("TOKENFUSE_IDENTITY_MAP") {
-        Ok(path) if !path.trim().is_empty() => {
-            match tokenfuse_gateway::identitymap::IdentityMap::from_path(std::path::Path::new(
-                path.trim(),
-            )) {
-                Ok(map) => map,
-                Err(e) => {
-                    eprintln!("tokenfuse: TOKENFUSE_IDENTITY_MAP: {e}");
-                    std::process::exit(2);
-                }
-            }
-        }
-        _ => tokenfuse_gateway::identitymap::IdentityMap::default(),
-    };
+    let identity_map = tokenfuse_gateway::identitymap::IdentityMap::from_env();
     // Strict mode governs ONLY the key<->agent binding check; unit budgets
     // follow TOKENFUSE_MODE like every other budget. An unknown value exits
     // (same posture as an unusable map: refuse, never guess).
@@ -1290,6 +1282,9 @@ async fn serve() {
             identity_map.key_count(),
             identity_strict,
         );
+        // Invariant 159: what the bindings do not hold (a shared key, a strict
+        // mode that does not refuse), said loudly so it is never silent.
+        print_identity_warnings(&identity_map, identity_strict);
         // A map key_id with no client key can never authenticate, so its
         // binding can never match live traffic. Warn, do not refuse: the two
         // env vars are legitimately staged independently.
@@ -2057,4 +2052,17 @@ async fn shutdown_signal() {
         _ = terminate => {}
     }
     tracing::info!("shutdown signal received");
+}
+
+/// Invariant 159: the startup lines about what a process's key bindings do
+/// not hold, in the loud form a wide bind's warning takes, the same in both
+/// processes.
+fn print_identity_warnings(
+    map: &tokenfuse_gateway::identitymap::IdentityMap,
+    strict: tokenfuse_gateway::identitymap::StrictMode,
+) {
+    for line in map.startup_warnings(strict) {
+        eprintln!("tokenfuse: WARNING {line}");
+        tracing::warn!("{line}");
+    }
 }

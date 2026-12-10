@@ -481,8 +481,9 @@ impl ToolCallCounter {
 /// The opening and closing tags gpt-oss's reasoning arrives inside on Amazon Bedrock's
 /// OpenAI-compatible endpoint: `"content":"<reasoning>...</reasoning>ready"` (measured
 /// 2026-12-10, R0 of the Bedrock runs, `openai.gpt-oss-20b-1:0` and `-120b-1:0`).
-const REASONING_OPEN: &str = "<reasoning>";
-const REASONING_CLOSE: &str = "</reasoning>";
+/// `<think>` is the same convention as other reasoning models write it (DeepSeek's and Qwen's
+/// open-weight releases), read beside it so a model behind the same door is not left blank.
+const REASONING_TAGS: &[(&str, &str)] = &[("<reasoning>", "</reasoning>"), ("<think>", "</think>")];
 
 /// The text of an OpenAI-shaped answer, read for the reasoning it carries (invariant 158).
 ///
@@ -568,22 +569,28 @@ impl ReasoningText {
     }
 }
 
-/// Characters inside `<reasoning>` tags and outside them. A tag opened and never closed holds
-/// the rest of the text, which is what a stream cut inside the reasoning looks like.
+/// Characters inside reasoning tags ([`REASONING_TAGS`]: `<reasoning>` or `<think>`) and
+/// outside them. Whichever tag opens first is the one whose close ends the span. A tag opened
+/// and never closed holds the rest of the text, which is what a stream cut inside the
+/// reasoning looks like.
 fn split_reasoning_tags(text: &str) -> (u64, u64) {
     let (mut reasoning, mut answer) = (0u64, 0u64);
     let mut rest = text;
     loop {
-        let Some(open) = rest.find(REASONING_OPEN) else {
+        let next = REASONING_TAGS
+            .iter()
+            .filter_map(|&(open, close)| rest.find(open).map(|i| (i, open, close)))
+            .min_by_key(|&(i, _, _)| i);
+        let Some((at, open, close_tag)) = next else {
             answer = answer.saturating_add(char_count(rest));
             break;
         };
-        answer = answer.saturating_add(char_count(&rest[..open]));
-        let inside = &rest[open + REASONING_OPEN.len()..];
-        match inside.find(REASONING_CLOSE) {
+        answer = answer.saturating_add(char_count(&rest[..at]));
+        let inside = &rest[at + open.len()..];
+        match inside.find(close_tag) {
             Some(close) => {
                 reasoning = reasoning.saturating_add(char_count(&inside[..close]));
-                rest = &inside[close + REASONING_CLOSE.len()..];
+                rest = &inside[close + close_tag.len()..];
             }
             None => {
                 reasoning = reasoning.saturating_add(char_count(inside));
@@ -1913,6 +1920,26 @@ mod tests {
         let u = p.finish().usage;
         assert_eq!(u.reasoning_tokens, Some(30), "40 x 30 / 40");
         assert!(u.reasoning_estimated);
+    }
+
+    /// Other reasoning models write `<think>`; it is read like `<reasoning>`, and the two never
+    /// close each other.
+    #[test]
+    fn a_think_tag_is_reasoning_too() {
+        let mut p = UsageParser::new();
+        p.feed(br#"{"choices":[{"index":0,"message":{"content":"<think>012345678901234567890123456789</think>0123456789"}}],"usage":{"prompt_tokens":5,"completion_tokens":40,"total_tokens":45}}"#);
+        let u = p.finish().usage;
+        assert_eq!(u.reasoning_tokens, Some(30), "40 x 30 / 40");
+        assert!(u.reasoning_estimated);
+        assert_eq!(
+            split_reasoning_tags("<think>ab</reasoning>cd</think>e"),
+            (16, 1),
+            "a <reasoning> close inside <think> is text"
+        );
+        assert_eq!(
+            split_reasoning_tags("x<think>a</think>y<reasoning>bc</reasoning>z"),
+            (3, 3)
+        );
     }
 
     /// A server that sends the reasoning in both fields (some OpenAI-compatible servers copy
