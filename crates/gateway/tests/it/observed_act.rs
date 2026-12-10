@@ -244,6 +244,7 @@ async fn broker(setup: BrokerSetup<'_>) -> String {
         chain_proof: None,
         revocations: None,
         identity_strict: tokenfuse_gateway::identitymap::StrictMode::Off,
+        identity: Default::default(),
         upstream: setup.upstream,
         named_upstreams: setup.named,
         vault: SecretVault::new(),

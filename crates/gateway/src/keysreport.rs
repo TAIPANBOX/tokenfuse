@@ -369,8 +369,8 @@ mod tests {
             r#"{
                 "units": [{"id": "u"}],
                 "keys": [
-                    {"key_id": "aaa-agent", "unit": "u"},
-                    {"key_id": "mmm-agent", "unit": "u"}
+                    {"key_id": "aaa-agent", "unit": "u", "shared": true},
+                    {"key_id": "mmm-agent", "unit": "u", "shared": true}
                 ]
             }"#,
         );
@@ -408,7 +408,7 @@ mod tests {
         let mut st = base_state();
         let map = map_from(
             r#"{"units":[{"id":"u"}],
-                "keys":[{"key_id":"dangling","unit":"u","agents":["a*"],"created":"2026-01-01"}]}"#,
+                "keys":[{"key_id":"dangling","unit":"u","shared":true,"agents":["a*"],"created":"2026-01-01"}]}"#,
         );
         st = st.with_identity(
             Arc::new(map),
@@ -434,7 +434,9 @@ mod tests {
     async fn a_fully_populated_key_is_both_configured_and_bound() {
         let mut st = base_state();
         st = st.with_client_keys(Arc::new(ClientKeys::from_spec("sk-a:full").unwrap()));
-        let map = map_from(r#"{"units":[{"id":"u"}],"keys":[{"key_id":"full","unit":"u"}]}"#);
+        let map = map_from(
+            r#"{"units":[{"id":"u"}],"keys":[{"key_id":"full","unit":"u","shared":true}]}"#,
+        );
         st = st.with_identity(
             Arc::new(map),
             StrictMode::Off,

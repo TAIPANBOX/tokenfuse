@@ -15,6 +15,7 @@
 
 mod common;
 
+mod a_key_speaks_for_one_agent_startup;
 mod admin_gate;
 mod agent_token_is_the_door_credential;
 mod agent_tokens_startup;
@@ -60,6 +61,7 @@ mod pii_found_is_recorded;
 mod refused_raise_on_the_wire;
 
 mod open_bind_without_client_keys;
+mod openai_wire_tool_output_is_tainted;
 mod openrouter_openai_ids_are_priced;
 mod policy_hook_fails_closed_by_default;
 mod policy_plane;

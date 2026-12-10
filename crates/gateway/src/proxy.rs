@@ -2252,8 +2252,22 @@ async fn handle_call(
         let split = st
             .taint()
             .split_history(&run_id, &taint::tool_uses_in(&request));
-        let history_tools = split.unreviewed;
+        let mut history_tools = split.unreviewed;
         st.name_unclassified(&history_tools);
+        // Invariant 160: a tool's answer supplies its tool's labels even when
+        // the call is not in this request (a client trimmed old turns, or sent
+        // a `role: "function"` answer with no `function_call`), on either wire:
+        // a named answer carries its tool's labels, and one whose tool nobody
+        // can name carries `unclassified`. Without this only the injection scan
+        // read such an answer, and that scan can be switched off. A tool whose
+        // blocks a person reviewed supplies nothing, as above. Read once, and
+        // handed to the scan below.
+        let results = injection::tool_results(&request);
+        for (tool, _) in &results {
+            if !history_tools.contains(tool) && !split.reviewed_only.contains(tool) {
+                history_tools.push(tool.clone());
+            }
+        }
         let from_history = taint::labels_for_tools(&history_tools, &st.firewall.sources);
         // docs/07 B.3 P3. Recorded before the walk so the FIRST call on a child
         // already inherits: a chain nobody noted is a chain that resolves to
@@ -2266,7 +2280,7 @@ async fn handle_call(
         let mut signals: Vec<&'static str> = Vec::new();
         let mut suspect_tools: Vec<String> = Vec::new();
         let scannable = if st.firewall.detect_injection {
-            injection::tool_results(&request)
+            results
         } else {
             Vec::new()
         };
@@ -4276,7 +4290,7 @@ fn foreign_run_refused(st: &AppState, headers: &HeaderMap, f: ForeignRun<'_>) ->
 /// credential speak as the claimed agent id. A 403 auth-family block like
 /// `dlp_block`/`firewall_block`; the body comes from the Breaker facade's
 /// minimal shape (no budget fields), keeping the wire contract in one place.
-fn identity_block(run_id: &str, reason: &str) -> Response {
+pub(crate) fn identity_block(run_id: &str, reason: &str) -> Response {
     let verdict = BreakerVerdict {
         tripped: true,
         reason: Some(BreakerReason::IdentityMismatch),
@@ -8921,7 +8935,7 @@ pub(crate) mod tests {
             { "id": "lending" }
         ],
         "keys": [
-            { "key_id": "treasury-bots", "unit": "treasury",
+            { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
               "agents": ["agent://bank.example/treasury/*"] }
         ],
         "prefixes": [
@@ -9295,7 +9309,7 @@ pub(crate) mod tests {
             { "id": "lending", "budget_usd_month": 1.0 }
         ],
         "keys": [
-            { "key_id": "treasury-bots", "unit": "treasury",
+            { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
               "agents": ["agent://bank.example/treasury/*"] }
         ],
         "prefixes": [

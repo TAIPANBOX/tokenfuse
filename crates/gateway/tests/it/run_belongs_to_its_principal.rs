@@ -111,8 +111,8 @@ fn with_may_parent(st: AppState, tag: &str) -> AppState {
     std::fs::write(
         &path,
         r#"{"units":[{"id":"ops"}],
-            "keys":[{"key_id":"key-a","unit":"ops","may_parent":["key-b"]},
-                    {"key_id":"key-b","unit":"ops"}]}"#,
+            "keys":[{"key_id":"key-a","unit":"ops","shared":true,"may_parent":["key-b"]},
+                    {"key_id":"key-b","unit":"ops","shared":true}]}"#,
     )
     .unwrap();
     let map = IdentityMap::from_path(&path).expect("the map loads");

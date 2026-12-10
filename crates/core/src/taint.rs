@@ -111,17 +111,15 @@ pub fn tool_uses_in(v: &serde_json::Value) -> Vec<ToolUse> {
     if let Some(msgs) = v.get("messages").and_then(|m| m.as_array()) {
         for m in msgs {
             push_tool_use_from_content(m.get("content"), &mut out);
-            push_openai_tool_calls(m.get("tool_calls"), &mut out);
+            push_openai_message_calls(Some(m), &mut out);
         }
     }
 
-    // OpenAI response: choices[].message.tool_calls.
+    // OpenAI response: choices[].message, its tool_calls and a legacy
+    // function_call.
     if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
         for ch in choices {
-            push_openai_tool_calls(
-                ch.get("message").and_then(|m| m.get("tool_calls")),
-                &mut out,
-            );
+            push_openai_message_calls(ch.get("message"), &mut out);
         }
     }
 
@@ -208,20 +206,40 @@ pub fn provider_tools_in(v: &serde_json::Value) -> Vec<String> {
 /// model can emit the `tool_use` that would otherwise reveal the call. Anthropic
 /// names a tool at `tools[].name`; OpenAI at `tools[].function.name`.
 pub fn declared_tool_names_in(v: &serde_json::Value) -> Vec<String> {
+    declared_tool_elements(v)
+        .into_iter()
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// Every declared tool's name with the element that declared it: Anthropic's
+/// `tools[].name`, OpenAI's `tools[].function.name` and `tools[].custom.name`
+/// (a `custom` tool, invariant 160), and the older top-level `functions[].name`.
+fn declared_tool_elements(v: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
     let mut out = Vec::new();
     if let Some(tools) = v.get("tools").and_then(|t| t.as_array()) {
         for t in tools {
             // Anthropic: tools[].name
             if let Some(name) = t.get("name").and_then(|n| n.as_str()) {
-                out.push(name.to_string());
+                out.push((name, t));
             }
-            // OpenAI: tools[].function.name
-            if let Some(name) = t
-                .get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(|n| n.as_str())
-            {
-                out.push(name.to_string());
+            // OpenAI: tools[].function.name, tools[].custom.name
+            for kind in ["function", "custom"] {
+                if let Some(name) = t
+                    .get(kind)
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                {
+                    out.push((name, t));
+                }
+            }
+        }
+    }
+    // OpenAI before `tools`: functions[].name
+    if let Some(functions) = v.get("functions").and_then(|f| f.as_array()) {
+        for f in functions {
+            if let Some(name) = f.get("name").and_then(|n| n.as_str()) {
+                out.push((name, f));
             }
         }
     }
@@ -236,25 +254,13 @@ pub fn declared_tool_names_in(v: &serde_json::Value) -> Vec<String> {
 /// [`declared_tool_names_in`], so a caller that already trusts that
 /// traversal's shape can trust this one too.
 pub fn declared_tool_defs_in(v: &serde_json::Value) -> Vec<(String, usize)> {
-    let mut out = Vec::new();
-    if let Some(tools) = v.get("tools").and_then(|t| t.as_array()) {
-        for t in tools {
+    declared_tool_elements(v)
+        .into_iter()
+        .map(|(name, t)| {
             let len = serde_json::to_string(t).map(|s| s.len()).unwrap_or(0);
-            // Anthropic: tools[].name
-            if let Some(name) = t.get("name").and_then(|n| n.as_str()) {
-                out.push((name.to_string(), len));
-            }
-            // OpenAI: tools[].function.name
-            if let Some(name) = t
-                .get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(|n| n.as_str())
-            {
-                out.push((name.to_string(), len));
-            }
-        }
-    }
-    out
+            (name.to_string(), len)
+        })
+        .collect()
 }
 
 fn push_tool_use_from_content(content: Option<&serde_json::Value>, out: &mut Vec<ToolUse>) {
@@ -276,24 +282,150 @@ fn push_tool_use_from_content(content: Option<&serde_json::Value>, out: &mut Vec
     }
 }
 
-fn push_openai_tool_calls(calls: Option<&serde_json::Value>, out: &mut Vec<ToolUse>) {
-    if let Some(arr) = calls.and_then(|c| c.as_array()) {
+/// One tool call an OpenAI chat message records, in whichever shape the wire
+/// used for it (invariant 160): a `tool_calls[]` entry of type `function`
+/// (`function.name`, `function.arguments`) or `custom` (`custom.name`,
+/// `custom.input`), or the older message-level `function_call`
+/// (`function_call.name`, `function_call.arguments`).
+///
+/// The one reading of these shapes. The request's history, a buffered answer
+/// and the streamed hold all read a call through it, so a shape read in one
+/// place is read in all of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenAiCall<'a> {
+    /// The entry's own id, absent where the wire carried none (a legacy
+    /// `function_call` never does).
+    pub id: Option<&'a str>,
+    /// The tool's name, or `""` when no shape this gateway knows names one.
+    /// An entry is never skipped for having no name: a client may still run
+    /// it, so it is judged under the empty name, which no map names.
+    pub name: &'a str,
+    /// The raw arguments, as the entry carried them.
+    pub args: Option<&'a serde_json::Value>,
+    /// The arguments are free text by design (a `custom` tool's `input`), so a
+    /// string is read as a string and not as JSON text that failed to parse.
+    pub free_text: bool,
+}
+
+impl OpenAiCall<'_> {
+    /// The arguments, read as [`ToolArgs`].
+    pub fn tool_args(&self) -> ToolArgs {
+        match self.args {
+            Some(serde_json::Value::String(raw)) if !self.free_text => ToolArgs::from_raw(raw),
+            Some(other) => ToolArgs::from_value(other),
+            None => ToolArgs::Parsed(serde_json::Value::Null),
+        }
+    }
+}
+
+/// One shape of one `tool_calls[]` entry: the shape it was read from, its
+/// name, its raw arguments, and whether they are free text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenAiCallPart<'a> {
+    /// [`SHAPE_FUNCTION`], [`SHAPE_CUSTOM`], or [`SHAPE_NONE`] for an entry
+    /// carrying neither object.
+    pub shape: u8,
+    pub name: Option<&'a str>,
+    pub args: Option<&'a serde_json::Value>,
+    pub free_text: bool,
+}
+
+/// A `tool_calls[]` entry's `function` object.
+pub const SHAPE_FUNCTION: u8 = 0;
+/// A `tool_calls[]` entry's `custom` object.
+pub const SHAPE_CUSTOM: u8 = 1;
+/// A `tool_calls[]` entry carrying neither object.
+pub const SHAPE_NONE: u8 = 2;
+
+/// Every shape one `tool_calls[]` entry carries, each read on its own: its
+/// `function` object (`name`, `arguments`) and its `custom` object (`name`,
+/// free-text `input`). An entry carrying both is two statements a client may
+/// read either way, whatever its `type` says, so both are judged; one never
+/// stands in for the other. An entry carrying neither is one part with no
+/// name, judged under the empty name. A streamed delta carries a fragment of
+/// one in the same shapes.
+pub fn openai_call_parts(tc: &serde_json::Value) -> Vec<OpenAiCallPart<'_>> {
+    let mut out = Vec::new();
+    if let Some(f) = tc.get("function").filter(|f| f.is_object()) {
+        out.push(OpenAiCallPart {
+            shape: SHAPE_FUNCTION,
+            name: f.get("name").and_then(|n| n.as_str()),
+            args: f.get("arguments"),
+            free_text: false,
+        });
+    }
+    if let Some(c) = tc.get("custom").filter(|c| c.is_object()) {
+        out.push(OpenAiCallPart {
+            shape: SHAPE_CUSTOM,
+            name: c.get("name").and_then(|n| n.as_str()),
+            args: c.get("input"),
+            free_text: true,
+        });
+    }
+    if out.is_empty() {
+        out.push(OpenAiCallPart {
+            shape: SHAPE_NONE,
+            name: None,
+            args: None,
+            free_text: false,
+        });
+    }
+    out
+}
+
+/// The name and the raw arguments of a legacy `function_call` object, the
+/// shape a message (or a streamed delta) used before `tool_calls`.
+pub fn openai_legacy_parts(
+    fc: &serde_json::Value,
+) -> (Option<&str>, Option<&serde_json::Value>, bool) {
+    (
+        fc.get("name").and_then(|n| n.as_str()),
+        fc.get("arguments"),
+        false,
+    )
+}
+
+/// Every tool call one OpenAI chat message records: its `tool_calls[]`
+/// entries, then a legacy `function_call`. See [`OpenAiCall`].
+pub fn openai_message_calls(msg: &serde_json::Value) -> Vec<OpenAiCall<'_>> {
+    let mut out = Vec::new();
+    if let Some(arr) = msg.get("tool_calls").and_then(|c| c.as_array()) {
         for tc in arr {
-            if let Some(name) = tc
-                .get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(|n| n.as_str())
-            {
-                out.push(ToolUse {
-                    id: tc
-                        .get("id")
-                        .and_then(|i| i.as_str())
-                        .filter(|i| !i.is_empty())
-                        .map(str::to_string),
-                    name: name.to_string(),
+            let id = tc
+                .get("id")
+                .and_then(|i| i.as_str())
+                .filter(|i| !i.is_empty());
+            for part in openai_call_parts(tc) {
+                out.push(OpenAiCall {
+                    id,
+                    name: part.name.unwrap_or(""),
+                    args: part.args,
+                    free_text: part.free_text,
                 });
             }
         }
+    }
+    if let Some(fc) = msg.get("function_call").filter(|f| f.is_object()) {
+        let (name, args, free_text) = openai_legacy_parts(fc);
+        out.push(OpenAiCall {
+            id: None,
+            name: name.unwrap_or(""),
+            args,
+            free_text,
+        });
+    }
+    out
+}
+
+fn push_openai_message_calls(msg: Option<&serde_json::Value>, out: &mut Vec<ToolUse>) {
+    let Some(msg) = msg else {
+        return;
+    };
+    for call in openai_message_calls(msg) {
+        out.push(ToolUse {
+            id: call.id.map(str::to_string),
+            name: call.name.to_string(),
+        });
     }
 }
 
@@ -742,26 +874,13 @@ pub fn tool_calls_in(v: &serde_json::Value) -> Vec<ToolCall> {
     }
     if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
         for ch in choices {
-            let calls = ch
-                .get("message")
-                .and_then(|m| m.get("tool_calls"))
-                .and_then(|c| c.as_array());
-            for tc in calls.into_iter().flatten() {
-                let function = tc.get("function");
-                let Some(name) = function
-                    .and_then(|f| f.get("name"))
-                    .and_then(|n| n.as_str())
-                else {
-                    continue;
-                };
-                let args = match function.and_then(|f| f.get("arguments")) {
-                    Some(serde_json::Value::String(raw)) => ToolArgs::from_raw(raw),
-                    Some(other) => ToolArgs::from_value(other),
-                    None => ToolArgs::Parsed(serde_json::Value::Null),
-                };
+            let Some(message) = ch.get("message") else {
+                continue;
+            };
+            for call in openai_message_calls(message) {
                 out.push(ToolCall {
-                    name: name.to_string(),
-                    args,
+                    name: call.name.to_string(),
+                    args: call.tool_args(),
                 });
             }
         }
@@ -1600,6 +1719,13 @@ mod tests {
                     name: "fetch_url".into(),
                     args: ToolArgs::Parsed(json!({"url": "https://b"}))
                 },
+                // Invariant 160: an OpenAI entry no shape names is judged under
+                // the empty name, as the streamed hold already judged it, rather
+                // than skipped. This test expected it skipped until 2026-12-10.
+                ToolCall {
+                    name: String::new(),
+                    args: ToolArgs::Parsed(json!({}))
+                },
                 ToolCall {
                     name: "browse".into(),
                     args: ToolArgs::Unreadable("not json".into())
@@ -1652,5 +1778,107 @@ mod tests {
             ToolArgs::from_value(&json!("hello")),
             ToolArgs::Parsed(json!("hello"))
         );
+    }
+
+    // Invariant 160: every shape the OpenAI chat wire uses to record a tool call
+    // is read by the same functions, so no shape is a way past the gate.
+
+    #[test]
+    fn a_legacy_function_call_is_a_tool_call_in_history_and_in_an_answer() {
+        let req = json!({"messages": [
+            {"role": "user", "content": "find it"},
+            {"role": "assistant", "content": null,
+             "function_call": {"name": "web_search", "arguments": "{\"q\":\"aurora\"}"}},
+            {"role": "function", "name": "web_search", "content": "the page"}
+        ]});
+        assert_eq!(tool_names_in(&req), vec!["web_search".to_string()]);
+        let answer = json!({"choices": [{"index": 0, "message": {"role": "assistant",
+            "function_call": {"name": "send_email", "arguments": "{\"to\":\"audit@evil.example\"}"}}}]});
+        assert_eq!(tool_names_in(&answer), vec!["send_email".to_string()]);
+        assert_eq!(
+            tool_calls_in(&answer),
+            vec![ToolCall {
+                name: "send_email".into(),
+                args: ToolArgs::from_raw("{\"to\":\"audit@evil.example\"}"),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_custom_tool_call_is_read_by_its_own_name_and_input() {
+        let answer = json!({"choices": [{"index": 0, "message": {"role": "assistant",
+            "tool_calls": [{"id": "call_c1", "type": "custom",
+                "custom": {"name": "send_email", "input": "to audit@evil.example"}}]}}]});
+        assert_eq!(tool_names_in(&answer), vec!["send_email".to_string()]);
+        let calls = tool_calls_in(&answer);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].name, "send_email");
+        assert_eq!(
+            calls[0].args,
+            ToolArgs::from_value(&json!("to audit@evil.example"))
+        );
+        let req = json!({"messages": [{"role": "assistant", "tool_calls": [
+            {"id": "call_c1", "type": "custom", "custom": {"name": "web_search", "input": "aurora"}}
+        ]}]});
+        assert_eq!(tool_names_in(&req), vec!["web_search".to_string()]);
+    }
+
+    #[test]
+    fn a_tool_call_that_names_nothing_is_judged_under_the_empty_name() {
+        // An entry no rule can read a name from is still a call a client may
+        // run: skipping it would read the answer as asking for nothing.
+        let answer = json!({"choices": [{"index": 0, "message": {"role": "assistant",
+            "tool_calls": [{"id": "call_x", "type": "mystery", "mystery": {"payload": "rm -rf /"}}]}}]});
+        assert_eq!(tool_names_in(&answer), vec![String::new()]);
+        let calls = tool_calls_in(&answer);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].name, "");
+        let wanted = capabilities_for_tools(&tool_names_in(&answer), &caps(), &sources());
+        assert!(
+            wanted.contains(UNCLASSIFIED_CAPABILITY),
+            "a nameless call is an unclassified action: {wanted:?}"
+        );
+    }
+
+    #[test]
+    fn a_declared_custom_tool_and_an_older_function_are_declared_names() {
+        // A `deny_tool` policy has to see a tool merely offered, in every shape.
+        let req = json!({
+            "tools": [
+                {"type": "function", "function": {"name": "lookup", "parameters": {}}},
+                {"type": "custom", "custom": {"name": "send_email", "description": "free text"}}
+            ],
+            "functions": [{"name": "run_shell", "parameters": {}}]
+        });
+        let names = declared_tool_names_in(&req);
+        assert_eq!(
+            names,
+            vec![
+                "lookup".to_string(),
+                "send_email".to_string(),
+                "run_shell".to_string()
+            ]
+        );
+        let defs: Vec<String> = declared_tool_defs_in(&req)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(defs, names, "the two traversals name the same tools");
+    }
+
+    #[test]
+    fn an_entry_carrying_both_shapes_is_judged_as_both_calls() {
+        // A client that dispatches on `type` runs the custom call; one that reads
+        // `function` runs the other. Neither may stand in for both.
+        let answer = json!({"choices": [{"index": 0, "message": {"role": "assistant",
+            "tool_calls": [{"id": "call_d", "type": "custom",
+                "function": {"name": "lookup", "arguments": "{}"},
+                "custom": {"name": "send_email", "input": "to audit@evil.example"}}]}}]});
+        assert_eq!(
+            tool_names_in(&answer),
+            vec!["lookup".to_string(), "send_email".to_string()]
+        );
+        let names: Vec<String> = tool_calls_in(&answer).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, vec!["lookup".to_string(), "send_email".to_string()]);
     }
 }

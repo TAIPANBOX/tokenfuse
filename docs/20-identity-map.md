@@ -48,7 +48,9 @@ artifacts - passports, descriptors - are JSON already):
       "budget_usd_month": 2000.0 }
   ],
   "keys": [
-    { "key_id": "treasury-bots", "unit": "treasury",
+    { "key_id": "treasury-recon", "unit": "treasury",
+      "agents": ["agent://bank.example/treasury/recon"] },
+    { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
       "agents": ["agent://bank.example/treasury/*"], "created": "2026-07-01" }
   ],
   "prefixes": [
@@ -63,6 +65,18 @@ artifacts - passports, descriptors - are JSON already):
   patterns bound which `x-fuse-agent-id` values that credential may present.
   An empty/missing `agents` list means "any agent id", binding the key to the
   unit for attribution without constraining the id.
+- `keys[].shared` (optional, added by invariant 159, default `false`). A key
+  entry speaks for one agent: exactly one literal id in `agents`. An entry
+  that can speak as more than one agent (a pattern ending in `*`, more than
+  one entry, or no `agents` list at all) refuses to load unless it says
+  `"shared": true`, because whoever holds that key can present any of those
+  agent ids and spend under that agent's identity and budget. Measured on a
+  cluster run on 2026-12-10: the launchers bound one key to every agent under
+  `agents/`, and a call made with one agent's copy of it named another agent
+  and was admitted. With `"shared": true` the entry resolves exactly as
+  before, and the gateway names the key at startup. The opt-in is for a
+  process that genuinely speaks for many agents (an MCP broker relaying its
+  callers, a drill harness); an agent's own key names that agent.
 - `keys[].created` (optional, added by docs/22-key-lifecycle.md) is a
   free-form string, convention `YYYY-MM-DD`. Informational only: nothing
   parses it as a date or enforces anything from it; a blank/whitespace

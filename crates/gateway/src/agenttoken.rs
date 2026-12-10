@@ -736,7 +736,7 @@ mod tests {
         );
         let bound = map(
             r#"{"units":[{"id":"finance"},{"id":"ops"}],
-                "keys":[{"key_id":"k1","unit":"finance","agents":["agent://acme/*"]}]}"#,
+                "keys":[{"key_id":"k1","unit":"finance","shared":true,"agents":["agent://acme/*"]}]}"#,
             "bound",
         );
         assert_eq!(
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(contradiction(&bound, &verified("finance"), ""), None);
         let elsewhere = map(
             r#"{"units":[{"id":"finance"}],
-                "keys":[{"key_id":"k1","unit":"finance","agents":["agent://other/*"]}]}"#,
+                "keys":[{"key_id":"k1","unit":"finance","shared":true,"agents":["agent://other/*"]}]}"#,
             "elsewhere",
         );
         assert_eq!(contradiction(&elsewhere, &agent, ""), None);

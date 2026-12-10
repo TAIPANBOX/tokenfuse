@@ -1678,6 +1678,118 @@ run_case "dated: the dropped schedule's note names no rerouted id" fail \
 	"$(py 'edit("crates/gateway/src/pricefile.rs", ".filter(|id| *id != model && book.served_by_at(", ".filter(|id| id.is_empty() && *id != model && book.served_by_at(")')" \
 	"an_operator_row_replaces_the_base_rate_and_drops_the_tier ... FAILED"
 
+# --- invariant 159: a client key speaks for one agent unless shared --------
+#
+# Not a scripts/*.sh gate: held by cargo test. Eight mutants, each silent: the
+# load-time check removed (a key bound to agents/* loads again), an empty
+# agents list read as one agent, several literal ids read as one agent, the
+# startup line that names a shared key dropped, the line about a strict mode
+# that does not refuse dropped, the broker ignoring the agent a proven chain
+# named, the broker letting a bound key name no agent, and the broker never
+# asking the map.
+run_case "one-agent key: the check removed" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact identitymap::tests::the_map_the_launchers_minted_on_2026_12_10_is_refused" \
+	"$(py 'edit("crates/gateway/src/identitymap.rs", "            if !b.shared && speaks_for_many(&b.agents) {", "            if false && !b.shared && speaks_for_many(&b.agents) {")')" \
+	"the_map_the_launchers_minted_on_2026_12_10_is_refused ... FAILED"
+
+run_case "one-agent key: an empty agents list read as one agent" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact identitymap::tests::a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared" \
+	"$(py 'edit("crates/gateway/src/identitymap.rs", "    !matches!(agents, [Pattern::Literal(_)])", "    !matches!(agents, [] | [Pattern::Literal(_)])")')" \
+	"a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared ... FAILED"
+
+run_case "one-agent key: several literal ids read as one agent" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact identitymap::tests::a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared" \
+	"$(py 'edit("crates/gateway/src/identitymap.rs", "    !matches!(agents, [Pattern::Literal(_)])", "    !matches!(agents, [Pattern::Literal(_), ..])")')" \
+	"a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared ... FAILED"
+
+run_case "one-agent key: the shared key not named at startup" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_key_speaks_for_one_agent_startup::the_same_key_marked_shared_starts_and_says_it_is_shared" \
+	"$(py 'edit("crates/gateway/src/identitymap.rs", "        for id in self.shared_key_ids() {", "        for id in self.shared_key_ids().into_iter().filter(|_| false) {")')" \
+	"the_same_key_marked_shared_starts_and_says_it_is_shared ... FAILED"
+
+run_case "one-agent key: the strict-mode line dropped" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact identitymap::tests::startup_warnings_name_each_shared_key_and_a_strict_mode_that_does_not_refuse" \
+	"$(py 'edit("crates/gateway/src/identitymap.rs", "        if !self.keys.is_empty() && strict != StrictMode::Enforce {", "        if false && !self.keys.is_empty() && strict != StrictMode::Enforce {")')" \
+	"startup_warnings_name_each_shared_key_and_a_strict_mode_that_does_not_refuse ... FAILED"
+
+run_case "one-agent key: the broker ignores the proven agent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_proven_chain_under_a_key_is_held_to_the_keys_map_entry" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        .or(ctx.proven_actor.as_deref())", "        .or(None)")')" \
+	"a_proven_chain_under_a_key_is_held_to_the_keys_map_entry ... FAILED"
+
+run_case "one-agent key: a bound key naming no agent let through at the broker" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_bound_key_naming_no_agent_is_refused_as_at_the_llm_door" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let key_id = ctx.principal.strip_prefix(\"key:\")?;\n    st.identity", "    let key_id = ctx.principal.strip_prefix(\"key:\")?;\n    if key_bound_agent(ctx).is_empty() {\n        return None;\n    }\n    st.identity")')" \
+	"a_bound_key_naming_no_agent_is_refused_as_at_the_llm_door ... FAILED"
+
+run_case "one-agent key: the broker never asks the map" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if let Some(reason) = key_binding_mismatch(st, &ctx) {", "    if let Some(reason) = key_binding_mismatch(st, &ctx).filter(|_| false) {")')" \
+	"a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker ... FAILED"
+
+# --- invariant 160: OpenAI-wire tool output and calls, every shape ---------
+#
+# Not a scripts/*.sh gate: held by cargo test. Eleven mutants, each a shape the
+# gate would stop reading (an object's leaf strings, and their join, among them): the legacy function_call, the custom shape, a
+# nameless entry skipped, a role function answer, non-text tool content, a
+# streamed function_call delta, an answer without its call adding no label,
+# text parts not joined, and a bare streamed delta judged as a call of its own
+# beside a named one.
+run_case "openai-wire: a legacy function_call not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_legacy_function_call_is_a_tool_call_in_history_and_in_an_answer" \
+	"$(py 'edit("crates/core/src/taint.rs", "    if let Some(fc) = msg.get(\"function_call\").filter(|f| f.is_object()) {", "    if let Some(fc) = msg.get(\"function_call\").filter(|f| f.is_object() && false) {")')" \
+	"a_legacy_function_call_is_a_tool_call_in_history_and_in_an_answer ... FAILED"
+
+run_case "openai-wire: the custom shape not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_custom_tool_call_is_read_by_its_own_name_and_input" \
+	"$(py 'edit("crates/core/src/taint.rs", "    if let Some(c) = tc.get(\"custom\").filter(|c| c.is_object()) {", "    if let Some(c) = tc.get(\"custom\").filter(|c| c.is_object() && false) {")')" \
+	"a_custom_tool_call_is_read_by_its_own_name_and_input ... FAILED"
+
+run_case "openai-wire: a nameless entry skipped" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_tool_call_that_names_nothing_is_judged_under_the_empty_name" \
+	"$(py 'edit("crates/core/src/taint.rs", "            for part in openai_call_parts(tc) {\n                out.push(OpenAiCall {", "            for part in openai_call_parts(tc).into_iter().filter(|p| p.name.is_some()) {\n                out.push(OpenAiCall {")')" \
+	"a_tool_call_that_names_nothing_is_judged_under_the_empty_name ... FAILED"
+
+run_case "openai-wire: a role function answer not scanned" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_legacy_function_message_is_a_tool_result" \
+	"$(py 'edit("crates/core/src/injection.rs", "        if role == Some(\"function\") {", "        if role == Some(\"function_off\") {")')" \
+	"a_legacy_function_message_is_a_tool_result ... FAILED"
+
+run_case "openai-wire: non-text tool content dropped" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_tool_message_whose_content_is_not_text_is_still_scanned" \
+	"$(py 'edit("crates/core/src/injection.rs", "        return Some(value_text(content));", "        return None;")')" \
+	"a_tool_message_whose_content_is_not_text_is_still_scanned ... FAILED"
+
+run_case "openai-wire: a streamed function_call not held" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact openai_wire_tool_output_is_tainted::a_streamed_legacy_function_call_is_held_and_judged" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", ".and_then(|d| d.get(\"function_call\"))", ".and_then(|d| d.get(\"function_call_off\"))")')" \
+	"a_streamed_legacy_function_call_is_held_and_judged ... FAILED"
+
+run_case "openai-wire: an answer without its call adds no label" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact openai_wire_tool_output_is_tainted::an_answer_whose_call_is_not_in_the_request_marks_the_run_on_either_wire" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "            if !history_tools.contains(tool) && !split.reviewed_only.contains(tool) {", "            if false && !history_tools.contains(tool) && !split.reviewed_only.contains(tool) {")')" \
+	"an_answer_whose_call_is_not_in_the_request_marks_the_run_on_either_wire ... FAILED"
+
+run_case "openai-wire: the parts not joined" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_injection_split_across_lines_or_parts_is_still_caught" \
+	"$(py 'edit("crates/core/src/injection.rs", "    if parts.len() > 1 {", "    if false && parts.len() > 1 {")')" \
+	"an_injection_split_across_lines_or_parts_is_still_caught ... FAILED"
+
+run_case "openai-wire: an object's leaf strings not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_instruction_on_a_new_line_inside_an_object_is_caught" \
+	"$(py 'edit("crates/core/src/injection.rs", "    leaf_strings(v, &mut leaves);", "    leaf_strings(&serde_json::Value::Null, &mut leaves);")')" \
+	"an_instruction_on_a_new_line_inside_an_object_is_caught ... FAILED"
+
+run_case "openai-wire: an object's strings not joined" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_instruction_split_across_two_strings_of_an_object_is_caught" \
+	"$(py 'edit("crates/core/src/injection.rs", "    if leaves.len() > 1 {", "    if false && leaves.len() > 1 {")')" \
+	"an_instruction_split_across_two_strings_of_an_object_is_caught ... FAILED"
+
+run_case "openai-wire: a bare delta judged as a call of its own" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            if shape == tokenfuse_core::taint::SHAPE_NONE", "            if false && shape == tokenfuse_core::taint::SHAPE_NONE")')" \
+	"a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI
@@ -2921,7 +3033,7 @@ run_case "streamed-args: Anthropic fragments not joined" fail \
 
 run_case "streamed-args: OpenAI fragments not joined" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_openai_read_carrying_data_after_private_data_is_refused" \
-	"$(py 'edit("crates/gateway/src/streamgate.rs", "                                entry.args.push(&part);", "                                let _ = &part;")')" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            entry.args.push(&part);", "            let _ = &part;")')" \
 	"a_streamed_openai_read_carrying_data_after_private_data_is_refused ... FAILED"
 
 run_case "streamed-args: the stream hands the judge no arguments" fail \

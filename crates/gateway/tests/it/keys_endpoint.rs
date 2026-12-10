@@ -51,9 +51,9 @@ fn state() -> AppState {
         r#"{
             "units": [{"id": "treasury", "budget_usd_month": 500.0}],
             "keys": [
-                {"key_id": "billing-agent", "unit": "treasury",
+                {"key_id": "billing-agent", "unit": "treasury", "shared": true,
                  "agents": ["agent://acme.example/billing/*"], "created": "2026-07-01"},
-                {"key_id": "dangling-key", "unit": "treasury"}
+                {"key_id": "dangling-key", "unit": "treasury", "shared": true}
             ]
         }"#,
     );
