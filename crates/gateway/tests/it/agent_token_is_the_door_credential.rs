@@ -336,7 +336,7 @@ async fn an_identity_map_binding_the_agent_to_another_unit_is_refused() {
     std::fs::write(
         &path,
         r#"{"units":[{"id":"finance"},{"id":"ops"}],
-            "keys":[{"key_id":"key-a","unit":"finance","agents":["agent://acme/*"]}]}"#,
+            "keys":[{"key_id":"key-a","unit":"finance","shared":true,"agents":["agent://acme/*"]}]}"#,
     )
     .unwrap();
     let map = IdentityMap::from_path(&path).expect("the map loads");

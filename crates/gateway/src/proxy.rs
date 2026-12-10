@@ -8921,7 +8921,7 @@ pub(crate) mod tests {
             { "id": "lending" }
         ],
         "keys": [
-            { "key_id": "treasury-bots", "unit": "treasury",
+            { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
               "agents": ["agent://bank.example/treasury/*"] }
         ],
         "prefixes": [
@@ -9295,7 +9295,7 @@ pub(crate) mod tests {
             { "id": "lending", "budget_usd_month": 1.0 }
         ],
         "keys": [
-            { "key_id": "treasury-bots", "unit": "treasury",
+            { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
               "agents": ["agent://bank.example/treasury/*"] }
         ],
         "prefixes": [

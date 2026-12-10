@@ -959,7 +959,7 @@ mod tests {
 
     #[test]
     fn a_blank_key_id_is_refused() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "  ", "unit": "u"}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "  ", "unit": "u", "shared": true}]}"#;
         match IdentityMap::parse(raw) {
             Err(LoadError::Invalid(msg)) => assert!(msg.contains("blank key_id")),
             other => panic!("expected LoadError::Invalid, got {other:?}"),
@@ -983,8 +983,8 @@ mod tests {
         let raw = r#"{
             "units": [{"id": "a"}, {"id": "b"}],
             "keys": [
-                {"key_id": "k1", "unit": "a"},
-                {"key_id": "k1", "unit": "b"}
+                {"key_id": "k1", "unit": "a", "shared": true},
+                {"key_id": "k1", "unit": "b", "shared": true}
             ]
         }"#;
         match IdentityMap::parse(raw) {
@@ -998,7 +998,7 @@ mod tests {
 
     #[test]
     fn a_key_naming_an_unknown_unit_is_refused() {
-        let raw = r#"{"keys": [{"key_id": "k1", "unit": "ghost"}]}"#;
+        let raw = r#"{"keys": [{"key_id": "k1", "unit": "ghost", "shared": true}]}"#;
         match IdentityMap::parse(raw) {
             Err(LoadError::Invalid(msg)) => {
                 assert!(msg.contains("k1"));
@@ -1057,7 +1057,7 @@ mod tests {
     fn an_invalid_pattern_inside_keys_agents_is_refused() {
         let raw = r#"{
             "units": [{"id": "u"}],
-            "keys": [{"key_id": "k1", "unit": "u", "agents": ["a*b"]}]
+            "keys": [{"key_id": "k1", "unit": "u", "shared": true, "agents": ["a*b"]}]
         }"#;
         match IdentityMap::parse(raw) {
             Err(LoadError::Invalid(msg)) => assert!(msg.contains("a*b")),
@@ -1083,7 +1083,7 @@ mod tests {
             "unrelated_top_level": true,
             "units": [{"id": "treasury", "name": "Treasury", "owner": "user://x/olena",
                        "budget_usd_month": 2000.0, "extra": 1}],
-            "keys": [{"key_id": "k1", "unit": "treasury", "agents": ["a*"], "extra": 1}],
+            "keys": [{"key_id": "k1", "unit": "treasury", "shared": true, "agents": ["a*"], "extra": 1}],
             "prefixes": [{"match": "a*", "unit": "treasury", "extra": 1}]
         }"#;
         let map = IdentityMap::parse(raw).expect("unknown fields must not refuse the load");
@@ -1104,7 +1104,7 @@ mod tests {
           "budget_usd_month": 2000.0 }
       ],
       "keys": [
-        { "key_id": "treasury-bots", "unit": "treasury",
+        { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
           "agents": ["agent://bank.example/treasury/*"], "created": "2026-07-01" }
       ],
       "prefixes": [
@@ -1178,7 +1178,7 @@ mod tests {
 
     #[test]
     fn a_bound_key_with_a_missing_agents_list_never_mismatches() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u"}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
             map.resolve("k1", ""),
@@ -1199,7 +1199,7 @@ mod tests {
     #[test]
     fn a_bound_key_with_an_explicit_empty_agents_list_never_mismatches() {
         let raw =
-            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "agents": []}]}"#;
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true, "agents": []}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
             map.resolve("k1", ""),
@@ -1214,7 +1214,7 @@ mod tests {
     fn an_unbound_key_falls_through_to_prefixes_but_is_reported() {
         let raw = r#"{
             "units": [{"id": "a"}, {"id": "b"}],
-            "keys": [{"key_id": "key-a", "unit": "a"}],
+            "keys": [{"key_id": "key-a", "unit": "a", "shared": true}],
             "prefixes": [{"match": "agent://b/*", "unit": "b"}]
         }"#;
         let map = IdentityMap::parse(raw).unwrap();
@@ -1336,7 +1336,7 @@ mod tests {
         { "id": "lending", "budget_usd_month": 50.0 }
       ],
       "keys": [
-        { "key_id": "treasury-bots", "unit": "treasury",
+        { "key_id": "treasury-bots", "unit": "treasury", "shared": true,
           "agents": ["agent://bank.example/treasury/*"] }
       ],
       "prefixes": [
@@ -1415,7 +1415,7 @@ mod tests {
         // rewrite that consults prefixes for everyone fails.
         let raw = r#"{
           "units": [{ "id": "treasury" }, { "id": "lending" }],
-          "keys": [{ "key_id": "treasury-bots", "unit": "treasury" }],
+          "keys": [{ "key_id": "treasury-bots", "unit": "treasury", "shared": true }],
           "prefixes": [{ "match": "agent://bank.example/lending/*", "unit": "lending" }]
         }"#;
         let map = IdentityMap::parse(raw).unwrap();
@@ -1542,8 +1542,8 @@ mod tests {
         let raw = r#"{
             "units": [{"id": "a"}, {"id": "b"}],
             "keys": [
-                {"key_id": "k1", "unit": "a"},
-                {"key_id": "k2", "unit": "b"}
+                {"key_id": "k1", "unit": "a", "shared": true},
+                {"key_id": "k2", "unit": "b", "shared": true}
             ]
         }"#;
         let map = IdentityMap::parse(raw).unwrap();
@@ -1569,7 +1569,7 @@ mod tests {
     fn created_is_carried_into_the_binding_verbatim() {
         let raw = r#"{
             "units": [{"id": "u"}],
-            "keys": [{"key_id": "k1", "unit": "u", "created": "2026-07-01"}]
+            "keys": [{"key_id": "k1", "unit": "u", "shared": true, "created": "2026-07-01"}]
         }"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
@@ -1581,7 +1581,7 @@ mod tests {
     #[test]
     fn created_absent_is_none() {
         // An old map, written before this field existed.
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u"}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(map.key_binding("k1").unwrap().created, None);
     }
@@ -1590,7 +1590,7 @@ mod tests {
     fn created_empty_or_whitespace_normalizes_to_none() {
         for created in ["", "   ", "\n", "\t "] {
             let raw = format!(
-                r#"{{"units": [{{"id": "u"}}], "keys": [{{"key_id": "k1", "unit": "u", "created": {created:?}}}]}}"#
+                r#"{{"units": [{{"id": "u"}}], "keys": [{{"key_id": "k1", "unit": "u", "shared": true, "created": {created:?}}}]}}"#
             );
             let map = IdentityMap::parse(&raw).unwrap();
             assert_eq!(
@@ -1606,7 +1606,7 @@ mod tests {
         // Only a WHOLLY blank string normalizes to None; a value that is
         // merely padded is still non-blank and is kept exactly as given -
         // "verbatim from the map" in the GET /v1/keys contract.
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "created": " 2026-07-01 "}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true, "created": " 2026-07-01 "}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
             map.key_binding("k1").unwrap().created,
@@ -1622,7 +1622,7 @@ mod tests {
         // the addition did not narrow that tolerance.
         let raw = r#"{
             "units": [{"id": "u"}],
-            "keys": [{"key_id": "k1", "unit": "u", "created": "2026-07-01",
+            "keys": [{"key_id": "k1", "unit": "u", "shared": true, "created": "2026-07-01",
                        "some_future_field": {"nested": true}}]
         }"#;
         let map = IdentityMap::parse(raw).expect("unknown fields must not refuse the load");
@@ -1636,7 +1636,7 @@ mod tests {
     fn key_binding_reconstructs_agent_patterns_verbatim() {
         let raw = r#"{
             "units": [{"id": "u"}],
-            "keys": [{"key_id": "k1", "unit": "u",
+            "keys": [{"key_id": "k1", "unit": "u", "shared": true,
                        "agents": ["literal-agent", "prefix-*", "*"]}]
         }"#;
         let map = IdentityMap::parse(raw).unwrap();
@@ -1652,7 +1652,7 @@ mod tests {
 
     #[test]
     fn key_binding_agents_is_empty_when_the_list_is_missing() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u"}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert!(map.key_binding("k1").unwrap().agents.is_empty());
     }
@@ -1662,7 +1662,7 @@ mod tests {
         let map = IdentityMap::default();
         assert_eq!(map.key_binding("anything"), None);
         let bound = IdentityMap::parse(
-            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u"}]}"#,
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#,
         )
         .unwrap();
         assert_eq!(bound.key_binding("not-k1"), None);
@@ -1738,8 +1738,8 @@ mod tests {
         let raw = r#"{
             "units": [{"id": "ops"}],
             "keys": [
-                {"key_id": "coordinator", "unit": "ops", "may_parent": ["worker-1", "worker-2"]},
-                {"key_id": "worker-1", "unit": "ops"}
+                {"key_id": "coordinator", "unit": "ops", "shared": true, "may_parent": ["worker-1", "worker-2"]},
+                {"key_id": "worker-1", "unit": "ops", "shared": true}
             ]
         }"#;
         let map = IdentityMap::parse(raw).expect("loads");
@@ -1765,7 +1765,7 @@ mod tests {
         for bad in [r#"" ""#, r#""*""#, r#""worker-*""#] {
             let raw = format!(
                 r#"{{"units": [{{"id": "u"}}],
-                    "keys": [{{"key_id": "k", "unit": "u", "may_parent": [{bad}]}}]}}"#
+                    "keys": [{{"key_id": "k", "unit": "u", "shared": true, "may_parent": [{bad}]}}]}}"#
             );
             match IdentityMap::parse(&raw) {
                 Err(LoadError::Invalid(msg)) => assert!(
@@ -1779,10 +1779,105 @@ mod tests {
 
     #[test]
     fn a_map_without_may_parent_lets_no_key_parent_another() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "a", "unit": "u"}, {"key_id": "b", "unit": "u"}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "a", "unit": "u", "shared": true}, {"key_id": "b", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).expect("loads");
         assert!(!map.may_parent("a", "b"));
         assert!(!map.may_parent("b", "a"));
         assert!(!IdentityMap::default().may_parent("a", "b"));
+    }
+
+    // -----------------------------------------------------------------
+    // Invariant 158: a key speaks for one agent unless the map says shared
+    // -----------------------------------------------------------------
+
+    /// The binding both launchers minted for the operator's agents on
+    /// 2026-12-10: one key, every agent under `agents/`.
+    const SHARED_AGENTS_KEY: &str = r#"{"units": [{"id": "agents"}],
+        "keys": [{"key_id": "agents", "unit": "agents", "agents": ["agent://acme.example/agents/*"]}]}"#;
+
+    #[test]
+    fn a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared() {
+        let entries = [
+            r#"{"key_id": "agents", "unit": "u", "agents": ["agent://acme.example/agents/*"]}"#,
+            r#"{"key_id": "agents", "unit": "u", "agents": []}"#,
+            r#"{"key_id": "agents", "unit": "u"}"#,
+            r#"{"key_id": "agents", "unit": "u", "agents": ["agent://acme.example/agents/r3-normal", "agent://acme.example/agents/r3-spender"]}"#,
+            r#"{"key_id": "agents", "unit": "u", "agents": ["agent://acme.example/agents/r3-normal"], "shared": false, "x": [{"agents": ["*"]}]}"#,
+        ];
+        for (i, entry) in entries.iter().enumerate() {
+            let raw = format!(r#"{{"units": [{{"id": "u"}}], "keys": [{entry}]}}"#);
+            let refused = IdentityMap::parse(&raw);
+            if i == 4 {
+                // One literal agent is one agent, whatever else the entry says.
+                assert!(refused.is_ok(), "{entry}: {refused:?}");
+                continue;
+            }
+            match refused {
+                Err(LoadError::Invalid(msg)) => {
+                    assert!(msg.contains("\"agents\""), "{entry}: the message names the key: {msg}");
+                    assert!(msg.contains("\"shared\": true"), "{entry}: the message names the opt-in: {msg}");
+                }
+                other => panic!("{entry}: expected LoadError::Invalid, got {other:?}"),
+            }
+            let shared = entry.replacen(r#""unit": "u""#, r#""unit": "u", "shared": true"#, 1);
+            let raw = format!(r#"{{"units": [{{"id": "u"}}], "keys": [{shared}]}}"#);
+            assert!(IdentityMap::parse(&raw).is_ok(), "{shared} must load");
+        }
+    }
+
+    #[test]
+    fn the_map_the_launchers_minted_on_2026_12_10_is_refused() {
+        match IdentityMap::parse(SHARED_AGENTS_KEY) {
+            Err(LoadError::Invalid(msg)) => assert!(msg.contains("agents"), "{msg}"),
+            other => panic!("expected LoadError::Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_shared_key_still_resolves_every_agent_it_names() {
+        let raw = SHARED_AGENTS_KEY.replacen(
+            r#""unit": "agents","#,
+            r#""unit": "agents", "shared": true,"#,
+            1,
+        );
+        let map = IdentityMap::parse(&raw).expect("an explicit opt-in loads");
+        for agent in [
+            "agent://acme.example/agents/r3-normal",
+            "agent://acme.example/agents/r3-spender",
+        ] {
+            assert_eq!(map.resolve("agents", agent).mismatch, None, "{agent}");
+        }
+        assert_eq!(
+            map.resolve("agents", "agent://acme.example/genaryx/felyx")
+                .mismatch
+                .map(|m| m.reason),
+            Some("agent_id_not_allowed")
+        );
+    }
+
+    #[test]
+    fn a_key_bound_to_one_agent_cannot_speak_as_another() {
+        // The spend of one agent under another agent's identity, refused by
+        // the binding the map now requires: the key names its agent exactly.
+        let raw = r#"{"units": [{"id": "agents"}],
+            "keys": [{"key_id": "r3-spender", "unit": "agents",
+                      "agents": ["agent://acme.example/agents/r3-spender"]}]}"#;
+        let map = IdentityMap::parse(raw).expect("one literal agent needs no opt-in");
+        assert_eq!(
+            map.resolve("r3-spender", "agent://acme.example/agents/r3-spender")
+                .mismatch,
+            None
+        );
+        for other in [
+            "agent://acme.example/agents/r3-normal",
+            "agent://acme.example/agents/r3-spender2",
+            "agent://acme.example/agents/",
+        ] {
+            assert_eq!(
+                map.resolve("r3-spender", other).mismatch.map(|m| m.reason),
+                Some("agent_id_not_allowed"),
+                "{other}"
+            );
+        }
     }
 }
