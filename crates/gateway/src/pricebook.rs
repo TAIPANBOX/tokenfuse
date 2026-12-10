@@ -3003,6 +3003,7 @@ mod tests {
     fn every_row_answers_all_three_questions_from_a_page() {
         let book = default_price_book();
         let mut wrong = Vec::new();
+        let mut reads = Vec::new();
         for (id, _) in book.entries() {
             let Some(a) = answers(&book, id) else {
                 wrong.push(format!("{id}: no answers"));
@@ -3017,6 +3018,8 @@ mod tests {
                     (Some(src), _) => {
                         if !names_a_page(src.url) || !is_a_day(src.read) {
                             wrong.push(format!("{id}: {q} source {src:?}"));
+                        } else {
+                            reads.push((format!("{id}: {q}"), src.read));
                         }
                     }
                     (None, Some(_)) if a.platform == "illustrative" => {}
@@ -3030,6 +3033,20 @@ mod tests {
                     book.cache_floor(id),
                     a.cache_floor.note
                 ));
+            }
+        }
+        // A platform whose page was not read again when the others were: no
+        // source may be older than the newest read by more than 30 days.
+        let day = |s: &str| {
+            let n = |r: std::ops::Range<usize>| s[r].parse::<u8>().unwrap_or(0);
+            let y = s[0..4].parse::<i32>().unwrap_or(0);
+            Day::new(y, n(5..7), n(8..10)).earliest_millis() / 86_400_000
+        };
+        let newest = reads.iter().map(|(_, r)| day(r)).max().unwrap_or(0);
+        for (what, read) in &reads {
+            let lag = newest - day(read);
+            if lag > 30 {
+                wrong.push(format!("{what}: read {read}, {lag} days old"));
             }
         }
         assert!(book.entries().len() > 150, "the shipped book was read");

@@ -72,3 +72,9 @@ Feature: Every row of the price book answers three questions from a vendor page
     Given a platform whose page address names no page, or whose read date is no calendar day
     When the check reads every row's answers
     Then it fails, naming the row and the answer
+
+  # @test:every_row_answers_all_three_questions_from_a_page
+  Scenario: A platform left unread when the others were read again fails the check
+    Given every platform's page read on 2026-12-10 but one, still dated 2026-06-01
+    When the check reads every row's answers
+    Then it fails, naming each row of that platform and how many days its reading is behind the newest
