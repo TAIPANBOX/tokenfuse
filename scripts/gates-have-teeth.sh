@@ -1729,8 +1729,8 @@ run_case "one-agent key: the broker never asks the map" fail \
 
 # --- invariant 160: OpenAI-wire tool output and calls, every shape ---------
 #
-# Not a scripts/*.sh gate: held by cargo test. Ten mutants, each a shape the
-# gate would stop reading (an object's leaf strings among them): the legacy function_call, the custom shape, a
+# Not a scripts/*.sh gate: held by cargo test. Eleven mutants, each a shape the
+# gate would stop reading (an object's leaf strings, and their join, among them): the legacy function_call, the custom shape, a
 # nameless entry skipped, a role function answer, non-text tool content, a
 # streamed function_call delta, an answer without its call adding no label,
 # text parts not joined, and a bare streamed delta judged as a call of its own
@@ -1779,6 +1779,11 @@ run_case "openai-wire: an object's leaf strings not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_instruction_on_a_new_line_inside_an_object_is_caught" \
 	"$(py 'edit("crates/core/src/injection.rs", "    leaf_strings(v, &mut leaves);", "    leaf_strings(&serde_json::Value::Null, &mut leaves);")')" \
 	"an_instruction_on_a_new_line_inside_an_object_is_caught ... FAILED"
+
+run_case "openai-wire: an object's strings not joined" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_instruction_split_across_two_strings_of_an_object_is_caught" \
+	"$(py 'edit("crates/core/src/injection.rs", "    if leaves.len() > 1 {", "    if false && leaves.len() > 1 {")')" \
+	"an_instruction_split_across_two_strings_of_an_object_is_caught ... FAILED"
 
 run_case "openai-wire: a bare delta judged as a call of its own" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own" \

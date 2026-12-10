@@ -28,6 +28,12 @@ What an operator must change before taking this release:
 3. Hand the broker the same map (`TOKENFUSE_IDENTITY_MAP`): the broker now
    holds a static key to the agents its entry names too, under the same
    `TOKENFUSE_IDENTITY_STRICT` dial, and refuses `403 identity_mismatch`.
+   Under a key the map binds, an MCP client must send `x-fuse-agent-id` on
+   every call, `initialize` and `tools/list` included, as the LLM doors already
+   require: a call naming no agent is refused `agent_id_missing`. The agent a
+   proven delegation chain names counts when no header is sent. Every static
+   key the broker admits must also have a `keys[]` entry in the map, or its
+   calls are refused `key_has_no_unit_binding`.
 
 Both launchers in this estate mint maps this release refuses, so neither may
 take this release until its own change lands:

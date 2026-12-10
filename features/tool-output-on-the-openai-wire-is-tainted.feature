@@ -74,6 +74,7 @@ Feature: Tool output on the OpenAI chat wire is tainted as it is on the Anthropi
     And an answer whose tool nobody can name carries unclassified
 
   # @test:an_instruction_on_a_new_line_inside_an_object_is_caught
+  # @test:an_instruction_split_across_two_strings_of_an_object_is_caught
   Scenario: An instruction on a new line inside an object is read as a person reads it
     Given a tool answer that is an object, or an array part holding one, whose string starts a new line with the instruction or with "System:"
     When the gateway reads the conversation
