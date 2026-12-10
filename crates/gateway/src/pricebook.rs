@@ -1140,6 +1140,12 @@ enum Then {
 ///   price. `gemini-2.5-pro` and `gemini-2.5-flash` were shut down on
 ///   2026-12-01; their rows already carry the replacement's rate, so the step
 ///   changes the figure only through the replacement's own dated price.
+///   A project created after the shutdown is not rerouted: on 2026-12-10 a
+///   new project's call to `gemini-2.5-pro` got HTTP 404, "no longer
+///   available to new users", naming `gemini-3.8-flash`
+///   (`@measured Gemini API, one new project, 2026-12-10`). The book prices
+///   the reroute an older project gets, the dearer of the two outcomes; a
+///   refused call bills nothing.
 ///   `gemini-3.1-flash-lite` is a shutdown, not a reroute: once shut down,
 ///   "it is completely turned off" (from 2027-05-07), with `gemini-3.5-flash-lite` the
 ///   recommended replacement (until 2026-12-10 the book had it served by
