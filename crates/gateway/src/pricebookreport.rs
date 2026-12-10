@@ -31,7 +31,9 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
 use serde::Serialize;
-use tokenfuse_core::{LongContext, ModelPrice};
+use tokenfuse_core::{
+    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, Schedule,
+};
 
 /// How many fallback-priced model ids the report lists. They are caller
 /// chosen, so the list is bounded in count here and in length below; the
@@ -52,6 +54,9 @@ pub struct OperatorRows {
     /// Overridden ids whose built-in long-prompt tier the operator's row
     /// dropped (invariant 99).
     pub long_context_dropped: Vec<String>,
+    /// Overridden ids whose built-in dated schedule the operator's row
+    /// dropped (invariant 157).
+    pub schedule_dropped: Vec<String>,
 }
 
 /// Where the book this process prices with came from, fixed at startup.
@@ -83,6 +88,129 @@ impl From<ModelPrice> for Rates {
             cache_write_1h_per_mtok_microusd: p.cache_write_1h_per_mtok.0,
         }
     }
+}
+
+/// One dated step of a row's price (invariant 157).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StepRow {
+    /// The first day of this price, as the vendor writes it.
+    pub from: String,
+    pub rates: Rates,
+    /// The step's long-prompt tier, if it has one.
+    pub long_context: Option<LongContextStep>,
+}
+
+/// A step's tier: the threshold and the long rate.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LongContextStep {
+    pub above_prompt_tokens: u64,
+    pub rates: Rates,
+}
+
+/// One row's schedule (invariant 157): when its price ends and what follows.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ScheduleRow {
+    pub model: String,
+    /// `not_announced`, `steps`, or `follows`: an id the vendor reroutes is
+    /// priced as the model that serves it, so its price moves on that model's
+    /// steps (those from the reroute's date on), which this row then carries.
+    pub status: &'static str,
+    /// For `follows`, the model whose dated price the id is charged at.
+    pub via: Option<String>,
+    /// The last day of the row's current price, `None` when no change is
+    /// announced (the day before the first step).
+    pub price_ends: Option<String>,
+    pub steps: Vec<StepRow>,
+}
+
+/// Every schedule in the book, sorted by model. An id with no steps of its
+/// own that the book prices as the model serving it after a reroute follows
+/// that model's steps from the reroute's date on (`gemini-3.7-flash` is
+/// charged 3.8 Flash's 1.50 from 2027-01-01, and says so here).
+pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
+    let step_rows = |steps: &[&tokenfuse_core::PriceStep]| -> Vec<StepRow> {
+        steps
+            .iter()
+            .map(|s| StepRow {
+                from: s.from.to_string(),
+                rates: Rates::from(s.price),
+                long_context: s.long.map(|t| LongContextStep {
+                    above_prompt_tokens: t.above_prompt_tokens,
+                    rates: Rates::from(t.price),
+                }),
+            })
+            .collect()
+    };
+    book.schedule_entries()
+        .into_iter()
+        .map(|(model, sch)| match sch {
+            Schedule::NotAnnounced => match followed(book, model) {
+                Some((via, steps)) => ScheduleRow {
+                    model: model.to_string(),
+                    status: "follows",
+                    price_ends: steps.first().map(|s| day_before(s.from).to_string()),
+                    steps: step_rows(&steps),
+                    via: Some(via),
+                },
+                None => ScheduleRow {
+                    model: model.to_string(),
+                    status: "not_announced",
+                    via: None,
+                    price_ends: None,
+                    steps: Vec::new(),
+                },
+            },
+            Schedule::Steps(steps) => ScheduleRow {
+                model: model.to_string(),
+                status: "steps",
+                via: None,
+                price_ends: steps.first().map(|s| day_before(s.from).to_string()),
+                steps: step_rows(&steps.iter().collect::<Vec<_>>()),
+            },
+        })
+        .collect()
+}
+
+/// The model a rerouted id is priced as once every reroute it is in has
+/// taken effect, and that model's steps from the id's reroute date on.
+/// `None` for an id the book does not price by its replacement (none
+/// announced, a refusal, or an operator's row).
+fn followed<'a>(
+    book: &'a PriceBook,
+    model: &str,
+) -> Option<(String, Vec<&'a tokenfuse_core::PriceStep>)> {
+    let on = match book.lifecycle(model)? {
+        Lifecycle::Retires(r) if matches!(r.then, AfterRetirement::ServedBy(_)) => r.on,
+        _ => return None,
+    };
+    if !book.priced_by_replacement(model) {
+        return None;
+    }
+    let via = book.served_by_at(model, i64::MAX)?;
+    let steps = match book.schedule(&via) {
+        Some(Schedule::Steps(steps)) => steps
+            .iter()
+            .filter(|s| on.is_none_or(|d| s.from >= d))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((via, steps))
+}
+
+/// The calendar day before `d`.
+pub fn day_before(d: Day) -> Day {
+    let days = d.days_since_epoch() - 1;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    Day::new((y + i64::from(month <= 2)) as i32, month, day)
 }
 
 /// One long-prompt tier in effect: the long rate a call to `model` pays when
@@ -126,12 +254,18 @@ pub struct PriceBookReport {
     pub long_context: Vec<LongContextRow>,
     /// The ids whose built-in tier the operator's file dropped, sorted.
     pub long_context_dropped_models: Vec<String>,
+    /// The ids whose built-in dated schedule the operator's file dropped,
+    /// sorted (invariant 157): their announced price change no longer applies.
+    pub schedule_dropped_models: Vec<String>,
     /// Every cache floor in the book, sorted by model (invariant 155). An
     /// operator's row keeps the built-in floor, because a floor is not a
     /// price; an id only the operator's file names has none.
     pub cache_floor: Vec<CacheFloorRow>,
     /// Every row's lifecycle, sorted by model (invariant 156).
     pub lifecycle: Vec<crate::modelwatch::LifecycleRow>,
+    /// Every row's schedule, sorted by model (invariant 157): when its price
+    /// ends and the dated prices that follow. An operator's row has none.
+    pub schedule: Vec<ScheduleRow>,
     /// What this process has seen of retired ids and of the model a provider
     /// said answered (invariant 156), in the order first seen, at most
     /// [`crate::modelwatch::MAX_FINDINGS_SHOWN`].
@@ -226,8 +360,14 @@ pub fn report(
         fallback: fallback.map(Rates::from),
         long_context,
         long_context_dropped_models,
+        schedule_dropped_models: source
+            .operator
+            .as_ref()
+            .map(|op| op.schedule_dropped.clone())
+            .unwrap_or_default(),
         cache_floor: Vec::new(),
         lifecycle: Vec::new(),
+        schedule: Vec::new(),
         model_findings: Vec::new(),
         model_findings_total: 0,
         fallback_models_seen: seen,
@@ -261,6 +401,7 @@ pub async fn price_book(State(st): State<AppState>) -> Json<PriceBookReport> {
         })
         .collect();
     r.lifecycle = crate::modelwatch::lifecycle_rows(&st.prices);
+    r.schedule = schedule_rows(&st.prices);
     (r.model_findings, r.model_findings_total) = crate::modelwatch::finding_rows();
     Json(r)
 }
@@ -294,5 +435,51 @@ mod tests {
         assert!(long.fallback_models_seen[0].ends_with("(601 bytes)"));
         assert!(long.fallback_models_seen[0].starts_with(&format!("a{}", "é".repeat(127))));
         assert!(long.fallback_models_seen[1].ends_with("(1000000 bytes)"));
+    }
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::{day_before, schedule_rows};
+    use tokenfuse_core::Day;
+
+    /// A rerouted id is charged at the model that serves it, so its published
+    /// schedule is that model's: `gemini-3.7-flash` and `gemini-2.5-pro`
+    /// follow 3.8 Flash to 1.50 on 2027-01-01, `gemini-3.5-flash` follows 3.6
+    /// Flash, and a row with no reroute and no step still says none is
+    /// announced.
+    #[test]
+    fn a_rerouted_id_publishes_the_schedule_it_is_charged_on() {
+        let rows = schedule_rows(&crate::pricebook::default_price_book());
+        let row = |id: &str| rows.iter().find(|r| r.model == id).cloned().unwrap();
+        for (id, via) in [
+            ("gemini-3.7-flash", "gemini-3.8-flash"),
+            ("gemini-2.5-pro", "gemini-3.8-flash"),
+            ("gemini-3.5-flash", "gemini-3.6-flash"),
+        ] {
+            let r = row(id);
+            assert_eq!(r.status, "follows", "{id}");
+            assert_eq!(r.via.as_deref(), Some(via), "{id}");
+            assert_eq!(r.price_ends.as_deref(), Some("2026-12-31"), "{id}");
+            assert_eq!(r.steps[0].from, "2027-01-01", "{id}");
+            assert_eq!(r.steps[0].rates.input_per_mtok_microusd, 1_500_000, "{id}");
+        }
+        let luna = row("gpt-6-luna");
+        assert_eq!(
+            (luna.status, luna.via, luna.price_ends),
+            ("not_announced", None, None)
+        );
+        // A refused id is not priced as its replacement, so it follows nothing.
+        assert_eq!(row("gpt-4o").status, "not_announced");
+    }
+
+    /// The day before a date, across a month, a year and a leap day.
+    #[test]
+    fn the_day_before_crosses_months_years_and_leap_days() {
+        assert_eq!(day_before(Day::new(2027, 1, 1)), Day::new(2026, 12, 31));
+        assert_eq!(day_before(Day::new(2027, 1, 12)), Day::new(2027, 1, 11));
+        assert_eq!(day_before(Day::new(2024, 3, 1)), Day::new(2024, 2, 29));
+        assert_eq!(day_before(Day::new(2027, 3, 1)), Day::new(2027, 2, 28));
+        assert_eq!(day_before(Day::new(1970, 1, 1)), Day::new(1969, 12, 31));
     }
 }

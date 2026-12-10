@@ -923,12 +923,17 @@ async fn serve() {
                 overridden = applied.overridden,
                 added = applied.added,
                 long_context_dropped = applied.dropped_long_context_models.len(),
+                schedule_dropped = applied.dropped_schedule_models.len(),
                 "price book: rows from TOKENFUSE_PRICE_BOOK are in effect"
             );
+            for note in &applied.dropped_schedule_notes {
+                tracing::warn!("price book: TOKENFUSE_PRICE_BOOK drops a dated schedule: {note}");
+            }
             price_book_source.operator = Some(tokenfuse_gateway::pricebookreport::OperatorRows {
                 overridden: applied.overridden_models,
                 added: applied.added_models,
                 long_context_dropped: applied.dropped_long_context_models,
+                schedule_dropped: applied.dropped_schedule_models,
             });
         }
         Err(e) => {

@@ -29,10 +29,12 @@
 //! before that decision, where a vendor published an introductory price beside
 //! the standard one, carry the standard (dearer) one. DeepSeek bills by time of
 //! day; the row is the peak rate.
+//! (`@claude` 2026-12-09: the 2026-11-23 decision above is superseded by
+//! invariant 157, a row's dated schedule; see [`SCHEDULES`].)
 
 use tokenfuse_core::{
     AfterRetirement, CacheFloor, Day, Lifecycle, LongContext, Microusd, ModelPrice, PriceBook,
-    Retirement,
+    PriceStep, Retirement, Schedule,
 };
 
 /// A Claude model's list rate (USD per Mtok: input, output, cache read,
@@ -1110,6 +1112,7 @@ pub fn default_price_book() -> PriceBook {
     }
     insert_cache_floors(&mut book);
     insert_lifecycles(&mut book);
+    insert_schedules(&mut book);
     book
 }
 
@@ -1237,6 +1240,87 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
         Then::Refused(None),
     ),
 ];
+
+/// Every dated price change a vendor has announced for an id the book prices
+/// (invariant 157), read 2026-12-09: `(id, from, input, output, cache read,
+/// cache write, 1-hour write)` per Mtok in micro-USD. Every other row's
+/// schedule is [`Schedule::NotAnnounced`].
+///
+/// `@decided 2026-12-09`: a row carries its price on each date, not only the
+/// price of today. This replaces the rule of 2026-11-23 that a row holds
+/// today's price and is edited on the day it changes; the edit on the day was
+/// missed once already (the Gemini 4 rows of PR 0 still held a promotion a
+/// week after it ended). For the Gemini API rows it also replaces the choice
+/// of invariant 99's decision 2 to carry the dearer of two dated rates: the
+/// introductory rate is the price until its date, and the standard rate the
+/// price after it. Vertex AI's 3.x Flash introductory rate is a credit
+/// returned on a bill at the standard rate, so those rows stay standard.
+///
+/// - **Gemini API** (<https://aistudio.google.com/docs/pricing>):
+///   `gemini-3.8-flash` and `gemini-3.6-flash` 0.75 / 3.75 / 0.075 to
+///   2026-12-31, 1.50 / 7.50 / 0.15 from 2027-01-01. The ids rerouted to them
+///   (2.5 Pro, 3.7 Flash to 3.8; 3.5 Flash to 3.6) follow through their
+///   lifecycle.
+/// - **Vertex AI** (`google/`, non-global): Gemini 4 Neon's cache write 4.125
+///   and Hydrogen's 2.0625 from 2027-01-12 (3.75 and 1.875 global); until then
+///   no write fee is listed and a write is priced at the input rate.
+const SCHEDULES: &[(&str, Day, Rates)] = &[
+    (
+        "gemini-3.8-flash",
+        Day::new(2027, 1, 1),
+        (1_500_000, 7_500_000, 150_000, 1_500_000, 1_500_000),
+    ),
+    (
+        "gemini-3.6-flash",
+        Day::new(2027, 1, 1),
+        (1_500_000, 7_500_000, 150_000, 1_500_000, 1_500_000),
+    ),
+    (
+        "google/gemini-4-neon",
+        Day::new(2027, 1, 12),
+        (3_300_000, 16_500_000, 165_000, 4_125_000, 4_125_000),
+    ),
+    (
+        "google/gemini-4-hydrogen",
+        Day::new(2027, 1, 12),
+        (1_650_000, 8_250_000, 82_500, 2_062_500, 2_062_500),
+    ),
+];
+
+/// Every row's schedule (invariant 157): [`SCHEDULES`] where a vendor has
+/// announced a change, [`Schedule::NotAnnounced`] for the rest.
+/// `every_row_in_the_shipped_book_has_a_schedule` holds that none is left
+/// without one.
+fn insert_schedules(book: &mut PriceBook) {
+    let ids: Vec<String> = book
+        .entries()
+        .into_iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    for id in &ids {
+        book.insert_schedule(id, Schedule::NotAnnounced);
+    }
+    for id in &ids {
+        let steps: Vec<PriceStep> = SCHEDULES
+            .iter()
+            .filter(|(s, _, _)| s == id)
+            .map(|(_, from, r)| PriceStep {
+                from: *from,
+                price: rates(*r),
+                long: None,
+            })
+            .collect();
+        // A scheduled id whose row has a long-prompt tier needs a step that
+        // names one; the core refuses it otherwise, and the shipped book must
+        // not start with a schedule silently missing.
+        if !steps.is_empty() {
+            assert!(
+                book.insert_schedule(id, Schedule::Steps(steps)),
+                "SCHEDULES row for {id} was refused: a date named twice, or a step with no long-prompt tier on a row that has one"
+            );
+        }
+    }
+}
 
 /// Every row's lifecycle (invariant 156): [`RETIREMENTS`] where a vendor has
 /// announced one, [`Lifecycle::NotAnnounced`] for the rest.
@@ -2646,6 +2730,190 @@ mod tests {
             book.cost_at("gemini-3.1-flash-lite", &lite, later),
             Some(Microusd(2_800_000))
         );
+    }
+
+    /// Invariant 157: no row in the shipped book is left without a schedule,
+    /// so the book answers "when does this price end" for every id it prices,
+    /// with a date or with "no change announced".
+    #[test]
+    fn every_row_in_the_shipped_book_has_a_schedule() {
+        let book = default_price_book();
+        let missing: Vec<&str> = book
+            .entries()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| book.schedule(id).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no schedule: {missing:?}");
+        let unpriced: Vec<&str> = SCHEDULES
+            .iter()
+            .map(|(id, _, _)| *id)
+            .filter(|id| !book.is_known(id))
+            .collect();
+        assert!(
+            unpriced.is_empty(),
+            "a schedule for an unpriced id: {unpriced:?}"
+        );
+    }
+
+    /// The five rates an id is charged at an instant, read back through
+    /// `cost_at` one million tokens of each kind at a time: input, output,
+    /// cache read, 5-minute write, 1-hour write.
+    fn rates_at(book: &PriceBook, id: &str, at: i64) -> Option<Rates> {
+        let one = |u: Usage| book.cost_at(id, &u, at).map(|c| c.0);
+        let m = 1_000_000;
+        Some((
+            one(Usage {
+                input_tokens: m,
+                ..Usage::default()
+            })?,
+            one(Usage {
+                output_tokens: m,
+                ..Usage::default()
+            })?,
+            one(Usage {
+                cache_read_tokens: m,
+                ..Usage::default()
+            })?,
+            one(Usage {
+                cache_write_tokens: m,
+                ..Usage::default()
+            })?,
+            one(Usage {
+                cache_write_tokens: m,
+                cache_write_1h_tokens: m,
+                ..Usage::default()
+            })?,
+        ))
+    }
+
+    /// The dated prices written out by hand from the pages read 2026-12-09,
+    /// every one of the five rates on both sides of each step: Gemini 3.8
+    /// and 3.6 Flash on the Gemini API go from 0.75 / 3.75 / 0.075 (the
+    /// writes at the input rate) to 1.50 / 7.50 / 0.15 on 2027-01-01, and the
+    /// ids rerouted to them follow; Vertex AI's non-global Gemini 4 Neon and
+    /// Hydrogen keep their input, output and read and gain a cache write of
+    /// 4.125 and 2.0625 on 2027-01-12. Vertex AI's 3.6, 3.7 and 3.8 Flash stay
+    /// at their standard rate on both sides: their introductory rate is a
+    /// credit, not a price.
+    #[test]
+    fn dated_prices_are_the_vendors_written_out_by_hand() {
+        let book = default_price_book();
+        let before = Day::new(2026, 12, 30).latest_millis();
+        let jan = Day::new(2027, 1, 2).latest_millis();
+        let mid_jan = Day::new(2027, 1, 13).latest_millis();
+        let flash_now: Rates = (750_000, 3_750_000, 75_000, 750_000, 750_000);
+        let flash_2027: Rates = (1_500_000, 7_500_000, 150_000, 1_500_000, 1_500_000);
+        let vertex_flash: Rates = (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000);
+        let mut want: Vec<(&str, i64, Rates)> = Vec::new();
+        for id in [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.7-flash",
+            "gemini-3.5-flash",
+            "gemini-2.5-pro",
+        ] {
+            want.push((id, before, flash_now));
+            want.push((id, jan, flash_2027));
+        }
+        want.extend([
+            (
+                "google/gemini-4-neon",
+                jan,
+                (3_300_000, 16_500_000, 165_000, 3_300_000, 3_300_000),
+            ),
+            (
+                "google/gemini-4-neon",
+                mid_jan,
+                (3_300_000, 16_500_000, 165_000, 4_125_000, 4_125_000),
+            ),
+            (
+                "google/gemini-4-hydrogen",
+                jan,
+                (1_650_000, 8_250_000, 82_500, 1_650_000, 1_650_000),
+            ),
+            (
+                "google/gemini-4-hydrogen",
+                mid_jan,
+                (1_650_000, 8_250_000, 82_500, 2_062_500, 2_062_500),
+            ),
+        ]);
+        for id in [
+            "google/gemini-3.8-flash",
+            "google/gemini-3.7-flash",
+            "google/gemini-3.6-flash",
+        ] {
+            want.push((id, before, vertex_flash));
+            want.push((id, mid_jan, vertex_flash));
+        }
+        let wrong: Vec<String> = want
+            .into_iter()
+            .filter_map(|(id, at, r)| {
+                let got = rates_at(&book, id, at);
+                (got != Some(r)).then(|| format!("{id} at {at}: got {got:?}, want {r:?}"))
+            })
+            .collect();
+        for id in [
+            "google/gemini-3.8-flash",
+            "google/gemini-3.7-flash",
+            "google/gemini-3.6-flash",
+        ] {
+            assert_eq!(book.schedule(id), Some(&Schedule::NotAnnounced), "{id}");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A step repeats every column of the row, so a column the vendor does
+    /// not change at the step must equal the row's own: otherwise an edit of
+    /// the row would be undone on the step's date by a stale copy. Written
+    /// out per step: which of input, output, cache read, write and 1-hour
+    /// write the vendor changes there.
+    #[test]
+    fn a_steps_unchanged_columns_are_the_rows_own() {
+        let book = default_price_book();
+        let changed: &[(&str, [bool; 5])] = &[
+            ("gemini-3.8-flash", [true; 5]),
+            ("gemini-3.6-flash", [true; 5]),
+            ("google/gemini-4-neon", [false, false, false, true, true]),
+            (
+                "google/gemini-4-hydrogen",
+                [false, false, false, true, true],
+            ),
+        ];
+        let cols = |p: &ModelPrice| {
+            [
+                p.input_per_mtok.0,
+                p.output_per_mtok.0,
+                p.cache_read_per_mtok.0,
+                p.cache_write_per_mtok.0,
+                p.cache_write_1h_per_mtok.0,
+            ]
+        };
+        let mut wrong = Vec::new();
+        for (id, change) in changed {
+            let row = cols(&book.price(id).unwrap());
+            let Some(Schedule::Steps(steps)) = book.schedule(id) else {
+                wrong.push(format!("{id}: no steps"));
+                continue;
+            };
+            let step = cols(&steps[0].price);
+            for i in 0..5 {
+                if change[i] == (row[i] == step[i]) {
+                    wrong.push(format!(
+                        "{id} column {i}: row {}, step {}, the vendor {} it",
+                        row[i],
+                        step[i],
+                        if change[i] { "changes" } else { "keeps" }
+                    ));
+                }
+            }
+        }
+        assert_eq!(
+            SCHEDULES.len(),
+            changed.len(),
+            "every SCHEDULES row is listed here"
+        );
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Every id the floor tables name is an id the book prices, so a typo in a

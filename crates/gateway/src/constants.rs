@@ -297,6 +297,9 @@ fn price_book() -> serde_json::Value {
         // Invariant 156, additive: every row's retirement as the vendor
         // announced it, `not_announced` where it announced none.
         "lifecycle": crate::modelwatch::lifecycle_rows(&book),
+        // Invariant 157, additive: when each row's price ends and the dated
+        // prices that follow, `not_announced` where the vendor announced none.
+        "schedule": crate::pricebookreport::schedule_rows(&book),
     })
 }
 
@@ -655,6 +658,36 @@ mod tests {
                 "served_by": null, "replacement": "gpt-6-luna"})
         );
         assert_eq!(row("gpt-6-luna")["status"], "not_announced");
+    }
+
+    /// Invariant 157: every row's schedule is published, one per priced id,
+    /// with when its price ends and the step that follows, so a forecast
+    /// shows the step.
+    #[test]
+    fn schedules_are_published_beside_the_rates() {
+        let doc = document();
+        let rows = doc["price_book"]["schedule"].as_array().unwrap();
+        assert_eq!(
+            rows.len(),
+            doc["price_book"]["models"].as_array().unwrap().len(),
+            "one schedule per priced id"
+        );
+        let row = |id: &str| rows.iter().find(|r| r["model"] == id).cloned().unwrap();
+        let flash = row("gemini-3.8-flash");
+        assert_eq!(flash["status"], "steps");
+        assert_eq!(flash["price_ends"], "2026-12-31");
+        assert_eq!(flash["steps"][0]["from"], "2027-01-01");
+        assert_eq!(
+            flash["steps"][0]["rates"]["input_per_mtok_microusd"],
+            1_500_000
+        );
+        assert_eq!(row("gpt-6-luna")["status"], "not_announced");
+        assert!(row("gpt-6-luna")["price_ends"].is_null());
+        // A rerouted id follows the schedule of the model it is charged as.
+        let rerouted = row("gemini-3.7-flash");
+        assert_eq!(rerouted["status"], "follows");
+        assert_eq!(rerouted["via"], "gemini-3.8-flash");
+        assert_eq!(rerouted["price_ends"], "2026-12-31");
     }
 
     /// The FOCUS export's columns are what a FinOps console reads (CostCrew's

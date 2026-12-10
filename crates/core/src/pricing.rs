@@ -201,6 +201,16 @@ pub struct LongContext {
     pub price: ModelPrice,
 }
 
+impl LongContext {
+    /// Whether this usage is priced at the long rate: its prompt is strictly
+    /// ABOVE the threshold, so a prompt of exactly the threshold is the base
+    /// rate. The one copy of the rule: an undated row's tier and a dated
+    /// step's tier both ask it.
+    pub fn applies(&self, usage: &Usage) -> bool {
+        usage.prompt_tokens() > self.above_prompt_tokens
+    }
+}
+
 /// The shortest prompt a vendor caches for a model on the platform an id
 /// reaches (invariant 155). A prompt below it is processed with no caching and
 /// no error, so the provider reports zero cached tokens however often the
@@ -347,6 +357,35 @@ pub enum Lifecycle {
     Retires(Retirement),
 }
 
+/// A dated change of a row's price (invariant 157): from `from` on, the row
+/// is priced at `price`, with `long` its long-prompt tier (or none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceStep {
+    pub from: Day,
+    pub price: ModelPrice,
+    pub long: Option<LongContext>,
+}
+
+impl PriceStep {
+    fn cost(&self, usage: &Usage) -> Microusd {
+        match self.long {
+            Some(t) if t.applies(usage) => t.price.cost(usage),
+            _ => self.price.cost(usage),
+        }
+    }
+}
+
+/// When a row's price changes (invariant 157).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Schedule {
+    /// The vendor has announced no change: the row's price stands.
+    NotAnnounced,
+    /// The row's price holds until the first step; each step holds until
+    /// the next. Sorted by date.
+    Steps(Vec<PriceStep>),
+}
+
 /// The longest chain of `ServedBy` the book follows; a longer chain, or a
 /// cycle, is priced as the id itself.
 pub const MAX_SERVED_BY_DEPTH: u8 = 4;
@@ -369,6 +408,7 @@ pub struct PriceBook {
     /// whole price for its id and takes the id out, keeping the lifecycle as
     /// a fact.
     priced_by_replacement: std::collections::HashSet<String>,
+    schedule: HashMap<String, Schedule>,
     fallback: Option<ModelPrice>,
 }
 
@@ -386,6 +426,7 @@ impl PriceBook {
         let model = model.into();
         self.long_context.remove(&model);
         self.priced_by_replacement.remove(&model);
+        self.schedule.remove(&model);
         self.prices.insert(model, price);
     }
 
@@ -396,6 +437,15 @@ impl PriceBook {
     pub fn insert_long_context(&mut self, model: &str, tier: LongContext) -> bool {
         if !self.prices.contains_key(model) {
             return false;
+        }
+        // A schedule whose steps name no tier was accepted for a row without
+        // one; giving the row a tier afterwards would leave those steps
+        // dropping it on their date, which `insert_schedule` refuses. Refused
+        // here too, whichever order the two are called in.
+        if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
+            if steps.iter().any(|step| step.long.is_none()) {
+                return false;
+            }
         }
         self.long_context.insert(model.to_string(), tier);
         true
@@ -470,6 +520,73 @@ impl PriceBook {
         true
     }
 
+    /// Give a model in the book its price schedule (invariant 157), replacing
+    /// any it had; the steps are sorted by date. Refused, leaving the book as
+    /// it was, for a model with no base row, for two steps on one date (which
+    /// would be read in table order), and for a step with no long-prompt tier
+    /// on a row that has one (which would price every long prompt at the
+    /// step's base rate). [`PriceBook::insert`] drops it: an operator's row is
+    /// the whole price for its id, on every date.
+    pub fn insert_schedule(&mut self, model: &str, schedule: Schedule) -> bool {
+        if !self.prices.contains_key(model) {
+            return false;
+        }
+        let schedule = match schedule {
+            Schedule::Steps(mut steps) => {
+                // No steps is not a schedule: `NotAnnounced` says that.
+                if steps.is_empty() {
+                    return false;
+                }
+                steps.sort_by_key(|s| s.from);
+                if steps.windows(2).any(|w| w[0].from == w[1].from) {
+                    return false;
+                }
+                if self.long_context.contains_key(model) && steps.iter().any(|s| s.long.is_none()) {
+                    return false;
+                }
+                Schedule::Steps(steps)
+            }
+            other => other,
+        };
+        self.schedule.insert(model.to_string(), schedule);
+        true
+    }
+
+    /// The model's schedule, `None` when the book holds none for it (an
+    /// unknown model, or an operator's row).
+    pub fn schedule(&self, model: &str) -> Option<&Schedule> {
+        self.schedule.get(model)
+    }
+
+    /// Every schedule in the book, sorted by model name.
+    pub fn schedule_entries(&self) -> Vec<(&str, &Schedule)> {
+        let mut out: Vec<(&str, &Schedule)> =
+            self.schedule.iter().map(|(m, s)| (m.as_str(), s)).collect();
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out
+    }
+
+    /// The row's own cost at `at_millis` (invariant 157), without following
+    /// a reroute: the row's price before its first step, each step's from its
+    /// date on, and inside a step's window the dearer of the two sides. What
+    /// the id costs where the vendor serves it itself, so it is also taken
+    /// where an answer says a reroute did not happen (invariant 156).
+    pub fn own_cost_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<Microusd> {
+        let mut current = self.cost(model, usage)?;
+        if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
+            for step in steps {
+                match Phase::of(Some(step.from), at_millis) {
+                    Phase::Before => break,
+                    // Two windows a day apart overlap, so a step in its
+                    // window does not end the walk: the next may be too.
+                    Phase::Window => current = current.max(step.cost(usage)),
+                    Phase::After => current = step.cost(usage),
+                }
+            }
+        }
+        Some(current)
+    }
+
     /// The model's retirement and where `at_millis` falls against it, `None`
     /// when no retirement is announced.
     pub fn retirement_at(&self, model: &str, at_millis: i64) -> Option<(&Retirement, Phase)> {
@@ -525,7 +642,8 @@ impl PriceBook {
         moved.then_some(current)
     }
 
-    /// The cost of a call made at `at_millis` (invariant 156). A retired id
+    /// The cost of a call made at `at_millis` (invariants 156 and 157). A
+    /// row's own price follows its schedule. A retired id
     /// that the vendor serves with another model is priced as that model from
     /// the step on, and inside the step's window at the dearer of the two. A
     /// chain the book cannot follow to its end (a cycle, an unpriced target,
@@ -539,18 +657,13 @@ impl PriceBook {
         }
     }
 
-    /// The cost of a call to `model` at `at_millis` at its OWN row, without
-    /// following a reroute: what the id costs where the vendor serves it
-    /// itself. Used where an answer says the reroute did not happen.
-    pub fn own_cost_at(&self, model: &str, usage: &Usage, _at_millis: i64) -> Option<Microusd> {
-        self.cost(model, usage)
-    }
-
-    /// Whether two ids carry the same price: the same base row and the same
-    /// long-prompt tier. Compares rows; prices no call.
+    /// Whether two ids carry the same price: the same base row, the same
+    /// long-prompt tier and the same dated steps. Compares rows; prices no
+    /// call.
     pub fn rows_agree(&self, a: &str, b: &str) -> bool {
         self.prices.get(a) == self.prices.get(b)
             && self.long_context.get(a) == self.long_context.get(b)
+            && self.schedule.get(a) == self.schedule.get(b)
     }
 
     /// Whether the book prices `model` as the model that serves it after its
@@ -568,7 +681,7 @@ impl PriceBook {
         at_millis: i64,
         visited: &mut Vec<String>,
     ) -> Option<Result<Microusd, Microusd>> {
-        let own = self.cost(model, usage)?;
+        let own = self.own_cost_at(model, usage, at_millis)?;
         visited.push(model.to_string());
         let Some(Lifecycle::Retires(Retirement {
             on,
@@ -667,7 +780,7 @@ impl PriceBook {
     /// else the base rate, else the fallback.
     pub fn price_for(&self, model: &str, usage: &Usage) -> Option<ModelPrice> {
         match self.long_context.get(model) {
-            Some(t) if usage.prompt_tokens() > t.above_prompt_tokens => Some(t.price),
+            Some(t) if t.applies(usage) => Some(t.price),
             _ => self.price(model),
         }
     }
@@ -816,6 +929,262 @@ mod tests {
         assert_eq!(book.cost_at("a", &u, 0), Some(p(1.5).cost(&u)));
         assert_eq!(book.served_by_at("a", 0), None);
         assert_eq!(book.lifecycle_entries().len(), 6);
+    }
+
+    /// Invariant 157: a dated price change. Before the step's window the row's
+    /// price, after it the step's, inside it the dearer of the two, for a
+    /// raise and for a cut alike; an operator's row drops the schedule.
+    #[test]
+    fn a_scheduled_price_takes_effect_on_its_date() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let u = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let d = Day::new(2027, 1, 1);
+        for (before, after) in [(1.0, 2.0), (2.0, 1.0)] {
+            let mut book = PriceBook::new().with("m", p(before));
+            assert!(book.insert_schedule(
+                "m",
+                Schedule::Steps(vec![PriceStep {
+                    from: d,
+                    price: p(after),
+                    long: None,
+                }])
+            ));
+            let at = |t: i64| book.cost_at("m", &u, t).unwrap();
+            let dearer = p(before).cost(&u).max(p(after).cost(&u));
+            assert_eq!(at(d.earliest_millis() - 1), p(before).cost(&u));
+            assert_eq!(at(d.earliest_millis()), dearer);
+            assert_eq!(at(d.latest_millis() - 1), dearer);
+            assert_eq!(at(d.latest_millis()), p(after).cost(&u));
+            assert_eq!(book.cost("m", &u), Some(p(before).cost(&u)));
+        }
+        let mut book = PriceBook::new().with("m", p(1.0));
+        book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: d,
+                price: p(2.0),
+                long: None,
+            }]),
+        );
+        book.insert("m", p(3.0));
+        assert_eq!(book.schedule("m"), None);
+        assert_eq!(
+            book.cost_at("m", &u, d.latest_millis()),
+            Some(p(3.0).cost(&u))
+        );
+        assert!(!book.insert_schedule("nobody", Schedule::NotAnnounced));
+    }
+
+    /// Steps are sorted, a later step overrides an earlier one, a step's own
+    /// tier applies above its threshold, and a rerouted id follows its
+    /// replacement's schedule.
+    #[test]
+    fn steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let short = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let long = Usage {
+            input_tokens: 3_000_000,
+            ..Usage::default()
+        };
+        let (d1, d2) = (Day::new(2027, 1, 1), Day::new(2027, 6, 1));
+        let mut book = PriceBook::new().with("new", p(1.0)).with("old", p(9.0));
+        book.insert_schedule(
+            "new",
+            Schedule::Steps(vec![
+                PriceStep {
+                    from: d2,
+                    price: p(3.0),
+                    long: None,
+                },
+                PriceStep {
+                    from: d1,
+                    price: p(2.0),
+                    long: Some(LongContext {
+                        above_prompt_tokens: 2_000_000,
+                        price: p(4.0),
+                    }),
+                },
+            ]),
+        );
+        let between = d1.latest_millis() + 1;
+        assert_eq!(
+            book.cost_at("new", &short, between),
+            Some(p(2.0).cost(&short))
+        );
+        assert_eq!(
+            book.cost_at("new", &long, between),
+            Some(p(4.0).cost(&long))
+        );
+        assert_eq!(
+            book.cost_at("new", &short, d2.latest_millis()),
+            Some(p(3.0).cost(&short))
+        );
+        book.insert_lifecycle(
+            "old",
+            Lifecycle::Retires(Retirement {
+                on: None,
+                then: AfterRetirement::ServedBy("new".into()),
+                replacement: None,
+            }),
+        );
+        assert_eq!(
+            book.cost_at("old", &short, between),
+            Some(p(2.0).cost(&short))
+        );
+        assert_eq!(book.schedule_entries().len(), 1);
+    }
+
+    /// A dated step's own tier starts one token over its threshold, as an
+    /// undated row's does: a prompt of exactly the threshold is the step's
+    /// base rate. The rule is one function (`LongContext::applies`), and this
+    /// is the test that reads it through a step rather than an undated row.
+    #[test]
+    fn a_dated_steps_tier_starts_one_token_over_its_threshold() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let d = Day::new(2027, 1, 1);
+        let mut book = PriceBook::new().with("m", p(1.0));
+        assert!(book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: d,
+                price: p(2.0),
+                long: Some(LongContext {
+                    above_prompt_tokens: 100_000,
+                    price: p(4.0),
+                }),
+            }])
+        ));
+        let at = Usage {
+            input_tokens: 100_000,
+            ..Usage::default()
+        };
+        let over = Usage {
+            input_tokens: 100_001,
+            ..Usage::default()
+        };
+        let after = d.latest_millis();
+        assert_eq!(book.cost_at("m", &at, after), Some(Microusd(200_000)));
+        assert_eq!(book.cost_at("m", &over, after), Some(Microusd(400_004)));
+    }
+
+    /// Two steps a day apart overlap for two hours of their windows; a call
+    /// there is charged the dearest of every step it is in reach of, and two
+    /// steps on one date are refused rather than read in table order.
+    #[test]
+    fn overlapping_windows_charge_the_dearest_step_in_reach() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let u = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let (d, next) = (Day::new(2027, 1, 1), Day::new(2027, 1, 2));
+        let mut book = PriceBook::new().with("m", p(1.0));
+        assert!(book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![
+                PriceStep {
+                    from: d,
+                    price: p(2.0),
+                    long: None,
+                },
+                PriceStep {
+                    from: next,
+                    price: p(3.0),
+                    long: None,
+                },
+            ])
+        ));
+        // D 11:00 UTC is in D's window and in D+1's.
+        let both = d.latest_millis() - 3_600_000;
+        assert!(both >= next.earliest_millis());
+        assert_eq!(book.cost_at("m", &u, both), Some(p(3.0).cost(&u)));
+        assert!(!book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![
+                PriceStep {
+                    from: d,
+                    price: p(3.0),
+                    long: None,
+                },
+                PriceStep {
+                    from: d,
+                    price: p(2.0),
+                    long: None,
+                },
+            ])
+        ));
+        assert_eq!(
+            book.cost_at("m", &u, next.latest_millis()),
+            Some(p(3.0).cost(&u)),
+            "the refused schedule left the earlier one in place"
+        );
+    }
+
+    /// A step on a row that has a long-prompt tier must name its own tier: a
+    /// step with none would price every long prompt at the step's base rate.
+    /// A tier given to a row after a schedule whose steps name none is
+    /// refused, as the schedule would be in the other order; and an empty
+    /// list of steps is not a schedule.
+    #[test]
+    fn a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let mut b = PriceBook::new().with("m", p(1.0));
+        assert!(b.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: Day::new(2027, 1, 1),
+                price: p(2.0),
+                long: None,
+            }]),
+        ));
+        let tier = LongContext {
+            above_prompt_tokens: 200_000,
+            price: p(4.0),
+        };
+        assert!(!b.insert_long_context("m", tier));
+        assert_eq!(b.long_context("m"), None);
+        assert!(!b.insert_schedule("m", Schedule::Steps(Vec::new())));
+        assert!(matches!(b.schedule("m"), Some(Schedule::Steps(s)) if s.len() == 1));
+    }
+
+    #[test]
+    fn a_step_that_would_drop_the_rows_long_tier_is_refused() {
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd, 0.0, 0.0);
+        let d = Day::new(2027, 1, 1);
+        let mut book = PriceBook::new().with("m", p(1.0));
+        assert!(book.insert_long_context(
+            "m",
+            LongContext {
+                above_prompt_tokens: 200_000,
+                price: p(2.0),
+            }
+        ));
+        assert!(!book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: d,
+                price: p(1.5),
+                long: None,
+            }])
+        ));
+        assert_eq!(book.schedule("m"), None);
+        assert!(book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: d,
+                price: p(1.5),
+                long: Some(LongContext {
+                    above_prompt_tokens: 200_000,
+                    price: p(3.0),
+                }),
+            }])
+        ));
     }
 
     #[test]

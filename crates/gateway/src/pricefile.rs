@@ -95,6 +95,40 @@ pub struct Applied {
     /// and keeping the built-in one would price a long call at a rate the
     /// operator replaced.
     pub dropped_long_context_models: Vec<String>,
+    /// The overridden ids that carried a dated schedule (invariant 157),
+    /// sorted. The operator's row is the price on every date, so a raise the
+    /// built-in book had announced no longer happens for them.
+    pub dropped_schedule_models: Vec<String>,
+    /// One line per dropped schedule, for the startup log: the id, the date
+    /// of the step that no longer applies, and the rerouted ids priced
+    /// through it, which lose the step too.
+    pub dropped_schedule_notes: Vec<String>,
+}
+
+/// The startup line for an id whose dated schedule an operator's row drops.
+fn dropped_schedule_note(book: &PriceBook, model: &str) -> String {
+    let first = match book.schedule(model) {
+        Some(tokenfuse_core::Schedule::Steps(steps)) => steps
+            .first()
+            .map(|s| s.from.to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let mut through: Vec<&str> = book
+        .entries()
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| *id != model && book.served_by_at(id, i64::MAX).as_deref() == Some(model))
+        .collect();
+    through.sort();
+    let through = if through.is_empty() {
+        "none".to_string()
+    } else {
+        through.join(", ")
+    };
+    format!(
+        "{model}: the dated price from {first} no longer applies (the operator's row is its price on every date); rerouted ids priced through it: {through}"
+    )
 }
 
 impl PriceFile {
@@ -200,10 +234,21 @@ impl PriceFile {
             overridden_models: Vec::new(),
             added_models: Vec::new(),
             dropped_long_context_models: Vec::new(),
+            dropped_schedule_models: Vec::new(),
+            dropped_schedule_notes: Vec::new(),
         };
         for (model, price) in &self.rows {
             if book.long_context(model).is_some() {
                 applied.dropped_long_context_models.push(model.clone());
+            }
+            if matches!(
+                book.schedule(model),
+                Some(tokenfuse_core::Schedule::Steps(_))
+            ) {
+                applied.dropped_schedule_models.push(model.clone());
+                applied
+                    .dropped_schedule_notes
+                    .push(dropped_schedule_note(book, model));
             }
             if book.is_known(model) {
                 applied.overridden += 1;
@@ -217,6 +262,8 @@ impl PriceFile {
         applied.overridden_models.sort();
         applied.added_models.sort();
         applied.dropped_long_context_models.sort();
+        applied.dropped_schedule_models.sort();
+        applied.dropped_schedule_notes.sort();
         applied
     }
 }
@@ -287,6 +334,8 @@ mod tests {
                 overridden_models: vec!["claude-sonnet-5".to_string()],
                 added_models: vec!["my-local-model".to_string()],
                 dropped_long_context_models: Vec::new(),
+                dropped_schedule_models: Vec::new(),
+                dropped_schedule_notes: Vec::new(),
             }
         );
         let p = book.price("claude-sonnet-5").unwrap();
@@ -501,6 +550,29 @@ mod tests {
             "claude-sonnet-5 has no tier, so only Haiku 5.5's is dropped"
         );
         assert!(book.long_context("claude-haiku-5-5").is_none());
+        // A row for an id with a dated schedule drops the schedule, and says so.
+        let flash = r#"{"model": "gemini-3.8-flash",
+            "input_per_mtok_microusd": 750000,
+            "output_per_mtok_microusd": 3750000,
+            "cache_read_per_mtok_microusd": 75000,
+            "cache_write_per_mtok_microusd": 750000,
+            "cache_write_1h_per_mtok_microusd": 750000}"#;
+        let mut dated = crate::pricebook::default_price_book();
+        let f = PriceFile::parse(file(&[flash, ROW]).as_bytes()).unwrap();
+        let applied = f.apply(&mut dated);
+        assert_eq!(
+            applied.dropped_schedule_models,
+            vec!["gemini-3.8-flash".to_string()],
+            "claude-sonnet-5's schedule is NotAnnounced, so only the flash row's steps are dropped"
+        );
+        assert_eq!(dated.schedule("gemini-3.8-flash"), None);
+        assert_eq!(
+            applied.dropped_schedule_notes,
+            vec![
+                "gemini-3.8-flash: the dated price from 2027-01-01 no longer applies (the operator's row is its price on every date); rerouted ids priced through it: gemini-2.5-pro, gemini-3.7-flash"
+                    .to_string()
+            ]
+        );
         let long = tokenfuse_core::Usage {
             input_tokens: 150_000,
             output_tokens: 1_000,
