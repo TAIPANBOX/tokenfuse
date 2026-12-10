@@ -32,6 +32,7 @@
 //! (`@claude` 2026-12-09: the 2026-11-23 decision above is superseded by
 //! invariant 157, a row's dated schedule; see [`SCHEDULES`].)
 
+use serde::Serialize;
 use tokenfuse_core::{
     AfterRetirement, CacheFloor, Day, Lifecycle, LongContext, Microusd, ModelPrice, PriceBook,
     PriceStep, Retirement, Schedule,
@@ -1125,26 +1126,53 @@ enum Then {
 }
 
 /// Every retirement a vendor has announced for an id the book prices
-/// (invariant 156), read 2026-12-09. `None` for the date is a retirement
-/// already in effect when it was read; a date is the vendor's earliest ("no
-/// earlier than"). Every other row is [`Lifecycle::NotAnnounced`].
+/// (invariant 156), read 2026-12-09 and again, in full, on 2026-12-10 (the
+/// pages of [`PLATFORMS`]). `None` for the date is a retirement already in
+/// effect when it was read; a date is the vendor's earliest ("no earlier
+/// than"). Every other row is [`Lifecycle::NotAnnounced`].
 ///
 /// - **Gemini API** (<https://aistudio.google.com/docs/deprecations>): it
 ///   reroutes a retired id to its replacement and bills the replacement's
 ///   price. `gemini-2.5-pro` and `gemini-2.5-flash` were shut down on
 ///   2026-12-01; their rows already carry the replacement's rate, so the step
 ///   changes the figure only through the replacement's own dated price.
+///   `gemini-3.1-flash-lite` is a shutdown, not a reroute: once shut down,
+///   "it is completely turned off" (from 2027-05-07), with `gemini-3.5-flash-lite` the
+///   recommended replacement (until 2026-12-10 the book had it served by
+///   3.5 Flash-Lite).
 /// - **Vertex AI** (`google/` ids, Google Cloud's model-versions page): a
 ///   retired model is refused. Gemini 2.5 Pro, Flash and Flash-Lite since
 ///   2026-10-20; 3.6 and 3.7 Flash from 2027-01-28, replacement Gemini 4
 ///   Hydrogen.
 /// - **OpenAI** (<https://developers.openai.com/api/docs/deprecations>): a
-///   shut-down model is refused. The `openai/` names on OpenRouter are not
-///   listed: OpenRouter may keep serving them through another provider.
+///   shut-down model is refused. `o1` and `gpt-4.1-nano` were shut down on
+///   2026-10-23 with `gpt-5.6-sol` and `gpt-5.6-luna` the listed
+///   replacements.
+/// - **OpenRouter** (<https://openrouter.ai/api/v1/models>) publishes an
+///   `expiration_date` per id: `null` for every `openai/` and `anthropic/` id
+///   the book prices, so those are not announced, even where OpenAI or
+///   Anthropic has retired the model (`openai/gpt-4.1-nano` is still listed).
+///   `openai/o1` is not in the catalogue, so OpenRouter no longer serves it;
+///   it published no date, so the retirement is in effect, and the
+///   replacement is OpenAI's.
 /// - **Anthropic** (<https://platform.claude.com/docs/en/about-claude/model-deprecations>):
-///   a retired model answers 404 on the Claude API. Only the Claude API's own
-///   ids are listed; Bedrock, Google Cloud and OpenRouter announce their own
-///   dates, and Sonnet 4.5 is still sold on Bedrock.
+///   a retired model answers 404 on the Claude API. Sonnet 4.5 retired on
+///   2026-11-30 with `claude-sonnet-5-5` the replacement; Opus 4.5 retires on
+///   2027-01-22 with `claude-opus-5-5`. These dates hold on the platforms
+///   Anthropic operates; Bedrock and Google Cloud set their own.
+/// - **Google Cloud** (Google-managed Claude, the `@`-dated ids,
+///   <https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models>):
+///   Opus 4.5 shuts down on 2027-01-22 (Google names no replacement); Sonnet
+///   4.5 shut down on 2026-12-08, recommended replacement Claude Sonnet 4.6.
+/// - **Bedrock** (<https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html>):
+///   after the EOL date requests fail. Sonnet 4.5 reaches EOL on 2027-04-08
+///   and Opus 4.5 on 2027-05-23 in the commercial regions, eu-central-1
+///   among them, whose rate the rows carry (us-gov dates are later). Bedrock
+///   names no replacement; each row's is Anthropic's for the model under the
+///   same profile prefix. The page also says that from public extended access
+///   (2027-01-08 for Sonnet 4.5, 2027-02-23 for Opus 4.5) "pricing may
+///   increase as set by the model provider"; no figure is published, so the
+///   schedule stays not announced.
 const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
     (
         "gemini-2.5-pro",
@@ -1161,7 +1189,7 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
     (
         "gemini-3.1-flash-lite",
         Some(Day::new(2027, 5, 7)),
-        Then::ServedBy("gemini-3.5-flash-lite"),
+        Then::Refused(Some("gemini-3.5-flash-lite")),
     ),
     (
         "gemini-4-argon",
@@ -1213,11 +1241,20 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
         Some(Day::new(2027, 1, 14)),
         Then::Refused(Some("gpt-6-luna")),
     ),
-    ("o1", Some(Day::new(2026, 10, 23)), Then::Refused(None)),
+    (
+        "o1",
+        Some(Day::new(2026, 10, 23)),
+        Then::Refused(Some("gpt-5.6-sol")),
+    ),
     (
         "gpt-4.1-nano",
         Some(Day::new(2026, 10, 23)),
-        Then::Refused(None),
+        Then::Refused(Some("gpt-5.6-luna")),
+    ),
+    (
+        "openai/o1",
+        None,
+        Then::Refused(Some("openai/gpt-5.6-sol")),
     ),
     (
         "claude-opus-4-5",
@@ -1232,12 +1269,67 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
     (
         "claude-sonnet-4-5",
         Some(Day::new(2026, 11, 30)),
-        Then::Refused(None),
+        Then::Refused(Some("claude-sonnet-5-5")),
     ),
     (
         "claude-sonnet-4-5-20250929",
         Some(Day::new(2026, 11, 30)),
+        Then::Refused(Some("claude-sonnet-5-5")),
+    ),
+    (
+        "claude-opus-4-5@20251101",
+        Some(Day::new(2027, 1, 22)),
         Then::Refused(None),
+    ),
+    (
+        "claude-sonnet-4-5@20250929",
+        Some(Day::new(2026, 12, 8)),
+        Then::Refused(Some("claude-sonnet-4-6")),
+    ),
+    (
+        "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        Some(Day::new(2027, 4, 8)),
+        Then::Refused(Some("anthropic.claude-sonnet-5-5")),
+    ),
+    (
+        "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        Some(Day::new(2027, 4, 8)),
+        Then::Refused(Some("eu.anthropic.claude-sonnet-5-5")),
+    ),
+    (
+        "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        Some(Day::new(2027, 4, 8)),
+        Then::Refused(Some("global.anthropic.claude-sonnet-5-5")),
+    ),
+    (
+        "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        Some(Day::new(2027, 4, 8)),
+        Then::Refused(Some("jp.anthropic.claude-sonnet-5-5")),
+    ),
+    (
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        Some(Day::new(2027, 4, 8)),
+        Then::Refused(Some("us.anthropic.claude-sonnet-5-5")),
+    ),
+    (
+        "anthropic.claude-opus-4-5-20251101-v1:0",
+        Some(Day::new(2027, 5, 23)),
+        Then::Refused(Some("anthropic.claude-opus-5-5")),
+    ),
+    (
+        "eu.anthropic.claude-opus-4-5-20251101-v1:0",
+        Some(Day::new(2027, 5, 23)),
+        Then::Refused(Some("eu.anthropic.claude-opus-5-5")),
+    ),
+    (
+        "global.anthropic.claude-opus-4-5-20251101-v1:0",
+        Some(Day::new(2027, 5, 23)),
+        Then::Refused(Some("global.anthropic.claude-opus-5-5")),
+    ),
+    (
+        "us.anthropic.claude-opus-4-5-20251101-v1:0",
+        Some(Day::new(2027, 5, 23)),
+        Then::Refused(Some("us.anthropic.claude-opus-5-5")),
     ),
 ];
 
@@ -1387,6 +1479,238 @@ fn insert_cache_floors(book: &mut PriceBook) {
     for id in ["claude-sonnet", "claude-haiku", "gpt"] {
         book.insert_cache_floor(id, CacheFloor::NotStated);
     }
+}
+
+/// The day every page behind [`PLATFORMS`] was read in full.
+pub const ANSWERS_READ: &str = "2026-12-10";
+
+/// Where a row's answer was read: the vendor's page and the day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Source {
+    pub url: &'static str,
+    pub read: &'static str,
+}
+
+/// How a row answers one of the three questions (invariant 158): the page
+/// the answer was read on, and, where the answer is not a number or a date,
+/// what the page says instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Answer {
+    pub source: Option<Source>,
+    pub note: Option<&'static str>,
+}
+
+/// A row's three answers (invariant 158): when its price ends (the
+/// schedule), where calls go after it retires (the lifecycle) and the
+/// shortest prompt its platform caches (the cache floor), each with the page
+/// it was read on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RowAnswers {
+    pub platform: &'static str,
+    pub schedule: Answer,
+    pub lifecycle: Answer,
+    pub cache_floor: Answer,
+}
+
+/// What a row with no cache-floor number answers on the Claude API's and
+/// Google Cloud's pages, on Bedrock's, and on OpenAI's (see [`PLATFORMS`]).
+const NO_FLOOR_ANTHROPIC: &str =
+    "Anthropic's list of minimum cacheable prompt lengths does not name this model";
+const NO_FLOOR_BEDROCK: &str =
+    "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it";
+const NO_FLOOR_OPENAI: &str =
+    "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings";
+
+/// The pages a platform's rows are answered from.
+struct Platform {
+    name: &'static str,
+    /// The price page: a dated price change would be announced here.
+    prices: &'static str,
+    /// The retirement page.
+    lifecycle: &'static str,
+    /// The page that states the minimum cacheable prompt.
+    cache: &'static str,
+    /// What `cache` says for a row with no number; `None` where it gives a
+    /// number for every row of the platform, so a row without one fails
+    /// `every_row_answers_all_three_questions_from_a_page`.
+    no_floor: Option<&'static str>,
+}
+
+/// Every platform the shipped book prices, with the pages its rows'
+/// answers come from, each read in full on [`ANSWERS_READ`].
+///
+/// - **OpenRouter** publishes, per id, today's rate and an
+///   `expiration_date` (`null` for every `openai/` and `anthropic/` id the
+///   book prices), and no future rate. `openai/o1` is no longer in its
+///   catalogue; see [`RETIREMENTS`].
+/// - **Bedrock**'s prompt-caching table lists neither gpt-oss model nor
+///   Sonnet 4.5, so those rows have no floor because Bedrock caches no
+///   prompt for them.
+/// - **DeepSeek, Moonshot and Z.ai** cache automatically and name no
+///   minimum length.
+/// - **OpenAI** gives 1,024 tokens for GPT-5.6 and later and, for earlier
+///   models, "Varies by request settings" (tools, images, output schemas,
+///   reasoning effort, verbosity), which is not a number.
+const PLATFORMS: &[Platform] = &[
+    Platform {
+        name: "gemini-api",
+        prices: "https://aistudio.google.com/docs/pricing",
+        lifecycle: "https://aistudio.google.com/docs/deprecations",
+        cache: "https://aistudio.google.com/docs/caching",
+        no_floor: None,
+    },
+    Platform {
+        name: "vertex-ai",
+        prices: "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+        lifecycle: "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions",
+        cache: "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview",
+        no_floor: None,
+    },
+    Platform {
+        name: "anthropic",
+        prices: "https://platform.claude.com/docs/en/about-claude/pricing",
+        lifecycle: "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+        no_floor: Some(NO_FLOOR_ANTHROPIC),
+    },
+    Platform {
+        name: "google-cloud-claude",
+        prices: "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+        lifecycle: "https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models",
+        cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+        no_floor: Some(NO_FLOOR_ANTHROPIC),
+    },
+    Platform {
+        name: "bedrock",
+        prices: "https://aws.amazon.com/bedrock/pricing/",
+        lifecycle: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html",
+        cache: "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
+        no_floor: Some(NO_FLOOR_BEDROCK),
+    },
+    Platform {
+        name: "openrouter-anthropic",
+        prices: "https://openrouter.ai/api/v1/models",
+        lifecycle: "https://openrouter.ai/api/v1/models",
+        cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+        no_floor: None,
+    },
+    Platform {
+        name: "openrouter-openai",
+        prices: "https://openrouter.ai/api/v1/models",
+        lifecycle: "https://openrouter.ai/api/v1/models",
+        cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
+        no_floor: Some(NO_FLOOR_OPENAI),
+    },
+    Platform {
+        name: "openai",
+        prices: "https://developers.openai.com/api/docs/pricing",
+        lifecycle: "https://developers.openai.com/api/docs/deprecations",
+        cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
+        no_floor: Some(NO_FLOOR_OPENAI),
+    },
+    Platform {
+        name: "deepseek",
+        prices: "https://api-docs.deepseek.com/quick_start/pricing",
+        lifecycle: "https://api-docs.deepseek.com/quick_start/pricing",
+        cache: "https://api-docs.deepseek.com/guides/kv_cache",
+        no_floor: Some("DeepSeek caches automatically and names no minimum prompt length"),
+    },
+    Platform {
+        name: "moonshot",
+        prices: "https://platform.kimi.ai/docs/pricing/chat",
+        lifecycle: "https://platform.kimi.ai/docs/models",
+        cache: "https://platform.kimi.ai/docs/guide/use-context-caching-feature-of-kimi-api",
+        no_floor: Some("Moonshot caches automatically and names no minimum prompt length"),
+    },
+    Platform {
+        name: "zai",
+        prices: "https://docs.z.ai/guides/overview/pricing",
+        lifecycle: "https://docs.z.ai/guides/overview/pricing",
+        cache: "https://docs.z.ai/guides/capabilities/cache",
+        no_floor: Some("Z.ai caches automatically and names no minimum prompt length"),
+    },
+];
+
+/// What the three illustrative rows answer: they name no platform, so no
+/// vendor page answers for them.
+const ILLUSTRATIVE: &str =
+    "an illustrative row that names no platform: no vendor page answers for it";
+
+/// The platform an id is priced for, by the same naming the tables above
+/// use; `None` for an id no table names.
+fn platform_of(id: &str) -> Option<&'static str> {
+    let platform = if id.starts_with("gemini-") {
+        "gemini-api"
+    } else if id.starts_with("google/") {
+        "vertex-ai"
+    } else if id.starts_with("anthropic/") {
+        "openrouter-anthropic"
+    } else if id.starts_with(OPENROUTER_OPENAI) {
+        "openrouter-openai"
+    } else if id.starts_with("anthropic.")
+        || id.contains(".anthropic.")
+        || id.contains("amazon.nova")
+        || id.starts_with("openai.gpt-oss")
+    {
+        "bedrock"
+    } else if id.starts_with("claude-") && id.contains('@') {
+        "google-cloud-claude"
+    } else if id.starts_with("claude-") {
+        "anthropic"
+    } else if id.starts_with("deepseek-") {
+        "deepseek"
+    } else if id.starts_with("kimi-") {
+        "moonshot"
+    } else if id.starts_with("glm-") {
+        "zai"
+    } else if OPENAI.iter().any(|(o, _, _)| *o == id) {
+        "openai"
+    } else {
+        return None;
+    };
+    Some(platform)
+}
+
+/// A row's three answers (invariant 158), `None` for an id the book does not
+/// price or whose platform no table names.
+/// `every_row_answers_all_three_questions_from_a_page` holds that every row
+/// of the shipped book has them.
+pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
+    let floor = book.cache_floor(id)?;
+    if matches!(id, "claude-sonnet" | "claude-haiku" | "gpt") {
+        let none = Answer {
+            source: None,
+            note: Some(ILLUSTRATIVE),
+        };
+        return Some(RowAnswers {
+            platform: "illustrative",
+            schedule: none,
+            lifecycle: none,
+            cache_floor: none,
+        });
+    }
+    let name = platform_of(id)?;
+    let p = PLATFORMS.iter().find(|p| p.name == name)?;
+    let read = |url| Answer {
+        source: Some(Source {
+            url,
+            read: ANSWERS_READ,
+        }),
+        note: None,
+    };
+    let cache_floor = match floor {
+        CacheFloor::Tokens(_) => read(p.cache),
+        CacheFloor::NotStated => Answer {
+            note: Some(p.no_floor?),
+            ..read(p.cache)
+        },
+    };
+    Some(RowAnswers {
+        platform: p.name,
+        schedule: read(p.prices),
+        lifecycle: read(p.lifecycle),
+        cache_floor,
+    })
 }
 
 /// The word a call's price basis is named by, `known` when `book` has a row
@@ -2527,6 +2851,70 @@ mod tests {
             .collect();
         assert!(book.entries().len() > 150, "the shipped book was read");
         assert!(missing.is_empty(), "no cache floor: {missing:?}");
+    }
+
+    /// Invariant 158: every row of the shipped book answers all three
+    /// questions (when its price ends, where calls go after it retires, the
+    /// shortest prompt its platform caches) from a vendor page read on a
+    /// named day, and a row with no cache-floor number says what the page
+    /// says instead. Only the three illustrative rows, which name no
+    /// platform, answer with a note alone. A row added without a platform,
+    /// or with no floor where its platform's page names one for every row,
+    /// fails here by name.
+    #[test]
+    fn every_row_answers_all_three_questions_from_a_page() {
+        let book = default_price_book();
+        let mut wrong = Vec::new();
+        for (id, _) in book.entries() {
+            let Some(a) = answers(&book, id) else {
+                wrong.push(format!("{id}: no answers"));
+                continue;
+            };
+            for (q, ans) in [
+                ("schedule", a.schedule),
+                ("lifecycle", a.lifecycle),
+                ("cache_floor", a.cache_floor),
+            ] {
+                match (ans.source, ans.note) {
+                    (Some(src), _) => {
+                        if !src.url.starts_with("https://") || src.read != ANSWERS_READ {
+                            wrong.push(format!("{id}: {q} source {src:?}"));
+                        }
+                    }
+                    (None, Some(_)) if a.platform == "illustrative" => {}
+                    other => wrong.push(format!("{id}: {q} unanswered {other:?}")),
+                }
+            }
+            let stated = matches!(book.cache_floor(id), Some(CacheFloor::Tokens(_)));
+            if stated == a.cache_floor.note.is_some() {
+                wrong.push(format!(
+                    "{id}: floor {:?} with note {:?}",
+                    book.cache_floor(id),
+                    a.cache_floor.note
+                ));
+            }
+        }
+        assert!(book.entries().len() > 150, "the shipped book was read");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // The platform each kind of id is answered from.
+        for (id, platform) in [
+            ("gemini-3.8-flash", "gemini-api"),
+            ("google/gemini-3.8-flash", "vertex-ai"),
+            ("claude-opus-5-5", "anthropic"),
+            ("claude-sonnet-4-5@20250929", "google-cloud-claude"),
+            ("eu.anthropic.claude-sonnet-5-5", "bedrock"),
+            ("openai.gpt-oss-120b", "bedrock"),
+            ("anthropic/claude-opus-5.5", "openrouter-anthropic"),
+            ("openai/gpt-4o", "openrouter-openai"),
+            ("gpt-4o", "openai"),
+            ("deepseek-v4-pro", "deepseek"),
+            ("kimi-k3", "moonshot"),
+            ("glm-5.3", "zai"),
+            ("gpt", "illustrative"),
+        ] {
+            assert_eq!(answers(&book, id).map(|a| a.platform), Some(platform), "{id}");
+        }
+        assert_eq!(answers(&book, "no-such-model"), None);
     }
 
     /// Invariant 156: no row in the shipped book is left without a lifecycle,

@@ -1702,6 +1702,25 @@ run_case "dated: a tier given after a tierless schedule" fail \
 	"$(py 'edit("crates/core/src/pricing.rs", "            if steps.iter().any(|step| step.long.is_none()) {", "            if steps.iter().any(|step| step.long.is_none()) && model.is_empty() {")')" \
 	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
 
+# --- invariant 158: every row answers three questions from a page ----------
+#
+# A row whose platform no table names, and a platform whose page names no
+# number while its rows carry no note, each leave a row unanswered.
+run_case "answers: a row whose platform no table names" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "    } else if id.starts_with(\"kimi-\") {", "    } else if id.starts_with(\"kimi-x\") {")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: a row with no floor and no note" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        no_floor: Some(\"Z.ai caches automatically and names no minimum prompt length\"),", "        no_floor: None,")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
+run_case "answers: a shutdown booked as a reroute" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::retirements_are_the_vendors_written_out_by_hand" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        Then::Refused(Some(\"gemini-3.5-flash-lite\")),", "        Then::ServedBy(\"gemini-3.5-flash-lite\"),")')" \
+	"retirements_are_the_vendors_written_out_by_hand ... FAILED"
+
 run_case "dated: a reroute to a model priced apart adds no step" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before" \
 	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && (own_step || now == before) {")')" \

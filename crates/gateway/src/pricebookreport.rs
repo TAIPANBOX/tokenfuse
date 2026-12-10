@@ -196,10 +196,10 @@ pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
 /// taken effect, and the steps its price takes from the first reroute's date
 /// on, link by link along the chain `served_by_at` walks: each reroute, when
 /// the model serving the id from that date is priced apart from the one
-/// before it (`gemini-3.1-flash-lite` at 0.25 served by
-/// `gemini-3.5-flash-lite` at 0.30 would change price on the day of the
-/// reroute), and each serving model's own steps while it serves. `None` for
-/// an id the book does not price by its replacement (none announced, a
+/// before it (an id at 0.25 served by a model at 0.30 changes price on the
+/// day of the reroute; no reroute in the shipped book does, as read on
+/// 2026-12-10), and each serving model's own steps while it serves. `None`
+/// for an id the book does not price by its replacement (none announced, a
 /// refusal, or an operator's row).
 fn followed(book: &PriceBook, model: &str) -> Option<(String, Vec<PriceStep>)> {
     if !matches!(
