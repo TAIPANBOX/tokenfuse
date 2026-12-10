@@ -108,6 +108,13 @@ struct OpenAiCall {
     /// More than [`MAX_STATEMENTS_PER_CALL`] messages stated this call; the rest
     /// were not kept, and the call is judged as over the cap as well.
     too_many_statements: bool,
+    /// A delta carried an entry in a shape that names no tool and carries no
+    /// arguments (neither `function` nor `custom`). It is still a call a client
+    /// may run, so it is judged under the empty name, as the buffered path
+    /// judges it (invariant 160).
+    opaque: bool,
+    /// The call is a `custom` tool's, whose `input` is free text by design.
+    free_text: bool,
 }
 
 /// The most `message` statements of one call the hold keeps. A stream carrying
@@ -150,6 +157,73 @@ impl Fragments {
             tokenfuse_core::taint::ToolArgs::OverCap
         } else {
             tokenfuse_core::taint::ToolArgs::from_raw(&self.text)
+        }
+    }
+
+    /// [`Self::read`], or for a call whose arguments are free text by design
+    /// (a `custom` tool's `input`), the text read as a string, as the buffered
+    /// path reads it (`taint::OpenAiCall::tool_args`).
+    fn read_as(&self, free_text: bool) -> tokenfuse_core::taint::ToolArgs {
+        use tokenfuse_core::taint::ToolArgs;
+        if !free_text || self.over {
+            return self.read();
+        }
+        if self.text.is_empty() {
+            return ToolArgs::Parsed(serde_json::Value::Null);
+        }
+        ToolArgs::from_value(&serde_json::Value::String(self.text.clone()))
+    }
+}
+
+/// The key a legacy `function_call` is held under within its choice: one per
+/// choice, and never an index a `tool_calls[]` entry carries in practice.
+const LEGACY_CALL_INDEX: u64 = u64::MAX;
+
+/// Record one statement of an OpenAI call from one event: a delta's fragment
+/// (`side == "delta"`) or a closing message's whole statement.
+fn note_openai_call(
+    entry: &mut OpenAiCall,
+    side: &str,
+    id: Option<&str>,
+    name: Option<&str>,
+    args: Option<&serde_json::Value>,
+) {
+    let mut stated = Stated::default();
+    if let Some(id) = id.filter(|i| !i.is_empty()) {
+        entry.id = Some(id.to_string());
+    }
+    if let Some(part) = name {
+        // A delta may split a name; a message states it whole, and may
+        // repeat a call the deltas already named, or name another.
+        if side == "message" {
+            stated.name = Some(part.to_string());
+        } else {
+            entry.name.push_str(part);
+        }
+    }
+    // Fragments on a delta, the whole on a message. A value that is
+    // not a string is read as its JSON text, as the buffered path
+    // reads it (`taint::ToolArgs::from_value`), never dropped.
+    let part = match args {
+        Some(serde_json::Value::String(p)) => Some(p.clone()),
+        Some(serde_json::Value::Null) | None => None,
+        Some(other) => Some(other.to_string()),
+    };
+    if let Some(part) = part {
+        if side == "message" {
+            stated
+                .args
+                .get_or_insert_with(Fragments::default)
+                .push(&part);
+        } else {
+            entry.args.push(&part);
+        }
+    }
+    if side == "message" {
+        if entry.stated.len() < MAX_STATEMENTS_PER_CALL {
+            entry.stated.push(stated);
+        } else {
+            entry.too_many_statements = true;
         }
     }
 }
@@ -298,6 +372,19 @@ impl ToolCallHold {
                                 .cloned(),
                         );
                     }
+                    // A legacy `function_call` on this side: one call, read through
+                    // the same reading of that wire's shapes the buffered path uses
+                    // (invariant 160), so a delta in the older shape is held too.
+                    if let Some(fc) = choice
+                        .get(side)
+                        .and_then(|d| d.get("function_call"))
+                        .filter(|f| f.is_object())
+                    {
+                        carried = true;
+                        let (name, args, _) = tokenfuse_core::taint::openai_legacy_parts(fc);
+                        let entry = self.openai_calls.entry((ci, LEGACY_CALL_INDEX)).or_default();
+                        note_openai_call(entry, side, None, name, args);
+                    }
                     let Some(calls) = choice
                         .get(side)
                         .and_then(|d| d.get("tool_calls"))
@@ -309,51 +396,17 @@ impl ToolCallHold {
                         carried = true;
                         let ti = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(k as u64);
                         let entry = self.openai_calls.entry((ci, ti)).or_default();
-                        // A message's statement of this call, complete in itself.
-                        let mut stated = Stated::default();
-                        if let Some(id) = tc.get("id").and_then(|i| i.as_str()) {
-                            if !id.is_empty() {
-                                entry.id = Some(id.to_string());
-                            }
+                        // A `function` or a `custom` call, read as the buffered path
+                        // reads it (`taint::openai_call_parts`).
+                        let (name, args, free_text) = tokenfuse_core::taint::openai_call_parts(tc);
+                        if name.is_none() && args.is_none() {
+                            entry.opaque = true;
                         }
-                        let function = tc.get("function");
-                        if let Some(part) = function
-                            .and_then(|f| f.get("name"))
-                            .and_then(|n| n.as_str())
-                        {
-                            // A delta may split a name; a message states it whole, and may
-                            // repeat a call the deltas already named, or name another.
-                            if side == "message" {
-                                stated.name = Some(part.to_string());
-                            } else {
-                                entry.name.push_str(part);
-                            }
+                        if free_text {
+                            entry.free_text = true;
                         }
-                        // Fragments on a delta, the whole on a message. A value that is
-                        // not a string is read as its JSON text, as the buffered path
-                        // reads it (`taint::ToolArgs::from_value`), never dropped.
-                        let part = match function.and_then(|f| f.get("arguments")) {
-                            Some(serde_json::Value::String(p)) => Some(p.clone()),
-                            Some(serde_json::Value::Null) | None => None,
-                            Some(other) => Some(other.to_string()),
-                        };
-                        if let Some(part) = part {
-                            if side == "message" {
-                                stated
-                                    .args
-                                    .get_or_insert_with(Fragments::default)
-                                    .push(&part);
-                            } else {
-                                entry.args.push(&part);
-                            }
-                        }
-                        if side == "message" {
-                            if entry.stated.len() < MAX_STATEMENTS_PER_CALL {
-                                entry.stated.push(stated);
-                            } else {
-                                entry.too_many_statements = true;
-                            }
-                        }
+                        let id = tc.get("id").and_then(|i| i.as_str());
+                        note_openai_call(entry, side, id, name, args);
                     }
                 }
             }
@@ -422,10 +475,10 @@ impl ToolCallHold {
             let stated_args: Vec<&Fragments> =
                 c.stated.iter().filter_map(|s| s.args.as_ref()).collect();
             if stated_args.is_empty() || c.args.over || !c.args.text.is_empty() {
-                add(c.args.read(), &mut variants);
+                add(c.args.read_as(c.free_text), &mut variants);
             }
             for f in &stated_args {
-                add(f.read(), &mut variants);
+                add(f.read_as(c.free_text), &mut variants);
             }
             if c.too_many_statements {
                 add(ToolArgs::OverCap, &mut variants);
@@ -442,7 +495,7 @@ impl ToolCallHold {
                         joined.push(&f.text);
                     }
                 }
-                add(joined.read(), &mut variants);
+                add(joined.read_as(c.free_text), &mut variants);
             }
             // Statements past the cap were not kept, and the names they gave are
             // unknown: the empty name stands for them, which no map names, so after
@@ -454,7 +507,7 @@ impl ToolCallHold {
                 let carries = variants
                     .iter()
                     .any(|a| *a != ToolArgs::Parsed(serde_json::Value::Null));
-                if !carries {
+                if !carries && !c.opaque {
                     continue;
                 }
                 names.push(String::new());

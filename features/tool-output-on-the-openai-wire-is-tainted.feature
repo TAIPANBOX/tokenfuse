@@ -8,7 +8,7 @@ Feature: Tool output on the OpenAI chat wire is tainted as it is on the Anthropi
 
   @decided 2026-12-10: tool output on the OpenAI chat wire gets the same taint
   marking and the same injection decision as on the Anthropic wire, in every
-  shape that wire records a tool. Invariant 158.
+  shape that wire records a tool. Invariant 160.
 
   # @test:the_aurora_notice_on_the_openai_door_refuses_the_send_it_asks_for
   # @test:the_same_notice_on_the_anthropic_door_is_refused_the_same_way

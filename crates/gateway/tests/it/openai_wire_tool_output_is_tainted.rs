@@ -1,4 +1,4 @@
-//! Invariant 158: the tool output a run reads on the OpenAI chat wire raises
+//! Invariant 160: the tool output a run reads on the OpenAI chat wire raises
 //! the same taint as on the Anthropic wire, and a tool call the model asks
 //! for on that wire is judged in every shape the wire records one.
 //!

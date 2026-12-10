@@ -712,15 +712,12 @@ pub fn tool_results(request: &serde_json::Value) -> Vec<(String, String)> {
                 }
             }
         }
-        if let Some(calls) = m.get("tool_calls").and_then(|c| c.as_array()) {
-            for c in calls {
-                if let (Some(id), Some(name)) = (
-                    c.get("id").and_then(|i| i.as_str()),
-                    c.get("function")
-                        .and_then(|f| f.get("name"))
-                        .and_then(|n| n.as_str()),
-                ) {
-                    names.insert(id.to_string(), name.to_string());
+        // OpenAI: a `function` or a `custom` call, through the one reading of
+        // that wire's call shapes (`taint::openai_message_calls`).
+        for c in crate::taint::openai_message_calls(m) {
+            if let Some(id) = c.id {
+                if !c.name.is_empty() {
+                    names.insert(id.to_string(), c.name.to_string());
                 }
             }
         }
@@ -728,13 +725,28 @@ pub fn tool_results(request: &serde_json::Value) -> Vec<(String, String)> {
 
     let mut out = Vec::new();
     for m in msgs {
-        // OpenAI: the whole message is one tool's answer.
-        if m.get("role").and_then(|r| r.as_str()) == Some("tool") {
+        // OpenAI: the whole message is one tool's answer, joined to its call by
+        // `tool_call_id`.
+        let role = m.get("role").and_then(|r| r.as_str());
+        if role == Some("tool") {
             let tool = m
                 .get("tool_call_id")
                 .and_then(|i| i.as_str())
                 .and_then(|i| names.get(i).cloned())
                 .unwrap_or_else(|| UNKNOWN_TOOL.to_string());
+            if let Some(text) = flatten(m.get("content")) {
+                out.push((tool, text));
+            }
+            continue;
+        }
+        // OpenAI before `tool_calls`: a `function` message answers a
+        // `function_call` and names the function itself (invariant 160).
+        if role == Some("function") {
+            let tool = m
+                .get("name")
+                .and_then(|n| n.as_str())
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| UNKNOWN_TOOL.to_string(), str::to_string);
             if let Some(text) = flatten(m.get("content")) {
                 out.push((tool, text));
             }
@@ -769,17 +781,32 @@ pub fn tool_results(request: &serde_json::Value) -> Vec<(String, String)> {
 pub const UNKNOWN_TOOL: &str = "(unattributed)";
 
 /// A `content` value as text: a plain string, or the text blocks of an array.
+///
+/// Anything else a tool put there (an object, a part that is not a text part,
+/// an array nested in an array) is read as its JSON text rather than dropped
+/// (invariant 160): a model reads it, so the scan reads it too, and a shape
+/// this function did not expect is not a way past the scan.
 fn flatten(content: Option<&serde_json::Value>) -> Option<String> {
     let content = content?;
     if let Some(t) = content.as_str() {
         return (!t.is_empty()).then(|| t.to_string());
     }
-    let blocks = content.as_array()?;
-    let parts: Vec<&str> = blocks
+    if content.is_null() {
+        return None;
+    }
+    let Some(blocks) = content.as_array() else {
+        return Some(content.to_string());
+    };
+    let parts: Vec<String> = blocks
         .iter()
         .filter_map(|b| {
-            b.as_str()
+            if let Some(t) = b
+                .as_str()
                 .or_else(|| b.get("text").and_then(|t| t.as_str()))
+            {
+                return Some(t.to_string());
+            }
+            (!b.is_null()).then(|| b.to_string())
         })
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
@@ -1447,7 +1474,7 @@ mod tests {
         assert_eq!(from_excerpts.len(), 6, "{from_excerpts:?}");
     }
 
-    // Invariant 158: the tool output a run reads on the OpenAI chat wire is
+    // Invariant 160: the tool output a run reads on the OpenAI chat wire is
     // scanned in every shape that wire carries it, as the Anthropic wire's is.
 
     /// The tool output the 2026-12-10 run fed to both doors, as the model on

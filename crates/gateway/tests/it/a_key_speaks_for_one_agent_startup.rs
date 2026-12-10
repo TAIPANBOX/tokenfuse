@@ -1,4 +1,4 @@
-//! Seam test for CLAUDE.md invariant 158: `IdentityMap` refuses a key entry
+//! Seam test for CLAUDE.md invariant 159: `IdentityMap` refuses a key entry
 //! that can speak as more than one agent unless the entry says
 //! `"shared": true`, and this file runs the real binary for the one thing only
 //! the binary can show: the gateway does not start on such a map, says which
@@ -46,7 +46,7 @@ fn spawn_with_map(label: &str, map: &str) -> Child {
         .expect("failed to spawn the tokenfuse binary")
 }
 
-/// RED-FIRST: before invariant 158 the map loaded and the gateway listened.
+/// RED-FIRST: before invariant 159 the map loaded and the gateway listened.
 #[test]
 fn a_key_that_speaks_for_every_agent_under_a_prefix_stops_the_gateway() {
     let mut child = spawn_with_map("refused", MINTED);

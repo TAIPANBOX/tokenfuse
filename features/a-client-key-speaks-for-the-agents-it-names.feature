@@ -7,7 +7,7 @@ Feature: A client key speaks for one agent unless the identity map says it is sh
   @decided 2026-12-10: a static client key is bound to the agent or agents it
   was issued for; using it with an agent id it does not name is refused, and a
   key that can speak for many agents is allowed only where the map says so
-  explicitly. Invariant 158.
+  explicitly. Invariant 159.
 
   # @test:a_key_that_can_speak_as_more_than_one_agent_is_refused_unless_shared
   # @test:the_map_the_launchers_minted_on_2026_12_10_is_refused

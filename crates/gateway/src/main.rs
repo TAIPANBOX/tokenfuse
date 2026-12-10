@@ -1237,6 +1237,16 @@ async fn serve() {
             identity_map.key_count(),
             identity_strict,
         );
+        // Invariant 159: a key the map marks shared may speak as more than one
+        // agent, so whoever holds it can speak as any of them. Allowed because
+        // the operator wrote the word, and named here so it is never silent.
+        for id in identity_map.shared_key_ids() {
+            eprintln!(
+                "tokenfuse: identity map key_id `{id}` is shared: whoever holds it may \
+                 speak as any agent its entry names; give each agent its own key or an \
+                 agent token to tell them apart"
+            );
+        }
         // A map key_id with no client key can never authenticate, so its
         // binding can never match live traffic. Warn, do not refuse: the two
         // env vars are legitimately staged independently.

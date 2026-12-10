@@ -220,6 +220,9 @@ struct KeyBinding {
     /// (invariant 120). Empty, the default, lets no other key's run roll up
     /// into this key's runs.
     may_parent: Vec<String>,
+    /// Invariant 159: the map said `"shared": true`, so the entry may speak as
+    /// more than one agent. Read by [`IdentityMap::shared_key_ids`] only.
+    shared: bool,
 }
 
 /// A `prefixes[]` entry, resolved.
@@ -270,6 +273,13 @@ impl Pattern {
             Pattern::Prefix(prefix) => format!("{prefix}*"),
         }
     }
+}
+
+/// Whether a key entry's `agents` list lets it speak as more than one agent:
+/// no list at all (any agent), a prefix pattern, or more than one pattern.
+/// Exactly one literal agent id is the one binding that names one agent.
+fn speaks_for_many(agents: &[Pattern]) -> bool {
+    !matches!(agents, [Pattern::Literal(_)])
 }
 
 /// What [`IdentityMap::resolve`] found for a call's `key_id`/`agent_id`.
@@ -402,6 +412,12 @@ struct WireKey {
     /// written before this field existed, which is "none".
     #[serde(default)]
     may_parent: Vec<String>,
+    /// Invariant 159: the entry may speak as more than one agent (a prefix
+    /// pattern, several ids, or no `agents` list at all). Absent or false, such
+    /// an entry refuses to load, because whoever holds the key could speak as
+    /// any agent it names.
+    #[serde(default)]
+    shared: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -545,8 +561,31 @@ impl IdentityMap {
                     agents,
                     created,
                     may_parent: k.may_parent,
+                    shared: k.shared,
                 },
             );
+        }
+        // Invariant 159, checked after every other rule so a map with another
+        // fault is refused for that fault. In key order, so the message names
+        // the same key on every load.
+        let mut ids: Vec<&String> = keys.keys().collect();
+        ids.sort();
+        for id in ids {
+            let b = &keys[id];
+            if !b.shared && speaks_for_many(&b.agents) {
+                let what = match b.agents.as_slice() {
+                    [] => "names no agent, so it may speak as any agent".to_string(),
+                    [Pattern::Prefix(p)] => format!("names every agent under {p:?}"),
+                    many => format!("names {} agent patterns", many.len()),
+                };
+                return Err(LoadError::Invalid(format!(
+                    "keys[].key_id {id:?} {what}, so whoever holds the key can speak as any \
+                     of those agents and spend under its identity and budget; bind it to \
+                     exactly one literal agent id (one key per agent), or add \
+                     \"shared\": true to the entry if one key for many agents is intended \
+                     (invariant 159)"
+                )));
+            }
         }
 
         let mut prefixes = Vec::with_capacity(wire.prefixes.len());
@@ -578,6 +617,20 @@ impl IdentityMap {
     #[must_use]
     pub fn enabled(&self) -> bool {
         !self.units.is_empty() || !self.keys.is_empty() || !self.prefixes.is_empty()
+    }
+
+    /// The key ids whose entry says `"shared": true` (invariant 159), sorted.
+    /// Read once at startup, to name each key that may speak as many agents.
+    #[must_use]
+    pub fn shared_key_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self
+            .keys
+            .iter()
+            .filter(|(_, b)| b.shared)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Resolves a call's unit and any key<->agent mismatch
@@ -1787,7 +1840,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Invariant 158: a key speaks for one agent unless the map says shared
+    // Invariant 159: a key speaks for one agent unless the map says shared
     // -----------------------------------------------------------------
 
     /// The binding both launchers minted for the operator's agents on
