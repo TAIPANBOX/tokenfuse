@@ -1757,7 +1757,7 @@ run_case "openai-wire: a role function answer not scanned" fail \
 
 run_case "openai-wire: non-text tool content dropped" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_tool_message_whose_content_is_not_text_is_still_scanned" \
-	"$(py 'edit("crates/core/src/injection.rs", "        return Some(content.to_string());", "        return None;")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "        return Some(value_text(content));", "        return None;")')" \
 	"a_tool_message_whose_content_is_not_text_is_still_scanned ... FAILED"
 
 run_case "openai-wire: a streamed function_call not held" fail \
@@ -3028,7 +3028,7 @@ run_case "streamed-args: Anthropic fragments not joined" fail \
 
 run_case "streamed-args: OpenAI fragments not joined" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_openai_read_carrying_data_after_private_data_is_refused" \
-	"$(py 'edit("crates/gateway/src/streamgate.rs", "                                entry.args.push(&part);", "                                let _ = &part;")')" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            entry.args.push(&part);", "            let _ = &part;")')" \
 	"a_streamed_openai_read_carrying_data_after_private_data_is_refused ... FAILED"
 
 run_case "streamed-args: the stream hands the judge no arguments" fail \

@@ -5354,7 +5354,11 @@ async fn a_proven_chain_under_a_key_is_held_to_the_keys_map_entry() {
         .map(str::to_string);
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     assert_eq!(status, 403, "{body}");
-    assert_eq!(identity.as_deref(), Some("blocked=agent_id_not_allowed"), "{body}");
+    assert_eq!(
+        identity.as_deref(),
+        Some("blocked=agent_id_not_allowed"),
+        "{body}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
