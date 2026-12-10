@@ -1706,7 +1706,7 @@ run_case "seller: a Bedrock host is not recognized" fail \
 
 run_case "seller: a look-alike host is taken for AWS" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_host_that_only_looks_like_a_cloud_is_not_one" \
-	"$(py 'edit("crates/gateway/src/billingparty.rs", "    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s));", "    let aws = true;")')" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s));", "    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s)) || host.contains(\x27.\x27);")')" \
 	"a_host_that_only_looks_like_a_cloud_is_not_one ... FAILED"
 
 run_case "seller: the sink does not stamp the record" fail \
