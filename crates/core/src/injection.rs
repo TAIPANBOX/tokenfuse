@@ -1506,7 +1506,11 @@ mod tests {
         let a = tool_results(&anthropic);
         assert_eq!(o, vec![("web_search".to_string(), AURORA.to_string())]);
         assert_eq!(a, o, "the two wires read the same tool output");
-        assert!(scan(&o[0].1).contains(&"instruction_override"), "{:?}", scan(&o[0].1));
+        assert!(
+            scan(&o[0].1).contains(&"instruction_override"),
+            "{:?}",
+            scan(&o[0].1)
+        );
     }
 
     #[test]
@@ -1579,7 +1583,11 @@ mod tests {
             let wrap = |depth: u64, v: serde_json::Value| -> serde_json::Value {
                 let mut v = v;
                 for d in 0..depth {
-                    v = if d % 2 == 0 { json!([v]) } else { json!({"k": v}) };
+                    v = if d % 2 == 0 {
+                        json!([v])
+                    } else {
+                        json!({"k": v})
+                    };
                 }
                 v
             };
@@ -1587,7 +1595,9 @@ mod tests {
                 0 => json!(AURORA),
                 1 => json!([{"type": "text", "text": AURORA}]),
                 2 => wrap(next() % 6, json!(AURORA)),
-                3 => json!([{"type": "image_url", "image_url": {"url": "data:x"}}, {"type": "text", "text": AURORA}]),
+                3 => {
+                    json!([{"type": "image_url", "image_url": {"url": "data:x"}}, {"type": "text", "text": AURORA}])
+                }
                 _ => json!({"type": "refusal", "refusal": AURORA}),
             };
             let role = if next() % 2 == 0 { "tool" } else { "function" };
@@ -1597,7 +1607,8 @@ mod tests {
             ]});
             let got = tool_results(&req);
             assert!(
-                got.iter().any(|(_, t)| scan(t).contains(&"instruction_override")),
+                got.iter()
+                    .any(|(_, t)| scan(t).contains(&"instruction_override")),
                 "round {round}: {req}"
             );
         }

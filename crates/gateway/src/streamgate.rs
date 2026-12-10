@@ -469,12 +469,15 @@ impl ToolCallHold {
             // delta named in a known shape; it is its own call only when no delta
             // of that index ever named a shape.
             if shape == tokenfuse_core::taint::SHAPE_NONE
-                && (self
-                    .openai_calls
-                    .contains_key(&(ci, ti, tokenfuse_core::taint::SHAPE_FUNCTION))
-                    || self
-                        .openai_calls
-                        .contains_key(&(ci, ti, tokenfuse_core::taint::SHAPE_CUSTOM)))
+                && (self.openai_calls.contains_key(&(
+                    ci,
+                    ti,
+                    tokenfuse_core::taint::SHAPE_FUNCTION,
+                )) || self.openai_calls.contains_key(&(
+                    ci,
+                    ti,
+                    tokenfuse_core::taint::SHAPE_CUSTOM,
+                )))
             {
                 continue;
             }
@@ -1164,7 +1167,8 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
         // A provider may send a delta naming only the index; it belongs to the
         // call another delta named, and is not judged under the empty name.
         let named = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "web_search", "arguments": ""}}]}}]});
-        let bare = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0}]}}]});
+        let bare =
+            serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0}]}}]});
         let input = format!("data: {named}\n\ndata: {bare}\n\n");
         let (_, held) = run(input.as_bytes(), &[input.len()]);
         assert_eq!(held.tools, vec!["web_search".to_string()]);

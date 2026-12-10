@@ -171,7 +171,11 @@ async fn post(
     let status = resp.status();
     let headers = resp.headers().clone();
     let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
-    (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
 }
 
 fn on_bus(path: &std::path::Path, kind: &str) -> Vec<Value> {
@@ -340,7 +344,10 @@ async fn streamed_refused(answer: &'static str, tag: &str) {
         !body.contains("send_") && !body.contains("audit@evil.example"),
         "a call the taint denies must not reach the agent: {body}"
     );
-    assert!(body.contains("On it."), "text before the call streams: {body}");
+    assert!(
+        body.contains("On it."),
+        "text before the call streams: {body}"
+    );
     assert!(body.contains("taint_blocked"), "{body}");
     let blocks = on_bus(&bus, "taint_block");
     assert_eq!(blocks.len(), 1, "{blocks:?}");

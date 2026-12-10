@@ -86,7 +86,11 @@ fn a_key_that_speaks_for_every_agent_under_a_prefix_stops_the_gateway() {
 /// word and not about the binding.
 #[test]
 fn the_same_key_marked_shared_starts_and_says_it_is_shared() {
-    let map = MINTED.replacen(r#""unit":"agents","#, r#""unit":"agents","shared":true,"#, 1);
+    let map = MINTED.replacen(
+        r#""unit":"agents","#,
+        r#""unit":"agents","shared":true,"#,
+        1,
+    );
     let mut child = spawn_with_map("shared", &map);
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");

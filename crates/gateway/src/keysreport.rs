@@ -434,7 +434,9 @@ mod tests {
     async fn a_fully_populated_key_is_both_configured_and_bound() {
         let mut st = base_state();
         st = st.with_client_keys(Arc::new(ClientKeys::from_spec("sk-a:full").unwrap()));
-        let map = map_from(r#"{"units":[{"id":"u"}],"keys":[{"key_id":"full","unit":"u","shared":true}]}"#);
+        let map = map_from(
+            r#"{"units":[{"id":"u"}],"keys":[{"key_id":"full","unit":"u","shared":true}]}"#,
+        );
         st = st.with_identity(
             Arc::new(map),
             StrictMode::Off,

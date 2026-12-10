@@ -1012,7 +1012,8 @@ mod tests {
 
     #[test]
     fn a_blank_key_id_is_refused() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "  ", "unit": "u", "shared": true}]}"#;
+        let raw =
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "  ", "unit": "u", "shared": true}]}"#;
         match IdentityMap::parse(raw) {
             Err(LoadError::Invalid(msg)) => assert!(msg.contains("blank key_id")),
             other => panic!("expected LoadError::Invalid, got {other:?}"),
@@ -1231,7 +1232,8 @@ mod tests {
 
     #[test]
     fn a_bound_key_with_a_missing_agents_list_never_mismatches() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
+        let raw =
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
             map.resolve("k1", ""),
@@ -1251,8 +1253,7 @@ mod tests {
 
     #[test]
     fn a_bound_key_with_an_explicit_empty_agents_list_never_mismatches() {
-        let raw =
-            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true, "agents": []}]}"#;
+        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true, "agents": []}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(
             map.resolve("k1", ""),
@@ -1634,7 +1635,8 @@ mod tests {
     #[test]
     fn created_absent_is_none() {
         // An old map, written before this field existed.
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
+        let raw =
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert_eq!(map.key_binding("k1").unwrap().created, None);
     }
@@ -1705,7 +1707,8 @@ mod tests {
 
     #[test]
     fn key_binding_agents_is_empty_when_the_list_is_missing() {
-        let raw = r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
+        let raw =
+            r#"{"units": [{"id": "u"}], "keys": [{"key_id": "k1", "unit": "u", "shared": true}]}"#;
         let map = IdentityMap::parse(raw).unwrap();
         assert!(map.key_binding("k1").unwrap().agents.is_empty());
     }
@@ -1867,8 +1870,14 @@ mod tests {
             }
             match refused {
                 Err(LoadError::Invalid(msg)) => {
-                    assert!(msg.contains("\"agents\""), "{entry}: the message names the key: {msg}");
-                    assert!(msg.contains("\"shared\": true"), "{entry}: the message names the opt-in: {msg}");
+                    assert!(
+                        msg.contains("\"agents\""),
+                        "{entry}: the message names the key: {msg}"
+                    );
+                    assert!(
+                        msg.contains("\"shared\": true"),
+                        "{entry}: the message names the opt-in: {msg}"
+                    );
                 }
                 other => panic!("{entry}: expected LoadError::Invalid, got {other:?}"),
             }

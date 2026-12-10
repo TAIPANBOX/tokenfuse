@@ -391,7 +391,10 @@ pub fn openai_message_calls(msg: &serde_json::Value) -> Vec<OpenAiCall<'_>> {
     let mut out = Vec::new();
     if let Some(arr) = msg.get("tool_calls").and_then(|c| c.as_array()) {
         for tc in arr {
-            let id = tc.get("id").and_then(|i| i.as_str()).filter(|i| !i.is_empty());
+            let id = tc
+                .get("id")
+                .and_then(|i| i.as_str())
+                .filter(|i| !i.is_empty());
             for part in openai_call_parts(tc) {
                 out.push(OpenAiCall {
                     id,
