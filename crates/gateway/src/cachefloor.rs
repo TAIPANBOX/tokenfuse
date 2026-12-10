@@ -327,6 +327,14 @@ pub struct Finding {
     pub window_saving_microusd: i64,
     /// The same, scaled to a year.
     pub yearly_saving_microusd: i64,
+    /// The first day after the trace on which a dated change the book holds
+    /// moves the rates this workload is charged at (a step of its row, a
+    /// reroute, or a step of the model serving it), `None` when none is
+    /// announced.
+    pub next_rates_on: Option<String>,
+    /// `yearly_saving_microusd` with every call priced at the rates from
+    /// `next_rates_on` on, `None` when it is `None`.
+    pub yearly_saving_then_microusd: Option<i64>,
     /// The yearly figure is above zero.
     pub padding_pays: bool,
     /// Half or more of the workload's measured calls are below a stated floor.
@@ -539,6 +547,8 @@ pub fn analyze(calls: &[Call], book: &PriceBook, dynamic_tokens: u64) -> Report 
                 window_days: own_days,
                 window_saving_microusd: to_microusd(saving_num),
                 yearly_saving_microusd: yearly,
+                next_rates_on: None,
+                yearly_saving_then_microusd: None,
                 padding_pays: yearly > 0,
                 short_of_floor: floor_tokens.is_some() && below > 0 && below * 2 >= measured,
                 key_id,
@@ -801,7 +811,7 @@ pub fn render(dir: &str, r: &Report) -> String {
 mod tests {
     use super::*;
     use crate::pricebook::default_price_book;
-    use tokenfuse_core::ModelPrice;
+    use tokenfuse_core::{Day, ModelPrice};
 
     fn call(ts: i64, model: &str, prompt: u64) -> Call {
         Call {
@@ -977,6 +987,43 @@ mod tests {
         cached.cache_read_tokens = 2_000;
         let alone = analyze(&[call(dec, "gemini-3.8-flash", 2_900), cached], &book, 0);
         assert_eq!(alone.findings[0].window_saving_microusd, -897 - 853);
+    }
+
+    /// A trace is priced at the rates of its own dates, and a December trace
+    /// scaled to a year would carry December's rate past the day the book
+    /// knows it doubles. Ten calls ten seconds apart to `gemini-3.6-flash`
+    /// (no platform cache named; floor 4,096) on 2026-12-30 save 15,913.2 a
+    /// day at 0.75 / 0.075 (one write, nine reads), 5,808,318 a year; the
+    /// finding names 2027-01-01, when 3.6 Flash goes to 1.50 / 0.15, and the
+    /// year at those rates, exactly twice: 11,616,636. A trace after the step
+    /// names none.
+    #[test]
+    fn a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after() {
+        let book = default_price_book();
+        let at = |day: Day| -> Vec<Call> {
+            let start = day.latest_millis();
+            stream(10, 10_000, "gemini-3.6-flash", 2_900)
+                .into_iter()
+                .map(|c| Call {
+                    ts_millis: start + c.ts_millis,
+                    ..c
+                })
+                .collect()
+        };
+        let dec = analyze(&at(Day::new(2026, 12, 30)), &book, 0);
+        let f = &dec.findings[0];
+        assert_eq!(f.yearly_saving_microusd, 5_808_318);
+        assert_eq!(f.next_rates_on.as_deref(), Some("2027-01-01"));
+        assert_eq!(f.yearly_saving_then_microusd, Some(11_616_636));
+        let text = render("/t", &dec);
+        assert!(
+            text.contains("next_rates_on=2027-01-01 yearly_then=$11.616636 yearly=$5.808318"),
+            "{text}"
+        );
+        let jan = analyze(&at(Day::new(2027, 1, 2)), &book, 0);
+        assert_eq!(jan.findings[0].next_rates_on, None);
+        assert_eq!(jan.findings[0].yearly_saving_then_microusd, None);
+        assert!(!render("/t", &jan).contains("next_rates_on"));
     }
 
     /// The platforms this report knows to cache by themselves: 3.8 Flash on

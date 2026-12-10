@@ -1539,6 +1539,12 @@ pub struct RowAnswers {
     pub schedule: Answer,
     pub lifecycle: Answer,
     pub cache_floor: Answer,
+    /// How the platform caches where it does more than the floor its page
+    /// writes (invariant 155: the Gemini API caches below it), with where
+    /// that comes from; absent for every other row. `cache_floor` stays the
+    /// vendor's written answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_caches: Option<crate::cachefloor::ImplicitCache>,
 }
 
 /// What a row with no cache-floor number answers on the Claude API's and
@@ -1731,6 +1737,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
             schedule: none,
             lifecycle: none,
             cache_floor: none,
+            platform_caches: None,
         });
     }
     let name = platform_of(id)?;
@@ -1761,6 +1768,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
         schedule: read(p.prices),
         lifecycle,
         cache_floor,
+        platform_caches: None,
     })
 }
 
@@ -2950,6 +2958,37 @@ mod tests {
             assert_eq!(at(open), Some(Microusd(1_650_000)), "{id}");
             assert_eq!(at(close - 1), Some(Microusd(1_650_000)), "{id}");
             assert_eq!(at(close), Some(Microusd(1_650_000)), "{id}");
+        }
+    }
+
+    /// Invariant 155 beside 158: a Gemini API row whose platform caches below
+    /// the floor its page writes publishes how it caches beside that floor,
+    /// and from where: 3.8 Flash and the ids it serves as measured, Gemini 4
+    /// as its page states. Vertex AI's 3.8 Flash and every other row publish
+    /// nothing more than the floor.
+    #[test]
+    fn a_row_publishes_how_its_platform_caches_beside_the_written_floor() {
+        let book = default_price_book();
+        for id in ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-2.5-pro"] {
+            let ic = answers(&book, id).unwrap().platform_caches;
+            let ic = ic.unwrap_or_else(|| panic!("{id}: no platform cache"));
+            assert_eq!(
+                (ic.from_prompt_tokens, ic.uncached_tail_tokens),
+                (2_540, 2_030)
+            );
+            assert!(ic.source.starts_with("measured"), "{id}: {}", ic.source);
+        }
+        let carbon = answers(&book, "gemini-4-carbon").unwrap().platform_caches;
+        let carbon = carbon.expect("gemini-4-carbon: no platform cache");
+        assert_eq!(carbon.uncached_tail_tokens, 2_050);
+        assert!(carbon.source.starts_with("https://"), "{}", carbon.source);
+        for id in [
+            "google/gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "claude-opus-5-5",
+            "gpt",
+        ] {
+            assert_eq!(answers(&book, id).unwrap().platform_caches, None, "{id}");
         }
     }
 
