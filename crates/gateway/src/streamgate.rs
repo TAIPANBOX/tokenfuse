@@ -591,7 +591,12 @@ impl ToolCallHold {
 /// OpenAI: a `data:` chunk holding `{"error":{...}}` with `message`, `code`
 /// and `param` added, as the OpenAI door adds them to every refusal. The
 /// stream ends after it: no `[DONE]`, no `message_stop`.
-pub fn refusal_event(openai: bool, run_id: &str, reason: &str) -> Vec<u8> {
+pub fn refusal_event(
+    openai: bool,
+    run_id: &str,
+    reason: &str,
+    _charged: Option<tokenfuse_core::Microusd>,
+) -> Vec<u8> {
     let mut error = serde_json::json!({
         "type": "taint_blocked",
         "run_id": run_id,
@@ -617,6 +622,29 @@ pub fn refusal_event(openai: bool, run_id: &str, reason: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Invariant 161: the refusal names what the call cost when the gateway
+    /// knows it, on both wires, and says nothing of a price it does not know.
+    #[test]
+    fn a_refusal_event_names_the_price_it_was_charged() {
+        for openai in [false, true] {
+            let ev = String::from_utf8(refusal_event(
+                openai,
+                "r1",
+                "tainted context [web] denies capability [write]",
+                Some(tokenfuse_core::Microusd(8_657)),
+            ))
+            .unwrap();
+            let json = ev
+                .trim_end()
+                .trim_start_matches("event: error\n")
+                .trim_start_matches("data: ");
+            let data: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(data["error"]["cost_usd"], "0.008657", "{ev}");
+            let unknown = String::from_utf8(refusal_event(openai, "r1", "x", None)).unwrap();
+            assert!(!unknown.contains("cost_usd"), "{unknown}");
+        }
+    }
 
     const ANTHROPIC_TOOL_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\n\
 event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
@@ -867,6 +895,7 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
             false,
             "r1",
             "tainted context [web] denies capability [write]",
+            None,
         ))
         .unwrap();
         assert!(a.starts_with("event: error\ndata: "), "{a}");
@@ -877,7 +906,7 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
         assert_eq!(data["error"]["type"], "taint_blocked");
         assert_eq!(data["error"]["run_id"], "r1");
         assert_eq!(data["error"]["retryable"], false);
-        let o = String::from_utf8(refusal_event(true, "r1", "x")).unwrap();
+        let o = String::from_utf8(refusal_event(true, "r1", "x", None)).unwrap();
         assert!(o.starts_with("data: {"), "{o}");
         let data: serde_json::Value =
             serde_json::from_str(o.trim_start_matches("data: ").trim()).unwrap();

@@ -2979,6 +2979,7 @@ fn stream_managed(
                         openai_wire,
                         &ev_run_id,
                         &reason,
+                        None,
                     ));
                 }
                 ToolCallVerdict::Allowed | ToolCallVerdict::WouldBlock(_) => {
@@ -11293,6 +11294,33 @@ pub(crate) mod tests {
         let found = only_dependency_failures(&path);
         assert_eq!(found.len(), 1, "exactly one event, got {found:?}");
         assert_eq!(found[0]["data"]["stage"], "response_body");
+    }
+
+    /// Invariant 161: a 2xx whose body broke was charged (the estimate, or
+    /// what the provider reported before breaking), so the 502 that tells the
+    /// caller names that price and the run's spend, as a whole answer does.
+    #[tokio::test]
+    async fn a_2xx_whose_body_broke_answers_with_the_price_it_was_charged() {
+        let mut st = state(Mode::Enforce, StubProvider::default());
+        st.provider = Arc::new(TornStreamProvider);
+        let ledger = Arc::clone(&st.ledger);
+        let req = Request::post("/v1/messages")
+            .header("x-fuse-run-id", "torn-priced")
+            .header("x-fuse-budget-usd", "5.0")
+            .body(Body::from(body(500)))
+            .unwrap();
+        let resp = call(st, req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        let snap = ledger.snapshot("torn-priced").await.unwrap();
+        assert!(snap.spent > Microusd::ZERO, "the broken 2xx was charged");
+        let cost = format!("{:.6}", snap.spent.as_usd());
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .map(|v| v.to_str().unwrap().to_string())
+        };
+        assert_eq!(header("x-fuse-cost-usd"), Some(cost.clone()));
+        assert_eq!(header("x-fuse-spent-usd"), Some(cost));
     }
 
     /// A provider that answers 200, starts a body, and THEN breaks the

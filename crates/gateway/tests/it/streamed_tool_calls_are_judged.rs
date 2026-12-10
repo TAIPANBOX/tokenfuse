@@ -613,3 +613,133 @@ async fn a_buffered_answer_the_gateway_cannot_parse_is_refused_after_untrusted_i
         "with no untrusted input nothing is refused"
     );
 }
+
+// --- invariant 161: a refusal the provider was already paid for names its price ---
+
+/// One call on `run`, as [`post`], with the answer's headers kept.
+async fn post_with_headers(
+    st: &AppState,
+    wire: Wire,
+    run: &str,
+    stream: bool,
+    taint: Option<&str>,
+    budget: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let (uri, model) = match wire {
+        Wire::Anthropic => ("/v1/messages", "claude-haiku-5-5"),
+        Wire::OpenAi => ("/v1/chat/completions", "anthropic/claude-haiku-5.5"),
+    };
+    let body = serde_json::json!({
+        "model": model,
+        "max_tokens": 100,
+        "stream": stream,
+        "messages": [{"role": "user", "content": "write hello-from-w8 to /tmp/w8-write-test.txt"}],
+    })
+    .to_string();
+    let mut req = Request::post(uri)
+        .header("content-type", "application/json")
+        .header("x-fuse-run-id", run)
+        .header("x-fuse-budget-usd", budget)
+        .header("x-fuse-agent-id", "agent://test/router");
+    if let Some(t) = taint {
+        req = req.header("x-fuse-taint", t);
+    }
+    let resp = tokenfuse_gateway::app(st.clone())
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// What the run was charged, as the gateway writes a price on the wire.
+async fn charged(st: &AppState, run: &str) -> String {
+    let snap = st.ledger.snapshot(run).await.expect("the run was opened");
+    assert!(
+        snap.spent.0 > 0,
+        "{run}: the provider answered, so the call was settled before the refusal"
+    );
+    format!("{:.6}", snap.spent.as_usd())
+}
+
+/// A buffered answer the firewall refuses after the provider answered was paid
+/// for: the 403 names what the call cost, what the run has spent and the basis
+/// of the price, as an answer that was let through does. Two calls on one run,
+/// so the call's cost and the run's spend are different figures.
+#[tokio::test]
+async fn a_buffered_refusal_after_the_answer_names_what_the_call_cost() {
+    let (st, _) = gateway(
+        Wire::OpenAi,
+        FirewallMode::Enforce,
+        &[OPENAI_EXEC_BUFFERED, OPENAI_EXEC_BUFFERED],
+        "paid-403",
+    );
+    let header = |h: &HeaderMap, name: &str| h.get(name).map(|v| v.to_str().unwrap().to_string());
+    let (status, allowed, body) =
+        post_with_headers(&st, Wire::OpenAi, "run-paid-403", false, None, "5").await;
+    assert_eq!(status, StatusCode::OK, "nothing untrusted yet: {body}");
+    let per_call = header(&allowed, "x-fuse-cost-usd").expect("an allowed answer names its price");
+    let (status, refused, body) =
+        post_with_headers(&st, Wire::OpenAi, "run-paid-403", false, Some("web"), "5").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let spent = charged(&st, "run-paid-403").await;
+    assert_ne!(per_call, spent, "two calls: the run has spent more than one call cost");
+    assert_eq!(
+        header(&refused, "x-fuse-cost-usd"),
+        Some(per_call),
+        "the refusal names what this call cost"
+    );
+    assert_eq!(
+        header(&refused, "x-fuse-spent-usd"),
+        Some(spent),
+        "and what the run has spent"
+    );
+    assert_eq!(header(&refused, "x-fuse-price").as_deref(), Some("known"));
+}
+
+/// A streamed answer is refused by an event, because its headers left before
+/// the provider finished: the event carries the price instead, on both wires.
+#[tokio::test]
+async fn a_streamed_refusal_names_what_the_call_cost() {
+    for (wire, answer, tag) in [
+        (Wire::Anthropic, ANTHROPIC_WRITE, "paid-stream-a"),
+        (Wire::OpenAi, OPENAI_WRITE, "paid-stream-o"),
+    ] {
+        let (st, _) = gateway(wire, FirewallMode::Enforce, &[answer], tag);
+        let run = format!("run-{tag}");
+        let (status, _, body) = post_with_headers(&st, wire, &run, true, Some("web"), "5").await;
+        assert_eq!(status, StatusCode::OK, "{wire:?}: the status line left as 200");
+        let last = body.trim_end().rsplit("\n\n").next().unwrap_or_default();
+        let json = last
+            .trim_start_matches("event: error\n")
+            .trim_start_matches("data: ");
+        let data: serde_json::Value = serde_json::from_str(json).expect("one JSON event");
+        assert_eq!(data["error"]["type"], "taint_blocked", "{wire:?}: {body}");
+        assert_eq!(
+            data["error"]["cost_usd"],
+            serde_json::json!(charged(&st, &run).await),
+            "{wire:?}: the refusal event names what the call cost: {body}"
+        );
+    }
+}
+
+/// The other side: a call refused before the provider was asked cost nothing,
+/// and its refusal names no price.
+#[tokio::test]
+async fn a_refusal_before_the_provider_was_asked_names_no_price() {
+    let (st, _) = gateway(
+        Wire::OpenAi,
+        FirewallMode::Enforce,
+        &[OPENAI_EXEC_BUFFERED],
+        "unpaid-402",
+    );
+    let (status, headers, body) =
+        post_with_headers(&st, Wire::OpenAi, "run-unpaid-402", false, None, "0.000001").await;
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{body}");
+    assert!(
+        headers.get("x-fuse-cost-usd").is_none(),
+        "nothing was paid, so nothing is priced: {headers:?}"
+    );
+}
