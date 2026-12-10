@@ -300,7 +300,7 @@ fn price_book() -> serde_json::Value {
         // Invariant 157, additive: when each row's price ends and the dated
         // prices that follow, `not_announced` where the vendor announced none.
         "schedule": crate::pricebookreport::schedule_rows(&book),
-        // Invariant 158, additive: the vendor page and the day behind each
+        // Invariant 161, additive: the vendor page and the day behind each
         // row's three answers, and what the page says where it gives no
         // number or date.
         "answers": book
@@ -645,7 +645,7 @@ mod tests {
         );
     }
 
-    /// Invariant 158: every row's three answers are published, one per
+    /// Invariant 161: every row's three answers are published, one per
     /// priced id, each with the vendor page and the day it was read.
     #[test]
     fn answers_are_published_beside_the_rates() {

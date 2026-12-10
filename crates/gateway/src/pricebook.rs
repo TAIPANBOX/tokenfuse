@@ -1511,7 +1511,7 @@ pub struct Source {
     pub read: &'static str,
 }
 
-/// How a row answers one of the three questions (invariant 158): the page
+/// How a row answers one of the three questions (invariant 161): the page
 /// the answer was read on, and, where the answer is not a number or a date,
 /// what the page says instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1520,7 +1520,7 @@ pub struct Answer {
     pub note: Option<&'static str>,
 }
 
-/// A row's three answers (invariant 158): when its price ends (the
+/// A row's three answers (invariant 161): when its price ends (the
 /// schedule), where calls go after it retires (the lifecycle) and the
 /// shortest prompt its platform caches (the cache floor), each with the page
 /// it was read on.
@@ -1706,7 +1706,7 @@ fn platform_of(id: &str) -> Option<&'static str> {
     Some(platform)
 }
 
-/// A row's three answers (invariant 158), `None` for an id the book does not
+/// A row's three answers (invariant 161), `None` for an id the book does not
 /// price or whose platform no table names.
 /// `every_row_answers_all_three_questions_from_a_page` holds that every row
 /// of the shipped book has them.
@@ -2997,7 +2997,7 @@ mod tests {
         shape && y >= 2026 && (1..=days).contains(&d)
     }
 
-    /// Invariant 158: every row of the shipped book answers all three
+    /// Invariant 161: every row of the shipped book answers all three
     /// questions (when its price ends, where calls go after it retires, the
     /// shortest prompt its platform caches) from a vendor page read on a
     /// named day, and a row with no cache-floor number says what the page

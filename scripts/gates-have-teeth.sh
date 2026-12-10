@@ -1702,7 +1702,7 @@ run_case "dated: a tier given after a tierless schedule" fail \
 	"$(py 'edit("crates/core/src/pricing.rs", "            if steps.iter().any(|step| step.long.is_none()) {", "            if steps.iter().any(|step| step.long.is_none()) && model.is_empty() {")')" \
 	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
 
-# --- invariant 158: every row answers three questions from a page ----------
+# --- invariant 161: every row answers three questions from a page ----------
 #
 # A row whose platform no table names, and a platform whose page names no
 # number while its rows carry no note, each leave a row unanswered.
