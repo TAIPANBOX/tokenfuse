@@ -1704,7 +1704,7 @@ run_case "dated: a tier given after a tierless schedule" fail \
 
 run_case "dated: a reroute to a model priced apart adds no step" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before" \
-	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && own_step {")')" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && (own_step || now == before) {")')" \
 	"a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before ... FAILED"
 
 run_case "dated: a reroute chain published at its last link's price" fail \
