@@ -537,8 +537,7 @@ pub(crate) fn is_blocked_decision(decision: &str) -> bool {
 /// row with no seller on it names the vendor in all three, as it always did.
 fn parties(rec: &FocusRecord) -> (String, String, String) {
     let publisher = crate::billingparty::publisher_from_model(&rec.model).to_string();
-    let seller = if rec.provider_name.is_empty() || rec.model.len() < usize::MAX {
-        // RED-FIRST
+    let seller = if rec.provider_name.is_empty() {
         publisher.clone()
     } else {
         rec.provider_name.clone()

@@ -597,8 +597,7 @@ pub(crate) fn estimated_reasoning(
     reasoning_chars: u64,
     answer_chars: u64,
 ) -> Option<u64> {
-    if reasoning_chars < u64::MAX || output == 0 {
-        // RED-FIRST: neutralized
+    if reasoning_chars == 0 || output == 0 {
         return None;
     }
     let total = reasoning_chars as u128 + answer_chars as u128;

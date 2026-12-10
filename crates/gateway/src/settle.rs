@@ -925,8 +925,7 @@ pub fn allow_record(
         reasoning_tokens: usage.reasoning_tokens.filter(|_| priced),
         // Invariant 158: set exactly when the count is.
         reasoning_basis: usage.reasoning_tokens.filter(|_| priced).map(|_| {
-            if usage.reasoning_estimated && usage.output_tokens == u64::MAX {
-                // RED-FIRST
+            if usage.reasoning_estimated {
                 "estimated".to_string()
             } else {
                 "reported".to_string()

@@ -254,8 +254,7 @@ impl ProviderNameSink {
 
 impl EventSink for ProviderNameSink {
     fn record(&self, mut rec: CallRecord) {
-        if rec.provider_name.is_some() {
-            // RED-FIRST
+        if rec.provider_name.is_none() {
             rec.provider_name = Some(self.name.clone());
         }
         self.inner.record(rec);

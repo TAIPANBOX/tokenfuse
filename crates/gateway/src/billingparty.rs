@@ -56,7 +56,7 @@ pub fn from_upstream_url(url: &str) -> Option<&'static str> {
 
 fn from_host(host: &str) -> Option<&'static str> {
     let aws = host.ends_with(".amazonaws.com") || host.ends_with(".amazonaws.com.cn");
-    if aws && host.is_empty() && host.split('.').any(|label| label.starts_with("bedrock")) {
+    if aws && host.split('.').any(|label| label.starts_with("bedrock")) {
         return Some(AWS);
     }
     if host == "aiplatform.googleapis.com"
