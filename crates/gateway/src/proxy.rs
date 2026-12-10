@@ -2877,11 +2877,11 @@ fn stream_managed(
         );
     }
 
-    // The guard settles at end-of-stream via `complete()`; if this future is
+    // The guard settles at end-of-stream via `settle_now()`; if this future is
     // dropped first (client cancel) or an upstream error propagates via `?`, the
     // guard's Drop settles instead, so the reservation is never leaked.
     let wrapped = async_stream::try_stream! {
-        let guard = guard;
+        let mut guard = guard;
         let mut hold = hold;
         let mut firewall_labels = firewall_labels;
         futures::pin_mut!(inner);
@@ -2950,7 +2950,11 @@ fn stream_managed(
         }
         // Settled first, as the buffered path settles before it judges: the
         // call happened, and a refusal below withholds the answer, not the cost.
-        guard.complete();
+        let charged = match guard.settle_now() {
+            Some(Terminal::Settled { actual, .. }) => Some(actual),
+            _ => None,
+        };
+        drop(guard);
         if let Some(h) = hold {
             let held = h.finish();
             let chain = (!ev_chain.is_empty()).then(|| match ev_proof.as_ref() {
@@ -2979,7 +2983,7 @@ fn stream_managed(
                         openai_wire,
                         &ev_run_id,
                         &reason,
-                        None,
+                        charged,
                     ));
                 }
                 ToolCallVerdict::Allowed | ToolCallVerdict::WouldBlock(_) => {
@@ -3011,22 +3015,22 @@ fn stream_managed(
         .header("x-fuse-mode", mode_str(st.policy.mode))
         .header("x-fuse-price", price_basis(st, model));
     if let Some(reason) = would_block {
-        builder = builder.header("x-fuse-would-block", reason);
+        builder = builder.header("x-fuse-would-block", header_text(&reason));
     }
     if let Some(note) = dlp_note {
-        builder = builder.header("x-fuse-dlp", note);
+        builder = builder.header("x-fuse-dlp", header_text(&note));
     }
     if let Some(rh) = router_header {
         builder = set_header_checked(builder, "x-fuse-router", &rh);
     }
     if let Some(wh) = wardryx_header {
-        builder = builder.header("x-fuse-wardryx", wh);
+        builder = builder.header("x-fuse-wardryx", header_text(&wh));
     }
     if let Some(ph) = pruned_header {
         builder = set_header_checked(builder, "x-fuse-tools-would-prune", &ph);
     }
     if let Some(ih) = identity_header {
-        builder = builder.header("x-fuse-identity", ih);
+        builder = builder.header("x-fuse-identity", header_text(&ih));
     }
     builder
         .body(Body::from_stream(wrapped))
@@ -3083,7 +3087,10 @@ async fn buffered_managed(
             // A 2xx that broke charges the estimate, or the usage the
             // provider reported before breaking; a refusal whose body broke
             // charges zero. The guard decides from the status it was given.
-            let _ = guard.settle_now();
+            let charged = match guard.settle_now() {
+                Some(Terminal::Settled { actual, .. }) => Some(actual),
+                _ => None,
+            };
             // A different stage from the send failure above and worth telling
             // apart: the provider answered, so whatever is wrong is between
             // the status line and the last byte rather than in reaching the
@@ -3099,7 +3106,20 @@ async fn buffered_managed(
                 DependencyEffect::CallFailed,
                 &e.to_string(),
             );
-            return upstream_error(e);
+            // Invariant 161: the provider was paid, so the answer names it.
+            let answer = upstream_error(e);
+            return match charged {
+                Some(actual) => {
+                    let spent = st
+                        .ledger
+                        .snapshot(guard.run_id())
+                        .await
+                        .map(|s| s.spent)
+                        .unwrap_or(actual);
+                    with_price(answer, actual, spent, price_basis(st, model))
+                }
+                None => answer,
+            };
         }
     };
 
@@ -3216,7 +3236,16 @@ async fn buffered_managed(
             unit,
         );
         match verdict {
-            ToolCallVerdict::Blocked(reason) => return firewall_block(guard.run_id(), &reason),
+            // Invariant 161: the call was settled above, so the refusal names
+            // what it cost, as the answer it withholds would have.
+            ToolCallVerdict::Blocked(reason) => {
+                return with_price(
+                    firewall_block(guard.run_id(), &reason),
+                    actual,
+                    spent,
+                    price_basis(st, model),
+                )
+            }
             ToolCallVerdict::WouldBlock(reason) => firewall_note = Some(reason),
             ToolCallVerdict::Allowed => {}
         }
@@ -3247,28 +3276,28 @@ async fn buffered_managed(
         .header("x-fuse-spent-usd", format!("{:.6}", spent.as_usd()))
         .header("x-fuse-price", price_basis(st, model));
     if let Some(reason) = would_block {
-        builder = builder.header("x-fuse-would-block", reason);
+        builder = builder.header("x-fuse-would-block", header_text(&reason));
     }
     if let Some(note) = cache_note {
-        builder = builder.header("x-fuse-cache", note);
+        builder = builder.header("x-fuse-cache", header_text(&note));
     }
     if let Some(note) = firewall_note {
-        builder = builder.header("x-fuse-taint", format!("would-block: {note}"));
+        builder = builder.header("x-fuse-taint", header_text(&format!("would-block: {note}")));
     }
     if let Some(note) = dlp_note {
-        builder = builder.header("x-fuse-dlp", note);
+        builder = builder.header("x-fuse-dlp", header_text(&note));
     }
     if let Some(rh) = router_header {
         builder = set_header_checked(builder, "x-fuse-router", &rh);
     }
     if let Some(wh) = wardryx_header {
-        builder = builder.header("x-fuse-wardryx", wh);
+        builder = builder.header("x-fuse-wardryx", header_text(&wh));
     }
     if let Some(ph) = pruned_header {
         builder = set_header_checked(builder, "x-fuse-tools-would-prune", &ph);
     }
     if let Some(ih) = identity_header {
-        builder = builder.header("x-fuse-identity", ih);
+        builder = builder.header("x-fuse-identity", header_text(&ih));
     }
     builder.body(Body::from(bytes)).expect("valid response")
 }
@@ -4088,6 +4117,77 @@ fn agent_id_refused(agent_id: &str) -> Response {
         .expect("valid response")
 }
 
+/// Text for a response header, from a string that may hold anything.
+///
+/// A header value is visible ASCII or a tab: one character outside that (a
+/// reason carrying `≥`, a tool or model name in another script) makes
+/// `Response::builder` fail, and the `expect("valid response")` that follows
+/// panics the request's task after the provider was paid. Measured 2026-12-10
+/// (home-lab wave A, shadow mode): `loops::detect_context_growth`'s reason
+/// reads "context grew ≥2.0x ...", which `x-fuse-would-block` carried. Known
+/// signs are written out (`≥` as `>=`, `≤` as `<=`), any other character is
+/// `?`, and a control character is a space, one output character per input
+/// character, so the cut is always at a character boundary. Never longer than
+/// `HEADER_TEXT_MAX_CHARS`, which keeps a hostile string from becoming a
+/// header of unbounded size. The JSON body keeps the reason as it was.
+const HEADER_TEXT_MAX_CHARS: usize = 512;
+
+fn header_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().min(HEADER_TEXT_MAX_CHARS));
+    let mut n = 0usize;
+    for c in s.chars() {
+        if n >= HEADER_TEXT_MAX_CHARS {
+            break;
+        }
+        match c {
+            '\u{20}'..='\u{7e}' => {
+                out.push(c);
+                n += 1;
+            }
+            '≥' => {
+                out.push_str(">=");
+                n += 2;
+            }
+            '≤' => {
+                out.push_str("<=");
+                n += 2;
+            }
+            c if c.is_control() => {
+                out.push(' ');
+                n += 1;
+            }
+            _ => {
+                out.push('?');
+                n += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Invariant 161: an answer the provider was already paid for names that
+/// price, whatever its status: what this call cost, what the run has spent,
+/// and whether the price came from the book or the fallback. The same three
+/// headers, in the same format, an answer that was let through carries.
+fn with_price(
+    mut resp: Response,
+    actual: Microusd,
+    spent: Microusd,
+    basis: &'static str,
+) -> Response {
+    let headers = resp.headers_mut();
+    for (name, value) in [
+        ("x-fuse-cost-usd", format!("{:.6}", actual.as_usd())),
+        ("x-fuse-spent-usd", format!("{:.6}", spent.as_usd())),
+        ("x-fuse-price", basis.to_string()),
+    ] {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    }
+    resp
+}
+
 fn firewall_block(run_id: &str, reason: &str) -> Response {
     let body = serde_json::json!({
         "error": {
@@ -4102,7 +4202,7 @@ fn firewall_block(run_id: &str, reason: &str) -> Response {
         .header("content-type", "application/json")
         .header("x-fuse", "blocked")
         .header("x-fuse-run-id", run_id.to_string())
-        .header("x-fuse-taint", format!("blocked: {reason}"))
+        .header("x-fuse-taint", header_text(&format!("blocked: {reason}")))
         .body(Body::from(body.to_string()))
         .expect("valid response")
 }
@@ -4307,7 +4407,7 @@ pub(crate) fn identity_block(run_id: &str, reason: &str) -> Response {
         .header("content-type", "application/json")
         .header("x-fuse", "blocked")
         .header("x-fuse-run-id", run_id.to_string())
-        .header("x-fuse-identity", format!("blocked={reason}"))
+        .header("x-fuse-identity", header_text(&format!("blocked={reason}")))
         .body(Body::from(body.to_string()))
         .expect("valid response")
 }
@@ -8499,6 +8599,46 @@ pub(crate) mod tests {
         let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(body.contains("context grew"), "{body}");
+    }
+
+    #[test]
+    fn header_text_writes_known_signs_out_and_never_splits_a_character() {
+        assert_eq!(header_text("grew ≥2.0x, ≤3"), "grew >=2.0x, <=3");
+        assert_eq!(header_text("plain ascii: ok"), "plain ascii: ok");
+        // A character outside ASCII is one `?`, whatever its width in bytes.
+        assert_eq!(header_text("日本語🙂x"), "????x");
+        // Control characters are spaces, so no header can carry a line break.
+        assert_eq!(header_text("a\r\nb\u{7f}c"), "a  b c");
+        assert_eq!(header_text(""), "");
+        // Cut by characters, at the cap: a string of 3-byte characters is cut
+        // after 512 characters, never in the middle of one.
+        let long = "≠".repeat(2 * HEADER_TEXT_MAX_CHARS);
+        let cut = header_text(&long);
+        assert_eq!(cut.chars().count(), HEADER_TEXT_MAX_CHARS);
+        assert!(HeaderValue::from_str(&cut).is_ok());
+    }
+
+    #[test]
+    fn header_text_always_yields_a_legal_header_value_across_a_sweep() {
+        // 200 seeded strings over a mix of widths, controls and ASCII.
+        let pool: Vec<char> = "aZ09 ,;:-_\t\r\n\u{0}\u{7f}é≥≤≠日🙂\u{200b}\u{fffd}"
+            .chars()
+            .collect();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for case in 0..200 {
+            let len = (case * 7) % 900;
+            let s: String = (0..len)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    pool[(seed % pool.len() as u64) as usize]
+                })
+                .collect();
+            let t = header_text(&s);
+            assert!(HeaderValue::from_str(&t).is_ok(), "case {case}: {t:?}");
+            assert!(t.chars().count() <= HEADER_TEXT_MAX_CHARS, "case {case}");
+        }
     }
 
     #[tokio::test]

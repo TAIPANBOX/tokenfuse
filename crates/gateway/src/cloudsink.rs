@@ -2179,31 +2179,15 @@ mod tests {
     /// in the healthy case and would fail
     /// `record_and_flush_return_without_waiting_for_the_control_plane`'s own
     /// assertion that a still-in-flight, not-yet-failed send is not queued.
-    /// PROBE (not merged): the old test's body on two workers, with the test
-    /// thread held 20 ms between `ship()` and the read, as a busy runner holds
-    /// it. Red: the spawned send fails on port 1 and re-queues the record.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn probe_the_old_fast_path_test_on_two_workers_reads_the_network() {
-        let _g = log_lock();
-        let sink = CloudSink::new("http://127.0.0.1:1", "k");
-        sink.ship(vec![record_named("r-fast-path")]);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(sink.queued(), 0, "the old shape reads what the network did");
-    }
-
-    /// PROBE (not merged): the fixed shape, held the same 20 ms. Green: on one
-    /// thread the spawned send cannot run before the read.
+    ///
+    /// One thread, on purpose. On two workers the send `ship()` spawned ran at
+    /// once on the other one, port 1 refused it within microseconds, and the
+    /// failed batch went back to the front of the queue before the assertion
+    /// read `queued()`: the test then read 1 and failed while the code was
+    /// right (CI, 2026-12-10). On one thread the spawned send cannot run until
+    /// this test yields, and it never yields before both reads, so they see
+    /// what `ship()` decided and nothing the network did afterwards.
     #[tokio::test(flavor = "current_thread")]
-    async fn probe_the_fixed_fast_path_test_on_one_thread_reads_only_ship() {
-        let _g = log_lock();
-        let sink = CloudSink::new("http://127.0.0.1:1", "k");
-        sink.ship(vec![record_named("r-fast-path")]);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(sink.queued(), 0);
-        assert_eq!(sink.queue.in_flight.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_ship_call_with_no_drain_in_progress_still_takes_the_fast_path() {
         // Holds the log lock: its sink can write the outage line into the
         // process-wide capture another test is counting (a CI flake of
@@ -2217,6 +2201,11 @@ mod tests {
             0,
             "with no drain in progress, ship() must still send directly rather \
              than queuing first"
+        );
+        assert_eq!(
+            sink.queue.in_flight.load(Ordering::SeqCst),
+            1,
+            "the record is on the fast path, in flight, not lost"
         );
     }
 

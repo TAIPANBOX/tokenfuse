@@ -595,7 +595,7 @@ pub fn refusal_event(
     openai: bool,
     run_id: &str,
     reason: &str,
-    _charged: Option<tokenfuse_core::Microusd>,
+    charged: Option<tokenfuse_core::Microusd>,
 ) -> Vec<u8> {
     let mut error = serde_json::json!({
         "type": "taint_blocked",
@@ -604,6 +604,15 @@ pub fn refusal_event(
         "message": reason,
         "retryable": false,
     });
+    // Invariant 161: the call was settled before the refusal, and a stream's
+    // headers left before the price was known, so the event names it, in the
+    // format of `x-fuse-cost-usd`.
+    if let (Some(cost), Some(e)) = (charged, error.as_object_mut()) {
+        e.insert(
+            "cost_usd".into(),
+            serde_json::json!(format!("{:.6}", cost.as_usd())),
+        );
+    }
     if openai {
         if let Some(e) = error.as_object_mut() {
             e.insert("code".into(), serde_json::json!("taint_blocked"));

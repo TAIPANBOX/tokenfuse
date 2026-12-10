@@ -3403,6 +3403,38 @@ run_case "anonymous refusals: an unnamed call spends the model's one fallback ev
 	"$(py 'edit("crates/gateway/src/proxy.rs", "    if event_agent_id.is_empty() {\n        st.note_price_fallback_unreported();", "    if false {\n        st.note_price_fallback_unreported();")')" \
 	"a_fallback_price_for_a_call_that_names_no_agent_is_left_for_a_named_call ... FAILED"
 
+# Invariant 161: an answer the provider was paid for names its price. Three
+# product mutants, each silent: the buffered 403 losing its price headers, the
+# broken 2xx's 502 losing them, and the streamed refusal event losing cost_usd.
+run_case "a paid refusal: the buffered 403 names no price" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_buffered_refusal_after_the_answer_names_what_the_call_cost" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                return with_price(\n                    firewall_block(guard.run_id(), &reason),", "                return no_price(\n                    firewall_block(guard.run_id(), &reason),")
+edit("crates/gateway/src/proxy.rs", "fn firewall_block(run_id: &str, reason: &str) -> Response {", "fn no_price(r: Response, _: Microusd, _: Microusd, _: &str) -> Response {\n    r\n}\n\nfn firewall_block(run_id: &str, reason: &str) -> Response {")')" \
+	"a_buffered_refusal_after_the_answer_names_what_the_call_cost ... FAILED"
+
+run_case "a paid refusal: the broken 2xx's 502 names no price" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_2xx_whose_body_broke_answers_with_the_price_it_was_charged" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    with_price(answer, actual, spent, price_basis(st, model))", "                    { let _ = (actual, spent); answer }")')" \
+	"a_2xx_whose_body_broke_answers_with_the_price_it_was_charged ... FAILED"
+
+run_case "a paid refusal: the streamed refusal event names no price" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_refusal_names_what_the_call_cost" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                        &reason,\n                        charged,\n                    ));", "                        &reason,\n                        charged.filter(|_| false),\n                    ));")')" \
+	"a_streamed_refusal_names_what_the_call_cost ... FAILED"
+
+# Invariant 162: header text is made legal. Two product mutants: the conversion
+# turned into the identity (a sign outside ASCII reaches the builder and panics),
+# and the streamed answer's would-block header set from the raw reason again.
+run_case "header text: the conversion lets a sign outside ASCII through" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::header_text_writes_known_signs_out_and_never_splits_a_character" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "fn header_text(s: &str) -> String {\n    let mut out", "fn header_text(s: &str) -> String {\n    if !s.is_empty() {\n        return s.to_string();\n    }\n    let mut out")')" \
+	"header_text_writes_known_signs_out_and_never_splits_a_character ... FAILED"
+
+run_case "header text: the streamed would-block header set from the raw reason" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact proxy::tests::a_streamed_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_too" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        builder = builder.header(\"x-fuse-would-block\", header_text(&reason));", "        builder = builder.header(\"x-fuse-would-block\", reason);")')" \
+	"a_streamed_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_too ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi
