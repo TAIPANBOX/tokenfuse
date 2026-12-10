@@ -1158,6 +1158,22 @@ build)`, `cloud apns (feature build)`.
    cargo-zigbuild 0.24.1, the newest stable releases on ziglang.org, PyPI and
    crates.io that day; only the two manylinux wheels the runners use are
    hashed, so any other platform's wheel is refused rather than trusted.
+
+   **The radar job moved off the snapshot too, into a container pinned by
+   digest.** snapshot.ubuntu.com answered 500 again on 2026-12-10 and held up
+   pull requests through the radar job's `System deps` step (clang, llvm,
+   libelf-dev). That job now runs in the shared builder image,
+   `ghcr.io/taipanbox/rust-builder@sha256:49d7b519...` (the image published from
+   TAIPANBOX/rust-builder 26008b2, tag `1.100.1-20261210`,
+   cosign-signed, its own apt pinned by snapshot.debian.org timestamp and
+   `pkg=version` at image build). `@claude` 2026-12-10, a choice made on the
+   estate supervisor's instruction, open to reversal: ci.yml then runs no apt
+   step and carries no `APT_SNAPSHOT`; bench.yml (wrk) is the last workflow on
+   the Ubuntu snapshot, and `scripts/apt-snapshot-probe.sh` stays for it. The
+   gate now names a container's image a pin like any other: a job
+   `container:`, a `services:` image and a `uses: docker://` step must name
+   the image by digest, because a tag is a name a registry can point at other
+   bytes, and a container is the pin for every tool inside it.
    *(gate: `scripts/pinned-installs.sh`; verified against eight mutants: a
    `cargo install` losing its version, one losing `--locked`, a `pip install`
    losing its `==`, an `apt-get install` losing its snapshot, a `runs-on` back
@@ -1172,7 +1188,12 @@ build)`, `cloud apns (feature build)`.
    cargo-zigbuild losing its version, losing `--locked`, and `cargo zigbuild`
    running with the zig install or the cargo-zigbuild install removed. Red
    first: the gate as it stood passed seven of those nine; the two
-   cargo-zigbuild cases were already caught by the `cargo install` rule)*
+   cargo-zigbuild cases were already caught by the `cargo install` rule.
+   The container rule has four more: a container named by tag only, by a
+   variable, an inline `container:` with a tag (each must fail), and a tag
+   beside a digest (must pass). Red first: the gate as it stood passed all
+   three faults. The apt case moved from ci.yml to bench.yml with the last
+   apt step)*
 
 23. **A door with something behind it still has to check who is knocking.**
    Invariant 20 closed who may reach the broker's port; this closes a

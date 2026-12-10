@@ -893,7 +893,7 @@ run_case "apt-snapshot-probe: no pin given, so it measured nothing" fail_env \
 
 run_case "pinned-installs: an apt install loses its snapshot" fail \
 	"./scripts/pinned-installs.sh" \
-	"$(py 'edit(".github/workflows/ci.yml", "sudo apt-get install -y --snapshot \"$APT_SNAPSHOT\" clang", "sudo apt-get install -y clang")')" \
+	"$(py 'edit(".github/workflows/bench.yml", "sudo apt-get install -y --snapshot \"$APT_SNAPSHOT\" wrk", "sudo apt-get install -y wrk")')" \
 	"--snapshot YYYYMMDDTHHMMSSZ"
 
 # The runner image is the layer the snapshot pin above stands on. A snapshot
@@ -902,6 +902,38 @@ run_case "pinned-installs: a runner label goes back to -latest" fail \
 	"./scripts/pinned-installs.sh" \
 	"$(py 'edit(".github/workflows/ci.yml", "runs-on: ubuntu-24.04", "runs-on: ubuntu-latest")')" \
 	"rolls to the next OS release"
+
+# A container is the pin for every tool inside it, so it is named by digest
+# (2026-12-10, the radar job moved into the shared builder image). A tag alone
+# and a variable fail; a tag beside a digest is still a digest and passes.
+run_case "pinned-installs: a container named by tag only" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'import re
+p = ".github/workflows/ci.yml"
+s = open(p).read()
+t = re.sub(r"rust-builder@sha256:[0-9a-f]{64}", "rust-builder:stable", s, count=1)
+assert t != s, "no digest-pinned container in " + p
+open(p, "w").write(t)')" \
+	"has no digest"
+
+run_case "pinned-installs: a container named by a variable" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'import re
+p = ".github/workflows/ci.yml"
+s = open(p).read()
+t = re.sub(r"ghcr\.io/taipanbox/rust-builder@sha256:[0-9a-f]{64}", "${{ vars.BUILDER_IMAGE }}", s, count=1)
+assert t != s, "no digest-pinned container in " + p
+open(p, "w").write(t)')" \
+	"named by a variable"
+
+run_case "pinned-installs: an inline container with a tag" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "    name: cloud apns (feature build)\n    runs-on: ubuntu-24.04\n", "    name: cloud apns (feature build)\n    runs-on: ubuntu-24.04\n    container: rust:1.100\n")')" \
+	"has no digest"
+
+run_case "pinned-installs: a container with a tag beside its digest is pinned" pass \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "rust-builder@sha256:", "rust-builder:stable@sha256:")')"
 
 # The musl linker (2026-12-10): zig from PyPI by version and wheel hash,
 # cargo-zigbuild from crates.io by version with --locked, and both REQUIRED
