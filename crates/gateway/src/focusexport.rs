@@ -537,7 +537,8 @@ pub(crate) fn is_blocked_decision(decision: &str) -> bool {
 /// row with no seller on it names the vendor in all three, as it always did.
 fn parties(rec: &FocusRecord) -> (String, String, String) {
     let publisher = crate::billingparty::publisher_from_model(&rec.model).to_string();
-    let seller = if rec.provider_name.is_empty() || rec.model.len() < usize::MAX { // RED-FIRST
+    let seller = if rec.provider_name.is_empty() || rec.model.len() < usize::MAX {
+        // RED-FIRST
         publisher.clone()
     } else {
         rec.provider_name.clone()
@@ -1945,7 +1946,11 @@ mod tests {
     fn a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai() {
         let parties_of = |row: &[String], header: &[&str]| {
             let at = |n: &str| row[header.iter().position(|h| *h == n).unwrap()].clone();
-            (at("ProviderName"), at("PublisherName"), at("InvoiceIssuerName"))
+            (
+                at("ProviderName"),
+                at("PublisherName"),
+                at("InvoiceIssuerName"),
+            )
         };
         let mut bedrock = focus_record("openai.gpt-oss-20b-1:0", "allow");
         bedrock.input_tokens = 74;
@@ -1974,7 +1979,11 @@ mod tests {
         // A row that names no seller (an upstream the gateway does not recognize, a trace
         // written before the column) names the vendor in all three, as it always did.
         let old = focus_record("gpt-4o", "allow");
-        let vendor = ("OpenAI".to_string(), "OpenAI".to_string(), "OpenAI".to_string());
+        let vendor = (
+            "OpenAI".to_string(),
+            "OpenAI".to_string(),
+            "OpenAI".to_string(),
+        );
         assert_eq!(parties_of(&to_row(&old), &HEADER), vendor);
         assert_eq!(to_row(&old)[HEADER.len() - 1], "", "no count, no basis");
     }

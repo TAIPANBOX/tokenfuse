@@ -193,8 +193,22 @@ async fn a_bedrock_call_is_filed_under_aws_and_names_its_reasoning() {
         .expect("a Bedrock upstream names its seller");
     let sink: Arc<dyn EventSink> = Arc::new(ProviderNameSink::new(parquet.clone(), seller));
 
-    call(sink.clone(), "r0-buffered", false, "application/json", R0_BODY.to_string()).await;
-    call(sink.clone(), "r0-streamed", true, "text/event-stream", streamed_body()).await;
+    call(
+        sink.clone(),
+        "r0-buffered",
+        false,
+        "application/json",
+        R0_BODY.to_string(),
+    )
+    .await;
+    call(
+        sink.clone(),
+        "r0-streamed",
+        true,
+        "text/event-stream",
+        streamed_body(),
+    )
+    .await;
     sink.flush();
 
     let rows = export(&traces, &dir.join("focus.csv"));
@@ -204,7 +218,10 @@ async fn a_bedrock_call_is_filed_under_aws_and_names_its_reasoning() {
         ("AWS", "OpenAI", "AWS"),
         "AWS sells gpt-oss on Bedrock and sends the invoice; OpenAI made the model"
     );
-    assert_eq!(buffered["x_tokens_out"], "97", "the billed output keeps its meaning");
+    assert_eq!(
+        buffered["x_tokens_out"], "97",
+        "the billed output keeps its meaning"
+    );
     assert_eq!(
         buffered["x_reasoning_tokens"], "96",
         "R0: about 96 of the 97 output tokens were reasoning text"
@@ -242,7 +259,10 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
     };
     let mut child = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
         .env("TOKENFUSE_PROFILE", "observe")
-        .env("TOKENFUSE_UPSTREAM", format!("http://{address}/openai/v1/chat/completions"))
+        .env(
+            "TOKENFUSE_UPSTREAM",
+            format!("http://{address}/openai/v1/chat/completions"),
+        )
         .env("TOKENFUSE_WIRE", "openai")
         .env("TOKENFUSE_UPSTREAM_PROVIDER", "AWS")
         .env("TOKENFUSE_DATA_DIR", &traces)
@@ -372,6 +392,9 @@ fn a_mistyped_seller_refuses_to_start() {
         let mut stderr = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).ok();
         assert_eq!(status.code(), Some(2), "{bad:?}: {stderr}");
-        assert!(stderr.contains("TOKENFUSE_UPSTREAM_PROVIDER"), "{bad:?}: {stderr}");
+        assert!(
+            stderr.contains("TOKENFUSE_UPSTREAM_PROVIDER"),
+            "{bad:?}: {stderr}"
+        );
     }
 }

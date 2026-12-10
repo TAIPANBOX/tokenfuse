@@ -254,7 +254,8 @@ impl ProviderNameSink {
 
 impl EventSink for ProviderNameSink {
     fn record(&self, mut rec: CallRecord) {
-        if rec.provider_name.is_some() { // RED-FIRST
+        if rec.provider_name.is_some() {
+            // RED-FIRST
             rec.provider_name = Some(self.name.clone());
         }
         self.inner.record(rec);
@@ -983,7 +984,11 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                ("r-bedrock".to_string(), Some("AWS".to_string()), Some("estimated".to_string())),
+                (
+                    "r-bedrock".to_string(),
+                    Some("AWS".to_string()),
+                    Some("estimated".to_string())
+                ),
                 ("r-named".to_string(), Some("Acme".to_string()), None),
                 ("r-refused".to_string(), Some("AWS".to_string()), None),
             ]

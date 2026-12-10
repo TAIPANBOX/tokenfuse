@@ -101,7 +101,9 @@ pub fn from_config(
 
 /// A Bedrock cross-region inference profile names a geography before the
 /// vendor: `eu.amazon.nova-2-lite-v1:0`, `global.anthropic.claude-...`.
-const GEO_PREFIXES: &[&str] = &["global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "ca."];
+const GEO_PREFIXES: &[&str] = &[
+    "global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "ca.",
+];
 
 /// The vendor a model id names before a `.` (Bedrock's `openai.gpt-oss-20b`)
 /// or a `/` (OpenRouter's and Vertex AI's `openai/gpt-oss-120b`,
@@ -234,18 +236,28 @@ mod tests {
             "the configured name wins over the host"
         );
         assert_eq!(
-            from_config(Some("AWS"), Some("http://127.0.0.1:4000/v1/chat/completions")),
+            from_config(
+                Some("AWS"),
+                Some("http://127.0.0.1:4000/v1/chat/completions")
+            ),
             Ok(Some(AWS.to_string())),
             "a local proxy in front of Bedrock is named by the operator"
         );
-        assert_eq!(from_config(Some("   "), bedrock), Ok(Some(AWS.to_string())), "blank is unset");
+        assert_eq!(
+            from_config(Some("   "), bedrock),
+            Ok(Some(AWS.to_string())),
+            "blank is unset"
+        );
         assert_eq!(from_config(None, None), Ok(None));
         assert_eq!(from_config(None, Some("http://127.0.0.1:4000/x")), Ok(None));
         for bad in ["a\nb", "\u{0436}", &"x".repeat(MAX_NAME_CHARS + 1)] {
             let e = from_config(Some(bad), bedrock).unwrap_err();
             assert!(e.contains(OVERRIDE_VAR), "{e}");
         }
-        assert!(from_config(Some(&"x".repeat(MAX_NAME_CHARS)), None).is_ok(), "64 is allowed");
+        assert!(
+            from_config(Some(&"x".repeat(MAX_NAME_CHARS)), None).is_ok(),
+            "64 is allowed"
+        );
     }
 
     #[test]

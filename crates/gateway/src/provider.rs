@@ -597,7 +597,8 @@ pub(crate) fn estimated_reasoning(
     reasoning_chars: u64,
     answer_chars: u64,
 ) -> Option<u64> {
-    if reasoning_chars < u64::MAX || output == 0 { // RED-FIRST: neutralized
+    if reasoning_chars < u64::MAX || output == 0 {
+        // RED-FIRST: neutralized
         return None;
     }
     let total = reasoning_chars as u128 + answer_chars as u128;
@@ -1812,7 +1813,10 @@ mod tests {
             Some(96),
             "380 of the 385 characters the model wrote were reasoning; 96 of the 97 billed tokens"
         );
-        assert!(u.reasoning_estimated, "Bedrock reported no count: an estimate, and it says so");
+        assert!(
+            u.reasoning_estimated,
+            "Bedrock reported no count: an estimate, and it says so"
+        );
     }
 
     #[test]
@@ -1840,7 +1844,11 @@ mod tests {
         let mut p = UsageParser::new();
         p.feed(br#"{"choices":[{"index":0,"message":{"content":"<reasoning>thinking</reasoning>ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":60,"completion_tokens_details":{"reasoning_tokens":0},"total_tokens":70}}"#);
         let u = p.finish().usage;
-        assert_eq!(u.reasoning_tokens, Some(0), "a reported zero is the provider's word");
+        assert_eq!(
+            u.reasoning_tokens,
+            Some(0),
+            "a reported zero is the provider's word"
+        );
         assert!(!u.reasoning_estimated);
     }
 
@@ -1850,7 +1858,10 @@ mod tests {
         let mut p = UsageParser::new();
         p.feed(br#"{"choices":[{"index":0,"message":{"content":"Order **1042** is **shipped** and is expected to arrive on **Thursday**."}}],"usage":{"prompt_tokens":212,"completion_tokens":24,"total_tokens":236}}"#);
         let u = p.finish().usage;
-        assert_eq!(u.reasoning_tokens, None, "no reasoning text, no invented zero");
+        assert_eq!(
+            u.reasoning_tokens, None,
+            "no reasoning text, no invented zero"
+        );
         assert!(!u.reasoning_estimated);
     }
 
@@ -1902,7 +1913,10 @@ mod tests {
         assert_eq!(estimated_reasoning(10, 0, 10), None, "no reasoning text");
         assert_eq!(estimated_reasoning(10, 10, 0), Some(10), "all reasoning");
         assert_eq!(estimated_reasoning(3, 1, 1), Some(2), "1.5 rounds up");
-        assert_eq!(estimated_reasoning(u64::MAX, u64::MAX, u64::MAX), Some(u64::MAX / 2 + 1));
+        assert_eq!(
+            estimated_reasoning(u64::MAX, u64::MAX, u64::MAX),
+            Some(u64::MAX / 2 + 1)
+        );
         assert_eq!(
             split_reasoning_tags("a<reasoning>bc"),
             (2, 1),
@@ -1912,7 +1926,11 @@ mod tests {
             split_reasoning_tags("x<reasoning>ab</reasoning>y<reasoning>c</reasoning>z"),
             (3, 3)
         );
-        assert_eq!(split_reasoning_tags("</reasoning>ab"), (0, 14), "a stray close is text");
+        assert_eq!(
+            split_reasoning_tags("</reasoning>ab"),
+            (0, 14),
+            "a stray close is text"
+        );
         assert_eq!(
             split_reasoning_tags("<reasoning>\u{0436}\u{0436}</reasoning>\u{0436}"),
             (2, 1),
