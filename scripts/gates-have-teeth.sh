@@ -903,6 +903,67 @@ run_case "pinned-installs: a runner label goes back to -latest" fail \
 	"$(py 'edit(".github/workflows/ci.yml", "runs-on: ubuntu-24.04", "runs-on: ubuntu-latest")')" \
 	"rolls to the next OS release"
 
+# The musl linker (2026-12-10): zig from PyPI by version and wheel hash,
+# cargo-zigbuild from crates.io by version with --locked, and both REQUIRED
+# wherever `cargo zigbuild` runs. Each case removes one half of one pin; the
+# last two remove an install outright while the build still names zigbuild,
+# which the per-command rules above cannot see because there is no command
+# left for them to read.
+run_case "pinned-installs: zig installed without --require-hashes" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "-m pip install --require-hashes --no-deps", "-m pip install --no-deps")')" \
+	"needs --require-hashes"
+
+run_case "pinned-installs: the zig requirements lose their hashes" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'import re
+p = ".github/requirements/ziglang.txt"
+s = open(p).read()
+t = re.sub(r" \\\n\s+--hash=sha256:[0-9a-f]+", "", s)
+assert t != s, "no hash to remove in " + p
+open(p, "w").write(t)')" \
+	"carries no --hash=sha256"
+
+run_case "pinned-installs: the zig requirement loses its ==" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/requirements/ziglang.txt", "ziglang==0.17.1", "ziglang")')" \
+	"ziglang==X.Y.Z"
+
+run_case "pinned-installs: zig installed by name, not from the hashed file" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "-r .github/requirements/ziglang.txt", "ziglang==0.17.1")')" \
+	"zig installed by name"
+
+run_case "pinned-installs: zig from a download instead of PyPI" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "python3 -m venv \"$RUNNER_TEMP/zig\"", "python3 -m venv \"$RUNNER_TEMP/zig\"\n          curl -LO https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz")')" \
+	"zig from another source"
+
+run_case "pinned-installs: cargo-zigbuild loses its version" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "cargo install cargo-zigbuild --version 0.24.1 --locked", "cargo install cargo-zigbuild --locked")')" \
+	"needs a version"
+
+run_case "pinned-installs: cargo-zigbuild loses --locked" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "cargo install cargo-zigbuild --version 0.24.1 --locked", "cargo install cargo-zigbuild --version 0.24.1")')" \
+	"needs --locked"
+
+run_case "pinned-installs: cargo zigbuild runs with no zig installed" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'import re
+p = ".github/workflows/release.yml"
+s = open(p).read()
+t = re.sub(r"\n[^\n]*-m pip install --require-hashes[^\n]*", "", s, count=1)
+assert t != s, "no zig install to remove in " + p
+open(p, "w").write(t)')" \
+	"no pinned zig installed"
+
+run_case "pinned-installs: cargo zigbuild runs with no cargo-zigbuild installed" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/release.yml", "          cargo install cargo-zigbuild --version 0.24.1 --locked\n", "")')" \
+	"no pinned cargo-zigbuild installed"
+
 # --- both processes configure the same doors --------------------------------
 
 # The fault this gate was written for, planted as it actually happened: a door
