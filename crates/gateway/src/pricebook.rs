@@ -3441,6 +3441,8 @@ mod tests {
         let changed: &[(&str, [bool; 5])] = &[
             ("gemini-3.8-flash", [true; 5]),
             ("gemini-3.6-flash", [true; 5]),
+            ("google/gemini-3.8-flash", [true; 5]),
+            ("google/gemini-3.7-flash", [true; 5]),
             ("google/gemini-4-neon", [false, false, false, true, true]),
             (
                 "google/gemini-4-hydrogen",
