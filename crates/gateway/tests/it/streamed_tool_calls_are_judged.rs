@@ -651,7 +651,11 @@ async fn post_with_headers(
     let status = resp.status();
     let headers = resp.headers().clone();
     let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
-    (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
 }
 
 /// What the run was charged, as the gateway writes a price on the wire.
@@ -685,7 +689,10 @@ async fn a_buffered_refusal_after_the_answer_names_what_the_call_cost() {
         post_with_headers(&st, Wire::OpenAi, "run-paid-403", false, Some("web"), "5").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let spent = charged(&st, "run-paid-403").await;
-    assert_ne!(per_call, spent, "two calls: the run has spent more than one call cost");
+    assert_ne!(
+        per_call, spent,
+        "two calls: the run has spent more than one call cost"
+    );
     assert_eq!(
         header(&refused, "x-fuse-cost-usd"),
         Some(per_call),
@@ -710,7 +717,11 @@ async fn a_streamed_refusal_names_what_the_call_cost() {
         let (st, _) = gateway(wire, FirewallMode::Enforce, &[answer], tag);
         let run = format!("run-{tag}");
         let (status, _, body) = post_with_headers(&st, wire, &run, true, Some("web"), "5").await;
-        assert_eq!(status, StatusCode::OK, "{wire:?}: the status line left as 200");
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{wire:?}: the status line left as 200"
+        );
         let last = body.trim_end().rsplit("\n\n").next().unwrap_or_default();
         let json = last
             .trim_start_matches("event: error\n")
