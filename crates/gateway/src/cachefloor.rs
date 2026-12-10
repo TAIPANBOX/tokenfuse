@@ -488,7 +488,7 @@ fn next_change(book: &PriceBook, model: &str, after_millis: i64) -> Option<Day> 
         };
         let moves = seen.len() <= usize::from(MAX_SERVED_BY_DEPTH)
             && book.priced_by_replacement(&id)
-            && book.price(next).is_some()
+            && book.is_known(next)
             && !seen.contains(next);
         if !moves {
             break;
