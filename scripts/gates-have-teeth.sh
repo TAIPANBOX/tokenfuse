@@ -1716,6 +1716,13 @@ run_case "answers: a row with no floor and no note" fail \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        no_floor: Some(\"Z.ai caches automatically and names no minimum prompt length\"),", "        no_floor: None,")')" \
 	"every_row_answers_all_three_questions_from_a_page ... FAILED"
 
+# A source whose address names no page, and a read date that is no date,
+# each leave an answer read from nowhere.
+run_case "answers: a source with no page" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::every_row_answers_all_three_questions_from_a_page" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        prices: \"https://docs.z.ai/guides/overview/pricing\",", "        prices: \"https://\",")')" \
+	"every_row_answers_all_three_questions_from_a_page ... FAILED"
+
 run_case "answers: a shutdown booked as a reroute" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::retirements_are_the_vendors_written_out_by_hand" \
 	"$(py 'edit("crates/gateway/src/pricebook.rs", "        Then::Refused(Some(\"gemini-3.5-flash-lite\")),", "        Then::ServedBy(\"gemini-3.5-flash-lite\"),")')" \

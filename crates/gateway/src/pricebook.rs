@@ -2106,8 +2106,10 @@ mod tests {
     /// input rate. The Gemini 3 family is priced at its "Non-global" rate,
     /// because the id does not say which endpoint served it (the location is
     /// in the URL); Gemini 2.5 Pro's base rate is its "<= 200K" one, the
-    /// "> 200K" one being its long-prompt tier (invariant 99); Gemini 3.6, 3.7 and 3.8 Flash at the standard rate, not
-    /// the introductory one paid back as a credit. Gemini 4 read 2026-12-09
+    /// "> 200K" one being its long-prompt tier (invariant 99); Gemini 3.8 and
+    /// 3.7 Flash at the introductory rate the page lists through 2026-12-31
+    /// (their standard rate is a dated step, see [`SCHEDULES`]), 3.6 Flash
+    /// and 3.8 Flash Cyber at the standard rate. Gemini 4 read 2026-12-09
     /// from the same page: Carbon and Argon 4.40 / 22.00 / 0.22 non-global
     /// since 2026-12-01, Neon 3.30 / 16.50 / 0.165, Hydrogen 1.65 / 8.25 /
     /// 0.0825; their cache-write fee starts 2027-01-12, so the write columns
@@ -2115,6 +2117,7 @@ mod tests {
     fn expected_gemini_rows() -> Vec<(&'static str, Rates)> {
         // (input, output, cached input, cache write, 1-hour cache write)
         let flash_3_8: Rates = (1_650_000, 8_250_000, 165_000, 1_650_000, 1_650_000);
+        let flash_intro: Rates = (825_000, 4_125_000, 82_500, 825_000, 825_000);
         let carbon: Rates = (4_400_000, 22_000_000, 220_000, 4_400_000, 4_400_000);
         vec![
             ("google/gemini-4-carbon", carbon),
@@ -2127,9 +2130,9 @@ mod tests {
                 "google/gemini-4-hydrogen",
                 (1_650_000, 8_250_000, 82_500, 1_650_000, 1_650_000),
             ),
-            ("google/gemini-3.8-flash", flash_3_8),
+            ("google/gemini-3.8-flash", flash_intro),
             ("google/gemini-3.8-flash-cyber", flash_3_8),
-            ("google/gemini-3.7-flash", flash_3_8),
+            ("google/gemini-3.7-flash", flash_intro),
             ("google/gemini-3.6-flash", flash_3_8),
             (
                 "google/gemini-3.5-flash",
@@ -2849,6 +2852,56 @@ mod tests {
         assert!(missing.is_empty(), "no cache floor: {missing:?}");
     }
 
+    /// `@decided 2026-12-10`: Vertex AI's Gemini 3.8 and 3.7 Flash carry both
+    /// dated prices the page lists, the introductory one through 2026-12-31
+    /// and the standard one from 2027-01-01, non-global as every `google/`
+    /// row (0.825 then 1.65 a Mtok in; 0.75 then 1.50 global). A million
+    /// input tokens cost 0.825 until 10:00 UTC on 2026-12-31, when the date
+    /// has begun somewhere, and 1.65 from then: the dearer side through the
+    /// published window to 12:00 UTC on 2027-01-01, and after it.
+    #[test]
+    fn vertex_3_8_and_3_7_flash_carry_their_introductory_and_standard_prices() {
+        let book = default_price_book();
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let new_year = Day::new(2027, 1, 1);
+        for id in ["google/gemini-3.8-flash", "google/gemini-3.7-flash"] {
+            let at = |ms: i64| book.cost_at(id, &usage, ms);
+            let (open, close) = (new_year.earliest_millis(), new_year.latest_millis());
+            assert_eq!(at(open - 1), Some(Microusd(825_000)), "{id}");
+            assert_eq!(at(open), Some(Microusd(1_650_000)), "{id}");
+            assert_eq!(at(close - 1), Some(Microusd(1_650_000)), "{id}");
+            assert_eq!(at(close), Some(Microusd(1_650_000)), "{id}");
+        }
+    }
+
+    /// An OpenRouter id whose model's own vendor has announced a retirement
+    /// says so on its lifecycle answer, though OpenRouter lists no
+    /// expiration date for it: OpenAI shuts GPT-4o, 4o mini, 4.1 and 4.1 mini
+    /// down on 2027-01-14 and shut 4.1 nano down on 2026-10-23; Anthropic
+    /// retires Opus 4.5 on 2027-01-22. An id whose vendor announces nothing
+    /// carries no note.
+    #[test]
+    fn an_openrouter_id_names_its_vendors_announced_retirement() {
+        let book = default_price_book();
+        for id in [
+            "openai/gpt-4o",
+            "openai/gpt-4o-mini",
+            "openai/gpt-4.1",
+            "openai/gpt-4.1-mini",
+            "openai/gpt-4.1-nano",
+            "anthropic/claude-opus-4.5",
+        ] {
+            let a = answers(&book, id).unwrap();
+            assert!(a.lifecycle.note.is_some(), "{id}");
+        }
+        for id in ["openai/gpt-6-sol", "anthropic/claude-opus-5.5"] {
+            assert_eq!(answers(&book, id).unwrap().lifecycle.note, None, "{id}");
+        }
+    }
+
     /// Invariant 158: every row of the shipped book answers all three
     /// questions (when its price ends, where calls go after it retires, the
     /// shortest prompt its platform caches) from a vendor page read on a
@@ -3222,9 +3275,9 @@ mod tests {
     /// writes at the input rate) to 1.50 / 7.50 / 0.15 on 2027-01-01, and the
     /// ids rerouted to them follow; Vertex AI's non-global Gemini 4 Neon and
     /// Hydrogen keep their input, output and read and gain a cache write of
-    /// 4.125 and 2.0625 on 2027-01-12. Vertex AI's 3.6, 3.7 and 3.8 Flash stay
-    /// at their standard rate on both sides: their introductory rate is a
-    /// credit, not a price.
+    /// 4.125 and 2.0625 on 2027-01-12. Vertex AI's non-global 3.8 and 3.7
+    /// Flash go from 0.825 / 4.125 / 0.0825 to 1.65 / 8.25 / 0.165 on
+    /// 2027-01-01; its 3.6 Flash stays at the standard rate on both sides.
     #[test]
     fn dated_prices_are_the_vendors_written_out_by_hand() {
         let book = default_price_book();
@@ -3267,14 +3320,13 @@ mod tests {
                 (1_650_000, 8_250_000, 82_500, 2_062_500, 2_062_500),
             ),
         ]);
-        for id in [
-            "google/gemini-3.8-flash",
-            "google/gemini-3.7-flash",
-            "google/gemini-3.6-flash",
-        ] {
-            want.push((id, before, vertex_flash));
-            want.push((id, mid_jan, vertex_flash));
+        let vertex_intro: Rates = (825_000, 4_125_000, 82_500, 825_000, 825_000);
+        for id in ["google/gemini-3.8-flash", "google/gemini-3.7-flash"] {
+            want.push((id, before, vertex_intro));
+            want.push((id, jan, vertex_flash));
         }
+        want.push(("google/gemini-3.6-flash", before, vertex_flash));
+        want.push(("google/gemini-3.6-flash", mid_jan, vertex_flash));
         let wrong: Vec<String> = want
             .into_iter()
             .filter_map(|(id, at, r)| {
@@ -3282,13 +3334,10 @@ mod tests {
                 (got != Some(r)).then(|| format!("{id} at {at}: got {got:?}, want {r:?}"))
             })
             .collect();
-        for id in [
-            "google/gemini-3.8-flash",
-            "google/gemini-3.7-flash",
-            "google/gemini-3.6-flash",
-        ] {
-            assert_eq!(book.schedule(id), Some(&Schedule::NotAnnounced), "{id}");
-        }
+        assert_eq!(
+            book.schedule("google/gemini-3.6-flash"),
+            Some(&Schedule::NotAnnounced)
+        );
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
