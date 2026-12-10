@@ -43,12 +43,15 @@ on:
   pull_request:
     paths: [".github/workflows/release.yml"]
 
-env:
-  # The same archive snapshot ci.yml pins, for the same reason: an unpinned
-  # apt step resolves to whatever is newest when the job runs, so the commit
-  # that passes today is the commit that fails tomorrow. Bump it deliberately,
-  # in a commit that says what moved, the way a lockfile is bumped.
-  APT_SNAPSHOT: "20260820T000000Z"
+# The musl linker. Until 2026-12-10 the musl legs installed `musl-tools`
+# from the Ubuntu snapshot service, pinned by APT_SNAPSHOT, and that service
+# failed for hours on 2026-12-09 and 2026-12-10 (502 on one date, 500 and
+# 503 on another), so a release depended on a dated archive being up. They
+# now link with zig through cargo-zigbuild: zig comes from PyPI, version and
+# wheel hashes pinned in .github/requirements/ziglang.txt, and cargo-zigbuild
+# from crates.io at a named version with --locked. Neither registry lets a
+# published version be replaced, so these pins cannot rot. No apt step runs
+# in this workflow any more, so it carries no APT_SNAPSHOT.
 
 permissions:
   contents: read
@@ -68,9 +71,10 @@ jobs:
   # The shape is trailryx's, which is the estate's proven Rust release. One
   # thing it says about itself does NOT transfer and the difference is the whole
   # risk here: trailryx's core has no third-party crates, and this workspace has
-  # `ring` in both binaries plus `zstd-sys` and `snap` in the gateway, which
-  # carry C. `musl-tools` is what makes those link statically, and if a musl leg
-  # fails that is a finding about this dependency graph rather than a flake.
+  # `ring` in both binaries plus `zstd-sys` and `aws-lc-sys` in the gateway,
+  # which carry C. zig (through cargo-zigbuild) is what compiles and links
+  # those statically for musl, and if a musl leg fails that is a finding about
+  # this dependency graph rather than a flake.
   # Measured before writing this: `cargo tree -e normal` on both binaries shows
   # no `openssl-sys` and no `aws-lc-sys`, which are the two that usually end
   # this conversation. `wasmtime` and `fastembed` are optional features and are
@@ -105,37 +109,33 @@ jobs:
 
       # The linker the musl targets need. Absent on the runner, and the failure
       # it produces names `cc` rather than musl, which sends people the wrong
-      # way.
-      - name: musl linker
-        # A hard ceiling for a flapping snapshot service; the probe catches
-        # "down", apt's per-fetch bounds do not add up to a bound on the step.
-        # 12 rather than CI's 6: a release that fails on a slow but working
-        # snapshot cannot be re-run from a fixed workflow without a new tag
-        # (2026-10-14, v1.13.2, six attempts).
-        timeout-minutes: 12
+      # way. zig is a C compiler and linker that carries musl for every
+      # architecture, and cargo-zigbuild hands it to cargo as the target's CC
+      # and linker, so the C in ring, aws-lc-sys and zstd-sys is compiled by
+      # the same toolchain that links the binary.
+      #
+      # zig from PyPI into a venv of its own (the runner's python is
+      # externally managed, so a bare `pip install` is refused), with
+      # --require-hashes: pip refuses a wheel whose bytes are not the ones the
+      # requirements file names. pinned-installs.sh refuses this step without
+      # the hashes, and refuses `cargo zigbuild` without both pins.
+      - name: musl linker (zig)
         if: endsWith(matrix.target, '-linux-musl')
+        shell: bash
         run: |
-          # The snapshot service is served from archive.ubuntu.com; the runner
-          # ships pointing at the azure mirror, which does not serve snapshots.
-          # Same loop as ci.yml, `if` rather than `[ -f ] &&` for the same
-          # reason it gives.
-          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources \
-                   /etc/apt/sources.list.d/*.list; do
-            if [ -f "$f" ]; then
-              sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' "$f"
-            fi
-          done
-          # Both halves carry --snapshot. The install alone did until
-          # 2026-09-02, so apt looked for musl-tools in package lists it had
-          # never fetched and answered "Unable to locate package" on every
-          # Linux runner of the first tag that ran this job (v0.4.2).
-          ./scripts/apt-snapshot-probe.sh
-          sudo apt-get update --snapshot "$APT_SNAPSHOT"
-          # --snapshot, like bench.yml and ci.yml: unpinned, this resolves to
-          # whatever is newest when the job runs, so the commit that passes
-          # today is the commit that fails tomorrow. pinned-installs.sh refuses
-          # it, and refused this file on its first run.
-          sudo apt-get install -y --snapshot "$APT_SNAPSHOT" musl-tools
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r .github/requirements/ziglang.txt
+          zigdir=$("$RUNNER_TEMP/zig/bin/python" -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))')
+          echo "$zigdir" >> "$GITHUB_PATH"
+          # The zig on PATH is the one the requirements file names, and no
+          # other: the runner image could gain a zig of its own one day.
+          want=$(sed -n 's/^ziglang==\([0-9][0-9.]*\).*/\1/p' .github/requirements/ziglang.txt)
+          got=$("$zigdir/zig" version)
+          [ -n "$want" ] && [ "$got" = "$want" ] || { echo "!! zig $got, expected $want" >&2; exit 1; }
+          echo "zig $got"
+          cargo install cargo-zigbuild --version 0.24.1 --locked
+          cargo zigbuild --version
 
       # --locked, so the binary on the release page is built from the lockfile
       # in the tag rather than from whatever resolved that morning. Without it a
@@ -155,7 +155,13 @@ jobs:
         run: |
           export TOKENFUSE_VERSION="$GITHUB_REF_NAME"
           export TOKENFUSE_GIT_SHA="${GITHUB_SHA::7}"
-          cargo build --release --locked --target ${{ matrix.target }} \
+          # `cargo zigbuild` where the target is musl: the same build, with
+          # zig as the C compiler and linker. darwin builds natively.
+          case "${{ matrix.target }}" in
+            *-linux-musl) build=zigbuild ;;
+            *) build=build ;;
+          esac
+          cargo "$build" --release --locked --target ${{ matrix.target }} \
             --bin tokenfuse --bin tokenfuse-cloud
 
       # Named by target, because a file called `tokenfuse` from four platforms
@@ -226,6 +232,39 @@ jobs:
               *)
                 echo "  $bin: $out" ;;
             esac
+          done
+
+      # The reason a musl binary is shipped at all is that it carries no
+      # dynamic dependency, so it runs on whatever the operator has. A linker
+      # change is exactly what could quietly undo that, so it is asserted here
+      # rather than assumed: `file` must say static, and `ldd` must find no
+      # dynamic loader to name.
+      - name: it is statically linked
+        if: endsWith(matrix.target, '-linux-musl')
+        shell: bash
+        run: |
+          set -u
+          for bin in tokenfuse tokenfuse-cloud; do
+            f="./dist/$bin-${{ matrix.target }}"
+            ft=$(file -b "$f")
+            echo "  $bin: $ft"
+            case "$ft" in
+              *"statically linked"*|*"static-pie linked"*) ;;
+              *) echo "!! $bin is not statically linked" >&2; exit 1 ;;
+            esac
+            if out=$(ldd "$f" 2>&1); then
+              echo "  ldd: $out"
+              case "$out" in
+                *"statically linked"*|*"not a dynamic executable"*) ;;
+                *) echo "!! ldd found dynamic dependencies in $bin" >&2; exit 1 ;;
+              esac
+            else
+              echo "  ldd: $out"
+              case "$out" in
+                *"not a dynamic executable"*|*"statically linked"*) ;;
+                *) echo "!! ldd failed on $bin for another reason" >&2; exit 1 ;;
+              esac
+            fi
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

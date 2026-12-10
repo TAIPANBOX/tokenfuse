@@ -30,6 +30,29 @@
 #                    in this header for leaving apt alone.
 #   runs-on          a released image label, never a `-latest` one.
 #
+#   zig              (since 2026-12-10, the musl linker) only from PyPI, with
+#                    `pip install --require-hashes -r <file>` where the file
+#                    pins `ziglang==X.Y.Z` with a `--hash=sha256:` per wheel.
+#                    `ziglang` on a command line, a requirements file without
+#                    `==` or without hashes, an install without
+#                    --require-hashes, and zig from any other source
+#                    (setup-zig actions, ziglang.org downloads) all fail.
+#   cargo zigbuild   a workflow that runs it must install cargo-zigbuild with
+#                    `cargo install --version X.Y.Z --locked` and zig as above,
+#                    in the same file. The two pins are REQUIRED, not merely
+#                    checked when present: deleting either install while the
+#                    build still runs fails this.
+#
+# WHY ZIG, AND NOT THE SNAPSHOT
+#
+# The musl release legs installed `musl-tools` from the Ubuntu snapshot
+# service until 2026-12-10, and that service failed for hours on 2026-12-09
+# and 2026-12-10 (502, then 500 and 503), blocking every pull request that
+# touched a workflow. A snapshot is a pin on a service being up. A PyPI
+# release or a crates.io version cannot be replaced once published, so a pin
+# on one names bytes that exist for as long as the registry does. The hash
+# makes pip refuse any other bytes, which is the half `==` alone leaves open.
+#
 # WHY APT IS IN SCOPE AFTER ALL, since this header used to argue the opposite
 #
 # The argument against was that pinning apt on a hosted runner pins to versions
@@ -187,6 +210,128 @@ for path in WORKFLOWS:
                 )
             break
 
+# --- the musl linker: zig and cargo-zigbuild --------------------------------
+#
+# Zig is installed by pip, so the pip rule above already sees the command; what
+# it cannot see is whether the requirements file it names pins zig to bytes.
+# These checks read that file, and they REQUIRE both pins wherever
+# `cargo zigbuild` runs.
+
+
+def logical_lines(text):
+    """A requirements file's entries: comments dropped, `\\` continuations
+    joined, blanks skipped."""
+    out, cur = [], ""
+    for raw in text.split("\n"):
+        line = re.split(r"(?:^|\s)#", raw, maxsplit=1)[0].rstrip()
+        if line.endswith("\\"):
+            cur += line[:-1] + " "
+            continue
+        cur += line
+        if cur.strip():
+            out.append(cur.strip())
+        cur = ""
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def zig_requirements_faults(req_path):
+    """What is wrong with a requirements file that is meant to pin zig."""
+    try:
+        text = open(req_path).read()
+    except OSError:
+        return [f"the requirements file {req_path} does not exist"]
+    entries = logical_lines(text)
+    zig = [e for e in entries if re.match(r"ziglang\b", e, re.I)]
+    if not zig:
+        return [f"{req_path} names no ziglang requirement"]
+    faults = []
+    for e in zig:
+        if not re.match(r"ziglang==[0-9][\w.]*(\s|$)", e, re.I):
+            faults.append(f"{req_path}: `{e.split()[0]}` needs an exact version (ziglang==X.Y.Z)")
+    for e in entries:
+        if not re.search(r"--hash=sha256:[0-9a-f]{64}\b", e):
+            faults.append(f"{req_path}: `{e.split()[0]}` carries no --hash=sha256:<64 hex>")
+    return faults
+
+
+ZIG_ELSEWHERE = re.compile(r"setup-zig|ziglang\.org/(?:download|builds)|\b(?:snap|brew|apt(?:-get)?)\s+install\b.*\bzig\b")
+zig_checked = 0
+
+for path in WORKFLOWS:
+    code = [(n, strip_comment(r)) for n, r in enumerate(open(path).read().split("\n"), 1)]
+    zig_installs = 0
+    zigbuild_installs = 0
+    zigbuild_runs = []
+    for lineno, line in code:
+        if not line.strip():
+            continue
+        if ZIG_ELSEWHERE.search(line):
+            zig_checked += 1
+            note(
+                f"{path}:{lineno} zig from another source: {line.strip()}",
+                "    zig comes only from PyPI through a hash-pinned requirements file",
+                "    (pip install --require-hashes -r <file>); any other source is a",
+                "    pin nothing here can check.",
+            )
+            continue
+        pip = re.search(r"\bpip3?\s+install\b(?P<rest>.*)", line)
+        if pip:
+            rest = pip.group("rest")
+            req = re.search(r"(?:^|\s)-r(?:\s+|=)(?P<f>\S+)", rest)
+            req_path = req.group("f").strip("'\"") if req else None
+            names_zig = re.search(r"\bziglang\b", rest, re.I)
+            file_zig = False
+            if req_path and not req_path.startswith("$"):
+                try:
+                    file_zig = re.search(r"^\s*ziglang\b", open(req_path).read(), re.I | re.M) is not None
+                except OSError:
+                    file_zig = "ziglang" in req_path
+            if names_zig and not req_path:
+                zig_checked += 1
+                zig_installs += 1
+                note(
+                    f"{path}:{lineno} zig installed by name: {line.strip()}",
+                    "    zig must come from a hash-pinned requirements file",
+                    "    (pip install --require-hashes -r <file>), so pip refuses any",
+                    "    bytes other than the ones the file names.",
+                )
+            elif file_zig or (names_zig and req_path):
+                zig_checked += 1
+                zig_installs += 1
+                faults = []
+                if "--require-hashes" not in rest:
+                    faults.append("this zig install needs --require-hashes")
+                if req_path.startswith("$"):
+                    faults.append(f"the requirements file is named by a variable ({req_path}); name it literally so it can be read")
+                else:
+                    faults += zig_requirements_faults(req_path)
+                for f in faults:
+                    note(
+                        f"{path}:{lineno} zig floats: {line.strip()}",
+                        f"    {f}.",
+                    )
+            continue
+        if re.search(r"\bcargo\s+install\b.*\bcargo-zigbuild\b", line):
+            zigbuild_installs += 1
+            continue
+        if re.search(r"\bzigbuild\b", line):
+            zigbuild_runs.append(lineno)
+    if zigbuild_runs:
+        zig_checked += 1
+        first = zigbuild_runs[0]
+        if zig_installs == 0:
+            note(
+                f"{path}:{first} cargo zigbuild runs with no pinned zig installed in this file",
+                "    install zig with pip install --require-hashes -r <file pinning ziglang==X.Y.Z>.",
+            )
+        if zigbuild_installs == 0:
+            note(
+                f"{path}:{first} cargo zigbuild runs with no pinned cargo-zigbuild installed in this file",
+                "    install it with cargo install cargo-zigbuild --version X.Y.Z --locked.",
+            )
+
 # --- the runner image ------------------------------------------------------
 #
 # A rolling image label is the same fault one layer out, and it is the layer a
@@ -228,7 +373,7 @@ if problems:
     sys.exit(1)
 
 print(
-    f"{checked} tool install(s) and {runners} runner label(s) across "
+    f"{checked} tool install(s), {zig_checked} zig check(s) and {runners} runner label(s) across "
     f"{len(WORKFLOWS)} workflow file(s), every one pinned."
 )
 PY
