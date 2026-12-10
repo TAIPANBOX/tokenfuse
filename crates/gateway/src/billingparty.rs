@@ -36,9 +36,17 @@ pub const OPENAI: &str = "OpenAI";
 pub const OPENROUTER: &str = "OpenRouter";
 
 /// AWS's domains, each a suffix a host must end with at a label: the classic
-/// endpoints, China's, and `api.aws`, where the dual-stack endpoints and Bedrock's
-/// OpenAI-compatible `bedrock-mantle.<region>.api.aws` live.
-const AWS_SUFFIXES: &[&str] = &[".amazonaws.com", ".amazonaws.com.cn", ".api.aws"];
+/// endpoints, China's, the European Sovereign Cloud's (`amazonaws.eu`), and
+/// `api.aws`, where the dual-stack endpoints and Bedrock's OpenAI-compatible
+/// `bedrock-mantle.<region>.api.aws` live. A custom domain, a CNAME, a proxy or
+/// an IP address in front of Bedrock is none of these and needs
+/// [`OVERRIDE_VAR`].
+const AWS_SUFFIXES: &[&str] = &[
+    ".amazonaws.com",
+    ".amazonaws.com.cn",
+    ".amazonaws.eu",
+    ".api.aws",
+];
 
 /// Azure's AI endpoints, each a suffix a host must end with at a label.
 const AZURE_SUFFIXES: &[&str] = &[
@@ -209,6 +217,8 @@ mod tests {
             // under api.aws (review of #580: R0 listed models on bedrock-mantle).
             "https://bedrock-mantle.eu-central-1.api.aws/v1/chat/completions",
             "https://bedrock-runtime.eu-central-1.api.aws/openai/v1/chat/completions",
+            // The AWS European Sovereign Cloud.
+            "https://bedrock-runtime.eusc-de-east-1.amazonaws.eu/openai/v1/chat/completions",
         ] {
             assert_eq!(from_upstream_url(url), Some(AWS), "{url}");
         }
@@ -246,6 +256,8 @@ mod tests {
             "https://bedrock.example.com/openai/v1/chat/completions",
             "https://s3.eu-central-1.amazonaws.com/x",
             "https://s3.eu-central-1.api.aws/x",
+            "https://s3.eusc-de-east-1.amazonaws.eu/x",
+            "https://llm.corp.example/openai/v1/chat/completions",
             "https://api.aws.evil.example/bedrock-runtime",
             "https://bedrock-runtime.api.aws.evil.example/v1",
             "https://amazonaws.com.evil.example/bedrock-runtime",

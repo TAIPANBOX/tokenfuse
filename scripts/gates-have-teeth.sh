@@ -1680,13 +1680,15 @@ run_case "dated: the dropped schedule's note names no rerouted id" fail \
 
 # --- invariant 158: the cloud that invoices a call, and its reasoning -------
 #
-# Not a scripts/*.sh gate: held by cargo test. Nineteen mutants, each silent
+# Not a scripts/*.sh gate: held by cargo test. Twenty-one mutants, each silent
 # on an invoice row or on the reasoning a row reports. The seller: the
 # export reading ProviderName off the model again, a Bedrock host not
 # recognized, a look-alike host taken for AWS, the sink not stamping, a
 # Bedrock geography read as the vendor, an unusable override accepted; and
 # from the review of #580: a Bedrock host under api.aws not recognized, the
-# invoice issuer named apart ignored, and serve never wrapping the sink. The
+# invoice issuer named apart ignored, serve never wrapping the sink, the
+# European Sovereign Cloud's suffix dropped, and an unrecognized upstream
+# said only at info. The
 # reasoning: the estimate never applied, an estimate over a reported count,
 # an estimate not marked as one, streamed pieces not joined, tool-call text
 # counted as reasoning, the share rounded down, the trace calling an estimate
@@ -1726,6 +1728,16 @@ run_case "seller: a Bedrock host under api.aws is not recognized" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
 	"$(py 'edit("crates/gateway/src/billingparty.rs", "\".amazonaws.com.cn\", \".api.aws\"]", "\".amazonaws.com.cn\"]")')" \
 	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
+
+run_case "seller: the European Sovereign Cloud is not recognized" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    \".amazonaws.eu\",\n", "")')" \
+	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
+
+run_case "seller: an unrecognized upstream is said only at info" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_rows_name_aws_and_their_reasoning::an_unrecognized_upstream_is_warned_about_at_startup" \
+	"$(py 'edit("crates/gateway/src/main.rs", "                tracing::warn!(\n                    %host,", "                tracing::info!(\n                    %host,")')" \
+	"an_unrecognized_upstream_is_warned_about_at_startup ... FAILED"
 
 run_case "seller: the invoice issuer named apart is ignored" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \

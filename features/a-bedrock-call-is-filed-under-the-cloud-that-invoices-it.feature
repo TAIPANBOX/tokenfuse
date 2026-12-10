@@ -35,6 +35,7 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   Scenario: The seller comes from the upstream's host
     Then a Bedrock host, its FIPS twin and a VPC endpoint name AWS
     And so do Bedrock's OpenAI-compatible Mantle host and a dual-stack runtime host under api.aws
+    And so does a Bedrock host in the AWS European Sovereign Cloud
 
   # @test:the_other_clouds_and_the_vendors_are_named_by_their_hosts
   Scenario: The same mechanism names the other clouds
@@ -44,6 +45,11 @@ Feature: A call through a cloud marketplace is filed under the cloud that invoic
   Scenario: A host that only looks like a cloud names nobody
     Then a local proxy or a look-alike domain names no seller
     And a non-Bedrock host under api.aws, or api.aws inside another domain, names none either
+
+  # @test:an_unrecognized_upstream_is_warned_about_at_startup
+  Scenario: An upstream whose host names no seller is warned about
+    Given the upstream is a custom domain and no seller is configured
+    Then the gateway warns at startup, naming the host and TOKENFUSE_UPSTREAM_PROVIDER
 
   # @test:the_operators_name_wins_and_a_bad_one_is_refused
   Scenario: The operator can name the seller, and a name that cannot sit on an invoice is refused

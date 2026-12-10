@@ -507,7 +507,9 @@ struct ReasoningText {
 
 /// A non-empty string field of a message, or `None`.
 fn text_field<'a>(m: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    m.get(key).and_then(|r| r.as_str()).filter(|r| !r.is_empty())
+    m.get(key)
+        .and_then(|r| r.as_str())
+        .filter(|r| !r.is_empty())
 }
 
 /// Characters, not bytes: the split is by share of text, and a byte count would weigh a
@@ -532,8 +534,8 @@ impl ReasoningText {
                 }
                 // One separate field per message, never the sum: some servers copy the
                 // reasoning into `reasoning` beside `reasoning_content`.
-                let side = text_field(m, "reasoning_content")
-                    .or_else(|| text_field(m, "reasoning"));
+                let side =
+                    text_field(m, "reasoning_content").or_else(|| text_field(m, "reasoning"));
                 if let Some(r) = side {
                     self.side_reasoning = self.side_reasoning.saturating_add(char_count(r));
                 }

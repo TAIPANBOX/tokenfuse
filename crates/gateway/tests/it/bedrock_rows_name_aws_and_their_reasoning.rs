@@ -386,6 +386,47 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// An upstream whose host names no seller (a custom domain, a proxy, an IP
+/// address) is said at startup as a warning naming the host and the variable
+/// that fixes it, because every row then names the model's vendor.
+#[test]
+fn an_unrecognized_upstream_is_warned_about_at_startup() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
+        .env("TOKENFUSE_PROFILE", "observe")
+        .env(
+            "TOKENFUSE_UPSTREAM",
+            "http://llm.corp.example:4000/v1/chat/completions",
+        )
+        .env("TOKENFUSE_WIRE", "openai")
+        .env("TOKENFUSE_ADDR", "127.0.0.1:0")
+        .env_remove("TOKENFUSE_UPSTREAM_PROVIDER")
+        .env_remove("TOKENFUSE_DATA_DIR")
+        .env_remove("TOKENFUSE_CLIENT_KEYS")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the gateway starts");
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.contains("TOKENFUSE_UPSTREAM_PROVIDER") || line.contains("listening") {
+                tx.send(line).ok();
+            }
+        }
+    });
+    let first = rx.recv_timeout(CEILING);
+    child.kill().ok();
+    child.wait().ok();
+    let first = first.expect("the gateway logged before listening");
+    assert!(
+        first.contains("WARN")
+            && first.contains("llm.corp.example")
+            && first.contains("TOKENFUSE_UPSTREAM_PROVIDER"),
+        "{first}"
+    );
+}
+
 /// A seller name nobody can put on an invoice row stops the gateway, naming the
 /// variable, before it listens.
 #[test]

@@ -1017,10 +1017,23 @@ async fn serve() {
             Some(name)
         }
         Ok(None) => {
-            tracing::info!(
-                "the upstream's seller is not one this gateway recognizes; the FOCUS export names \
-                 the model's vendor (set TOKENFUSE_UPSTREAM_PROVIDER to name it)"
-            );
+            // Invariant 158: an upstream this gateway does not recognize (a custom domain, a
+            // CNAME, a proxy, an IP address) leaves every row naming the model's vendor as
+            // seller and invoice issuer, which is wrong when a cloud sells it. Said loudly,
+            // naming the host, unless there is no upstream at all (the stub).
+            if let Some(url) = upstream_url.as_deref() {
+                let host = reqwest::Url::parse(url.trim())
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_string))
+                    .unwrap_or_else(|| "an unparsable URL".to_string());
+                tracing::warn!(
+                    %host,
+                    "TOKENFUSE_UPSTREAM's host is not one this gateway recognizes as a seller; \
+                     the FOCUS export names the model's vendor as ProviderName and \
+                     InvoiceIssuerName. Behind a custom domain, a CNAME, a proxy or an IP \
+                     address in front of a cloud, set TOKENFUSE_UPSTREAM_PROVIDER"
+                );
+            }
             None
         }
         Err(e) => {
