@@ -8397,6 +8397,110 @@ pub(crate) mod tests {
         assert_eq!(json["error"]["type"], "loop_detected");
     }
 
+    /// A body of `filler` characters of user text, so its length (and the
+    /// input-size history the growth detector reads) is the test's to choose.
+    fn padded_body(filler: usize, stream: bool) -> String {
+        format!(
+            r#"{{"model":"test-model","max_tokens":100,"stream":{stream},"messages":[{{"role":"user","content":"{}"}}]}}"#,
+            "x".repeat(filler)
+        )
+    }
+
+    /// Three calls on one run, each at least twice the size of the one before,
+    /// in shadow mode with the context-growth detector on: the third trips it.
+    async fn growing_run(st: &AppState, run: &str, stream: bool) -> Response {
+        let mut last = None;
+        for filler in [400, 1_200, 4_000] {
+            let req = Request::post("/v1/messages")
+                .header("x-fuse-run-id", run)
+                .header("x-fuse-budget-usd", "5.0")
+                .body(Body::from(padded_body(filler, stream)))
+                .unwrap();
+            last = Some(call(st.clone(), req).await);
+        }
+        last.unwrap()
+    }
+
+    fn shadow_state_watching_context_growth(provider: StubProvider) -> AppState {
+        use tokenfuse_core::{AnomalyConfig, Growth};
+        let mut st = state(Mode::Shadow, provider);
+        st.policy = Arc::new(Policy {
+            mode: Mode::Shadow,
+            anomalies: AnomalyConfig {
+                context_growth: Some(Growth {
+                    factor: 2.0,
+                    consecutive: 2,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        st
+    }
+
+    /// Invariant 161's neighbour, measured 2026-12-10 (home-lab wave A): the
+    /// growth detector's reason reads "context grew ≥2.0x ...", `≥` is not
+    /// legal in a header value, and shadow mode puts that reason in
+    /// `x-fuse-would-block`, so `Response::builder` failed and the `expect`
+    /// after it panicked, after the provider had been paid.
+    #[tokio::test]
+    async fn a_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_not_a_panic() {
+        let st = shadow_state_watching_context_growth(StubProvider::default());
+        let resp = growing_run(&st, "run-growth", false).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let note = resp
+            .headers()
+            .get("x-fuse-would-block")
+            .expect("the shadow would-block is named on the answer")
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(note.contains("context grew >=2.0x for 2"), "{note}");
+        assert!(note.is_ascii(), "{note}");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_shadow_would_block_reason_with_a_non_ascii_sign_is_a_header_too() {
+        let st = shadow_state_watching_context_growth(StubProvider {
+            sse: true,
+            ..StubProvider::default()
+        });
+        let resp = growing_run(&st, "run-growth-stream", true).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let note = resp
+            .headers()
+            .get("x-fuse-would-block")
+            .expect("the shadow would-block is named on the answer")
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(note.contains("context grew >=2.0x for 2"), "{note}");
+    }
+
+    /// Enforce keeps the sign in the JSON body, where UTF-8 is legal, and the
+    /// answer is the same 402 it always was.
+    #[tokio::test]
+    async fn an_enforced_growth_block_keeps_its_reason_in_the_body() {
+        use tokenfuse_core::{AnomalyConfig, Growth};
+        let mut st = state(Mode::Enforce, StubProvider::default());
+        st.policy = Arc::new(Policy {
+            mode: Mode::Enforce,
+            anomalies: AnomalyConfig {
+                context_growth: Some(Growth {
+                    factor: 2.0,
+                    consecutive: 2,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let resp = growing_run(&st, "run-growth-enforce", false).await;
+        assert_eq!(resp.status(), StatusCode::PAYMENT_REQUIRED);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(body.contains("context grew"), "{body}");
+    }
+
     #[tokio::test]
     async fn client_cancel_midstream_still_settles() {
         use futures::StreamExt;
