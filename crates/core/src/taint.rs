@@ -1716,6 +1716,13 @@ mod tests {
                     name: "fetch_url".into(),
                     args: ToolArgs::Parsed(json!({"url": "https://b"}))
                 },
+                // Invariant 160: an OpenAI entry no shape names is judged under
+                // the empty name, as the streamed hold already judged it, rather
+                // than skipped. This test expected it skipped until 2026-12-10.
+                ToolCall {
+                    name: String::new(),
+                    args: ToolArgs::Parsed(json!({}))
+                },
                 ToolCall {
                     name: "browse".into(),
                     args: ToolArgs::Unreadable("not json".into())
