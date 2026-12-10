@@ -249,6 +249,4956 @@
   },
   "generated_by": "tokenfuse constants (crates/gateway/src/constants.rs)",
   "price_book": {
+    "answers": [
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "amazon.nova-2-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "amazon.nova-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "amazon.nova-micro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "amazon.nova-pro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-haiku-4-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-haiku-4-5-20251001-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-4-5-20251101-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-4-7",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-4-8",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-sonnet-4-6",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-fable-5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-fable-5.1",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-fable-5.2",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-haiku-5.5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-4.5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-4.6",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-4.7",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-4.8",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-opus-5.5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-sonnet-4.6",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-sonnet-5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "anthropic/claude-sonnet-5.5",
+        "platform": "openrouter-anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "apac.anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "au.anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-fable-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-fable-5-1",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-fable-5-2",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "lifecycle": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "model": "claude-haiku",
+        "platform": "illustrative",
+        "schedule": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-haiku-4-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-haiku-4-5-20251001",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models"
+          }
+        },
+        "model": "claude-haiku-4-5@20251001",
+        "platform": "google-cloud-claude",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-haiku-5-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-4-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-4-5-20251101",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models"
+          }
+        },
+        "model": "claude-opus-4-5@20251101",
+        "platform": "google-cloud-claude",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-4-6",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-4-7",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-4-8",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-opus-5-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "lifecycle": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "model": "claude-sonnet",
+        "platform": "illustrative",
+        "schedule": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Anthropic's list of minimum cacheable prompt lengths does not name this model",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-sonnet-4-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Anthropic's list of minimum cacheable prompt lengths does not name this model",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-sonnet-4-5-20250929",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Anthropic's list of minimum cacheable prompt lengths does not name this model",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models"
+          }
+        },
+        "model": "claude-sonnet-4-5@20250929",
+        "platform": "google-cloud-claude",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-sonnet-4-6",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-sonnet-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-sonnet-5-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "DeepSeek caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/guides/kv_cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        },
+        "model": "deepseek-flash",
+        "platform": "deepseek",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "DeepSeek caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/guides/kv_cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        },
+        "model": "deepseek-v4-flash",
+        "platform": "deepseek",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "DeepSeek caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/guides/kv_cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        },
+        "model": "deepseek-v4-flash-vision-exp",
+        "platform": "deepseek",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "DeepSeek caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/guides/kv_cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        },
+        "model": "deepseek-v4-pro",
+        "platform": "deepseek",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://api-docs.deepseek.com/quick_start/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.amazon.nova-2-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.amazon.nova-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.amazon.nova-micro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.amazon.nova-pro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-opus-4-5-20251101-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-sonnet-4-6",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "eu.anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-2.5-flash",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-2.5-flash-lite",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-2.5-pro",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.1-flash-lite",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.1-pro-preview",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.5-flash",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.5-flash-lite",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.6-flash",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.7-flash",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-3.8-flash",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-4-argon",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-4-carbon",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-4-hydrogen",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/deprecations"
+          }
+        },
+        "model": "gemini-4-neon",
+        "platform": "gemini-api",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aistudio.google.com/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Z.ai caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/capabilities/cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/overview/pricing"
+          }
+        },
+        "model": "glm-5.1",
+        "platform": "zai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/overview/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Z.ai caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/capabilities/cache"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/overview/pricing"
+          }
+        },
+        "model": "glm-5.3",
+        "platform": "zai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.z.ai/guides/overview/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.amazon.nova-2-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-sonnet-4-6",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "global.anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-2.5-flash",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-2.5-flash-lite",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-2.5-pro",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.1-flash-lite",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.1-pro-preview",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.5-flash",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.5-flash-lite",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.6-flash",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.7-flash",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.8-flash",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-3.8-flash-cyber",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-4-argon",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-4-carbon",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-4-hydrogen",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions"
+          }
+        },
+        "model": "google/gemini-4-neon",
+        "platform": "vertex-ai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "lifecycle": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        },
+        "model": "gpt",
+        "platform": "illustrative",
+        "schedule": {
+          "note": "an illustrative row that names no platform: no vendor page answers for it",
+          "source": null
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-4.1",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-4.1-mini",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-4.1-nano",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-4o",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-4o-mini",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.4",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.4-mini",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.5",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.6-luna",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.6-sol",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-5.6-terra",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6-astra",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6-luna",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6-sol",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6.1-sol",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6.1-terra",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6.2-astra",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6.2-sol",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-sonnet-4-6",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "jp.anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Moonshot caches automatically and names no minimum prompt length",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.kimi.ai/docs/guide/use-context-caching-feature-of-kimi-api"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.kimi.ai/docs/models"
+          }
+        },
+        "model": "kimi-k3",
+        "platform": "moonshot",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://platform.kimi.ai/docs/pricing/chat"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "o1",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "openai.gpt-oss-120b",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "openai.gpt-oss-120b-1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "openai.gpt-oss-20b",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "openai.gpt-oss-20b-1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-4.1",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-4.1-mini",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-4.1-nano",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-4o",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": "OpenRouter lists no expiration date, but the model's own vendor has announced its retirement: see the same model's row on its own platform",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-4o-mini",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.4",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.4-mini",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.5",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.6-luna",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.6-sol",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.6-terra",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6-astra",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6-luna",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6-sol",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6.1-sol",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6.1-terra",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6.2-astra",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6.2-sol",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/o1",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-fable-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-fable-5-1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-fable-5-2",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-haiku-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-opus-4-5-20251101-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-opus-4-6-v1",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-opus-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-opus-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it",
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-sonnet-4-6",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-sonnet-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.anthropic.claude-sonnet-5-5",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      }
+    ],
     "cache_floor": [
       {
         "min_prompt_tokens": 1000,
@@ -1136,12 +6086,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "anthropic.claude-opus-4-5-20251101-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "anthropic.claude-opus-5-5",
+        "retires_on": "2027-05-23",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1184,12 +6134,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "anthropic.claude-sonnet-4-5-20250929-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "anthropic.claude-sonnet-5-5",
+        "retires_on": "2027-04-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1472,12 +6422,12 @@
         "status": "retires"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "claude-opus-4-5@20251101",
         "replacement": null,
-        "retires_on": null,
+        "retires_on": "2027-01-22",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1530,7 +6480,7 @@
       {
         "after": "refused",
         "model": "claude-sonnet-4-5",
-        "replacement": null,
+        "replacement": "claude-sonnet-5-5",
         "retires_on": "2026-11-30",
         "served_by": null,
         "status": "retires"
@@ -1538,18 +6488,18 @@
       {
         "after": "refused",
         "model": "claude-sonnet-4-5-20250929",
-        "replacement": null,
+        "replacement": "claude-sonnet-5-5",
         "retires_on": "2026-11-30",
         "served_by": null,
         "status": "retires"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "claude-sonnet-4-5@20250929",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "claude-sonnet-4-6",
+        "retires_on": "2026-12-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1680,12 +6630,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "eu.anthropic.claude-opus-4-5-20251101-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "eu.anthropic.claude-opus-5-5",
+        "retires_on": "2027-05-23",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1712,12 +6662,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "eu.anthropic.claude-sonnet-5-5",
+        "retires_on": "2027-04-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1768,11 +6718,11 @@
         "status": "retires"
       },
       {
-        "after": "served_by",
+        "after": "refused",
         "model": "gemini-3.1-flash-lite",
-        "replacement": null,
+        "replacement": "gemini-3.5-flash-lite",
         "retires_on": "2027-05-07",
-        "served_by": "gemini-3.5-flash-lite",
+        "served_by": null,
         "status": "retires"
       },
       {
@@ -1920,12 +6870,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "global.anthropic.claude-opus-4-5-20251101-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "global.anthropic.claude-opus-5-5",
+        "retires_on": "2027-05-23",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -1952,12 +6902,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "global.anthropic.claude-sonnet-5-5",
+        "retires_on": "2027-04-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -2130,7 +7080,7 @@
       {
         "after": "refused",
         "model": "gpt-4.1-nano",
-        "replacement": null,
+        "replacement": "gpt-5.6-luna",
         "retires_on": "2026-10-23",
         "served_by": null,
         "status": "retires"
@@ -2312,12 +7262,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "jp.anthropic.claude-sonnet-5-5",
+        "retires_on": "2027-04-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -2354,7 +7304,7 @@
       {
         "after": "refused",
         "model": "o1",
-        "replacement": null,
+        "replacement": "gpt-5.6-sol",
         "retires_on": "2026-10-23",
         "served_by": null,
         "status": "retires"
@@ -2536,12 +7486,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "openai/o1",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "openai/gpt-5.6-sol",
+        "retires_on": "in-effect",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -2584,12 +7534,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "us.anthropic.claude-opus-4-5-20251101-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "us.anthropic.claude-opus-5-5",
+        "retires_on": "2027-05-23",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -2616,12 +7566,12 @@
         "status": "not_announced"
       },
       {
-        "after": null,
+        "after": "refused",
         "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        "replacement": null,
-        "retires_on": null,
+        "replacement": "us.anthropic.claude-sonnet-5-5",
+        "retires_on": "2027-04-08",
         "served_by": null,
-        "status": "not_announced"
+        "status": "retires"
       },
       {
         "after": null,
@@ -3915,28 +8865,28 @@
         "output_per_mtok_microusd": 2750000
       },
       {
-        "cache_read_per_mtok_microusd": 165000,
-        "cache_write_1h_per_mtok_microusd": 1650000,
-        "cache_write_per_mtok_microusd": 1650000,
-        "input_per_mtok_microusd": 1650000,
+        "cache_read_per_mtok_microusd": 82500,
+        "cache_write_1h_per_mtok_microusd": 825000,
+        "cache_write_per_mtok_microusd": 825000,
+        "input_per_mtok_microusd": 825000,
         "model": "google/gemini-3.6-flash",
-        "output_per_mtok_microusd": 8250000
+        "output_per_mtok_microusd": 4125000
       },
       {
-        "cache_read_per_mtok_microusd": 165000,
-        "cache_write_1h_per_mtok_microusd": 1650000,
-        "cache_write_per_mtok_microusd": 1650000,
-        "input_per_mtok_microusd": 1650000,
+        "cache_read_per_mtok_microusd": 82500,
+        "cache_write_1h_per_mtok_microusd": 825000,
+        "cache_write_per_mtok_microusd": 825000,
+        "input_per_mtok_microusd": 825000,
         "model": "google/gemini-3.7-flash",
-        "output_per_mtok_microusd": 8250000
+        "output_per_mtok_microusd": 4125000
       },
       {
-        "cache_read_per_mtok_microusd": 165000,
-        "cache_write_1h_per_mtok_microusd": 1650000,
-        "cache_write_per_mtok_microusd": 1650000,
-        "input_per_mtok_microusd": 1650000,
+        "cache_read_per_mtok_microusd": 82500,
+        "cache_write_1h_per_mtok_microusd": 825000,
+        "cache_write_per_mtok_microusd": 825000,
+        "input_per_mtok_microusd": 825000,
         "model": "google/gemini-3.8-flash",
-        "output_per_mtok_microusd": 8250000
+        "output_per_mtok_microusd": 4125000
       },
       {
         "cache_read_per_mtok_microusd": 165000,
@@ -5164,25 +10114,10 @@
       },
       {
         "model": "gemini-3.1-flash-lite",
-        "price_ends": "2027-05-06",
-        "status": "follows",
-        "steps": [
-          {
-            "from": "2027-05-07",
-            "long_context": null,
-            "rates": {
-              "cache_read_per_mtok_microusd": 30000,
-              "cache_write_1h_per_mtok_microusd": 300000,
-              "cache_write_per_mtok_microusd": 300000,
-              "input_per_mtok_microusd": 300000,
-              "output_per_mtok_microusd": 2500000
-            },
-            "vendor_time_zone": null,
-            "window_ends_utc": "2027-05-07T12:00:00Z",
-            "window_starts_utc": "2027-05-06T10:00:00Z"
-          }
-        ],
-        "via": "gemini-3.5-flash-lite"
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
       },
       {
         "model": "gemini-3.1-pro-preview",
@@ -5477,23 +10412,68 @@
       },
       {
         "model": "google/gemini-3.6-flash",
-        "price_ends": null,
-        "status": "not_announced",
-        "steps": [],
+        "price_ends": "2026-12-31",
+        "status": "steps",
+        "steps": [
+          {
+            "from": "2027-01-01",
+            "long_context": null,
+            "rates": {
+              "cache_read_per_mtok_microusd": 165000,
+              "cache_write_1h_per_mtok_microusd": 1650000,
+              "cache_write_per_mtok_microusd": 1650000,
+              "input_per_mtok_microusd": 1650000,
+              "output_per_mtok_microusd": 8250000
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
+          }
+        ],
         "via": null
       },
       {
         "model": "google/gemini-3.7-flash",
-        "price_ends": null,
-        "status": "not_announced",
-        "steps": [],
+        "price_ends": "2026-12-31",
+        "status": "steps",
+        "steps": [
+          {
+            "from": "2027-01-01",
+            "long_context": null,
+            "rates": {
+              "cache_read_per_mtok_microusd": 165000,
+              "cache_write_1h_per_mtok_microusd": 1650000,
+              "cache_write_per_mtok_microusd": 1650000,
+              "input_per_mtok_microusd": 1650000,
+              "output_per_mtok_microusd": 8250000
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
+          }
+        ],
         "via": null
       },
       {
         "model": "google/gemini-3.8-flash",
-        "price_ends": null,
-        "status": "not_announced",
-        "steps": [],
+        "price_ends": "2026-12-31",
+        "status": "steps",
+        "steps": [
+          {
+            "from": "2027-01-01",
+            "long_context": null,
+            "rates": {
+              "cache_read_per_mtok_microusd": 165000,
+              "cache_write_1h_per_mtok_microusd": 1650000,
+              "cache_write_per_mtok_microusd": 1650000,
+              "input_per_mtok_microusd": 1650000,
+              "output_per_mtok_microusd": 8250000
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
+          }
+        ],
         "via": null
       },
       {
