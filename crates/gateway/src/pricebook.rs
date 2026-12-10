@@ -879,8 +879,11 @@ const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
 const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::Tokens(1_000);
 
 /// The minimum cacheable prompt (invariant 155) of every Gemini id in
-/// [`GEMINI_API`] and [`GEMINI`], in tokens. A prompt below it is never cached
-/// on that platform.
+/// [`GEMINI_API`] and [`GEMINI`], in tokens, as Google writes it. The Gemini
+/// API caches 3.8 Flash below it: on 2026-12-10 every repeated prompt from
+/// 2,540 tokens up, all but its last 2,030 to 2,041 tokens. The book keeps
+/// the written figure; `tokenfuse cache-floor` prices the measured behaviour
+/// (`cachefloor::implicit_cache`).
 ///
 /// - **Gemini API**: <https://ai.google.dev/gemini-api/docs/caching>, which
 ///   redirects to <https://aistudio.google.com/docs/caching>, read 2026-12-09:
@@ -1137,6 +1140,12 @@ enum Then {
 ///   price. `gemini-2.5-pro` and `gemini-2.5-flash` were shut down on
 ///   2026-12-01; their rows already carry the replacement's rate, so the step
 ///   changes the figure only through the replacement's own dated price.
+///   A project created after the shutdown is not rerouted: on 2026-12-10 a
+///   new project's call to `gemini-2.5-pro` got HTTP 404, "no longer
+///   available to new users", naming `gemini-3.8-flash`
+///   (`@measured Gemini API, one new project, 2026-12-10`). The book prices
+///   the reroute an older project gets, the dearer of the two outcomes; a
+///   refused call bills nothing.
 ///   `gemini-3.1-flash-lite` is a shutdown, not a reroute: once shut down,
 ///   "it is completely turned off" (from 2027-05-07), with `gemini-3.5-flash-lite` the
 ///   recommended replacement (until 2026-12-10 the book had it served by
@@ -1530,6 +1539,12 @@ pub struct RowAnswers {
     pub schedule: Answer,
     pub lifecycle: Answer,
     pub cache_floor: Answer,
+    /// How the platform caches where it does more than the floor its page
+    /// writes (invariant 155: the Gemini API caches below it), with where
+    /// that comes from; absent for every other row. `cache_floor` stays the
+    /// vendor's written answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_caches: Option<crate::cachefloor::ImplicitCache>,
 }
 
 /// What a row with no cache-floor number answers on the Claude API's and
@@ -1722,6 +1737,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
             schedule: none,
             lifecycle: none,
             cache_floor: none,
+            platform_caches: None,
         });
     }
     let name = platform_of(id)?;
@@ -1739,6 +1755,9 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
     };
     let retires = |up: String| matches!(book.lifecycle(&up), Some(Lifecycle::Retires(_)));
     let unannounced = matches!(book.lifecycle(id), Some(Lifecycle::NotAnnounced));
+    // What the platform caches, judged by the model that ends up serving
+    // the id (invariant 155).
+    let served = book.served_by_at(id, i64::MAX);
     let lifecycle = if unannounced && upstream_of(id).is_some_and(retires) {
         Answer {
             note: Some(UPSTREAM_RETIRES),
@@ -1752,6 +1771,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
         schedule: read(p.prices),
         lifecycle,
         cache_floor,
+        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().unwrap_or(id)),
     })
 }
 
@@ -2941,6 +2961,37 @@ mod tests {
             assert_eq!(at(open), Some(Microusd(1_650_000)), "{id}");
             assert_eq!(at(close - 1), Some(Microusd(1_650_000)), "{id}");
             assert_eq!(at(close), Some(Microusd(1_650_000)), "{id}");
+        }
+    }
+
+    /// Invariant 155 beside 161: a Gemini API row whose platform caches below
+    /// the floor its page writes publishes how it caches beside that floor,
+    /// and from where: 3.8 Flash and the ids it serves as measured, Gemini 4
+    /// as its page states. Vertex AI's 3.8 Flash and every other row publish
+    /// nothing more than the floor.
+    #[test]
+    fn a_row_publishes_how_its_platform_caches_beside_the_written_floor() {
+        let book = default_price_book();
+        for id in ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-2.5-pro"] {
+            let ic = answers(&book, id).unwrap().platform_caches;
+            let ic = ic.unwrap_or_else(|| panic!("{id}: no platform cache"));
+            assert_eq!(
+                (ic.from_prompt_tokens, ic.uncached_tail_tokens),
+                (2_540, 2_030)
+            );
+            assert!(ic.source.starts_with("measured"), "{id}: {}", ic.source);
+        }
+        let carbon = answers(&book, "gemini-4-carbon").unwrap().platform_caches;
+        let carbon = carbon.expect("gemini-4-carbon: no platform cache");
+        assert_eq!(carbon.uncached_tail_tokens, 2_050);
+        assert!(carbon.source.starts_with("https://"), "{}", carbon.source);
+        for id in [
+            "google/gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "claude-opus-5-5",
+            "gpt",
+        ] {
+            assert_eq!(answers(&book, id).unwrap().platform_caches, None, "{id}");
         }
     }
 

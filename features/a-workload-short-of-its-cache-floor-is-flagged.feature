@@ -190,7 +190,19 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given a day of 2,900-token prompts at 9.5 calls a second to gemini-3.8-flash and to gemini-2.5-pro, dated 2027-01-12, with 1,400 tokens of each assumed uncached
     When the cache-floor report reads the trace
     Then each call is priced at 3.8 Flash's rate from 2027-01-01, 1.50 in and 0.15 cached
-    And each workload saves $489,915.796608 a year, twice what December's 0.75 gives
+    And the Gemini API is taken to cache all but the last 2,030 tokens of each prompt, as it was measured doing
+    And each workload loses $116,722.525392 a year by padding, so the report says padding does not pay
+
+  # @test:a_platform_that_caches_below_the_floor_is_priced_as_it_caches
+  # @test:the_platform_caches_of_the_gemini_api_are_named
+  # @test:a_padded_gemini_4_read_leaves_its_trailing_window_uncached
+  Scenario: A platform that caches below the floor it writes is priced as it caches
+    Given Google writes 4,096 tokens as the minimum for Gemini 3, and on 2026-12-10 the Gemini API cached repeated 3.8 Flash prompts from 2,540 tokens up, all but their last 2,030 or so
+    When the cache-floor report prices a call that finds its prefix still cached
+    Then today's cost leaves only that trailing window at the input rate, and the padded call keeps the same window uncached
+    And a call whose own counters show more cached is priced by its counters
+    And Gemini 4 on the Gemini API keeps the trailing 2,050-token window its caching page states
+    And the price book keeps the floor Google writes, and the report names the platform behaviour it priced
 
   # @test:each_call_is_priced_at_its_own_date_and_by_what_serves_it
   # @test:a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day
@@ -212,3 +224,19 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given calls at 0, 299 and 302 seconds on a 5-minute platform
     When the report judges them
     Then the second and the third read the prefix, because the second refreshed it
+
+  # @test:a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after
+  Scenario: A trace taken before a known rate change names it and prices the year after it
+    Given a December trace of calls to gemini-3.6-flash, whose rate doubles on 2027-01-01
+    When the report scales the workload to a year
+    Then it gives the year at December's rates, 5.808318 dollars
+    And it names 2027-01-01 and the year at the rates from that day, 11.616636 dollars
+    And a trace taken after the step names no change
+
+  # @test:a_row_publishes_how_its_platform_caches_beside_the_written_floor
+  Scenario: The price book publishes how the Gemini API caches beside the floor its page writes
+    Given gemini-3.8-flash, whose page writes a 4,096-token floor and which was measured caching from 2,540 tokens
+    When the price book publishes the row's answers
+    Then the cache floor stays the written 4,096
+    And beside it the row names what the platform caches, from 2,540 tokens with the last 2,030 uncached, as measured on 2026-12-10
+    And a Vertex AI row publishes the written floor alone

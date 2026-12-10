@@ -1425,6 +1425,26 @@ run_case "cache-floor: every padded call priced as a read" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.max(i64::MAX)")')" \
 	"a_sparse_workload_writes_on_every_call_and_padding_does_not_pay ... FAILED"
 
+run_case "cache-floor: the platform cache left out of what a call costs today" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        Some(ic) if reads && prompt >= ic.from_prompt_tokens => {", "        Some(ic) if reads && prompt > u64::MAX - ic.from_prompt_tokens => {")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: the platform model preferred to the counters" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_platform_that_caches_below_the_floor_is_priced_as_it_caches" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "            counted.min(own)", "            own")')" \
+	"a_platform_that_caches_below_the_floor_is_priced_as_it_caches ... FAILED"
+
+run_case "cache-floor: a padded read with no trailing window" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_padded_gemini_4_read_leaves_its_trailing_window_uncached" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let window = implicit.map_or(0, |ic| ic.uncached_tail_tokens);", "    let window = implicit.map_or(0, |_| 0);")')" \
+	"a_padded_gemini_4_read_leaves_its_trailing_window_uncached ... FAILED"
+
+run_case "cache-floor: the platform cache of the id, not of the model serving it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_platform_caches_of_the_gemini_api_are_named" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    implicit_cache(served.as_deref().unwrap_or(model))", "    implicit_cache(served.as_deref().map_or(model, |_| model))")')" \
+	"the_platform_caches_of_the_gemini_api_are_named ... FAILED"
+
 run_case "cache-floor: every padded call priced as a write" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dense_stream_reads_the_padded_prefix_on_every_call_but_the_first" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "c.ts_millis.saturating_sub(p) < ttl_millis", "c.ts_millis.saturating_sub(p) < ttl_millis.min(0)")')" \
@@ -1432,7 +1452,7 @@ run_case "cache-floor: every padded call priced as a write" fail \
 
 run_case "cache-floor: the uncached tail not cut to the prompt" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "dynamic.min(c.prompt_tokens())", "dynamic.max(c.prompt_tokens().min(0))")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let dynamic = dynamic.min(prompt);", "    let dynamic = dynamic.max(prompt.min(0));")')" \
 	"a_dynamic_tail_longer_than_the_prompt_is_cut_to_the_prompt ... FAILED"
 
 run_case "cache-floor: a 1-hour write priced at the 5-minute rate" fail \
@@ -1488,6 +1508,18 @@ run_case "cache-floor: the table's id cleaning reduced to spaces" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::every_hiding_or_field_forging_character_is_printed_as_a_question_mark" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let hidden = |c: char| is_hiding(c) || c.is_whitespace();", "    let hidden = |c: char| c.is_whitespace();")')" \
 	"every_hiding_or_field_forging_character_is_printed_as_a_question_mark ... FAILED"
+
+# A December trace scaled by December's rate past a step the book holds, and
+# a row that publishes its written floor without what its platform caches.
+run_case "cache-floor: the next rate change looked for before the trace" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let later = |d: &Day| d.earliest_millis() > after_millis;", "    let later = |d: &Day| d.earliest_millis() < after_millis;")')" \
+	"a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after ... FAILED"
+
+run_case "cache-floor: a row's platform cache judged by the id, not what serves it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::a_row_publishes_how_its_platform_caches_beside_the_written_floor" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().unwrap_or(id)),", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().map_or(id, |_| id)),")')" \
+	"a_row_publishes_how_its_platform_caches_beside_the_written_floor ... FAILED"
 
 # --- Bedrock eu-central-1 rows (invariant 79, 2026-12-09) ---------------------
 #
