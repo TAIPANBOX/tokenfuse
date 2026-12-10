@@ -666,7 +666,10 @@ mod tests {
                 "cache_floor": {"source": page("https://developers.openai.com/api/docs/guides/prompt-caching"),
                     "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings"}})
         );
-        assert_eq!(row("gemini-3.8-flash")["cache_floor"]["note"], serde_json::Value::Null);
+        assert_eq!(
+            row("gemini-3.8-flash")["cache_floor"]["note"],
+            serde_json::Value::Null
+        );
         assert_eq!(row("gpt")["platform"], "illustrative");
         assert_eq!(row("gpt")["schedule"]["source"], serde_json::Value::Null);
     }

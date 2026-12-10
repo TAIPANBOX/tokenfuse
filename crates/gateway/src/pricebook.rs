@@ -1251,11 +1251,7 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
         Some(Day::new(2026, 10, 23)),
         Then::Refused(Some("gpt-5.6-luna")),
     ),
-    (
-        "openai/o1",
-        None,
-        Then::Refused(Some("openai/gpt-5.6-sol")),
-    ),
+    ("openai/o1", None, Then::Refused(Some("openai/gpt-5.6-sol"))),
     (
         "claude-opus-4-5",
         Some(Day::new(2027, 1, 22)),
@@ -2912,7 +2908,11 @@ mod tests {
             ("glm-5.3", "zai"),
             ("gpt", "illustrative"),
         ] {
-            assert_eq!(answers(&book, id).map(|a| a.platform), Some(platform), "{id}");
+            assert_eq!(
+                answers(&book, id).map(|a| a.platform),
+                Some(platform),
+                "{id}"
+            );
         }
         assert_eq!(answers(&book, "no-such-model"), None);
     }
