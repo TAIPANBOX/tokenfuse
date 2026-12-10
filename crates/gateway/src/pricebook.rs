@@ -2585,8 +2585,8 @@ mod tests {
     }
 
     /// The retirements written out by hand from the vendors' pages read
-    /// 2026-12-09: `(id, date or None for in effect, served-by or None for a
-    /// refusal, replacement)`.
+    /// 2026-12-09 and 2026-12-10: `(id, date or None for in effect, served-by
+    /// or None for a refusal, replacement)`.
     #[test]
     fn retirements_are_the_vendors_written_out_by_hand() {
         let book = default_price_book();
@@ -2615,8 +2615,8 @@ mod tests {
             (
                 "gemini-3.1-flash-lite",
                 d(2027, 5, 7),
-                Some("gemini-3.5-flash-lite"),
                 None,
+                Some("gemini-3.5-flash-lite"),
             ),
             (
                 "gemini-4-argon",
@@ -2644,15 +2644,52 @@ mod tests {
             ),
             ("gpt-4o", d(2027, 1, 14), None, Some("gpt-6-luna")),
             ("gpt-4.1-mini", d(2027, 1, 14), None, Some("gpt-6-luna")),
-            ("o1", d(2026, 10, 23), None, None),
-            ("gpt-4.1-nano", d(2026, 10, 23), None, None),
+            ("o1", d(2026, 10, 23), None, Some("gpt-5.6-sol")),
+            ("gpt-4.1-nano", d(2026, 10, 23), None, Some("gpt-5.6-luna")),
+            ("openai/o1", None, None, Some("openai/gpt-5.6-sol")),
             (
                 "claude-opus-4-5",
                 d(2027, 1, 22),
                 None,
                 Some("claude-opus-5-5"),
             ),
-            ("claude-sonnet-4-5-20250929", d(2026, 11, 30), None, None),
+            (
+                "claude-sonnet-4-5-20250929",
+                d(2026, 11, 30),
+                None,
+                Some("claude-sonnet-5-5"),
+            ),
+            (
+                "claude-sonnet-4-5",
+                d(2026, 11, 30),
+                None,
+                Some("claude-sonnet-5-5"),
+            ),
+            ("claude-opus-4-5@20251101", d(2027, 1, 22), None, None),
+            (
+                "claude-sonnet-4-5@20250929",
+                d(2026, 12, 8),
+                None,
+                Some("claude-sonnet-4-6"),
+            ),
+            (
+                "anthropic.claude-sonnet-4-5-20250929-v1:0",
+                d(2027, 4, 8),
+                None,
+                Some("anthropic.claude-sonnet-5-5"),
+            ),
+            (
+                "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                d(2027, 4, 8),
+                None,
+                Some("jp.anthropic.claude-sonnet-5-5"),
+            ),
+            (
+                "global.anthropic.claude-opus-4-5-20251101-v1:0",
+                d(2027, 5, 23),
+                None,
+                Some("global.anthropic.claude-opus-5-5"),
+            ),
         ];
         let mut wrong = Vec::new();
         for (id, on, served_by, replacement) in want {
@@ -2675,12 +2712,14 @@ mod tests {
             }
         }
         // Not announced: a current model, an OpenRouter twin of a retiring
-        // OpenAI model, Sonnet 4.5 on Bedrock, and 2.5 Flash-Lite on the
-        // Gemini API.
+        // OpenAI model (OpenRouter's `expiration_date` is null), a current
+        // Bedrock model, and 2.5 Flash-Lite on the Gemini API.
         for id in [
             "gpt-6-luna",
             "openai/gpt-4o",
-            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "openai/gpt-4.1-nano",
+            "anthropic/claude-opus-4.5",
+            "anthropic.claude-sonnet-4-6",
             "gemini-2.5-flash-lite",
         ] {
             if book.lifecycle(id) != Some(&Lifecycle::NotAnnounced) {
@@ -2702,8 +2741,8 @@ mod tests {
         let after = Day::new(2026, 12, 2).latest_millis();
         // The row already carries 3.8 Flash's rate, so the two costs agree on
         // any date: this pins the row, not the reroute. The reroute is held by
-        // the served-by answer below, the 3.1 Flash-Lite step at the end, and
-        // `tests/it/retired_models.rs`'s book whose rates differ.
+        // the served-by answer below and by `tests/it/retired_models.rs`'s
+        // book whose rates differ.
         assert_eq!(book.price("gemini-2.5-pro"), book.price("gemini-3.8-flash"));
         assert_eq!(
             book.cost_at("gemini-2.5-pro", &u, after),
@@ -2713,10 +2752,12 @@ mod tests {
             book.served_by_at("gemini-2.5-pro", after).as_deref(),
             Some("gemini-3.8-flash")
         );
-        assert_eq!(book.served_by_at("gemini-3.1-flash-lite", after), None);
-        // A reroute between different rates: 3.1 Flash-Lite (0.25 / 1.50) is
-        // served by 3.5 Flash-Lite (0.30 / 2.50) from 2027-05-07.
+        // 3.1 Flash-Lite is shut down on 2027-05-07, not rerouted: nothing
+        // serves it after the date, and its row keeps its own rate (0.25 /
+        // 1.50), not 3.5 Flash-Lite's (0.30 / 2.50).
         let later = Day::new(2027, 5, 8).latest_millis();
+        assert_eq!(book.served_by_at("gemini-3.1-flash-lite", after), None);
+        assert_eq!(book.served_by_at("gemini-3.1-flash-lite", later), None);
         let lite = Usage {
             input_tokens: 1_000_000,
             output_tokens: 1_000_000,
@@ -2728,7 +2769,7 @@ mod tests {
         );
         assert_eq!(
             book.cost_at("gemini-3.1-flash-lite", &lite, later),
-            Some(Microusd(2_800_000))
+            Some(Microusd(1_750_000))
         );
     }
 
