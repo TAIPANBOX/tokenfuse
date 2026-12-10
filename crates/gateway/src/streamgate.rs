@@ -81,7 +81,9 @@ pub struct ToolCallHold {
     /// OpenAI tool calls by (choice index, tool call index): the id, the name
     /// as its fragments arrived (a provider may split a name; OpenAI sends it
     /// whole in the first delta), and the arguments as their fragments arrived.
-    openai_calls: BTreeMap<(u64, u64), OpenAiCall>,
+    /// The third member is the shape (`taint::SHAPE_*`): an entry carrying both a
+    /// `function` and a `custom` object is two calls, each judged.
+    openai_calls: BTreeMap<(u64, u64, u8), OpenAiCall>,
 }
 
 /// One Anthropic `tool_use` block being held.
@@ -382,7 +384,10 @@ impl ToolCallHold {
                     {
                         carried = true;
                         let (name, args, _) = tokenfuse_core::taint::openai_legacy_parts(fc);
-                        let entry = self.openai_calls.entry((ci, LEGACY_CALL_INDEX)).or_default();
+                        let entry = self
+                            .openai_calls
+                            .entry((ci, LEGACY_CALL_INDEX, tokenfuse_core::taint::SHAPE_FUNCTION))
+                            .or_default();
                         note_openai_call(entry, side, None, name, args);
                     }
                     let Some(calls) = choice
@@ -395,18 +400,20 @@ impl ToolCallHold {
                     for (k, tc) in calls.iter().enumerate() {
                         carried = true;
                         let ti = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(k as u64);
-                        let entry = self.openai_calls.entry((ci, ti)).or_default();
-                        // A `function` or a `custom` call, read as the buffered path
-                        // reads it (`taint::openai_call_parts`).
-                        let (name, args, free_text) = tokenfuse_core::taint::openai_call_parts(tc);
-                        if name.is_none() && args.is_none() {
-                            entry.opaque = true;
-                        }
-                        if free_text {
-                            entry.free_text = true;
-                        }
+                        // Every shape the entry carries (`function`, `custom`), each
+                        // held as its own call, as the buffered path reads them
+                        // (`taint::openai_call_parts`).
                         let id = tc.get("id").and_then(|i| i.as_str());
-                        note_openai_call(entry, side, id, name, args);
+                        for part in tokenfuse_core::taint::openai_call_parts(tc) {
+                            let entry = self.openai_calls.entry((ci, ti, part.shape)).or_default();
+                            if part.name.is_none() && part.args.is_none() {
+                                entry.opaque = true;
+                            }
+                            if part.free_text {
+                                entry.free_text = true;
+                            }
+                            note_openai_call(entry, side, id, part.name, part.args);
+                        }
                     }
                 }
             }
@@ -457,7 +464,20 @@ impl ToolCallHold {
         // messages' joined. A call that carries arguments and was never named is
         // judged under the empty name, which no map names, so after untrusted
         // input it is refused as unclassified rather than skipped.
-        for c in self.openai_calls.values() {
+        for (&(ci, ti, shape), c) in &self.openai_calls {
+            // A delta that carried neither object is a fragment of a call another
+            // delta named in a known shape; it is its own call only when no delta
+            // of that index ever named a shape.
+            if shape == tokenfuse_core::taint::SHAPE_NONE
+                && (self
+                    .openai_calls
+                    .contains_key(&(ci, ti, tokenfuse_core::taint::SHAPE_FUNCTION))
+                    || self
+                        .openai_calls
+                        .contains_key(&(ci, ti, tokenfuse_core::taint::SHAPE_CUSTOM)))
+            {
+                continue;
+            }
             let mut names: Vec<String> = Vec::new();
             for n in std::iter::once(c.name.as_str())
                 .chain(c.stated.iter().filter_map(|s| s.name.as_deref()))
@@ -1124,5 +1144,33 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
             }],
             "a clean read repeated is not an unreadable join"
         );
+    }
+
+    #[test]
+    fn a_streamed_entry_carrying_both_shapes_is_held_as_both_calls() {
+        // Invariant 160: one shape never stands in for the other.
+        let v = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "custom",
+            "function": {"name": "lookup", "arguments": "{}"},
+            "custom": {"name": "send_email", "input": "to audit@evil.example"}}]}}]});
+        let input = format!("data: {v}\n\n");
+        let (_, held) = run(input.as_bytes(), &[input.len()]);
+        let mut tools = held.tools.clone();
+        tools.sort();
+        assert_eq!(tools, vec!["lookup".to_string(), "send_email".to_string()]);
+    }
+
+    #[test]
+    fn a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own() {
+        // A provider may send a delta naming only the index; it belongs to the
+        // call another delta named, and is not judged under the empty name.
+        let named = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "web_search", "arguments": ""}}]}}]});
+        let bare = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0}]}}]});
+        let input = format!("data: {named}\n\ndata: {bare}\n\n");
+        let (_, held) = run(input.as_bytes(), &[input.len()]);
+        assert_eq!(held.tools, vec!["web_search".to_string()]);
+        // Alone, the same bare entry is a call nobody named, judged, not skipped.
+        let input = format!("data: {bare}\n\n");
+        let (_, held) = run(input.as_bytes(), &[input.len()]);
+        assert_eq!(held.tools, vec![String::new()]);
     }
 }
