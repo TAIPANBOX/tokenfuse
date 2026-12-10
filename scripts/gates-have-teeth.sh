@@ -1509,6 +1509,18 @@ run_case "cache-floor: the table's id cleaning reduced to spaces" fail \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let hidden = |c: char| is_hiding(c) || c.is_whitespace();", "    let hidden = |c: char| c.is_whitespace();")')" \
 	"every_hiding_or_field_forging_character_is_printed_as_a_question_mark ... FAILED"
 
+# A December trace scaled by December's rate past a step the book holds, and
+# a row that publishes its written floor without what its platform caches.
+run_case "cache-floor: the next rate change looked for before the trace" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let later = |d: &Day| d.earliest_millis() > after_millis;", "    let later = |d: &Day| d.earliest_millis() < after_millis;")')" \
+	"a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after ... FAILED"
+
+run_case "cache-floor: a row's platform cache judged by the id, not what serves it" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebook::tests::a_row_publishes_how_its_platform_caches_beside_the_written_floor" \
+	"$(py 'edit("crates/gateway/src/pricebook.rs", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().unwrap_or(id)),", "        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().map_or(id, |_| id)),")')" \
+	"a_row_publishes_how_its_platform_caches_beside_the_written_floor ... FAILED"
+
 # --- Bedrock eu-central-1 rows (invariant 79, 2026-12-09) ---------------------
 #
 # Not a scripts/*.sh gate: held by cargo test. The mutants: Nova 2 Lite's

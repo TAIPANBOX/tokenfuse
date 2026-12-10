@@ -224,3 +224,19 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given calls at 0, 299 and 302 seconds on a 5-minute platform
     When the report judges them
     Then the second and the third read the prefix, because the second refreshed it
+
+  # @test:a_trace_before_a_known_rate_change_names_it_and_prices_the_year_after
+  Scenario: A trace taken before a known rate change names it and prices the year after it
+    Given a December trace of calls to gemini-3.6-flash, whose rate doubles on 2027-01-01
+    When the report scales the workload to a year
+    Then it gives the year at December's rates, 5.808318 dollars
+    And it names 2027-01-01 and the year at the rates from that day, 11.616636 dollars
+    And a trace taken after the step names no change
+
+  # @test:a_row_publishes_how_its_platform_caches_beside_the_written_floor
+  Scenario: The price book publishes how the Gemini API caches beside the floor its page writes
+    Given gemini-3.8-flash, whose page writes a 4,096-token floor and which was measured caching from 2,540 tokens
+    When the price book publishes the row's answers
+    Then the cache floor stays the written 4,096
+    And beside it the row names what the platform caches, from 2,540 tokens with the last 2,030 uncached, as measured on 2026-12-10
+    And a Vertex AI row publishes the written floor alone

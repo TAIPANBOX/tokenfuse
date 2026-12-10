@@ -1755,6 +1755,9 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
     };
     let retires = |up: String| matches!(book.lifecycle(&up), Some(Lifecycle::Retires(_)));
     let unannounced = matches!(book.lifecycle(id), Some(Lifecycle::NotAnnounced));
+    // What the platform caches, judged by the model that ends up serving
+    // the id (invariant 155).
+    let served = book.served_by_at(id, i64::MAX);
     let lifecycle = if unannounced && upstream_of(id).is_some_and(retires) {
         Answer {
             note: Some(UPSTREAM_RETIRES),
@@ -1768,7 +1771,7 @@ pub fn answers(book: &PriceBook, id: &str) -> Option<RowAnswers> {
         schedule: read(p.prices),
         lifecycle,
         cache_floor,
-        platform_caches: None,
+        platform_caches: crate::cachefloor::implicit_cache(served.as_deref().unwrap_or(id)),
     })
 }
 

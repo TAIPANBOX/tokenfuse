@@ -2449,6 +2449,11 @@
         },
         "model": "gemini-2.5-pro",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 2540,
+          "source": "measured on the Gemini API on 2026-12-10: usageMetadata.cachedContentTokenCount, 30 calls through one new project",
+          "uncached_tail_tokens": 2030
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2599,6 +2604,11 @@
         },
         "model": "gemini-3.7-flash",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 2540,
+          "source": "measured on the Gemini API on 2026-12-10: usageMetadata.cachedContentTokenCount, 30 calls through one new project",
+          "uncached_tail_tokens": 2030
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2624,6 +2634,11 @@
         },
         "model": "gemini-3.8-flash",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 2540,
+          "source": "measured on the Gemini API on 2026-12-10: usageMetadata.cachedContentTokenCount, 30 calls through one new project",
+          "uncached_tail_tokens": 2030
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2649,6 +2664,11 @@
         },
         "model": "gemini-4-argon",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 4096,
+          "source": "https://ai.google.dev/gemini-api/docs/caching, read 2026-12-10",
+          "uncached_tail_tokens": 2050
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2674,6 +2694,11 @@
         },
         "model": "gemini-4-carbon",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 4096,
+          "source": "https://ai.google.dev/gemini-api/docs/caching, read 2026-12-10",
+          "uncached_tail_tokens": 2050
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2699,6 +2724,11 @@
         },
         "model": "gemini-4-hydrogen",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 4096,
+          "source": "https://ai.google.dev/gemini-api/docs/caching, read 2026-12-10",
+          "uncached_tail_tokens": 2050
+        },
         "schedule": {
           "note": null,
           "source": {
@@ -2724,6 +2754,11 @@
         },
         "model": "gemini-4-neon",
         "platform": "gemini-api",
+        "platform_caches": {
+          "from_prompt_tokens": 4096,
+          "source": "https://ai.google.dev/gemini-api/docs/caching, read 2026-12-10",
+          "uncached_tail_tokens": 2050
+        },
         "schedule": {
           "note": null,
           "source": {
