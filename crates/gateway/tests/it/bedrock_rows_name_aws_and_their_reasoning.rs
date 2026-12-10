@@ -158,9 +158,14 @@ fn export(traces: &Path, out: &Path) -> BTreeMap<String, Row> {
         .env_remove("TOKENFUSE_UPSTREAM")
         .env_remove("TOKENFUSE_UPSTREAM_PROVIDER")
         .env_remove("TOKENFUSE_PRICE_BOOK")
-        .status()
+        .output()
         .expect("the export runs");
-    assert!(status.success(), "focus-export exited {status}");
+    assert!(
+        status.status.success(),
+        "focus-export exited {}: {}",
+        status.status,
+        String::from_utf8_lossy(&status.stderr)
+    );
     let csv = std::fs::read_to_string(out).unwrap();
     let mut lines = csv.lines();
     let header = fields(lines.next().expect("a header"));
@@ -313,10 +318,21 @@ async fn the_binary_writes_the_configured_seller_on_every_row() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200);
     let _ = response.bytes().await;
-    // The trace reaches disk on the two-second flush (invariant 39).
+    // The trace reaches disk on the two-second flush (invariant 39); a
+    // segment that has appeared may still be being written, so the gateway is
+    // stopped only after a second more, and SIGTERM flushes what it holds.
     let deadline = Instant::now() + CEILING;
     while std::fs::read_dir(&traces).unwrap().count() == 0 && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .ok();
+    let deadline = Instant::now() + CEILING;
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     child.kill().ok();
     child.wait().ok();
