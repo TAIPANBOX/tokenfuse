@@ -135,7 +135,7 @@ jobs:
           [ -n "$want" ] && [ "$got" = "$want" ] || { echo "!! zig $got, expected $want" >&2; exit 1; }
           echo "zig $got"
           cargo install cargo-zigbuild --version 0.24.1 --locked
-          cargo zigbuild --version
+          command -v cargo-zigbuild
 
       # --locked, so the binary on the release page is built from the lockfile
       # in the tag rather than from whatever resolved that morning. Without it a
