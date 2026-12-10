@@ -1702,6 +1702,21 @@ run_case "dated: a tier given after a tierless schedule" fail \
 	"$(py 'edit("crates/core/src/pricing.rs", "            if steps.iter().any(|step| step.long.is_none()) {", "            if steps.iter().any(|step| step.long.is_none()) && model.is_empty() {")')" \
 	"a_tier_after_a_tierless_schedule_and_an_empty_schedule_are_refused ... FAILED"
 
+run_case "dated: a reroute to a model priced apart adds no step" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        if !already && (own_step || now != before) {", "        if !already && (own_step || now == before) {")')" \
+	"a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before ... FAILED"
+
+run_case "dated: a reroute chain published at its last link's price" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::a_chain_of_reroutes_publishes_what_each_link_charges" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "        let now = price_on(book, &chain[serving(d)].0, d)?;", "        let now = price_on(book, &via, d)?;")')" \
+	"a_chain_of_reroutes_publishes_what_each_link_charges ... FAILED"
+
+run_case "dated: a step published without its window" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact pricebookreport::schedule_tests::each_step_publishes_its_window_and_says_the_vendor_named_no_zone" \
+	"$(py 'edit("crates/gateway/src/pricebookreport.rs", "                window_starts_utc: ts_millis_to_rfc3339(s.from.earliest_millis()),", "                window_starts_utc: ts_millis_to_rfc3339(s.from.latest_millis()),")')" \
+	"each_step_publishes_its_window_and_says_the_vendor_named_no_zone ... FAILED"
+
 run_case "dated: the dropped schedule's note names no rerouted id" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact pricefile::tests::an_operator_row_replaces_the_base_rate_and_drops_the_tier" \
 	"$(py 'edit("crates/gateway/src/pricefile.rs", ".filter(|id| *id != model && book.served_by_at(", ".filter(|id| id.is_empty() && *id != model && book.served_by_at(")')" \

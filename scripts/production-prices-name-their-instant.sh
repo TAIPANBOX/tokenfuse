@@ -43,6 +43,7 @@ ALLOWED = [
     ("crates/gateway/src/estimate.rs", "estimate_with(|u:&Usage|prices.cost(model,u)", "the undated estimate_cost itself"),
     ("crates/gateway/src/settle.rs", "settle_with(|u:&Usage|prices.cost(model,u)", "the undated settle_amount itself"),
     ("crates/gateway/src/router.rs", "|model:&str|{estimate_cost(prices,model,body_len,max_tokens,completions)", "the undated Router::route itself"),
+    ("crates/gateway/src/pricebookreport.rs", "letmutcurrent=(book.price(model)", "the published schedule reads the rate of a row on a day to compare two rows; it charges nothing"),
     ("crates/gateway/src/focusexport.rs", "book.price_for(&rec.model,&usage)", "splits a recorded cost in proportion; the cost itself is the one the trace holds"),
 ]
 PATTERN = re.compile(r"(?<![A-Za-z0-9_])(estimate_cost|settle_amount)\(|\.router\.route\(|\.price_for\(|\.price\(|\.cost\(|PriceBook::cost\(")

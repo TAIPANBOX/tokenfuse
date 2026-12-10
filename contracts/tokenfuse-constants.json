@@ -5154,16 +5154,34 @@
               "cache_write_per_mtok_microusd": 1500000,
               "input_per_mtok_microusd": 1500000,
               "output_per_mtok_microusd": 7500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
           }
         ],
         "via": "gemini-3.8-flash"
       },
       {
         "model": "gemini-3.1-flash-lite",
-        "price_ends": null,
+        "price_ends": "2027-05-06",
         "status": "follows",
-        "steps": [],
+        "steps": [
+          {
+            "from": "2027-05-07",
+            "long_context": null,
+            "rates": {
+              "cache_read_per_mtok_microusd": 30000,
+              "cache_write_1h_per_mtok_microusd": 300000,
+              "cache_write_per_mtok_microusd": 300000,
+              "input_per_mtok_microusd": 300000,
+              "output_per_mtok_microusd": 2500000
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-05-07T12:00:00Z",
+            "window_starts_utc": "2027-05-06T10:00:00Z"
+          }
+        ],
         "via": "gemini-3.5-flash-lite"
       },
       {
@@ -5187,7 +5205,10 @@
               "cache_write_per_mtok_microusd": 1500000,
               "input_per_mtok_microusd": 1500000,
               "output_per_mtok_microusd": 7500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
           }
         ],
         "via": "gemini-3.6-flash"
@@ -5213,7 +5234,10 @@
               "cache_write_per_mtok_microusd": 1500000,
               "input_per_mtok_microusd": 1500000,
               "output_per_mtok_microusd": 7500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
           }
         ],
         "via": null
@@ -5232,7 +5256,10 @@
               "cache_write_per_mtok_microusd": 1500000,
               "input_per_mtok_microusd": 1500000,
               "output_per_mtok_microusd": 7500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
           }
         ],
         "via": "gemini-3.8-flash"
@@ -5251,7 +5278,10 @@
               "cache_write_per_mtok_microusd": 1500000,
               "input_per_mtok_microusd": 1500000,
               "output_per_mtok_microusd": 7500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-01T12:00:00Z",
+            "window_starts_utc": "2026-12-31T10:00:00Z"
           }
         ],
         "via": null
@@ -5501,7 +5531,10 @@
               "cache_write_per_mtok_microusd": 2062500,
               "input_per_mtok_microusd": 1650000,
               "output_per_mtok_microusd": 8250000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-12T12:00:00Z",
+            "window_starts_utc": "2027-01-11T10:00:00Z"
           }
         ],
         "via": null
@@ -5520,7 +5553,10 @@
               "cache_write_per_mtok_microusd": 4125000,
               "input_per_mtok_microusd": 3300000,
               "output_per_mtok_microusd": 16500000
-            }
+            },
+            "vendor_time_zone": null,
+            "window_ends_utc": "2027-01-12T12:00:00Z",
+            "window_starts_utc": "2027-01-11T10:00:00Z"
           }
         ],
         "via": null

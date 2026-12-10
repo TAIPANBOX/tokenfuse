@@ -75,3 +75,24 @@ Feature: A row's price follows its dated schedule
     When the gateway starts
     Then the price book report names it among the ids whose schedule was dropped
     And the startup log names the step's date and the rerouted ids that lose the step with it
+
+  # @test:a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before
+  Scenario: A reroute to a model priced apart is itself a price change
+    Given an id at 0.25 that the vendor serves from 2027-05-07 with a model at 0.30
+    When the book says when the id's price ends
+    Then it says 2027-05-06, and the first step is the serving model's 0.30 from 2027-05-07
+    And a reroute to a model priced the same adds no step
+
+  # @test:a_chain_of_reroutes_publishes_what_each_link_charges
+  Scenario: A chain of reroutes publishes the price each link charges on its dates
+    Given an id served by a second model from 2027-01-15, which a third serves from 2027-06-01, each with a step of its own
+    When the book publishes the id's schedule
+    Then each date carries the price of the model serving the id that day, the second model's before 2027-06-01
+    And each published price is what the gateway charges once that date has begun everywhere
+
+  # @test:each_step_publishes_its_window_and_says_the_vendor_named_no_zone
+  Scenario: The vendor names no time zone for a step, so the published step says so and gives its window
+    Given 3.8 Flash's step to 1.50 on 2027-01-01, whose page gives no time zone
+    When the schedule is published
+    Then the step says the vendor named no zone
+    And it gives the window from 10:00 UTC on 2026-12-31 to 12:00 UTC on 2027-01-01 in which the dearer side is charged

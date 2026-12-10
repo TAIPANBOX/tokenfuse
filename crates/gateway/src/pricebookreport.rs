@@ -31,8 +31,10 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
 use serde::Serialize;
+use tokenfuse_core::timefmt::ts_millis_to_rfc3339;
 use tokenfuse_core::{
-    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, Schedule,
+    AfterRetirement, Day, Lifecycle, LongContext, ModelPrice, PriceBook, PriceStep, Retirement,
+    Schedule, MAX_SERVED_BY_DEPTH,
 };
 
 /// How many fallback-priced model ids the report lists. They are caller
@@ -95,6 +97,20 @@ impl From<ModelPrice> for Rates {
 pub struct StepRow {
     /// The first day of this price, as the vendor writes it.
     pub from: String,
+    /// The time zone the vendor's page gives for `from`; `None` where it
+    /// gives none, which is every step in the shipped book as read on
+    /// 2026-12-10 (the Gemini API's pricing, billing and deprecations pages
+    /// write "through December 31, 2026" and "starting January 1, 2027" with
+    /// no zone). A date with no zone has begun somewhere at
+    /// `window_starts_utc` (midnight at UTC+14) and everywhere at
+    /// `window_ends_utc` (midnight at UTC-12), and a call between the two is
+    /// charged the dearer of the two prices (invariant 156): the conservative
+    /// side, kept because no vendor names the instant.
+    pub vendor_time_zone: Option<String>,
+    /// The first instant at which `from` has begun somewhere on Earth.
+    pub window_starts_utc: String,
+    /// The instant by which `from` has begun everywhere on Earth.
+    pub window_ends_utc: String,
     pub rates: Rates,
     /// The step's long-prompt tier, if it has one.
     pub long_context: Option<LongContextStep>,
@@ -126,13 +142,18 @@ pub struct ScheduleRow {
 /// Every schedule in the book, sorted by model. An id with no steps of its
 /// own that the book prices as the model serving it after a reroute follows
 /// that model's steps from the reroute's date on (`gemini-3.7-flash` is
-/// charged 3.8 Flash's 1.50 from 2027-01-01, and says so here).
+/// charged 3.8 Flash's 1.50 from 2027-01-01, and says so here), and when the
+/// model serving it is priced apart from the id's own row on the reroute's
+/// date, the reroute is itself a step: the id's price ends the day before it.
 pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
-    let step_rows = |steps: &[&tokenfuse_core::PriceStep]| -> Vec<StepRow> {
+    let step_rows = |steps: &[&PriceStep]| -> Vec<StepRow> {
         steps
             .iter()
             .map(|s| StepRow {
                 from: s.from.to_string(),
+                vendor_time_zone: None,
+                window_starts_utc: ts_millis_to_rfc3339(s.from.earliest_millis()),
+                window_ends_utc: ts_millis_to_rfc3339(s.from.latest_millis()),
                 rates: Rates::from(s.price),
                 long_context: s.long.map(|t| LongContextStep {
                     above_prompt_tokens: t.above_prompt_tokens,
@@ -149,7 +170,7 @@ pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
                     model: model.to_string(),
                     status: "follows",
                     price_ends: steps.first().map(|s| day_before(s.from).to_string()),
-                    steps: step_rows(&steps),
+                    steps: step_rows(&steps.iter().collect::<Vec<_>>()),
                     via: Some(via),
                 },
                 None => ScheduleRow {
@@ -172,29 +193,88 @@ pub fn schedule_rows(book: &PriceBook) -> Vec<ScheduleRow> {
 }
 
 /// The model a rerouted id is priced as once every reroute it is in has
-/// taken effect, and that model's steps from the id's reroute date on.
-/// `None` for an id the book does not price by its replacement (none
-/// announced, a refusal, or an operator's row).
-fn followed<'a>(
-    book: &'a PriceBook,
-    model: &str,
-) -> Option<(String, Vec<&'a tokenfuse_core::PriceStep>)> {
-    let on = match book.lifecycle(model)? {
-        Lifecycle::Retires(r) if matches!(r.then, AfterRetirement::ServedBy(_)) => r.on,
-        _ => return None,
-    };
-    if !book.priced_by_replacement(model) {
+/// taken effect, and the steps its price takes from the first reroute's date
+/// on, link by link along the chain `served_by_at` walks: each reroute, when
+/// the model serving the id from that date is priced apart from the one
+/// before it (`gemini-3.1-flash-lite` at 0.25 served by
+/// `gemini-3.5-flash-lite` at 0.30 would change price on the day of the
+/// reroute), and each serving model's own steps while it serves. `None` for
+/// an id the book does not price by its replacement (none announced, a
+/// refusal, or an operator's row).
+fn followed(book: &PriceBook, model: &str) -> Option<(String, Vec<PriceStep>)> {
+    if !matches!(
+        book.lifecycle(model)?,
+        Lifecycle::Retires(Retirement {
+            then: AfterRetirement::ServedBy(_),
+            ..
+        })
+    ) || !book.priced_by_replacement(model)
+    {
         return None;
     }
     let via = book.served_by_at(model, i64::MAX)?;
-    let steps = match book.schedule(&via) {
-        Some(Schedule::Steps(steps)) => steps
-            .iter()
-            .filter(|s| on.is_none_or(|d| s.from >= d))
-            .collect(),
-        _ => Vec::new(),
+    // The chain, each link with the day it starts serving (`None`: already).
+    let mut chain: Vec<(String, Option<Day>)> = vec![(model.to_string(), None)];
+    while chain.len() <= usize::from(MAX_SERVED_BY_DEPTH) {
+        let current = &chain[chain.len() - 1].0;
+        let Some(Lifecycle::Retires(Retirement {
+            on,
+            then: AfterRetirement::ServedBy(next),
+            ..
+        })) = book.lifecycle(current)
+        else {
+            break;
+        };
+        let seen = chain.iter().any(|(id, _)| id == next);
+        if !book.priced_by_replacement(current) || !book.is_known(next) || seen {
+            break;
+        }
+        chain.push((next.clone(), *on));
+    }
+    // The link serving the id on vendor day `d`: every reroute up to it has
+    // a date on or before `d`.
+    let serving = |d: Day| -> usize {
+        let started = |(_, on): &&(String, Option<Day>)| on.is_none_or(|o| o <= d);
+        chain.iter().skip(1).take_while(started).count()
     };
+    // Every day the price can change: each reroute, and each link's own
+    // steps on days it serves.
+    let mut days: Vec<(Day, bool)> = Vec::new();
+    for (i, (id, on)) in chain.iter().enumerate().skip(1) {
+        days.extend(on.map(|d| (d, false)));
+        if let Some(Schedule::Steps(steps)) = book.schedule(id) {
+            let own = steps.iter().map(|s| s.from).filter(|d| serving(*d) == i);
+            days.extend(own.map(|d| (d, true)));
+        }
+    }
+    days.sort();
+    let mut steps: Vec<PriceStep> = Vec::new();
+    let mut before = price_on(book, model, Day::new(1970, 1, 1))?;
+    for (d, own_step) in days {
+        let now = price_on(book, &chain[serving(d)].0, d)?;
+        let already = steps.last().is_some_and(|s| s.from == d);
+        if !already && (own_step || now != before) {
+            steps.push(PriceStep {
+                from: d,
+                price: now.0,
+                long: now.1,
+            });
+        }
+        before = now;
+    }
     Some((via, steps))
+}
+
+/// A row's price and long-prompt tier as its schedule has them on day `d`
+/// (the latest step from `d` or before, else the row), by the vendor's date.
+fn price_on(book: &PriceBook, model: &str, d: Day) -> Option<(ModelPrice, Option<LongContext>)> {
+    let mut current = (book.price(model)?, book.long_context(model));
+    if let Some(Schedule::Steps(steps)) = book.schedule(model) {
+        for s in steps.iter().take_while(|s| s.from <= d) {
+            current = (s.price, s.long);
+        }
+    }
+    Some(current)
 }
 
 /// The calendar day before `d`.
@@ -471,6 +551,156 @@ mod schedule_tests {
         );
         // A refused id is not priced as its replacement, so it follows nothing.
         assert_eq!(row("gpt-4o").status, "not_announced");
+    }
+
+    /// A reroute to a model priced apart from the id's own row changes the
+    /// id's price on the reroute's date: `old` at 0.25 is served by `new` at
+    /// 0.30 from 2027-05-07, so its price ends on 2027-05-06 and the step
+    /// carries `new`'s rate, then `new`'s own steps after it. A reroute to a
+    /// model priced the same adds no step.
+    #[test]
+    fn a_reroute_to_a_model_priced_apart_ends_the_price_the_day_before() {
+        use tokenfuse_core::{
+            AfterRetirement, Lifecycle, ModelPrice, PriceBook, PriceStep, Retirement, Schedule,
+        };
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd * 6.0, usd / 10.0, usd);
+        let mut book = PriceBook::new()
+            .with("old", p(0.25))
+            .with("new", p(0.30))
+            .with("same", p(0.30))
+            .with("twin", p(0.30));
+        for id in ["old", "new", "same", "twin"] {
+            book.insert_schedule(id, Schedule::NotAnnounced);
+        }
+        assert!(book.insert_schedule(
+            "new",
+            Schedule::Steps(vec![PriceStep {
+                from: Day::new(2027, 9, 1),
+                price: p(0.60),
+                long: None,
+            }])
+        ));
+        let reroute = |to: &str| {
+            Lifecycle::Retires(Retirement {
+                on: Some(Day::new(2027, 5, 7)),
+                then: AfterRetirement::ServedBy(to.to_string()),
+                replacement: None,
+            })
+        };
+        assert!(book.insert_lifecycle("old", reroute("new")));
+        assert!(book.insert_lifecycle("twin", reroute("same")));
+        let rows = schedule_rows(&book);
+        let row = |id: &str| rows.iter().find(|r| r.model == id).cloned().unwrap();
+        let old = row("old");
+        assert_eq!(old.status, "follows");
+        assert_eq!(old.via.as_deref(), Some("new"));
+        assert_eq!(old.price_ends.as_deref(), Some("2027-05-06"));
+        assert_eq!(
+            old.steps
+                .iter()
+                .map(|s| (s.from.as_str(), s.rates.input_per_mtok_microusd))
+                .collect::<Vec<_>>(),
+            [("2027-05-07", 300_000), ("2027-09-01", 600_000)]
+        );
+        let twin = row("twin");
+        assert_eq!((twin.status, twin.price_ends), ("follows", None));
+        assert!(twin.steps.is_empty());
+    }
+
+    /// A chain of reroutes publishes the price each link charges: `old` is
+    /// served by `mid` from 2027-01-15 and `mid` by `new` from 2027-06-01, so
+    /// `old` pays `mid`'s 0.30 from 2027-01-15, `mid`'s own step to 0.35 on
+    /// 2027-03-01, `new`'s 0.50 from 2027-06-01 and `new`'s step to 0.60 on
+    /// 2027-09-01. Each published step is what `cost_at` charges once its
+    /// date has begun everywhere, and the day before it the previous price.
+    #[test]
+    fn a_chain_of_reroutes_publishes_what_each_link_charges() {
+        use tokenfuse_core::{
+            AfterRetirement, Lifecycle, ModelPrice, PriceBook, PriceStep, Retirement, Schedule,
+            Usage,
+        };
+        let p = |usd: f64| ModelPrice::per_mtok_usd(usd, usd * 6.0, usd / 10.0, usd);
+        let mut book = PriceBook::new()
+            .with("old", p(0.25))
+            .with("mid", p(0.30))
+            .with("new", p(0.50));
+        for id in ["old", "mid", "new"] {
+            book.insert_schedule(id, Schedule::NotAnnounced);
+        }
+        let step = |from: Day, usd: f64| {
+            Schedule::Steps(vec![PriceStep {
+                from,
+                price: p(usd),
+                long: None,
+            }])
+        };
+        assert!(book.insert_schedule("mid", step(Day::new(2027, 3, 1), 0.35)));
+        assert!(book.insert_schedule("new", step(Day::new(2027, 9, 1), 0.60)));
+        let reroute = |on: Day, to: &str| {
+            Lifecycle::Retires(Retirement {
+                on: Some(on),
+                then: AfterRetirement::ServedBy(to.to_string()),
+                replacement: None,
+            })
+        };
+        assert!(book.insert_lifecycle("old", reroute(Day::new(2027, 1, 15), "mid")));
+        assert!(book.insert_lifecycle("mid", reroute(Day::new(2027, 6, 1), "new")));
+        let rows = schedule_rows(&book);
+        let old = rows.iter().find(|r| r.model == "old").cloned().unwrap();
+        assert_eq!(old.status, "follows");
+        assert_eq!(old.via.as_deref(), Some("new"));
+        assert_eq!(old.price_ends.as_deref(), Some("2027-01-14"));
+        let published: Vec<_> = old
+            .steps
+            .iter()
+            .map(|s| (s.from.as_str(), s.rates.input_per_mtok_microusd))
+            .collect();
+        assert_eq!(
+            published,
+            [
+                ("2027-01-15", 300_000),
+                ("2027-03-01", 350_000),
+                ("2027-06-01", 500_000),
+                ("2027-09-01", 600_000),
+            ]
+        );
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            ..Usage::default()
+        };
+        let charged = |at: i64| book.cost_at("old", &usage, at).unwrap().0;
+        let mut before = 250_000;
+        for (s, (_, rate)) in old.steps.iter().zip(&published) {
+            let day = |iso: &str| {
+                let n = |r: std::ops::Range<usize>| iso[r].parse::<u8>().unwrap();
+                Day::new(iso[0..4].parse().unwrap(), n(5..7), n(8..10))
+            };
+            let d = day(&s.from);
+            assert_eq!(charged(d.latest_millis() + 1), *rate, "{}", s.from);
+            assert_eq!(charged(d.earliest_millis() - 1), before, "{}", s.from);
+            before = *rate;
+        }
+    }
+
+    /// Every published step names the window its date takes effect across
+    /// and says the vendor gave no time zone: 3.8 Flash's 1.50 from
+    /// 2027-01-01 is charged as the dearer side from 10:00 UTC on 2026-12-31
+    /// and is in effect everywhere from 12:00 UTC on 2027-01-01.
+    #[test]
+    fn each_step_publishes_its_window_and_says_the_vendor_named_no_zone() {
+        let rows = schedule_rows(&crate::pricebook::default_price_book());
+        let flash = rows.iter().find(|r| r.model == "gemini-3.8-flash").unwrap();
+        let step = &flash.steps[0];
+        assert_eq!(step.from, "2027-01-01");
+        assert_eq!(step.vendor_time_zone, None);
+        assert_eq!(step.window_starts_utc, "2026-12-31T10:00:00Z");
+        assert_eq!(step.window_ends_utc, "2027-01-01T12:00:00Z");
+        for r in &rows {
+            for s in &r.steps {
+                assert!(s.window_starts_utc < s.window_ends_utc, "{}", r.model);
+                assert_eq!(s.vendor_time_zone, None, "{}", r.model);
+            }
+        }
     }
 
     /// The day before a date, across a month, a year and a leap day.
