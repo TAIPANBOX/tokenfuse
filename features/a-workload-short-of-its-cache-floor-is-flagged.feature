@@ -27,6 +27,13 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
   call writes it, at the write rate; the lifetimes are printed beside each
   workload, and a figure where padding costs more is shown negative.
 
+  @claude 2026-12-10, after a review of main that found the January figure
+  for Inbox Hero at half: each call is priced at the rates of its own date
+  and of the model serving the id that day, the rates the gateway charged it
+  at; each call is judged by that model's floor; each workload is scaled to a
+  year from its own first call to the end of the trace; and a read refreshes
+  the padded prefix, as the vendors say a cache hit does.
+
   # @test:every_row_in_the_shipped_book_has_a_cache_floor
   # @test:cache_floors_are_the_vendors_written_out_by_hand
   Scenario: Every row says how long a prompt must be to reach the cached rate
@@ -176,3 +183,32 @@ Feature: A workload whose prompts fall short of the cache floor is flagged, with
     Given two calls a day and a half apart
     When the report reads them
     Then it prints a two-day window and scales the year by two days
+
+  # @test:the_inbox_hero_january_trace_is_priced_at_the_january_rate
+  # @test:rate_at_bills_what_cost_at_charges
+  Scenario: Inbox Hero in January is priced at January's rate
+    Given a day of 2,900-token prompts at 9.5 calls a second to gemini-3.8-flash and to gemini-2.5-pro, dated 2027-01-12, with 1,400 tokens of each assumed uncached
+    When the cache-floor report reads the trace
+    Then each call is priced at 3.8 Flash's rate from 2027-01-01, 1.50 in and 0.15 cached
+    And each workload saves $489,915.796608 a year, twice what December's 0.75 gives
+
+  # @test:each_call_is_priced_at_its_own_date_and_by_what_serves_it
+  # @test:a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day
+  Scenario: A call is priced and judged by its own date and by what serves the id that day
+    Given lone calls to gemini-3.8-flash and to gemini-2.5-pro on 2026-12-30 and on 2027-01-02, and a rerouted id whose replacement has a higher floor
+    When the report prices them
+    Then 3.8 Flash costs 0.75 before its step and 1.50 after it
+    And gemini-2.5-pro, whose own row holds 0.75, costs 3.8 Flash's 1.50 after the step because 3.8 Flash serves it
+    And a call to the rerouted id is judged by its replacement's floor from the reroute on
+
+  # @test:a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace
+  Scenario: A workload that began late is scaled from its own window
+    Given a thirty-day trace and a workload whose first call is on its last day
+    When the yearly figure is scaled
+    Then that workload is scaled from its one day, not spread over thirty
+
+  # @test:a_read_refreshes_the_padded_prefix
+  Scenario: A read keeps the padded prefix alive
+    Given calls at 0, 299 and 302 seconds on a 5-minute platform
+    When the report judges them
+    Then the second and the third read the prefix, because the second refreshed it

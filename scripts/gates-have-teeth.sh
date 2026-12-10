@@ -1370,7 +1370,7 @@ run_case "cache-floor: a trace that cannot be read reported as empty" fail \
 
 run_case "cache-floor: the window floored while the page rounds it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact cache_floor_report::the_window_printed_is_the_window_scaled_by" \
-	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let days = (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1);", "    let days = (span / DAY_MILLIS).max(1);")')" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    (span / DAY_MILLIS + i64::from(span % DAY_MILLIS != 0)).max(1)\n", "    (span / DAY_MILLIS).max(1)\n")')" \
 	"the_window_printed_is_the_window_scaled_by ... FAILED"
 
 run_case "cache-floor: a burst of calls read as reads" fail \
@@ -1422,6 +1422,35 @@ run_case "cache-floor: a hiding character written raw to the JSON" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_json_escapes_what_could_hide_text_and_keeps_the_id" \
 	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        if is_hiding(c) && !c.is_ascii() {", "        if is_hiding(c) && !c.is_ascii() && c.is_ascii() {")')" \
 	"the_json_escapes_what_could_hide_text_and_keeps_the_id ... FAILED"
+
+# From the review of 2026-12-10 (the Inbox Hero figure of January read at
+# December's rate): a call priced at the undated row, a call judged by the
+# row's own floor after the vendor reroutes the id, every workload scaled by
+# the whole trace's window, and a read that does not refresh the prefix.
+run_case "cache-floor: a call priced at the undated row" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::the_inbox_hero_january_trace_is_priced_at_the_january_rate" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "    let p = book.rate_at(&c.model, &c.usage(), c.ts_millis)?;", "    let p = book.price(&c.model)?;")')" \
+	"the_inbox_hero_january_trace_is_priced_at_the_january_rate ... FAILED"
+
+run_case "cache-floor: a rerouted id judged by its own floor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "        .and_then(|served| book.cache_floor(&served))", "        .and_then(|_: String| None::<CacheFloor>)")')" \
+	"a_call_is_judged_by_the_floor_of_the_model_serving_it_that_day ... FAILED"
+
+run_case "cache-floor: every workload scaled by the whole trace" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "let own_first = a.calls.first().map_or(first, |c| c.ts_millis);", "let own_first = a.calls.first().map_or(first, |_| first);")')" \
+	"a_workload_is_scaled_from_its_first_call_to_the_end_of_the_trace ... FAILED"
+
+run_case "cache-floor: a read that does not refresh the prefix" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::a_read_refreshes_the_padded_prefix" \
+	"$(py 'edit("crates/gateway/src/cachefloor.rs", "                touched = Some(c.ts_millis);", "                if !reads {\n                    touched = Some(c.ts_millis);\n                }")')" \
+	"a_read_refreshes_the_padded_prefix ... FAILED"
+
+run_case "pricing: rate_at drifts from cost_at in a window" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::rate_at_bills_what_cost_at_charges" \
+	"$(py 'edit("crates/core/src/pricing.rs", "                    Phase::Window => current = dearer_for(usage, current, rate),", "                    Phase::Window => current = rate,")')" \
+	"rate_at_bills_what_cost_at_charges ... FAILED"
 
 run_case "cache-floor: the table's id cleaning reduced to spaces" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cachefloor::tests::every_hiding_or_field_forging_character_is_printed_as_a_question_mark" \
