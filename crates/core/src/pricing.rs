@@ -43,6 +43,17 @@ pub struct Usage {
     /// record without it serialises as it did before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_tokens: Option<u64>,
+    /// Whether `reasoning_tokens` is the gateway's estimate rather than a
+    /// count the provider reported (invariant 158). Amazon Bedrock's
+    /// OpenAI-compatible endpoint names no reasoning count for gpt-oss: it
+    /// returns the reasoning as text inside `<reasoning>` tags in the answer
+    /// and bills it inside `completion_tokens`, so the parser splits the
+    /// billed output by the share of text that was reasoning. `false` for a
+    /// reported count and when there is no count at all. Informational, like
+    /// `reasoning_tokens`: nothing is priced from it. Skipped on the wire when
+    /// `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_estimated: bool,
 }
 
 impl Usage {

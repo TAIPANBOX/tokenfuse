@@ -212,14 +212,14 @@ async fn the_export_carries_the_cache_and_reasoning_counts_each_call_was_priced_
 
     let (header, rows) = export(&traces, &dir.join("focus.csv"), None);
     assert_eq!(
-        &header[header.len() - 4..],
+        &header[header.len() - 5..header.len() - 1],
         [
             "x_cache_read_tokens",
             "x_cache_write_tokens",
             "x_cache_write_1h_tokens",
             "x_reasoning_tokens"
         ],
-        "appended last: {header:?}"
+        "appended after x_pii_findings, before invariant 158's x_reasoning_basis: {header:?}"
     );
     let one = |run: &str| -> Row {
         let r = rows_of(&rows, run);

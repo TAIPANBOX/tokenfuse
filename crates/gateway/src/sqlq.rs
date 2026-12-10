@@ -154,6 +154,9 @@ mod tests {
                     cache_write_tokens: None,
                     cache_write_1h_tokens: None,
                     reasoning_tokens: None,
+                    reasoning_basis: None,
+                    provider_name: None,
+                    invoice_issuer_name: None,
                 });
             }
         }
@@ -274,6 +277,9 @@ mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -425,6 +431,9 @@ mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -551,6 +560,9 @@ mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -678,6 +690,9 @@ mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 
@@ -808,6 +823,9 @@ mod tests {
                 cache_write_tokens: None,
                 cache_write_1h_tokens: None,
                 reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
             });
         }
 

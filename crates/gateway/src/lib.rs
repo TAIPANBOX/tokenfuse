@@ -7,6 +7,7 @@ pub mod agentids;
 pub mod agenttoken;
 pub mod attestation;
 pub mod backtestcli;
+pub mod billingparty;
 pub mod cachefloor;
 pub mod chainproof;
 pub mod checkpoints;

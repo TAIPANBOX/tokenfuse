@@ -1678,6 +1678,137 @@ run_case "dated: the dropped schedule's note names no rerouted id" fail \
 	"$(py 'edit("crates/gateway/src/pricefile.rs", ".filter(|id| *id != model && book.served_by_at(", ".filter(|id| id.is_empty() && *id != model && book.served_by_at(")')" \
 	"an_operator_row_replaces_the_base_rate_and_drops_the_tier ... FAILED"
 
+# --- invariant 158: the cloud that invoices a call, and its reasoning -------
+#
+# Not a scripts/*.sh gate: held by cargo test. Twenty-three mutants, each silent
+# on an invoice row or on the reasoning a row reports. The seller: the
+# export reading ProviderName off the model again, a Bedrock host not
+# recognized, a look-alike host taken for AWS, the sink not stamping, a
+# Bedrock geography read as the vendor, an unusable override accepted; and
+# from the review of #580: a Bedrock host under api.aws not recognized, the
+# invoice issuer named apart ignored, serve never wrapping the sink, the
+# European Sovereign Cloud's suffix dropped, and an unrecognized upstream
+# said only at info. The
+# reasoning: the estimate never applied, an estimate over a reported count,
+# an estimate not marked as one, streamed pieces not joined, tool-call text
+# counted as reasoning, the share rounded down, the trace calling an estimate
+# reported, the export dropping the basis; and from the review: the two
+# reasoning fields summed, reasoning_content not read; and from the final
+# review: the 1.5 export dropping the basis, and a <think> tag not read.
+run_case "seller: ProviderName read off the model again" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let seller = if rec.provider_name.is_empty() {", "    let seller = if true {")')" \
+	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
+
+run_case "seller: a Bedrock host is not recognized" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    if aws && host.split(\x27.\x27).any(|label| label.starts_with(\"bedrock\")) {", "    if aws && host.is_empty() {")')" \
+	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
+
+run_case "seller: a look-alike host is taken for AWS" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_host_that_only_looks_like_a_cloud_is_not_one" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s));", "    let aws = AWS_SUFFIXES.iter().any(|s| host.ends_with(s)) || host.contains(\x27.\x27);")')" \
+	"a_host_that_only_looks_like_a_cloud_is_not_one ... FAILED"
+
+run_case "seller: the sink does not stamp the record" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact sink::tests::the_seller_is_stamped_on_every_row_and_round_trips" \
+	"$(py 'edit("crates/gateway/src/sink.rs", "        if rec.provider_name.is_none() {", "        if rec.provider_name.is_some() {")')" \
+	"the_seller_is_stamped_on_every_row_and_round_trips ... FAILED"
+
+run_case "seller: a Bedrock geography is read as the vendor" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::the_publisher_is_the_vendor_the_model_id_names" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "        .find_map(|g| m.strip_prefix(g))", "        .find_map(|_| None::<&str>)")')" \
+	"the_publisher_is_the_vendor_the_model_id_names ... FAILED"
+
+run_case "seller: an unusable override is accepted" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::the_operators_name_wins_and_a_bad_one_is_refused" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "            Alphabet::PrintableAscii => (\x27 \x27..=\x27~\x27).contains(&c),", "            Alphabet::PrintableAscii => !c.is_control(),")')" \
+	"the_operators_name_wins_and_a_bad_one_is_refused ... FAILED"
+
+run_case "seller: a Bedrock host under api.aws is not recognized" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    \".api.aws\",\n", "")')" \
+	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
+
+run_case "seller: the European Sovereign Cloud is not recognized" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact billingparty::tests::a_bedrock_upstream_is_sold_and_invoiced_by_aws" \
+	"$(py 'edit("crates/gateway/src/billingparty.rs", "    \".amazonaws.eu\",\n", "")')" \
+	"a_bedrock_upstream_is_sold_and_invoiced_by_aws ... FAILED"
+
+run_case "seller: an unrecognized upstream is said only at info" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_rows_name_aws_and_their_reasoning::an_unrecognized_upstream_is_warned_about_at_startup" \
+	"$(py 'edit("crates/gateway/src/main.rs", "                tracing::warn!(\n                    %host,", "                tracing::info!(\n                    %host,")')" \
+	"an_unrecognized_upstream_is_warned_about_at_startup ... FAILED"
+
+run_case "seller: the invoice issuer named apart is ignored" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let issuer = if rec.invoice_issuer_name.is_empty() {", "    let issuer = if rec.invoice_issuer_name.len() < usize::MAX {")')" \
+	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
+
+run_case "seller: serve never wraps the sink" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_rows_name_aws_and_their_reasoning::the_binary_writes_the_configured_seller_on_every_row" \
+	"$(py 'edit("crates/gateway/src/main.rs", "    if upstream_seller.is_some() || upstream_issuer.is_some() {", "    if upstream_seller.is_some() && upstream_issuer.is_none() {")')" \
+	"the_binary_writes_the_configured_seller_on_every_row ... FAILED"
+
+run_case "reasoning: the two reasoning fields are summed" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_reasoning_sent_in_two_fields_is_counted_once" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "                if let Some(r) = side {\n", "                if let Some(r) = text_field(m, \"reasoning\").filter(|_| side.is_some()) {\n                    self.side_reasoning += char_count(r);\n                }\n                if let Some(r) = side {\n")')" \
+	"a_reasoning_sent_in_two_fields_is_counted_once ... FAILED"
+
+run_case "reasoning: reasoning_content is not read" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_separate_reasoning_field_is_read_too" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "text_field(m, \"reasoning_content\")", "text_field(m, \"reasoning_content_unread\")")')" \
+	"a_separate_reasoning_field_is_read_too ... FAILED"
+
+run_case "reasoning: the 1.5 export drops the basis" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "                if on_output {\n                    rec.reasoning_basis.clone()", "                if on_output {\n                    String::new()")')" \
+	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
+
+run_case "reasoning: a <think> tag is not read" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_think_tag_is_reasoning_too" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "(\"<think>\", \"</think>\")", "(\"<think-unread>\", \"</think>\")")')" \
+	"a_think_tag_is_reasoning_too ... FAILED"
+
+run_case "reasoning: the estimate is never applied" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "                usage.reasoning_tokens = Some(est);", "                usage.reasoning_tokens = Some(est).filter(|_| false);")')" \
+	"a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate ... FAILED"
+
+run_case "reasoning: an estimate replaces a reported count" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_reported_reasoning_count_is_never_replaced_by_an_estimate" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "        if usage.reasoning_tokens.is_none() {\n            let (reasoning_chars", "        if true {\n            let (reasoning_chars")')" \
+	"a_reported_reasoning_count_is_never_replaced_by_an_estimate ... FAILED"
+
+run_case "reasoning: an estimate is not marked as one" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "                usage.reasoning_estimated = true;\n", "")')" \
+	"a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate ... FAILED"
+
+run_case "reasoning: streamed pieces are not joined" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_streamed_reasoning_tag_split_across_deltas_is_read_whole" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "self.content.entry(idx).or_default().push_str(c);", "*self.content.entry(idx).or_default() = c.to_string();")')" \
+	"a_streamed_reasoning_tag_split_across_deltas_is_read_whole ... FAILED"
+
+run_case "reasoning: tool-call text counted as reasoning" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::tool_call_arguments_are_answer_not_reasoning" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "self.tool_chars = self.tool_chars.saturating_add(char_count(x));", "self.side_reasoning = self.side_reasoning.saturating_add(char_count(x));")')" \
+	"tool_call_arguments_are_answer_not_reasoning ... FAILED"
+
+run_case "reasoning: the share is rounded down" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact provider::tests::a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "    let est = (output as u128 * reasoning_chars as u128 + total / 2) / total;", "    let est = (output as u128 * reasoning_chars as u128) / total;")')" \
+	"a_bedrock_gpt_oss_answer_names_its_reasoning_as_an_estimate ... FAILED"
+
+run_case "reasoning: the trace calls an estimate reported" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact settle::tests::the_allow_row_says_whether_its_reasoning_count_was_reported_or_estimated" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            if usage.reasoning_estimated {", "            if false {")')" \
+	"the_allow_row_says_whether_its_reasoning_count_was_reported_or_estimated ... FAILED"
+
+run_case "reasoning: the export drops the basis" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "        rec.reasoning_basis.clone(),                               // x_reasoning_basis", "        String::new(),                                             // x_reasoning_basis")')" \
+	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
 # --- invariant 159: a client key speaks for one agent unless shared --------
 #
 # Not a scripts/*.sh gate: held by cargo test. Eight mutants, each silent: the
