@@ -4014,6 +4014,31 @@
           "note": null,
           "source": {
             "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/deprecations"
+          }
+        },
+        "model": "gpt-6.3-astra",
+        "platform": "openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
             "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
           }
         },
@@ -4875,6 +4900,31 @@
           }
         },
         "model": "openai/gpt-6.2-sol",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-6.3-astra",
         "platform": "openrouter-openai",
         "schedule": {
           "note": null,
@@ -5837,6 +5887,10 @@
         "model": "gpt-6.2-sol"
       },
       {
+        "min_prompt_tokens": 1024,
+        "model": "gpt-6.3-astra"
+      },
+      {
         "min_prompt_tokens": 512,
         "model": "jp.anthropic.claude-fable-5"
       },
@@ -5975,6 +6029,10 @@
       {
         "min_prompt_tokens": 1024,
         "model": "openai/gpt-6.2-sol"
+      },
+      {
+        "min_prompt_tokens": 1024,
+        "model": "openai/gpt-6.3-astra"
       },
       {
         "min_prompt_tokens": null,
@@ -7243,6 +7301,14 @@
       },
       {
         "after": null,
+        "model": "gpt-6.3-astra",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
         "model": "jp.anthropic.claude-fable-5",
         "replacement": null,
         "retires_on": null,
@@ -7516,6 +7582,14 @@
       {
         "after": null,
         "model": "openai/gpt-6.2-sol",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-6.3-astra",
         "replacement": null,
         "retires_on": null,
         "served_by": null,
@@ -9117,6 +9191,14 @@
         "output_per_mtok_microusd": 10000000
       },
       {
+        "cache_read_per_mtok_microusd": 400000,
+        "cache_write_1h_per_mtok_microusd": 10000000,
+        "cache_write_per_mtok_microusd": 10000000,
+        "input_per_mtok_microusd": 8000000,
+        "model": "gpt-6.3-astra",
+        "output_per_mtok_microusd": 40000000
+      },
+      {
         "cache_read_per_mtok_microusd": 1100000,
         "cache_write_1h_per_mtok_microusd": 22000000,
         "cache_write_per_mtok_microusd": 13750000,
@@ -9395,6 +9477,14 @@
         "input_per_mtok_microusd": 2000000,
         "model": "openai/gpt-6.2-sol",
         "output_per_mtok_microusd": 10000000
+      },
+      {
+        "cache_read_per_mtok_microusd": 400000,
+        "cache_write_1h_per_mtok_microusd": 10000000,
+        "cache_write_per_mtok_microusd": 10000000,
+        "input_per_mtok_microusd": 8000000,
+        "model": "openai/gpt-6.3-astra",
+        "output_per_mtok_microusd": 40000000
       },
       {
         "cache_read_per_mtok_microusd": 7500000,
@@ -10711,6 +10801,13 @@
         "via": null
       },
       {
+        "model": "gpt-6.3-astra",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
         "model": "jp.anthropic.claude-fable-5",
         "price_ends": null,
         "status": "not_announced",
@@ -10950,6 +11047,13 @@
       },
       {
         "model": "openai/gpt-6.2-sol",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "openai/gpt-6.3-astra",
         "price_ends": null,
         "status": "not_announced",
         "steps": [],

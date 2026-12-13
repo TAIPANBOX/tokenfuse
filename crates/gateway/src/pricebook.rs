@@ -645,6 +645,15 @@ const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
         (1_000_000, 5_000_000, 50_000, 1_250_000, 1_250_000),
         Some((2_000_000, 7_500_000, 100_000, 2_500_000, 2_500_000)),
     ),
+    // Read 2026-12-13, Standard tier: gpt-6.3-astra 8 / 40, cached 0.40, 30m
+    // write 10, the same rates as gpt-6.2-astra. The flagship table states no
+    // prompt-length tier for it, so it carries none (the "12h write" column is
+    // not the 1-hour column here, as above).
+    (
+        "gpt-6.3-astra",
+        (8_000_000, 40_000_000, 400_000, 10_000_000, 10_000_000),
+        None,
+    ),
     // Read 2026-11-22, Standard tier: gpt-6.2-astra 8 / 40, cached 0.40, 30m
     // write 10; gpt-6.2-sol 2 / 10, cached 0.10, 30m write 2.50. The page
     // states no prompt-length tier for either, so neither carries one (the
@@ -940,6 +949,7 @@ const OPENAI_CACHE_FLOOR_1024: &[&str] = &[
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6-sol",
@@ -2363,6 +2373,12 @@ mod tests {
                 "gpt-6.1-terra",
                 (1_000_000, 5_000_000, 50_000, 1_250_000, 1_250_000),
             ),
+            // Read 2026-12-13: gpt-6.3-astra 8 / 40, cached 0.40, 30m write 10;
+            // the page states no prompt-length tier for it.
+            (
+                "gpt-6.3-astra",
+                (8_000_000, 40_000_000, 400_000, 10_000_000, 10_000_000),
+            ),
             // Read 2026-11-22: gpt-6.2-astra 8 / 40, cached 0.40, 30m write 10;
             // gpt-6.2-sol 2 / 10, cached 0.10, 30m write 2.50. The page states
             // no prompt-length tier for either.
@@ -2680,7 +2696,9 @@ mod tests {
     /// both, read 2026-11-22), so each is priced at its own row and not at the
     /// fallback's 15 / 75. Until then estate-gates C23 was red
     /// (`c23.current-model-missing`, 2026-11-20 on) and an unlisted call to
-    /// either was reserved at 15 / 75.
+    /// either was reserved at 15 / 75. gpt-6.3-astra joined the page's
+    /// flagship table at the same rates (read 2026-12-13; C23 red from
+    /// 2026-12-11 on), so it is held to the same figures here.
     ///
     /// Written out by hand from the page's Standard table. 100000 input and
     /// 10000 output: astra at 8 / 40 is 800,000 + 400,000 = 1,200,000
@@ -2702,6 +2720,7 @@ mod tests {
             ..Default::default()
         };
         for (model, short_cost, long_cost) in [
+            ("gpt-6.3-astra", 1_200_000, 2_440_000),
             ("gpt-6.2-astra", 1_200_000, 2_440_000),
             ("gpt-6.2-sol", 300_000, 610_000),
         ] {
