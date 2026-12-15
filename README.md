@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.30.0-brightgreen)
-![tests](https://img.shields.io/badge/tests-2981-brightgreen)
+![tests](https://img.shields.io/badge/tests-2998-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -285,7 +285,7 @@ Everything below is **implemented and tested in CI**, and is in the tagged **v1.
 
 **Cost & control**
 - 💰 **Per-run budgets**: a hard cap for a whole task, with hierarchical roll-up so a sub-agent's spend counts against its parent.
-- 🔁 **Loop / runaway detection**: identical-call, ping-pong, and context-growth detectors.
+- 🔁 **Loop / runaway detection**: identical-call, ping-pong, and context-growth detectors. A repeat is a loop when it returns nothing new: the same call with the same result is stopped at the third time in ten calls, and the same call is stopped at the fifth whatever it returned. Growth counts from a context of 8,000 tokens (invariant 165).
 - 🛑 **Breaker**: hard-stop a run (kill-switch) from the API (`POST /v1/runs/{id}/kill`), the `tokenfuse top` TUI, or the Cloud dashboard. There is no chat integration in this repository: anything that can call that endpoint can drive it, and nothing here calls Slack.
 - 🧩 **Policies as code (WASM)**: custom rules in any language, sandboxed.
 - 🕰️ **Backtesting**: replay a candidate budget/step policy over past (Parquet) traffic to see what it would have blocked and saved, before enforcing it.

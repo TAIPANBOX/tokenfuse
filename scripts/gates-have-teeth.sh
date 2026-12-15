@@ -3707,6 +3707,40 @@ run_case "focus 1.5: the host provider named after the model's maker" fail \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "                provider.clone(),                                          // HostProviderName", "                publisher.clone(),                                         // HostProviderName")')" \
 	"a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker ... FAILED"
 
+# Invariant 165: a repeat is a loop when it brings nothing new. Six product
+# mutants: five in the rules (two that stop working agents again, three that
+# stop catching or reading what they should), and the shipped thresholds losing
+# the stop for a call that is polled without end.
+run_case "loops: a repeat counted whatever it returned" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::the_same_call_with_a_new_result_each_time_is_not_identical" \
+	"$(py 'edit("crates/core/src/loops.rs", "*answered.entry((c.signature, r)).or_insert(0) += 1", "*answered.entry((c.signature, r & 0)).or_insert(0) += 1")')" \
+	"the_same_call_with_a_new_result_each_time_is_not_identical ... FAILED"
+
+run_case "loops: a call with no result left out of the count" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::a_call_with_no_result_counts_as_bringing_nothing_new" \
+	"$(py 'edit("crates/core/src/loops.rs", "n + unanswered.get(sig).copied().unwrap_or(0)", "n + unanswered.get(sig).copied().unwrap_or(0) * 0")')" \
+	"a_call_with_no_result_counts_as_bringing_nothing_new ... FAILED"
+
+run_case "loops: ping-pong blind to what the calls returned" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::pingpong_is_an_alternation_that_returns_nothing_new" \
+	"$(py 'edit("crates/core/src/loops.rs", "(Some(a), Some(b)) => a == b,", "(Some(a), Some(b)) => a == b || a != b,")')" \
+	"pingpong_is_an_alternation_that_returns_nothing_new ... FAILED"
+
+run_case "loops: growth counted from any size" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::context_growth_does_not_count_steps_below_the_floor" \
+	"$(py 'edit("crates/core/src/loops.rs", "pair[0] >= cfg.min_tokens", "pair[0] >= cfg.min_tokens.min(1)")')" \
+	"context_growth_does_not_count_steps_below_the_floor ... FAILED"
+
+run_case "loops: an OpenAI result never read into its call" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::an_openai_result_is_read_into_its_call" \
+	"$(py 'edit("crates/core/src/loops.rs", "== Some(\"tool\") {", "== Some(\"tool_\") {")')" \
+	"an_openai_result_is_read_into_its_call ... FAILED"
+
+run_case "loops: the binary ships without the stop for endless polling" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::polling_that_always_returns_something_new_is_stopped_at_the_fifth_call" \
+	"$(py 'edit("crates/gateway/src/main.rs", "                threshold: 5,", "                threshold: 50,")')" \
+	"polling_that_always_returns_something_new_is_stopped_at_the_fifth_call ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

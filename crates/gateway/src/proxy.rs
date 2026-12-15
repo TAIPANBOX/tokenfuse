@@ -1609,15 +1609,15 @@ async fn handle_call(
     });
     let eval = evaluate(&st.policy, &snapshot, estimate);
 
-    // Loop / runaway detection. Signatures come from the request's own message
-    // history; context growth from the per-run input-size tracker.
+    // Loop / runaway detection. Tool calls and what they returned come from the
+    // request's own message history; context growth from the per-run input-size tracker.
     let input_tokens = (body.len() as u64) / 4;
     let history = st.record_input(&run_id, input_tokens);
     let loop_reason = if st.policy.anomalies.is_empty() {
         None
     } else {
-        let sigs = tokenfuse_core::loops::tool_call_signatures(&request);
-        tokenfuse_core::loops::detect(&sigs, &history, &st.policy.anomalies)
+        let calls = tokenfuse_core::loops::tool_calls(&request);
+        tokenfuse_core::loops::detect(&calls, &history, &st.policy.anomalies)
     };
 
     // Enforce-mode blocks (step/max-steps first, then loops), before forwarding.
@@ -8572,6 +8572,7 @@ pub(crate) mod tests {
                 context_growth: Some(Growth {
                     factor: 2.0,
                     consecutive: 2,
+                    min_tokens: 0,
                 }),
                 ..Default::default()
             },
@@ -8631,6 +8632,7 @@ pub(crate) mod tests {
                 context_growth: Some(Growth {
                     factor: 2.0,
                     consecutive: 2,
+                    min_tokens: 0,
                 }),
                 ..Default::default()
             },
