@@ -3707,10 +3707,9 @@ run_case "focus 1.5: the host provider named after the model's maker" fail \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "                provider.clone(),                                          // HostProviderName", "                publisher.clone(),                                         // HostProviderName")')" \
 	"a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker ... FAILED"
 
-# Invariant 165: a repeat is a loop when it brings nothing new. Six product
-# mutants: five in the rules (two that stop working agents again, three that
-# stop catching or reading what they should), and the shipped thresholds losing
-# the stop for a call that is polled without end.
+# Invariant 165: a repeat is a loop when it brings nothing new. Nine product
+# mutants: six in the rules, and three in the thresholds the binary ships, each
+# caught by a test over that binary.
 run_case "loops: a repeat counted whatever it returned" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::the_same_call_with_a_new_result_each_time_is_not_identical" \
 	"$(py 'edit("crates/core/src/loops.rs", "*answered.entry((c.signature, r)).or_insert(0) += 1", "*answered.entry((c.signature, r & 0)).or_insert(0) += 1")')" \
@@ -3736,10 +3735,25 @@ run_case "loops: an OpenAI result never read into its call" fail \
 	"$(py 'edit("crates/core/src/loops.rs", "== Some(\"tool\") {", "== Some(\"tool_\") {")')" \
 	"an_openai_result_is_read_into_its_call ... FAILED"
 
-run_case "loops: the binary ships without the stop for endless polling" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::polling_that_always_returns_something_new_is_stopped_at_the_fifth_call" \
-	"$(py 'edit("crates/gateway/src/main.rs", "                threshold: 5,", "                threshold: 50,")')" \
-	"polling_that_always_returns_something_new_is_stopped_at_the_fifth_call ... FAILED"
+run_case "loops: a new call does not end the count of old ones" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact loops::tests::one_new_call_ends_the_count_of_old_ones" \
+	"$(py 'edit("crates/core/src/loops.rs", "        if seen.insert(c.signature) {\n            in_a_row = 0;", "        if seen.insert(c.signature) {\n            in_a_row += 0;")')" \
+	"one_new_call_ends_the_count_of_old_ones ... FAILED"
+
+run_case "loops: the binary ships without the stop for a cycle" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::a_cycle_of_different_calls_is_stopped_whatever_they_return" \
+	"$(py 'edit("crates/gateway/src/main.rs", "no_new_call: Some(6)", "no_new_call: None")')" \
+	"a_cycle_of_different_calls_is_stopped_whatever_they_return ... FAILED"
+
+run_case "loops: the binary ships an identical-call threshold nothing reaches" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::the_same_answer_three_times_is_still_a_loop" \
+	"$(py 'edit("crates/gateway/src/main.rs", "            identical_tool_call: Some(Window {\n                window: 10,\n                threshold: 3,", "            identical_tool_call: Some(Window {\n                window: 10,\n                threshold: 30,")')" \
+	"the_same_answer_three_times_is_still_a_loop ... FAILED"
+
+run_case "loops: the binary ships growth with no floor" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::the_first_steps_of_a_small_conversation_are_not_a_runaway" \
+	"$(py 'edit("crates/gateway/src/main.rs", "min_tokens: 8_000", "min_tokens: 0")')" \
+	"the_first_steps_of_a_small_conversation_are_not_a_runaway ... FAILED"
 
 if [ -n "$phase" ]; then
 	exit 0

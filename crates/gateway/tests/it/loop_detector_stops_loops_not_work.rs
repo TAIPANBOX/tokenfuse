@@ -22,19 +22,32 @@ fn gateway() -> Running {
     )
 }
 
-/// A history in which `kubectl get pods` was called once per result.
-fn checked(results: &[&str]) -> Value {
+/// A history of `kubectl` calls, each as (arguments, what it returned).
+fn history<A: AsRef<str>, R: AsRef<str>>(calls: &[(A, R)]) -> Value {
     let mut messages = vec![json!({"role": "user", "content": "repair the deployment"})];
-    for (i, result) in results.iter().enumerate() {
+    for (i, (args, result)) in calls.iter().enumerate() {
         let id = format!("toolu_{i}");
         messages.push(json!({"role": "assistant", "content": [
-            {"type": "tool_use", "id": id, "name": "kubectl", "input": {"args": ["get", "pods"]}}
+            {"type": "tool_use", "id": id, "name": "kubectl", "input": {"args": args.as_ref()}}
         ]}));
         messages.push(json!({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": id, "content": result}
+            {"type": "tool_result", "tool_use_id": id, "content": result.as_ref()}
         ]}));
     }
     json!({"model": "claude-haiku-5-5", "max_tokens": 100, "messages": messages})
+}
+
+/// A history in which `kubectl get pods` was called once per result.
+fn checked(results: &[&str]) -> Value {
+    history(&results.iter().map(|r| ("get pods", r)).collect::<Vec<_>>())
+}
+
+/// `n` calls going round `kinds`, each answer carrying its own age.
+fn going_round(kinds: &[&str], n: usize) -> Value {
+    let calls: Vec<_> = (0..n)
+        .map(|i| (kinds[i % kinds.len()], format!("age {i}s")))
+        .collect();
+    history(&calls)
 }
 
 /// A call whose body is about `tokens` tokens by the gateway's estimate (four
@@ -78,14 +91,38 @@ async fn the_same_answer_three_times_is_still_a_loop() {
 }
 
 #[tokio::test]
-async fn polling_that_always_returns_something_new_is_stopped_at_the_fifth_call() {
+async fn an_agent_that_checks_after_every_change_is_not_a_loop() {
     let gw = gateway();
-    let ages = ["age 1s", "age 2s", "age 3s", "age 4s", "age 5s"];
-    let (status, text) = call(&gw, "polls-four", &checked(&ages[..4])).await;
+    let calls: Vec<_> = (0..24)
+        .map(|i| match i % 2 {
+            0 => (format!("set image web=web:{i}"), "updated".to_string()),
+            _ => ("get pods".to_string(), format!("age {i}s")),
+        })
+        .collect();
+    let (status, text) = call(&gw, "change-and-check", &history(&calls)).await;
     assert_eq!(status, 200, "{text}");
-    let (status, text) = call(&gw, "polls-five", &checked(&ages)).await;
+}
+
+#[tokio::test]
+async fn polling_that_always_returns_something_new_is_stopped_at_the_seventh_call() {
+    let gw = gateway();
+    let (status, text) = call(&gw, "polls-six", &going_round(&["get pods"], 6)).await;
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = call(&gw, "polls-seven", &going_round(&["get pods"], 7)).await;
     assert_eq!(status, 402, "{text}");
-    assert!(text.contains("same tool call made 5x"), "{text}");
+    assert!(text.contains("loop_detected"), "{text}");
+    assert!(text.contains("no new tool call"), "{text}");
+}
+
+#[tokio::test]
+async fn a_cycle_of_different_calls_is_stopped_whatever_they_return() {
+    let gw = gateway();
+    let kinds = ["describe pod web", "logs web", "get events"];
+    let (status, text) = call(&gw, "cycles-eight", &going_round(&kinds, 8)).await;
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = call(&gw, "cycles-nine", &going_round(&kinds, 9)).await;
+    assert_eq!(status, 402, "{text}");
+    assert!(text.contains("no new tool call"), "{text}");
 }
 
 #[tokio::test]

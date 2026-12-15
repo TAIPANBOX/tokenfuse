@@ -1185,10 +1185,7 @@ async fn serve() {
                 window: 10,
                 threshold: 3,
             }),
-            repeated_tool_call: Some(Window {
-                window: 10,
-                threshold: 5,
-            }),
+            no_new_call: Some(6),
             pingpong_pair: Some(Window {
                 window: 8,
                 threshold: 2,

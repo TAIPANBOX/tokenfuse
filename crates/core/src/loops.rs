@@ -11,15 +11,15 @@
 //! A repeat is a loop when it brings nothing new, so a call is compared with
 //! what it returned (invariant 165). An agent that fixes a deployment and reads
 //! `get pods` again is checking its work: the arguments are the same and the
-//! answer is not. A call that keeps being made is still stopped whatever it
-//! returns, at the higher count of `repeated_tool_call`, because a tool whose
-//! output carries a clock never answers twice the same.
+//! answer is not. An agent that only makes calls it has already made is still
+//! stopped whatever they return, after `no_new_call` of them in a row, because
+//! a tool whose output carries a clock never answers twice the same.
 //!
 //! Detection is pure; the gateway decides what to do with a hit based on the
 //! policy mode (shadow records, warn surfaces, enforce blocks).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 /// A count-within-a-window detector config.
@@ -47,9 +47,10 @@ pub struct AnomalyConfig {
     /// The same call with the same result.
     #[serde(default)]
     pub identical_tool_call: Option<Window>,
-    /// The same call whatever it returned.
+    /// How many calls in a row may each have been made before, whatever they
+    /// returned.
     #[serde(default)]
-    pub repeated_tool_call: Option<Window>,
+    pub no_new_call: Option<usize>,
     #[serde(default)]
     pub pingpong_pair: Option<Window>,
     #[serde(default)]
@@ -59,7 +60,7 @@ pub struct AnomalyConfig {
 impl AnomalyConfig {
     pub fn is_empty(&self) -> bool {
         self.identical_tool_call.is_none()
-            && self.repeated_tool_call.is_none()
+            && self.no_new_call.is_none()
             && self.pingpong_pair.is_none()
             && self.context_growth.is_none()
     }
@@ -93,30 +94,49 @@ impl ToolCall {
     }
 }
 
+/// Feeds serialized JSON to a hasher, so a large block (a screenshot in base64)
+/// is digested without a copy of it.
+struct HashWriter<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+
+impl std::io::Write for HashWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Digest of a tool result's content. A plain string and a single text block
 /// with the same text are the same result, and `cache_control`, which a client
 /// moves from block to block between turns, is not part of one.
 fn result_digest(content: Option<&serde_json::Value>, is_error: bool) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     is_error.hash(&mut h);
+    // Writing to a hasher cannot fail, and neither can serializing a `Value`.
+    let json = |v: &serde_json::Value, h: &mut std::collections::hash_map::DefaultHasher| {
+        let _ = serde_json::to_writer(HashWriter(h), v);
+    };
     match content {
         None => {}
         Some(serde_json::Value::String(s)) => s.hash(&mut h),
         Some(serde_json::Value::Array(blocks)) => {
             for block in blocks {
-                match block.get("text").and_then(|t| t.as_str()) {
-                    Some(text) => text.hash(&mut h),
-                    None => {
-                        let mut block = block.clone();
-                        if let Some(map) = block.as_object_mut() {
-                            map.remove("cache_control");
+                let is_text = block.get("type").and_then(|t| t.as_str()) == Some("text");
+                match (block.get("text").and_then(|t| t.as_str()), block) {
+                    (Some(text), _) if is_text => text.hash(&mut h),
+                    (_, serde_json::Value::Object(map)) => {
+                        for (key, value) in map.iter().filter(|(k, _)| *k != "cache_control") {
+                            key.hash(&mut h);
+                            json(value, &mut h);
                         }
-                        block.to_string().hash(&mut h);
                     }
+                    (_, other) => json(other, &mut h),
                 }
             }
         }
-        Some(other) => other.to_string().hash(&mut h),
+        Some(other) => json(other, &mut h),
     }
     h.finish()
 }
@@ -231,18 +251,22 @@ pub fn detect_identical(calls: &[ToolCall], cfg: &Window) -> Option<String> {
     }
 }
 
-/// Same tool+args appears at least `threshold` times within the last `window`
-/// tool calls, whatever each one returned.
-pub fn detect_repeated(calls: &[ToolCall], cfg: &Window) -> Option<String> {
-    let mut counts: HashMap<u64, usize> = HashMap::new();
-    for c in tail(calls, cfg.window) {
-        *counts.entry(c.signature).or_insert(0) += 1;
+/// The last `limit` calls or more were each made earlier in the history,
+/// whatever they returned: the agent goes round a cycle, of any length. One
+/// call it had not made before ends the count.
+pub fn detect_no_new_call(calls: &[ToolCall], limit: usize) -> Option<String> {
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut in_a_row = 0usize;
+    for c in calls {
+        if seen.insert(c.signature) {
+            in_a_row = 0;
+        } else {
+            in_a_row += 1;
+        }
     }
-    let max = counts.values().copied().max().unwrap_or(0);
-    if max >= cfg.threshold && cfg.threshold > 0 {
+    if limit > 0 && in_a_row >= limit {
         Some(format!(
-            "same tool call made {max}x within the last {} calls, whatever it returned",
-            cfg.window
+            "no new tool call: each of the last {in_a_row} was already made in this conversation"
         ))
     } else {
         None
@@ -306,8 +330,8 @@ pub fn detect(calls: &[ToolCall], input_sizes: &[u64], cfg: &AnomalyConfig) -> O
             return Some(r);
         }
     }
-    if let Some(w) = &cfg.repeated_tool_call {
-        if let Some(r) = detect_repeated(calls, w) {
+    if let Some(limit) = cfg.no_new_call {
+        if let Some(r) = detect_no_new_call(calls, limit) {
             return Some(r);
         }
     }
@@ -354,10 +378,7 @@ mod tests {
         window: 10,
         threshold: 3,
     };
-    const REPEATED: Window = Window {
-        window: 10,
-        threshold: 5,
-    };
+    const NO_NEW: usize = 6;
     const PINGPONG: Window = Window {
         window: 8,
         threshold: 2,
@@ -493,18 +514,34 @@ mod tests {
         assert_eq!(detect_identical(&calls, &IDENTICAL), None);
     }
 
+    /// `n` calls going round `kinds` different ones, each with a new result.
+    fn cycle(kinds: u64, n: u64) -> Vec<ToolCall> {
+        answered(&(0..n).map(|i| (i % kinds, 100 + i)).collect::<Vec<_>>())
+    }
+
     #[test]
-    fn a_call_made_five_times_is_stopped_whatever_it_returned() {
-        let four = answered(&[(1, 10), (1, 11), (1, 12), (1, 13)]);
-        assert_eq!(detect_repeated(&four, &REPEATED), None);
-        let five = answered(&[(1, 10), (1, 11), (1, 12), (1, 13), (1, 14)]);
-        let why = detect_repeated(&five, &REPEATED).expect("the fifth");
-        assert!(why.contains("same tool call made 5x"), "{why}");
-        // The first of the five has left the window of ten.
-        let mut spread = answered(&[(1, 10)]);
-        spread.extend(answered(&[(2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1)]));
-        spread.extend(answered(&[(1, 11), (1, 12), (1, 13), (1, 14)]));
-        assert_eq!(detect_repeated(&spread, &REPEATED), None);
+    fn a_cycle_of_any_length_is_stopped_whatever_it_returned() {
+        for kinds in 1..=20 {
+            // One pass over the cycle is new; the limit counts from there.
+            let last_allowed = cycle(kinds, kinds + 5);
+            assert_eq!(detect_no_new_call(&last_allowed, NO_NEW), None, "{kinds}");
+            let why = detect_no_new_call(&cycle(kinds, kinds + 6), NO_NEW);
+            assert!(why.expect("the sixth").contains("last 6"), "{kinds}");
+        }
+        assert_eq!(detect_no_new_call(&cycle(1, 50), 0), None);
+    }
+
+    #[test]
+    fn one_new_call_ends_the_count_of_old_ones() {
+        // A change and a check, over and over: each change is a call never made.
+        let work: Vec<_> = (0..40)
+            .map(|i| if i % 2 == 0 { (1_000 + i, i) } else { (1, i) })
+            .collect();
+        assert_eq!(detect_no_new_call(&answered(&work), NO_NEW), None);
+        // The agent was going round, then did something new.
+        let mut calls = cycle(3, 8);
+        calls.extend(answered(&[(99, 1), (0, 2), (1, 3)]));
+        assert_eq!(detect_no_new_call(&calls, NO_NEW), None);
     }
 
     #[test]
@@ -548,15 +585,15 @@ mod tests {
     fn detect_stops_a_call_that_is_polled_without_end() {
         let cfg = AnomalyConfig {
             identical_tool_call: Some(IDENTICAL),
-            repeated_tool_call: Some(REPEATED),
+            no_new_call: Some(NO_NEW),
             ..Default::default()
         };
         assert!(!cfg.is_empty());
-        let polled = answered(&[(1, 10), (1, 11), (1, 12), (1, 13), (1, 14)]);
+        let polled = cycle(1, 7);
         assert!(detect(&polled, &[], &cfg).is_some());
-        assert_eq!(detect(&polled[..4], &[], &cfg), None);
+        assert_eq!(detect(&polled[..6], &[], &cfg), None);
         assert!(!AnomalyConfig {
-            repeated_tool_call: Some(REPEATED),
+            no_new_call: Some(NO_NEW),
             ..Default::default()
         }
         .is_empty());
@@ -615,6 +652,12 @@ mod tests {
         assert!(calls[0].result.is_some());
         assert!(calls[1].result.is_some());
         assert_ne!(calls[0].result, calls[1].result);
+        // Two calls under one id before any result: the latest one has it.
+        let [first, _] = anthropic_turn("call_0", result("one"));
+        let [second, answer] = anthropic_turn("call_0", result("one"));
+        let calls = tool_calls(&json!({"messages": [first, second, answer]}));
+        assert_eq!(calls[0].result, None);
+        assert!(calls[1].result.is_some());
     }
 
     #[test]
@@ -647,6 +690,12 @@ mod tests {
             result_digest(Some(&image), false),
             result_digest(Some(&other_image), false)
         );
+        // A block that is not text is all of its fields, a `text` among them.
+        let titled = |data: &str| json!([{"type": "document", "text": "t", "data": data}]);
+        assert_ne!(
+            result_digest(Some(&titled("AAA")), false),
+            result_digest(Some(&titled("BBB")), false)
+        );
     }
 
     #[test]
@@ -674,7 +723,8 @@ mod tests {
                 ]});
                 let calls = tool_calls(&req);
                 assert!(!calls.is_empty());
-                // Only a string id can tie a result to a call.
+                // Only a string id can tie a result to a call. Here the tie is
+                // made by the `role: tool` message, which names the same id.
                 let tied = a == &json!("x");
                 assert_eq!(calls[0].result.is_some(), tied, "{a} {b}");
             }
