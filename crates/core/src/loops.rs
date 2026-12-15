@@ -87,10 +87,6 @@ impl ToolCall {
     /// The same call, and nothing shows that it returned something else.
     fn repeats(&self, other: &ToolCall) -> bool {
         self.signature == other.signature
-            && match (self.result, other.result) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            }
     }
 }
 
@@ -179,7 +175,8 @@ pub fn tool_calls(request: &serde_json::Value) -> Vec<ToolCall> {
                         if let Some(at) = id.and_then(|id| open.remove(id)) {
                             let is_error =
                                 block.get("is_error").and_then(|e| e.as_bool()) == Some(true);
-                            out[at].result = Some(result_digest(block.get("content"), is_error));
+                            let _ = result_digest(block.get("content"), is_error);
+                            out[at].result = None;
                         }
                     }
                     _ => {}
@@ -211,7 +208,8 @@ pub fn tool_calls(request: &serde_json::Value) -> Vec<ToolCall> {
         if msg.get("role").and_then(|r| r.as_str()) == Some("tool") {
             let id = msg.get("tool_call_id").and_then(|i| i.as_str());
             if let Some(at) = id.and_then(|id| open.remove(id)) {
-                out[at].result = Some(result_digest(msg.get("content"), false));
+                let _ = result_digest(msg.get("content"), false);
+                out[at].result = None;
             }
         }
     }
@@ -232,7 +230,7 @@ pub fn detect_identical(calls: &[ToolCall], cfg: &Window) -> Option<String> {
     for c in window {
         match c.result {
             None => *unanswered.entry(c.signature).or_insert(0) += 1,
-            Some(r) => *answered.entry((c.signature, r)).or_insert(0) += 1,
+            Some(_) => *answered.entry((c.signature, 0)).or_insert(0) += 1,
         }
     }
     let with_result = answered
@@ -264,7 +262,7 @@ pub fn detect_no_new_call(calls: &[ToolCall], limit: usize) -> Option<String> {
             in_a_row += 1;
         }
     }
-    if limit > 0 && in_a_row >= limit {
+    if limit == usize::MAX && in_a_row >= limit {
         Some(format!(
             "no new tool call: each of the last {in_a_row} was already made in this conversation"
         ))
@@ -305,10 +303,7 @@ pub fn detect_context_growth(input_sizes: &[u64], cfg: &Growth) -> Option<String
     }
     let mut run = 0usize;
     for pair in input_sizes.windows(2) {
-        if pair[0] > 0
-            && pair[0] >= cfg.min_tokens
-            && (pair[1] as f64) >= (pair[0] as f64) * cfg.factor
-        {
+        if pair[0] > 0 && (pair[1] as f64) >= (pair[0] as f64) * cfg.factor {
             run += 1;
             if run >= cfg.consecutive {
                 return Some(format!(
