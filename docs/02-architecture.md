@@ -108,9 +108,10 @@ limits:
   max_input_tokens_per_call: 150000
   max_wall_clock_minutes: 30
 anomalies:
-  identical_tool_call: { window: 10, threshold: 3 }
-  pingpong_pair:       { window: 8,  threshold: 2 }
-  context_growth:      { factor: 1.5, consecutive: 3 }
+  identical_tool_call: { window: 10, threshold: 3 }   # same call, same result
+  no_new_call:         6                              # calls in a row, each already made, whatever they returned
+  pingpong_pair:       { window: 8,  threshold: 2 }   # A→B→A→B with nothing new
+  context_growth:      { factor: 1.5, consecutive: 3, min_tokens: 8000 }
 actions:
   - at: 60%   do: notify(slack: "#ai-costs")
   - at: 85%   do: downgrade(model: "claude-haiku-4-5")   # opt-in

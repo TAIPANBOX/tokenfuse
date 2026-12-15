@@ -41,7 +41,7 @@ pub use ledger::{
     BudgetBasis, BudgetError, ChainLink, Ledger, OpenError, Opened, Outstanding, ParentDisposition,
     Reservation, Restored, RunInfo, RunSnapshot, Settlement,
 };
-pub use loops::{AnomalyConfig, Growth, Window};
+pub use loops::{AnomalyConfig, Growth, ToolCall, Window};
 pub use mcpreport::{to_sarif, Finding, ScanReport, Severity};
 pub use money::Microusd;
 pub use outcomes::{compute_outcomes, OutcomeRow};
