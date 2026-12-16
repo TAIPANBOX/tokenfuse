@@ -1228,14 +1228,23 @@ impl HttpProvider {
         // process (see HttpProvider::send): a followed redirect would leave a
         // connect error ambiguous between the first hop and the second. Same
         // posture as mcpclient.rs's scanner client.
-        let client = crate::tls::client_builder(roots)
+        let endpoint: String = endpoint.into();
+        let mut builder = crate::tls::client_builder(roots)
             .connect_timeout(std::time::Duration::from_secs(connect_secs))
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        // A loopback stand-in is on this machine: a system proxy named by
+        // `HTTP_PROXY` would carry the call (and the gateway's key) to another
+        // one, in the open. An https upstream keeps the system proxy, which
+        // sees only the CONNECT.
+        if !endpoint.starts_with("https://") && https_or_loopback(&endpoint) {
+            builder = builder.no_proxy();
+        }
+        let client = builder
             .build()
             .expect("the provider HTTP client builds: only its TLS, timeout and redirects are set");
         HttpProvider {
             client,
-            endpoint: endpoint.into(),
+            endpoint,
             upstream_key: None,
         }
     }
@@ -1291,7 +1300,13 @@ fn https_or_loopback(endpoint: &str) -> bool {
     let Some(rest) = endpoint.strip_prefix("http://") else {
         return false;
     };
-    let authority = rest.split('/').next().unwrap_or("");
+    // The authority ends at the first `/`, `?` or `#`. A `@` in it makes what
+    // comes before it a user name, so the real host is somewhere else; a
+    // backslash is a slash to some parsers and not to others.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') || authority.contains('\\') {
+        return false;
+    }
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => authority.split(':').next().unwrap_or(""),
@@ -1374,10 +1389,20 @@ impl HttpProvider {
                 }
             }
         }
+        // A body is read as frames when it says it is, and also when the route
+        // is `converse-stream` and the answer is a success: a stream that
+        // arrives under another content type is never relayed as raw bytes that
+        // no checksum has seen (its decoder fails and the body ends in error).
+        let stream_route = url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(url)
+            .ends_with("/converse-stream");
         let frames = converse
-            && content_type
+            && (content_type
                 .as_deref()
-                .is_some_and(|c| c.starts_with("application/vnd.amazon.eventstream"));
+                .is_some_and(|c| c.starts_with("application/vnd.amazon.eventstream"))
+                || (stream_route && (200..300).contains(&status)));
 
         let usage: UsageSlot = Arc::new(Mutex::new(None));
         let usage_writer = Arc::clone(&usage);

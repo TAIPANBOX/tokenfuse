@@ -321,6 +321,18 @@ impl ToolCallHold {
             if let Some(kind) = frame.event_type.as_deref() {
                 match serde_json::from_slice::<serde_json::Value>(&frame.payload) {
                     Ok(payload) => {
+                        // A tool fragment of a block no start opened is held as
+                        // an unnamed call, the way an unknown member is.
+                        if kind == "contentBlockDelta"
+                            && payload.pointer("/delta/toolUse").is_some()
+                        {
+                            let ix = payload.get("contentBlockIndex").and_then(|i| i.as_u64());
+                            if !self.anthropic_blocks.iter().any(|c| c.index == ix) {
+                                opens_tool |= self.observe(&crate::converse::unnamed_call_start(
+                                    &ix.map_or(serde_json::Value::Null, |i| serde_json::json!(i)),
+                                ));
+                            }
+                        }
                         for view in crate::converse::event_view(kind, &payload) {
                             opens_tool |= self.observe(&view);
                         }

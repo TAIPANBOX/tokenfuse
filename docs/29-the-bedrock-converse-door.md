@@ -178,8 +178,7 @@ stream is never truncated out of its `metadata`.
   (`ProviderError::Upstream`): the bad frame and everything after it are not
   forwarded, `dependency_failed` is emitted, and the guard settles.
 - An incomplete final frame is dropped, as botocore drops it.
-- An unknown `:event-type` with good CRCs is forwarded untouched and logged
-  once per type.
+- An unknown `:event-type` with good CRCs is forwarded untouched.
 - An unknown member inside `contentBlockStart.start` or
   `contentBlockDelta.delta`, the two places a tool call lives, starts the
   hold and is judged as a call with no name (invariants 115 and 160).
@@ -273,7 +272,7 @@ carries text the rules cannot read.
 | `modelId` (path) | R | canonical id, section 2 |
 | `messages[].role`, `.content[]` | R | |
 | `content[].text` | R T | |
-| `content[].toolUse` (`toolUseId`, `name`, `input`) | R T | `type: server_tool_use` is read as a tool the provider ran (invariant 143) |
+| `content[].toolUse` (`toolUseId`, `name`, `input`) | R T | `type` is not accepted in a request: a caller cannot mark its own call as one the provider ran (invariant 143); in an answer, `type: server_tool_use` is read as one the provider ran |
 | `content[].toolResult` (`toolUseId`, `status`, `content[]`) | R T | `text` as is, `json` as its compact text, `status: error` as `is_error` |
 | `toolResult.content[].document`, `content[].document` | T / C | `name`, `context`, `source.text`, `source.content[].text` are text; `source.bytes` of `txt`, `md`, `html`, `csv` is decoded and scanned; `source.bytes` of `pdf`, `doc`, `docx`, `xls`, `xlsx` is C |
 | `image` (`source.bytes`), `guardContent.image` | M | |
@@ -336,8 +335,15 @@ catches them. The Anthropic golden test of invariant 2 is not touched.
 
 The second row is invariant 80's rule for output a provider bills and does not
 count; it can only raise the figure. The Nova rows of `BEDROCK_EU_CENTRAL_1`
-already price these ids. The seller is AWS by the upstream host
-(`billingparty`), the maker by the id. An id with no row takes the fallback.
+and `BEDROCK_US` already price these ids. The `us.` rows are the standard
+on-demand rates of the AWS price list for 2026-12-11 (us-east-1, us-east-2 and
+us-west-2 quote the same figure, read 2026-12-16); `apac.` and `jp.` profiles have
+no row because their source regions differ in price, and the `eu.` rows keep
+their own. A well-formed id nobody priced is not refused: it is charged the
+fallback (15 and 75 per million tokens, `x-fuse-price: fallback`), never zero.
+The seller is AWS by the upstream host (`billingparty`), the maker by the id.
+`serviceTier: flex` is priced at the standard rate, which is above AWS's own
+flex price, so the figure can only be too high.
 
 ## 7. The invariant
 
@@ -347,7 +353,8 @@ To add to `CLAUDE.md` as invariant 166:
 > priced, and relays only frames it verified.** `TOKENFUSE_WIRE=converse`
 > serves `POST /model/{modelId}/converse` and `/converse-stream` through
 > `proxy::handle`. The model id is decoded once and reduced to one canonical
-> id that is priced, judged and called; an id that names no model is refused.
+> id that is priced, judged and called; an id that names no model is refused, and a
+> well-formed id with no price row is charged the fallback and says so.
 > Every request member is classified in `converse.rs`; an unclassified member,
 > an `s3Location`, and text the rules cannot read while a content rule is on,
 > are refused before anything is reserved. The body is re-serialised before it
@@ -464,7 +471,7 @@ No change in `crates/core`. One new direct dependency, `crc32fast` (already in
 | file | change |
 |---|---|
 | `crates/gateway/src/eventstream.rs` (new) | `FrameDecoder` (incremental, verified, capped), header reader, `encode_exception` |
-| `crates/gateway/src/converse.rs` (new, built) | `parse_route` (returns `Parsed::{Door, OutOfScope, NotBedrock}`), `merge_run_ids`, `canonical_model_id(raw, upstream_region)`, `region_of_origin`, `upstream_path`, `check_request` (strict parse, the member table, canonical body, adds `maxTokens`; returns `Checked`), `reading_view`, `answer_view`, `event_view` (a list: an unknown member opens an unnamed call as a start plus a delta), `tool_call_index`, `read_usage`, `answer_usage`, `event_usage`, `parse_upstream_error`, `error_type_for_status`, `dress_refusal`, `out_of_scope_refusal`, `sigv4_refusal`, `is_sigv4`, `is_amz_header`. Notes: DLP scans `Checked.body` and also `Checked.extra_scan_text` (the decoded bytes of text documents, which the base64 in the body hides); a usage with no readable count is `None`, never zero; `maxTokens` above 1,000,000 is refused; `inferenceConfig` is checked before the default is written |
+| `crates/gateway/src/converse.rs` (new, built) | `parse_route` (returns `Parsed::{Door, OutOfScope, NotBedrock}`), `merge_run_ids`, `canonical_model_id(raw, upstream_region)`, `region_of_origin`, `upstream_path`, `check_request` (strict parse, the member table, canonical body, adds `maxTokens`; returns `Checked`), `reading_view`, `answer_view`, `event_view` (a list: an unknown member opens an unnamed call as a start plus a delta), `tool_call_index`, `read_usage`, `answer_usage`, `event_usage`, `error_type_for_status`, `dress_refusal`, `out_of_scope_refusal`, `sigv4_refusal`, `is_sigv4`. Notes: DLP scans `Checked.body` and also `Checked.extra_scan_text` (the decoded bytes of text documents, which the base64 in the body hides); a usage with no readable count is `None`, never zero; `maxTokens` above 1,000,000 is refused; `inferenceConfig` is checked before the default is written |
 | `wire.rs` | `Wire::Converse`; every `match` gains its arm (`parse_request` reads the view, `from_declaration` takes `converse` only when declared, never inferred) |
 | `provider.rs` | `Provider::send_at(path, ..)` with a default that calls `send`; `HttpProvider` joins origin and path; `ProviderResponse.relay_headers` (`x-amzn-errortype`, `x-amzn-requestid`); `UsageParser` frame mode feeding `event_view` into the existing `merge_usage` and counter; `UpstreamAuth::default_for(Converse) = Bearer` |
 | `streamgate.rs` | frame boundaries beside SSE; `observe` unchanged (it reads views); `refusal_event` takes the wire |
@@ -652,8 +659,17 @@ differs, and the build is what is true.
 - The scenarios in `features/the-bedrock-converse-door.feature` are grouped by what
   a user gets rather than one per section 8 entry; each is bound to a named test and
   `scripts/features-are-bound.sh` checks the binding both ways.
-- Section 11's mutants are cases of `scripts/gates-have-teeth.sh` (invariant 166),
-  one per fault, each naming the test that must go red; a mutant that survived would
+- Section 11 lists the faults; each is a case of `scripts/gates-have-teeth.sh`
+  (invariant 166) naming the test that must go red, except the ones listed here,
+  which have no case of their own: reading `messageStop` as the end of usage and
+  forwarding a chunk before its frame's checksums hold (both are held by the
+  frame-by-frame tests of `eventstream.rs` and `streamgate.rs`, which a planted edit
+  would only duplicate), and the two that no single planted edit can express: a response with no `content-type` and
+  a body that is not a frame stream (the case is a property of the stand-in, held
+  by `a_stream_answered_with_another_content_type_is_not_relayed_as_raw_bytes`), and
+  a proxy environment variable honoured by the provider client (a process-global
+  variable would race the other tests; the client is built with `no_proxy()` for a
+  loopback endpoint and the plain-http guard covers the rest). A mutant that survived would
   have its own test, and a test the mutants showed too weak was strengthened:
   `the_provider_key_never_travels_over_plain_http_to_a_host_that_is_not_loopback`
   asserts the reason for the refusal, because an unresolvable host fails either way.
@@ -661,3 +677,22 @@ differs, and the build is what is true.
   tests on assertions), and over stub bodies of the module, CI run 49892874454 (75
   of 82 `converse::tests` on assertions).
 
+
+## 15. Notes from the review of the first pull request
+
+- The 8 MiB cap on one event stream frame is a deliberate ceiling: a frame over it
+  ends the stream as a broken provider stream; Bedrock's own frames are far smaller.
+- The two routes exist on every gateway, whatever wire it serves. On a gateway
+  that is not declared `converse` a Converse call is a `400` that names the wire,
+  and on an installation that predates this door the same path is a `404`.
+- A DPoP proof's `htu` is compared with the path as it was sent, so a model id with
+  `%3A` is proved as `%3A`, not as `:`.
+- A request on a Converse route with a body over the limit, or with a method other
+  than `POST`, is a typed `413` or `405`: the refusal carries `x-amzn-errortype`
+  like every other.
+- A refusal's `message` carries the pipeline's reason, prefixed with its type when
+  the body names one, so boto3's `ClientError` shows why the call was stopped.
+- For Nova 2 at `maxReasoningEffort: high` the service requires `temperature`,
+  `topP` and `maxTokens` unset, and may write well over 65,000 tokens (up to
+  128,000). The door then adds no `maxTokens` and reserves 128,000.
+- The provider client of a loopback (plain http) endpoint ignores the system proxy.

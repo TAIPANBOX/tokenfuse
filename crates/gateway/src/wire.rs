@@ -305,6 +305,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bedrock_upstream_url_alone_never_makes_the_converse_wire() {
+        for url in [
+            "https://bedrock-runtime.eu-central-1.amazonaws.com",
+            "https://bedrock-runtime.us-east-1.amazonaws.com/model/x/converse",
+        ] {
+            assert_eq!(Wire::from_declaration(None, Some(url)), Wire::Anthropic);
+        }
+        assert_eq!(
+            Wire::from_declaration(Some("converse"), None),
+            Wire::Converse
+        );
+    }
+
+    #[test]
     fn an_unrecognised_declaration_falls_back_rather_than_inventing_a_third_shape() {
         assert_eq!(
             Wire::from_declaration(Some("gemini"), None),

@@ -166,6 +166,13 @@ pub fn merge_run_ids(
     path: Option<&str>,
     header: Option<&str>,
 ) -> Result<Option<String>, ConverseError> {
+    // The header is held to the rule the path is: one run id, visible ASCII, no
+    // `/` and no `%`.
+    if header.is_some_and(|h| !valid_run_id(h)) {
+        return Err(ConverseError::validation(
+            "the x-fuse-run-id header is not a legal run id (1 to 256 visible ASCII characters, no / and no %)",
+        ));
+    }
     match (path, header) {
         (Some(p), Some(h)) if p != h => Err(ConverseError::validation(
             "the run id in the endpoint path and the x-fuse-run-id header differ",
@@ -730,6 +737,7 @@ pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError
     let default = rules.default_max_tokens.max(1);
     let (max_tokens, added) = match caller_max {
         Some(n) => (n, None),
+        None if high_reasoning_effort(obj) => (HIGH_EFFORT_OUTPUT_CEILING, None),
         None => {
             let has_object = obj.get("inferenceConfig").is_some_and(Value::is_object);
             if has_object {
@@ -751,6 +759,24 @@ pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError
         max_tokens_added: added,
         extra_scan_text: ctx.texts,
     })
+}
+
+/// The most a Nova 2 call at `maxReasoningEffort: "high"` can write, as
+/// Amazon's extended-thinking page gives it (read 2026-12-16): "up to 128K
+/// tokens" on some problems, beyond the 65,000 a `maxTokens` may name. The page
+/// says `maxTokens` must be unset at that effort, so the gateway adds none and
+/// reserves this instead.
+const HIGH_EFFORT_OUTPUT_CEILING: u64 = 128_000;
+
+/// Whether the request turns reasoning on at the highest effort.
+fn high_reasoning_effort(request: &Map<String, Value>) -> bool {
+    let cfg = request
+        .get("additionalModelRequestFields")
+        .and_then(|f| f.get("reasoningConfig"));
+    cfg.and_then(|c| c.get("maxReasoningEffort"))
+        .and_then(Value::as_str)
+        == Some("high")
+        && cfg.and_then(|c| c.get("type")).and_then(Value::as_str) != Some("disabled")
 }
 
 fn check_messages(v: &Value, ctx: &mut Ctx) -> Check {
@@ -898,14 +924,12 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
 
 fn check_tool_use(v: &Value, p: &str) -> Check {
     let o = need_object(v, p)?;
-    closed(o, p, &["toolUseId", "name", "input", "type"])?;
+    // `type` (a tool the provider ran) is not a member of a request while
+    // `systemTool` is refused: a caller-marked `server_tool_use` would hide the
+    // call from the loop detector and the result-to-call tie.
+    closed(o, p, &["toolUseId", "name", "input"])?;
     need_str(need_member(o, "toolUseId", p)?, &child(p, "toolUseId"))?;
     need_str(need_member(o, "name", p)?, &child(p, "name"))?;
-    if let Some(t) = o.get("type") {
-        if t.as_str() != Some("server_tool_use") {
-            return Err(bad(&child(p, "type"), "must be \"server_tool_use\""));
-        }
-    }
     Ok(())
 }
 
@@ -1368,6 +1392,46 @@ fn view_member(k: &str, v: &Value, out: &mut Vec<Value>) {
     }
 }
 
+/// The members of a content block this reading knows. Anything else in an
+/// ANSWER is judged as a call with no name, the way an unknown member of a
+/// stream event is (invariants 115 and 160): the model cannot hand the caller
+/// a block that passes the firewall as prose.
+const KNOWN_BLOCK_MEMBERS: &[&str] = &[
+    "text",
+    "toolUse",
+    "toolResult",
+    "image",
+    "video",
+    "audio",
+    "document",
+    "guardContent",
+    "cachePoint",
+    "reasoningContent",
+    "citationsContent",
+];
+
+fn answer_block_into(b: &Value, out: &mut Vec<Value>) {
+    match b.as_object() {
+        Some(o) => {
+            for (k, v) in o {
+                if KNOWN_BLOCK_MEMBERS.contains(&k.as_str()) {
+                    view_member(k, v, out);
+                } else {
+                    out.push(json!({
+                        "type": "tool_use",
+                        "id": "",
+                        "name": "",
+                        "input": {k.clone(): v.clone()},
+                    }));
+                }
+            }
+        }
+        None => out.push(json!({
+            "type": "tool_use", "id": "", "name": "", "input": {"block": b.clone()},
+        })),
+    }
+}
+
 fn view_block_into(b: &Value, out: &mut Vec<Value>) {
     match b.as_object() {
         Some(o) => {
@@ -1468,7 +1532,8 @@ fn anthropic_usage(u: &Usage) -> Value {
 
 /// A buffered Converse answer in the Anthropic message shape: `content`
 /// blocks, `stop_reason` and `usage`. A block this reading does not know is
-/// carried as its JSON text, so it is judged and never dropped.
+/// carried as a call with no name and its JSON as the input, so it is judged
+/// as one and never dropped.
 pub fn answer_view(answer: &Value) -> Value {
     let mut content = Vec::new();
     if let Some(blocks) = answer
@@ -1476,7 +1541,7 @@ pub fn answer_view(answer: &Value) -> Value {
         .and_then(Value::as_array)
     {
         for b in blocks {
-            view_block_into(b, &mut content);
+            answer_block_into(b, &mut content);
         }
     }
     let mut view = Map::new();
@@ -1671,7 +1736,7 @@ pub fn read_usage(usage: Option<&Value>) -> Option<Usage> {
             let n = d.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
             sum = sum.saturating_add(n);
             if d.get("ttl").and_then(Value::as_str) == Some("1h") {
-                details_1h = details_1h.max(n);
+                details_1h = details_1h.saturating_add(n);
             }
         }
         details_total = Some(sum);
@@ -1730,49 +1795,6 @@ pub fn event_usage(event_type: &str, payload: &Value) -> Option<Usage> {
 // 6. Errors in and out
 // ---------------------------------------------------------------------------
 
-/// What an upstream error answer said.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpstreamError {
-    /// The error name: the part of `x-amzn-errortype` before the colon, else
-    /// the body's `code`.
-    pub name: Option<String>,
-    /// The body's `message`, else its `Message`.
-    pub message: Option<String>,
-}
-
-fn clean_error_name(raw: &str) -> Option<String> {
-    let name = raw.split(':').next().unwrap_or("").trim();
-    let name = name.rsplit('#').next().unwrap_or("");
-    if !name.is_empty()
-        && name.len() <= 64
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        Some(name.to_string())
-    } else {
-        None
-    }
-}
-
-/// Read an upstream error answer the way botocore does.
-pub fn parse_upstream_error(errortype_header: Option<&str>, body: &[u8]) -> UpstreamError {
-    let parsed: Option<Value> = serde_json::from_slice(body).ok();
-    let from_header = errortype_header.and_then(clean_error_name);
-    let from_body = parsed
-        .as_ref()
-        .and_then(|v| v.get("code").or_else(|| v.get("__type")))
-        .and_then(Value::as_str)
-        .and_then(clean_error_name);
-    let message = parsed
-        .as_ref()
-        .and_then(|v| v.get("message").or_else(|| v.get("Message")))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    UpstreamError {
-        name: from_header.or(from_body),
-        message,
-    }
-}
-
 /// The modelled error name a gateway-made refusal of this status carries.
 pub fn error_type_for_status(status: u16) -> &'static str {
     match status {
@@ -1815,6 +1837,21 @@ pub fn dress_refusal(status: u16, body: &[u8]) -> Dressed {
                 .pointer("/error/message")
                 .and_then(Value::as_str)
                 .map(str::to_string)
+        })
+        .or_else(|| {
+            // What the pipeline's own refusals carry: `error.type` and
+            // `error.reason` (breaker, DLP, firewall, metering, credentials).
+            let named = |p: &str| {
+                value
+                    .pointer(p)
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.is_empty())
+            };
+            match (named("/error/type"), named("/error/reason")) {
+                (Some(kind), Some(reason)) => Some(format!("{kind}: {reason}")),
+                (Some(only), None) | (None, Some(only)) => Some(only.to_string()),
+                (None, None) => None,
+            }
         })
         .or_else(|| {
             value
@@ -1895,20 +1932,15 @@ pub fn sigv4_refusal() -> ConverseError {
     )
 }
 
-/// Whether an `Authorization` header value is a SigV4 signature.
+/// Whether an `Authorization` header value is an AWS signature: SigV4
+/// (`AWS4-HMAC-SHA256`) or SigV4A, the multi-Region one
+/// (`AWS4-ECDSA-P256-SHA256`).
 pub fn is_sigv4(authorization: Option<&str>) -> bool {
     authorization.is_some_and(|a| {
-        a.trim_start()
-            .get(..16)
-            .is_some_and(|p| p.eq_ignore_ascii_case("AWS4-HMAC-SHA256"))
+        let scheme = a.trim_start().split_whitespace().next().unwrap_or("");
+        scheme.eq_ignore_ascii_case("AWS4-HMAC-SHA256")
+            || scheme.eq_ignore_ascii_case("AWS4-ECDSA-P256-SHA256")
     })
-}
-
-/// Whether a request header belongs to AWS signing or the SDK and must never
-/// reach the upstream.
-pub fn is_amz_header(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("x-amz-") || lower.starts_with("x-amzn-") || lower.starts_with("amz-sdk-")
 }
 
 #[cfg(test)]
@@ -3551,62 +3583,6 @@ mod tests {
     // ----- 6. errors -----------------------------------------------------
 
     #[test]
-    fn the_error_name_is_the_part_before_the_colon_and_the_message_is_read_under_either_spelling() {
-        let cases = [
-            (
-                "error-bad-token",
-                "AccessDeniedException",
-                "Authentication failed: Please make sure your API Key is valid.",
-            ),
-            (
-                "error-unknown-model",
-                "ValidationException",
-                "The provided model identifier is invalid.",
-            ),
-            (
-                "error-empty-messages-stream",
-                "ValidationException",
-                "A conversation must start with a user message.",
-            ),
-        ];
-        for (name, want_name, want_message) in cases {
-            let meta = fixture_json(&format!("{name}.meta.json"));
-            let header = meta["headers"]["x-amzn-errortype"].as_str().unwrap();
-            assert!(header.contains(':'), "{header}");
-            let body = fixture(&format!("{name}.response.json"));
-            let e = parse_upstream_error(Some(header), &body);
-            assert_eq!(e.name.as_deref(), Some(want_name), "{name}");
-            assert!(
-                e.message.as_deref().unwrap().starts_with(want_message),
-                "{name}: {:?}",
-                e.message
-            );
-        }
-    }
-
-    #[test]
-    fn an_upstream_error_with_no_header_is_named_from_its_body() {
-        let e = parse_upstream_error(
-            None,
-            br#"{"code":"ThrottlingException","message":"slow down"}"#,
-        );
-        assert_eq!(e.name.as_deref(), Some("ThrottlingException"));
-        assert_eq!(e.message.as_deref(), Some("slow down"));
-        let e = parse_upstream_error(
-            None,
-            br#"{"__type":"com.amazon#ValidationException","Message":"m"}"#,
-        );
-        assert_eq!(e.name.as_deref(), Some("ValidationException"));
-        assert_eq!(e.message.as_deref(), Some("m"));
-        let e = parse_upstream_error(None, b"<html>bad gateway</html>");
-        assert_eq!((e.name, e.message), (None, None));
-        let e = parse_upstream_error(Some("bad name with spaces"), b"{}");
-        assert_eq!(e.name, None);
-        let e = parse_upstream_error(Some(""), b"{}");
-        assert_eq!(e.name, None);
-    }
-
-    #[test]
     fn every_refusal_status_gets_a_modelled_error_type() {
         let cases = [
             (400, "ValidationException"),
@@ -3820,29 +3796,6 @@ mod tests {
         let e = sigv4_refusal();
         assert_eq!(e.kind, ErrorKind::AccessDenied);
         assert!(e.message.contains("AWS_BEARER_TOKEN_BEDROCK"));
-    }
-
-    #[test]
-    fn signing_and_sdk_headers_are_never_forwarded() {
-        for h in [
-            "x-amz-date",
-            "X-Amz-Security-Token",
-            "x-amz-content-sha256",
-            "x-amzn-bedrock-trace",
-            "X-Amzn-Bedrock-GuardrailIdentifier",
-            "amz-sdk-invocation-id",
-            "amz-sdk-request",
-        ] {
-            assert!(is_amz_header(h), "{h}");
-        }
-        for h in [
-            "content-type",
-            "authorization",
-            "x-fuse-run-id",
-            "x-amazing",
-        ] {
-            assert!(!is_amz_header(h), "{h}");
-        }
     }
 
     #[test]

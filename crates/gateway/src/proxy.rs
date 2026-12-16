@@ -491,20 +491,14 @@ pub async fn converse_door(
     // A SigV4-signed call is a call for AWS, and signed over a body and a host
     // this gateway would change: it is refused and nothing it carries goes on.
     // The credential is never recorded, only the fact.
-    if crate::converse::is_sigv4(
-        headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok()),
-    ) {
-        let outcome = st.events.emit(
-            EventType::IdentityMismatch,
-            now_millis(),
-            Some(crate::refusedkeys::subject_or_unidentified("")),
-            None,
-            None,
-            serde_json::json!({"reason": "caller_signed_with_sigv4"}),
-        );
-        crate::events::log_outcome(EventType::IdentityMismatch, outcome);
+    // Every `Authorization` header is read, not the first: a gateway key
+    // first and a signature second is still a signed call.
+    if headers
+        .get_all(axum::http::header::AUTHORIZATION)
+        .iter()
+        .any(|v| crate::converse::is_sigv4(v.to_str().ok()))
+    {
+        report_sigv4_caller(&st, &headers);
         return converse_error_response(&crate::converse::sigv4_refusal());
     }
     let raw = uri
@@ -570,6 +564,37 @@ pub async fn converse_door(
     handle_with(Wire::Converse, st, headers, body, Some(call)).await
 }
 
+/// A SigV4-signed call to the Converse door, put on the bus at most once a
+/// minute per source with the count it held back (invariant 105): the event is
+/// written before any credential is checked, so an unauthenticated caller must
+/// not be able to fill the bus. The signature is never recorded, only the fact.
+fn report_sigv4_caller(st: &AppState, headers: &HeaderMap) {
+    let claimed_agent = header_str(headers, "x-fuse-agent-id").unwrap_or_default();
+    let source = format!("sigv4|{claimed_agent}");
+    let Some(unreported) = st.refused_keys.admit(&source, now_millis()) else {
+        return;
+    };
+    let subject = if claimed_agent.is_empty() {
+        crate::refusedkeys::UNIDENTIFIED_CALLER
+    } else {
+        claimed_agent.as_str()
+    };
+    let outcome = st.events.emit_with_own_limit(
+        EventType::IdentityMismatch,
+        now_millis(),
+        Some(subject),
+        None,
+        None,
+        crate::refusedkeys::refused_key_data(
+            "caller_signed_with_sigv4",
+            None,
+            &claimed_agent,
+            unreported,
+        ),
+    );
+    crate::events::log_outcome(EventType::IdentityMismatch, outcome);
+}
+
 /// What the Converse door hands the shared path, and what the shared path
 /// hands back for the answer.
 pub(crate) struct ConverseCall {
@@ -586,11 +611,37 @@ pub(crate) struct ConverseCall {
     upstream_status: Option<u16>,
 }
 
-/// SCAFFOLD for the red run: the real one types the refusals axum makes
-/// before the door runs.
-#[allow(dead_code)]
+/// The two refusals axum makes before the door runs (a method the route does
+/// not take, a body over the limit) carry no `x-amzn-errortype` and no JSON, so
+/// an SDK would raise a generic error with no name. Typed here, the way the
+/// door types its own.
 pub(crate) async fn converse_rejections(resp: Response) -> Response {
-    resp
+    let status = resp.status().as_u16();
+    if !matches!(status, 405 | 413) || resp.headers().contains_key("x-amzn-errortype") {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let text = axum::body::to_bytes(body, 4096).await.unwrap_or_default();
+    let reason = match String::from_utf8_lossy(&text).trim() {
+        "" if status == 405 => "this route takes POST only".to_string(),
+        "" => "the request body is over the limit".to_string(),
+        t => t.to_string(),
+    };
+    let dressed = crate::converse::dress_refusal(
+        status,
+        serde_json::json!({"message": reason})
+            .to_string()
+            .as_bytes(),
+    );
+    if let Ok(v) = HeaderValue::from_str(dressed.error_type) {
+        parts.headers.insert("x-amzn-errortype", v);
+    }
+    parts.headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Response::from_parts(parts, Body::from(dressed.body))
 }
 
 /// A refusal of the Converse door, shaped as Bedrock shapes its own.
@@ -657,25 +708,31 @@ async fn finish_converse(resp: Response, call: ConverseCall) -> Response {
     let body = if status >= 400 && !bedrock_answered {
         // A refusal this gateway made: small, JSON, and dressed so the SDK
         // raises the exception that names it.
-        match axum::body::to_bytes(body, 256 * 1024).await {
-            Ok(bytes) => {
-                let dressed = crate::converse::dress_refusal(status, &bytes);
-                if let Ok(v) = HeaderValue::from_str(dressed.error_type) {
-                    parts.headers.insert("x-amzn-errortype", v);
-                }
-                parts.headers.insert(
-                    axum::http::header::CONTENT_TYPE,
-                    HeaderValue::from_static("application/json"),
-                );
-                parts.headers.remove(axum::http::header::CONTENT_LENGTH);
-                Body::from(dressed.body)
-            }
-            Err(_) => Body::empty(),
+        // A body that cannot be read is dressed as an empty one: the type and a
+        // message still reach the SDK, and no length of the old body stays.
+        let bytes = axum::body::to_bytes(body, 256 * 1024)
+            .await
+            .unwrap_or_default();
+        let dressed = crate::converse::dress_refusal(status, &bytes);
+        if let Ok(v) = HeaderValue::from_str(dressed.error_type) {
+            parts.headers.insert("x-amzn-errortype", v);
         }
+        parts.headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+        Body::from(dressed.body)
     } else {
         body
     };
+    let refused_here = status >= 400 && !bedrock_answered;
     for (name, value) in &call.relay {
+        // The type of a refusal this gateway made is the gateway's: one Bedrock
+        // sent with an answer of another status does not replace it.
+        if refused_here && name.eq_ignore_ascii_case("x-amzn-errortype") {
+            continue;
+        }
         if let (Ok(n), Ok(v)) = (
             axum::http::HeaderName::from_bytes(name.as_bytes()),
             HeaderValue::from_str(value),

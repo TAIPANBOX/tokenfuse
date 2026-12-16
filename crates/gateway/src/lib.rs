@@ -159,6 +159,8 @@ fn converse_routes() -> Router<AppState> {
             "/run/{run_id}/async-invoke/{*rest}",
             any(proxy::converse_door),
         )
+        // The 405 and 413 axum makes before the door runs get an error type.
+        .layer(axum::middleware::map_response(proxy::converse_rejections))
 }
 
 /// The D8 closure routes (`crate::closure`), present only when the closure door is configured.

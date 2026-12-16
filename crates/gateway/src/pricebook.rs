@@ -883,6 +883,35 @@ const BEDROCK_EU_CENTRAL_1: &[(&str, Rates)] = &[
     ),
 ];
 
+/// Amazon Bedrock in the United States, the `us.` cross-Region profile of each
+/// Nova model that has a bare row above.
+///
+/// From AWS's Price List offer files for us-east-1, us-east-2 and us-west-2,
+/// `https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/<region>/index.json`,
+/// publication 2026-12-11, read 2026-12-16 (USD per 1K tokens in the file,
+/// per Mtok here). A profile is charged at the price of the Region the call
+/// is made from, and the three US Regions quote the same rate for every row
+/// below, so one rate is the rate whichever of them the upstream is. Cache
+/// write is 0.00 in the file, as in Frankfurt.
+///
+/// `eu.` is Frankfurt's above. `apac.` and `jp.` are NOT here: the offer files
+/// of Tokyo, Seoul, Mumbai, Singapore and Sydney quote different rates for the
+/// same model (Nova Lite input 0.063 to 0.081 per Mtok), so no one row is true
+/// for the profile, and a call to it is charged the fallback rate and says so
+/// (`x-fuse-price: fallback`).
+const BEDROCK_US: &[(&str, Rates)] = &[
+    (
+        "us.amazon.nova-2-lite-v1:0",
+        (330_000, 2_750_000, 82_500, 0, 0),
+    ),
+    ("us.amazon.nova-micro-v1:0", (35_000, 140_000, 8_750, 0, 0)),
+    ("us.amazon.nova-lite-v1:0", (60_000, 240_000, 15_000, 0, 0)),
+    (
+        "us.amazon.nova-pro-v1:0",
+        (800_000, 3_200_000, 200_000, 0, 0),
+    ),
+];
+
 /// The minimum cacheable prompt of every Amazon Nova id on Bedrock (see
 /// [`BEDROCK_EU_CENTRAL_1`]).
 const BEDROCK_NOVA_CACHE_FLOOR: CacheFloor = CacheFloor::Tokens(1_000);
@@ -1122,7 +1151,7 @@ pub fn default_price_book() -> PriceBook {
         book.insert(*id, rates(*r));
     }
     // Amazon Bedrock in eu-central-1 (see `BEDROCK_EU_CENTRAL_1`).
-    for (id, r) in BEDROCK_EU_CENTRAL_1 {
+    for (id, r) in BEDROCK_EU_CENTRAL_1.iter().chain(BEDROCK_US) {
         book.insert(*id, rates(*r));
     }
     insert_cache_floors(&mut book);
@@ -1510,7 +1539,7 @@ fn insert_cache_floors(book: &mut PriceBook) {
     for (id, _) in FIRST_PARTY {
         book.insert_cache_floor(id, CacheFloor::NotStated);
     }
-    for (id, _) in BEDROCK_EU_CENTRAL_1 {
+    for (id, _) in BEDROCK_EU_CENTRAL_1.iter().chain(BEDROCK_US) {
         let floor = if id.contains("amazon.nova") {
             BEDROCK_NOVA_CACHE_FLOOR
         } else {

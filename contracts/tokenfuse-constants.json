@@ -4974,6 +4974,106 @@
             "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
           }
         },
+        "model": "us.amazon.nova-2-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.amazon.nova-lite-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.amazon.nova-micro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
+        "model": "us.amazon.nova-pro-v1:0",
+        "platform": "bedrock",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://aws.amazon.com/bedrock/pricing/"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-10",
+            "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+          }
+        },
         "model": "us.anthropic.claude-fable-5",
         "platform": "bedrock",
         "schedule": {
@@ -6037,6 +6137,22 @@
       {
         "min_prompt_tokens": null,
         "model": "openai/o1"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "us.amazon.nova-2-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "us.amazon.nova-lite-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "us.amazon.nova-micro-v1:0"
+      },
+      {
+        "min_prompt_tokens": 1000,
+        "model": "us.amazon.nova-pro-v1:0"
       },
       {
         "min_prompt_tokens": 512,
@@ -7602,6 +7718,38 @@
         "retires_on": "in-effect",
         "served_by": null,
         "status": "retires"
+      },
+      {
+        "after": null,
+        "model": "us.amazon.nova-2-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.amazon.nova-lite-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.amazon.nova-micro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "us.amazon.nova-pro-v1:0",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
       },
       {
         "after": null,
@@ -9495,6 +9643,38 @@
         "output_per_mtok_microusd": 60000000
       },
       {
+        "cache_read_per_mtok_microusd": 82500,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 330000,
+        "model": "us.amazon.nova-2-lite-v1:0",
+        "output_per_mtok_microusd": 2750000
+      },
+      {
+        "cache_read_per_mtok_microusd": 15000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 60000,
+        "model": "us.amazon.nova-lite-v1:0",
+        "output_per_mtok_microusd": 240000
+      },
+      {
+        "cache_read_per_mtok_microusd": 8750,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 35000,
+        "model": "us.amazon.nova-micro-v1:0",
+        "output_per_mtok_microusd": 140000
+      },
+      {
+        "cache_read_per_mtok_microusd": 200000,
+        "cache_write_1h_per_mtok_microusd": 0,
+        "cache_write_per_mtok_microusd": 0,
+        "input_per_mtok_microusd": 800000,
+        "model": "us.amazon.nova-pro-v1:0",
+        "output_per_mtok_microusd": 3200000
+      },
+      {
         "cache_read_per_mtok_microusd": 1100000,
         "cache_write_1h_per_mtok_microusd": 22000000,
         "cache_write_per_mtok_microusd": 13750000,
@@ -11061,6 +11241,34 @@
       },
       {
         "model": "openai/o1",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "us.amazon.nova-2-lite-v1:0",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "us.amazon.nova-lite-v1:0",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "us.amazon.nova-micro-v1:0",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "us.amazon.nova-pro-v1:0",
         "price_ends": null,
         "status": "not_announced",
         "steps": [],
