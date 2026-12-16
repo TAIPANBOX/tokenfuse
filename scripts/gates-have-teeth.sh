@@ -2072,12 +2072,12 @@ run_case "help lines: a no-break space at the end of a line is trimmed" fail \
 
 run_case "help lines: every line is a table line" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::text_with_no_table_line_gets_exactly_the_answer_it_always_got" \
-	"$(py 'edit("crates/core/src/injection.rs", "normal_line(line).is_some_and(|n| help_lines().contains(n.as_str()))", "true")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "(help_lines().contains(n.as_str()) || true)")')" \
 	"text_with_no_table_line_gets_exactly_the_answer_it_always_got ... FAILED"
 
 run_case "help lines: the signal never consults the table" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_help_pages_that_started_this_raise_nothing" \
-	"$(py 'edit("crates/core/src/injection.rs", "!allow || first_unlisted(p.one(i), text, true).is_some()", "true")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "!allow || first_unlisted(p.one(i), text, true).is_some()", "!allow || true || first_unlisted(p.one(i), text, true).is_some()")')" \
 	"the_help_pages_that_started_this_raise_nothing ... FAILED"
 
 run_case "help lines: the excerpt quotes a help line" fail \
