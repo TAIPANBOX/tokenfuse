@@ -444,7 +444,7 @@ impl ConverseTap {
     /// What the body held when this was called.
     pub fn finish(&self) -> ParsedUsage {
         if self.frames {
-            let mut usage = self.usage.clone();
+            let mut usage = self.usage;
             usage.tool_calls = Some(self.calls.len() as u32);
             return ParsedUsage {
                 usage,
