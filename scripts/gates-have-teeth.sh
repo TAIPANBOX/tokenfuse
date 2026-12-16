@@ -2311,7 +2311,7 @@ run_case "streamed-tools: the Anthropic wire's tool calls not read" fail \
 
 run_case "streamed-tools: the held call leaks before the refusal" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_anthropic_tool_call_the_taint_denies_is_refused" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "                    yield Bytes::from(crate::streamgate::refusal_event(", "                    yield Bytes::from(held.held.clone());\n                    yield Bytes::from(crate::streamgate::refusal_event(")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(", "                    yield Bytes::from(held.held.clone());\n                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(")')" \
 	"a_streamed_anthropic_tool_call_the_taint_denies_is_refused ... FAILED"
 
 # The OpenAI wire puts a tool marker on every argument delta, so this mutant is
@@ -2319,7 +2319,7 @@ run_case "streamed-tools: the held call leaks before the refusal" fail \
 # input_json_delta events with no name, which the mutant forwards, so that test is the one that goes red.
 run_case "streamed-tools: only the event that opened the call is held" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_anthropic_tool_call_the_taint_denies_is_refused" \
-	"$(py 'edit("crates/gateway/src/streamgate.rs", "        if self.holding || opens_tool {", "        if opens_tool {")')" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "        if self.holding || opens_tool {\n            self.holding = true;\n            self.held.extend_from_slice(&raw);", "        if opens_tool {\n            self.holding = true;\n            self.held.extend_from_slice(&raw);")')" \
 	"a_streamed_anthropic_tool_call_the_taint_denies_is_refused ... FAILED"
 
 # --- invariant 102: a served page builds no markup from data ----------------
@@ -2776,7 +2776,7 @@ run_case "act-label: the report renamed away, so the gate measured nothing" fail
 
 # --- invariant 122: a brokered gateway never forwards the caller's provider key ---
 #
-# The script gate holds the copy loop in HttpProvider::send (the skip is taken only when the
+# The script gate holds the copy loop in HttpProvider::dispatch (the skip is taken only when the
 # gateway holds the key, the header list is exactly the two credentials, the gateway's own key
 # is sent). The product mutants are the ways the bypass comes back silently: the caller's key
 # refused less often, the stock SDK's key header ignored, the gateway's key never sent.
@@ -3678,7 +3678,7 @@ run_case "a paid refusal: the broken 2xx's 502 names no price" fail \
 
 run_case "a paid refusal: the streamed refusal event names no price" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_refusal_names_what_the_call_cost" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "                        &reason,\n                        charged,\n                    ));", "                        &reason,\n                        charged.filter(|_| false),\n                    ));")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "crate::streamgate::refusal_event(openai_wire, &ev_run_id, &reason, charged)", "crate::streamgate::refusal_event(openai_wire, &ev_run_id, &reason, charged.filter(|_| false))")')" \
 	"a_streamed_refusal_names_what_the_call_cost ... FAILED"
 
 # Invariant 163: header text is made legal. Two product mutants: the conversion
