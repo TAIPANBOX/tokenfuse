@@ -3681,4 +3681,34 @@ mod tests {
             assert!(!is_amz_header(h), "{h}");
         }
     }
+
+    #[test]
+    fn the_upstream_must_be_an_https_origin_or_a_loopback_stand_in() {
+        for ok in [
+            "https://bedrock-runtime.eu-central-1.amazonaws.com",
+            "https://bedrock-runtime.eu-central-1.amazonaws.com/",
+            "https://proxy.example.com:8443",
+            "http://127.0.0.1:9000",
+            "http://localhost:9000",
+            "http://[::1]:9000",
+        ] {
+            assert_eq!(check_upstream_origin(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "bedrock-runtime.eu-central-1.amazonaws.com",
+            "https://",
+            "https:///x",
+            "https://bedrock-runtime.eu-central-1.amazonaws.com/model",
+            "https://bedrock-runtime.eu-central-1.amazonaws.com?x=1",
+            "https://bedrock-runtime.eu-central-1.amazonaws.com#f",
+            "https://user:pw@bedrock-runtime.eu-central-1.amazonaws.com",
+            "http://bedrock-runtime.eu-central-1.amazonaws.com",
+            "http://10.0.0.1:9000",
+            "http://localhost.example.com",
+            "ftp://127.0.0.1",
+        ] {
+            assert!(check_upstream_origin(bad).is_err(), "{bad:?}");
+        }
+    }
 }

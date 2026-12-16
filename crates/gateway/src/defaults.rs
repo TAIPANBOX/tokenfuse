@@ -767,6 +767,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_converse_default_max_tokens_is_4096_unset_and_refuses_what_it_cannot_read() {
+        assert_eq!(converse_default_max_tokens_from(None), Ok(4096));
+        assert_eq!(converse_default_max_tokens_from(Some(" 2048 ")), Ok(2048));
+        assert_eq!(converse_default_max_tokens_from(Some("1")), Ok(1));
+        assert_eq!(
+            converse_default_max_tokens_from(Some("1000000")),
+            Ok(crate::converse::MAX_TOKENS_CEILING)
+        );
+        for bad in ["", "0", "-1", "1.5", "ten", "1000001", "4096 tokens"] {
+            assert!(
+                converse_default_max_tokens_from(Some(bad)).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
     fn secret_scanning_is_on_when_nothing_is_configured() {
         assert_eq!(dlp_mode_from(None), DlpMode::Block);
         assert_eq!(dlp_mode_from(Some("")), DlpMode::Block);

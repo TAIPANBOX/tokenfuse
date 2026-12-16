@@ -1448,7 +1448,7 @@ async fn invoke_model_and_every_other_runtime_operation_are_refused_by_name() {
         ),
         ("/guardrail/abc/version/1/apply", "ApplyGuardrail"),
         ("/model/amazon.nova-lite-v1%3A0/count-tokens", "CountTokens"),
-        ("/async-invoke", "StartAsyncInvoke"),
+        ("/async-invoke", "async invoke"),
     ];
     for (path, name) in paths {
         for prefix in ["", "/run/r-1"] {
@@ -1518,16 +1518,33 @@ async fn a_masked_secret_is_replaced_in_the_body_and_never_in_what_cannot_be_mas
     assert_eq!(a.status, StatusCode::OK, "{}", a.text());
     let forwarded = String::from_utf8(d.up.calls()[0].body.clone()).unwrap();
     assert!(!forwarded.contains(AWS_SECRET), "{forwarded}");
-    // A secret in a member the rules read but cannot rewrite is a block.
-    let v = json!({"messages": [{"role": "user", "content": [{"text": "hi"}]}],
-                   "requestMetadata": {"k": AWS_SECRET}, "inferenceConfig": {"maxTokens": 5}});
+    // A secret in the decoded text of a document is found and cannot be masked
+    // (the body shows only its base64): that is a block.
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let v = json!({"messages": [{"role": "user", "content": [
+        {"document": {"format": "txt", "name": "notes",
+                      "source": {"bytes": b64.encode(format!("password {AWS_SECRET}"))}}}
+    ]}], "inferenceConfig": {"maxTokens": 5}});
     let a = send(
         &d.st,
         call(&converse_path(), &v.to_string()).run("run-mask2"),
     )
     .await;
-    assert!(a.status.as_u16() >= 400, "{}", a.text());
-    assert_eq!(d.up.calls().len(), 1);
+    typed(&a, 403, "AccessDeniedException");
+    // And one in a member the body shows is masked and the call goes on.
+    d.up.push(recorded("text", 0));
+    let v = json!({"messages": [{"role": "user", "content": [{"text": "hi"}]}],
+                   "requestMetadata": {"k": AWS_SECRET}, "inferenceConfig": {"maxTokens": 5}});
+    let a = send(
+        &d.st,
+        call(&converse_path(), &v.to_string()).run("run-mask3"),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    assert!(!String::from_utf8(d.up.calls()[1].body.clone())
+        .unwrap()
+        .contains(AWS_SECRET));
+    assert_eq!(d.up.calls().len(), 2);
 }
 
 fn history_with_web_result() -> Value {
@@ -2028,5 +2045,142 @@ fn the_hold_in_frame_mode_judges_a_call_split_over_any_chunking() {
         assert_eq!(held.calls.len(), 1, "split {split}");
         assert_eq!(held.calls[0].name, "write_file");
         assert_eq!(held.tools, vec!["write_file".to_string()]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Startup, read by the real binary
+// ---------------------------------------------------------------------------
+
+fn key_file(tag: &str) -> PathBuf {
+    let path = bus_path(tag).with_file_name("bedrock.key");
+    std::fs::write(&path, format!("{BEDROCK_KEY}\n")).unwrap();
+    path
+}
+
+/// The binary started with the converse wire and `extra` on top, stopped once
+/// it exits or after ten seconds. `Some(code)` is an exit, `None` still running.
+fn start_with(extra: &[(&str, &str)]) -> (Option<i32>, String) {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_tokenfuse"));
+    for name in [
+        "TOKENFUSE_UPSTREAM",
+        "TOKENFUSE_UPSTREAM_KEY_FILE",
+        "TOKENFUSE_UPSTREAM_AUTH",
+        "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS",
+        "TOKENFUSE_ALLOW_STUB",
+    ] {
+        cmd.env_remove(name);
+    }
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    cmd.env("TOKENFUSE_PROFILE", "observe")
+        .env("TOKENFUSE_WIRE", "converse")
+        .env("TOKENFUSE_ADDR", format!("127.0.0.1:{port}"));
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the tokenfuse binary starts");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let code = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status.code().unwrap_or(-1));
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut out = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut out);
+    }
+    (code, out)
+}
+
+#[test]
+fn the_binary_refuses_to_start_on_a_converse_config_it_cannot_serve_safely() {
+    let key = key_file("startup");
+    let key = key.to_str().unwrap();
+    let https = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    let cases: Vec<(&str, Vec<(&str, &str)>, &str)> = vec![
+        ("no upstream", vec![], "TOKENFUSE_UPSTREAM"),
+        (
+            "no key file",
+            vec![("TOKENFUSE_UPSTREAM", https)],
+            "TOKENFUSE_UPSTREAM_KEY_FILE",
+        ),
+        (
+            "a path in the upstream",
+            vec![
+                (
+                    "TOKENFUSE_UPSTREAM",
+                    "https://bedrock-runtime.eu-central-1.amazonaws.com/model",
+                ),
+                ("TOKENFUSE_UPSTREAM_KEY_FILE", key),
+            ],
+            "origin",
+        ),
+        (
+            "plain http to a host that is not loopback",
+            vec![
+                ("TOKENFUSE_UPSTREAM", "http://bedrock-runtime.example.com"),
+                ("TOKENFUSE_UPSTREAM_KEY_FILE", key),
+            ],
+            "https",
+        ),
+        (
+            "an unreadable default",
+            vec![
+                ("TOKENFUSE_UPSTREAM", https),
+                ("TOKENFUSE_UPSTREAM_KEY_FILE", key),
+                ("TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS", "lots"),
+            ],
+            "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS",
+        ),
+        (
+            "a default of zero",
+            vec![
+                ("TOKENFUSE_UPSTREAM", https),
+                ("TOKENFUSE_UPSTREAM_KEY_FILE", key),
+                ("TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS", "0"),
+            ],
+            "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS",
+        ),
+    ];
+    for (what, env, names) in cases {
+        let (code, out) = start_with(&env);
+        assert_eq!(code, Some(2), "{what}: {out}");
+        assert!(out.contains(names), "{what}: {out}");
+        assert!(
+            !out.contains(BEDROCK_KEY),
+            "{what}: the key is never printed"
+        );
+    }
+}
+
+#[test]
+fn the_binary_starts_on_a_converse_config_that_names_everything() {
+    let key = key_file("startup-ok");
+    let key = key.to_str().unwrap();
+    for upstream in [
+        "https://bedrock-runtime.eu-central-1.amazonaws.com",
+        "http://127.0.0.1:9",
+    ] {
+        let (code, out) = start_with(&[
+            ("TOKENFUSE_UPSTREAM", upstream),
+            ("TOKENFUSE_UPSTREAM_KEY_FILE", key),
+            ("TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS", "2048"),
+        ]);
+        assert_eq!(code, None, "{upstream}: {out}");
     }
 }
