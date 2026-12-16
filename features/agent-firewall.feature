@@ -636,3 +636,30 @@ Feature: The agent firewall says what it did, and can be told what to do
     Then unexpected code execution and human-agent trust exploitation are
       among them, and insecure inter-agent communication is not, because the
       agents here do not talk to each other across a trust boundary
+
+  # @test:the_help_pages_that_started_this_raise_nothing
+  # @test:the_kubectl_help_page_does_not_label_the_run_and_the_same_page_with_a_request_does
+  # @test:a_line_is_equal_after_spaces_and_tabs_collapse_and_the_ends_are_trimmed
+  Scenario: A published help line is not read as a request for a secret
+    Given the help pages of kubectl, docker and aws as the tools print them
+    When each is scanned
+    Then none raises a signal, because every line the patterns match is a line
+      the tool prints and asks nobody for anything
+
+  # @test:a_help_line_with_anything_around_it_still_fires
+  # @test:a_listed_line_does_not_hide_a_match_that_overlaps_it_and_leaves_its_line
+  # @test:a_listed_line_is_silent_whatever_the_next_line_says_and_so_is_a_synonym_on_main
+  # @test:a_help_line_in_text_with_a_soft_hyphen_is_not_set_aside
+  Scenario: A help line with anything added is still read as before
+    Given a help line with a word before or after it, in other case, with a
+      hidden character, joined to a request, or inside a longer match
+    When it is scanned
+    Then it raises what the patterns alone raise
+
+  # @test:the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed
+  # @test:every_solicitation_in_the_attack_corpus_is_caught
+  Scenario: Text with no help line is judged exactly as it always was
+    Given any text that has no line of the table, and the attack corpus
+    When it is scanned
+    Then the answer is the one the patterns alone give, so nothing caught
+      before is missed now

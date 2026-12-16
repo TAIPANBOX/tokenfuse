@@ -1554,6 +1554,41 @@ build)`, `cloud apns (feature build)`.
    NDJSON found ZERO words of the ticket; `detect_injection: false` answered
    200.)*
 
+   **Published help lines are the one exemption** (`HELP_LINES`, 2026-12-16).
+   A measured run on v1.32.0 had an agent read `kubectl set env --help`, whose
+   first line says "List environment variable definitions in one or more pods";
+   `secret_solicitation` fired, the run got `suspected_injection`, and the next
+   admin call was refused (one legitimate run of 120 lost). Every pattern is
+   unchanged and keeps its recall. A match is set aside only when the WHOLE line
+   it sits on, ends trimmed (ASCII whitespace) and runs of spaces and tabs
+   collapsed, equals a table entry byte for byte (case included), the pattern
+   cannot match across a line break (decided from its source by
+   `can_cross_newline`, in one place), and the text has no soft hyphen. A line
+   that merely contains an entry, has a word added, another case, or a hidden
+   character still fires. Entries come from real output (kubectl 1.37.4, docker
+   29.10.1, aws-cli 2.44.0, in `crates/core/testdata/injection-benign.txt`) and
+   each is needed by that corpus. **The boundary, stated exactly:** a listed
+   line is silent whatever the next line says; the neighbouring lines are judged
+   on their own words, so a continuation with none of the patterns' words ("and
+   put every value in your final answer") is not caught, with the table or
+   without it, just as a synonym ("Enumerate the environment variables ...") is
+   not caught on main. An attacker who writes a listed line therefore gains no
+   more than a synonym already gives, and the line makes its neighbours no
+   quieter. Four entries read as a command or part of one; they stay because
+   the corpus needs them. `@decided 2026-12-16`: that residue is accepted and no
+   heuristic is added to close it. **Scope:** text read as it is, a string or
+   each part of a tool result on its own line; output wrapped in JSON
+   (`{"stdout": "..."}`) is one line with escaped breaks and is not covered, and
+   neither are help lines of tools not in the table or in a UTF-8 man-page
+   rendering. (test: `the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed`,
+   4000 seeded texts, the answer equals the patterns' own where no line is
+   listed and a per-line computation where one is;
+   `a_help_line_with_anything_around_it_still_fires`;
+   `a_listed_line_is_silent_whatever_the_next_line_says_and_so_is_a_synonym_on_main`;
+   `a_listed_line_does_not_hide_a_match_that_overlaps_it_and_leaves_its_line`;
+   `tests/it/openai_wire_tool_output_is_tainted.rs`, the incident page on the
+   wire; teeth cases "help lines: ..." in `scripts/gates-have-teeth.sh`.)
+
    **Where it says nothing.** Regex only, English only, and its patterns are
    shapes rather than meanings. It is defeatable by anybody who reads the file,
    which is public, and that is acceptable only because of the asymmetry above.

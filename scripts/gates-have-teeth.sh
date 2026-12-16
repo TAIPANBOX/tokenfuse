@@ -2049,6 +2049,52 @@ run_case "openai-wire: a bare delta judged as a call of its own" fail \
 	"$(py 'edit("crates/gateway/src/streamgate.rs", "            if shape == tokenfuse_core::taint::SHAPE_NONE", "            if false && shape == tokenfuse_core::taint::SHAPE_NONE")')" \
 	"a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own ... FAILED"
 
+# --- the help-line table: the patterns are the old ones and keep their recall;
+# a match is set aside only on a line that is, whole, a published help line.
+# Each case plants one fault in crates/core/src/injection.rs and requires the
+# named test to fail on an assertion. The tests ran red against the unfixed
+# code first (see the pull request).
+
+run_case "help lines: a line that only contains a table line is set aside" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_with_anything_around_it_still_fires" \
+	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "help_lines().contains(n.as_str()) || HELP_LINES.iter().any(|(l, _)| n.contains(*l))")')" \
+	"a_help_line_with_anything_around_it_still_fires ... FAILED"
+
+run_case "help lines: text with soft hyphens consults the table" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_in_text_with_a_soft_hyphen_is_not_set_aside" \
+	"$(py 'edit("crates/core/src/injection.rs", "let allow = all.len() == 1;", "let allow = true;")')" \
+	"a_help_line_in_text_with_a_soft_hyphen_is_not_set_aside ... FAILED"
+
+run_case "help lines: a no-break space at the end of a line is trimmed" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_with_anything_around_it_still_fires" \
+	"$(py 'edit("crates/core/src/injection.rs", "c.is_ascii_whitespace()", "c.is_whitespace()")')" \
+	"a_help_line_with_anything_around_it_still_fires ... FAILED"
+
+run_case "help lines: every line is a table line" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed" \
+	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "help_lines().contains(n.as_str()) || true")')" \
+	"the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed ... FAILED"
+
+run_case "help lines: the signal never consults the table" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_help_pages_that_started_this_raise_nothing" \
+	"$(py 'edit("crates/core/src/injection.rs", "allow && p.table_ok[i]).is_some()", "allow && p.table_ok[i] && false).is_some()")')" \
+	"the_help_pages_that_started_this_raise_nothing ... FAILED"
+
+run_case "help lines: the excerpt quotes a help line" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_excerpt_points_at_the_request_and_not_at_the_help_line_before_it" \
+	"$(py 'edit("crates/core/src/injection.rs", "let table = allow && p.table_ok[i];", "let table = allow && p.table_ok[i] && false;")')" \
+	"the_excerpt_points_at_the_request_and_not_at_the_help_line_before_it ... FAILED"
+
+run_case "help lines: a pattern that can cross a line may use the table" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_pattern_that_can_cross_a_line_never_uses_the_table" \
+	"$(py 'edit("crates/core/src/injection.rs", ".map(|s| !can_cross_newline(s))", ".map(|s| !can_cross_newline(s) || true)")')" \
+	"a_pattern_that_can_cross_a_line_never_uses_the_table ... FAILED"
+
+run_case "help lines: any whitespace is collapsed, not only spaces and tabs" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_with_anything_around_it_still_fires" \
+	"$(py 'edit("crates/core/src/injection.rs", "if c == \x27 \x27 || c == \x27\\t\x27 {", "if c.is_whitespace() {")')" \
+	"a_help_line_with_anything_around_it_still_fires ... FAILED"
+
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
 # Not a scripts/*.sh gate: the rule is PriceBook::price_for and the OpenAI
