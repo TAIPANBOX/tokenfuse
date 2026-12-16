@@ -1,0 +1,26 @@
+{
+ "operation": "converse",
+ "modelId": "eu.amazon.nova-2-lite-v1:0",
+ "status": 403,
+ "headers": {
+  "content-type": "application/json",
+  "x-amzn-errortype": "AccessDeniedException:http://internal.amazon.com/coral/com.amazon.coral.service/"
+ },
+ "request": {
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "text": "hi"
+     }
+    ]
+   }
+  ],
+  "inferenceConfig": {
+   "maxTokens": 5
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}

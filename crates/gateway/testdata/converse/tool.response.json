@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":501},"output":{"message":{"content":[{"toolUse":{"input":{"namespace":"shop"},"name":"get_pods","toolUseId":"tooluse_1QNkDzlVU7zkgX1YMVQpYp"}}],"role":"assistant"}},"stopReason":"tool_use","usage":{"inputTokens":918,"outputTokens":26,"serverToolUsage":{},"totalTokens":944}}

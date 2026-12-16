@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":535},"output":{"message":{"content":[{"text":"### Alpha Beta Gamma Delta\n\nIn many contexts—especially in mathematics, science, Greek life, and general usage—the sequence **alpha, beta, gamma, delta**"}],"role":"assistant"}},"stopReason":"end_turn","usage":{"inputTokens":52,"outputTokens":34,"serverToolUsage":{},"totalTokens":86}}

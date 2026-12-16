@@ -22,6 +22,7 @@ pub mod declassify;
 pub mod defaults;
 pub mod embedder;
 pub mod estimate;
+pub mod eventstream;
 pub mod events;
 pub mod firewall;
 pub mod firewallcli;

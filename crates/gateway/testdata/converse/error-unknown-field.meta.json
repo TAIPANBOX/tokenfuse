@@ -1,0 +1,26 @@
+{
+ "operation": "converse",
+ "modelId": "eu.amazon.nova-2-lite-v1:0",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "request": {
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "text": "hi"
+     }
+    ]
+   }
+  ],
+  "noSuchField": 1,
+  "inferenceConfig": {
+   "maxTokens": 5
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}
