@@ -96,6 +96,7 @@ mod spend_reports_survive_a_stop;
 mod static_key_allow_list;
 mod static_key_allow_list_startup;
 mod stub_wire_mismatch;
+mod the_bedrock_converse_door;
 mod the_estimate_never_goes_negative;
 mod the_gateway_holds_the_provider_key;
 mod unmapped_tool_after_untrusted;

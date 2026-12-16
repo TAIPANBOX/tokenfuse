@@ -36,6 +36,9 @@ fn path(wire: Wire) -> &'static str {
     match wire {
         Wire::Anthropic => "/v1/messages",
         Wire::OpenAi => "/v1/chat/completions",
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     }
 }
 
@@ -50,6 +53,9 @@ async fn call(st: &AppState, wire: Wire, run: &str, budget: &str, stream: bool) 
             "model": "test-model", "max_tokens": 100, "stream": stream,
             "messages": [{"role": "user", "content": "hi"}]
         }),
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     };
     let req = Request::post(path(wire))
         .header("content-type", "application/json")

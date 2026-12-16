@@ -153,6 +153,9 @@ async fn post(
     let (uri, model) = match wire {
         Wire::Anthropic => ("/v1/messages", "claude-haiku-5-5"),
         Wire::OpenAi => ("/v1/chat/completions", "gpt-4o-mini"),
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     };
     let body = json!({"model": model, "max_tokens": 200, "stream": stream, "messages": messages})
         .to_string();

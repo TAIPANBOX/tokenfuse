@@ -81,7 +81,7 @@ pub mod xaadoor;
 
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn_with_state;
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::Router;
 use state::AppState;
 
@@ -120,6 +120,7 @@ pub fn app(state: AppState) -> Router {
         .route("/healthz", get(proxy::healthz))
         .route("/v1/messages", post(proxy::messages))
         .route("/v1/chat/completions", post(proxy::chat_completions))
+        .merge(converse_routes())
         .merge(admin)
         // docs/07 B.7 level 2: an executor asks BEFORE it runs a tool.
         .route("/v1/fuse/check-tool-call", post(toolcheck::check_tool_call))
@@ -133,6 +134,31 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/fuse/declassify", post(declassify::declassify))
         .layer(DefaultBodyLimit::max(max_body))
         .with_state(state)
+}
+
+/// Invariant 166: the Bedrock Converse door and the refusals of every other
+/// `bedrock-runtime` operation, with and without the `/run/{run_id}` prefix a
+/// boto3 endpoint URL can carry. Each path is parsed by hand
+/// (`converse::parse_route`) because a model id may carry `%2F`. On a gateway
+/// whose wire is not `converse` every one of them answers the wire mismatch.
+fn converse_routes() -> Router<AppState> {
+    Router::new()
+        .route("/model/{*rest}", post(proxy::converse_door))
+        .route("/run/{run_id}/model/{*rest}", post(proxy::converse_door))
+        .route("/guardrail/{*rest}", any(proxy::converse_door))
+        .route("/guardrail-checks/{*rest}", any(proxy::converse_door))
+        .route("/async-invoke", any(proxy::converse_door))
+        .route("/async-invoke/{*rest}", any(proxy::converse_door))
+        .route("/run/{run_id}/guardrail/{*rest}", any(proxy::converse_door))
+        .route(
+            "/run/{run_id}/guardrail-checks/{*rest}",
+            any(proxy::converse_door),
+        )
+        .route("/run/{run_id}/async-invoke", any(proxy::converse_door))
+        .route(
+            "/run/{run_id}/async-invoke/{*rest}",
+            any(proxy::converse_door),
+        )
 }
 
 /// The D8 closure routes (`crate::closure`), present only when the closure door is configured.

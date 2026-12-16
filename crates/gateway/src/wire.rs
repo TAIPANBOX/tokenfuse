@@ -12,6 +12,10 @@ use serde_json::Value;
 pub enum Wire {
     Anthropic,
     OpenAi,
+    /// Amazon Bedrock's own Converse API (`docs/29-the-bedrock-converse-door.md`):
+    /// the readers see a projection of the request in the Anthropic shape
+    /// (`converse::reading_view`), the provider sees the request itself.
+    Converse,
 }
 
 /// The handful of fields the enforcement path reads out of a request body,
@@ -39,6 +43,9 @@ impl Wire {
         match self {
             Wire::Anthropic => "/v1/messages",
             Wire::OpenAi => "/v1/chat/completions",
+            // One door per model id: the path is the caller's, so this names the
+            // family. A proof's `htu` is judged against the call's own path.
+            Wire::Converse => "/model/{modelId}/converse",
         }
     }
 
@@ -49,6 +56,9 @@ impl Wire {
         match declared.map(str::trim) {
             Some(d) if d.eq_ignore_ascii_case("openai") => return Wire::OpenAi,
             Some(d) if d.eq_ignore_ascii_case("anthropic") => return Wire::Anthropic,
+            // Never inferred from the upstream URL: an existing deployment must
+            // not change wire on upgrade (docs/29, mutants table).
+            Some(d) if d.eq_ignore_ascii_case("converse") => return Wire::Converse,
             // An unrecognised value is not a third shape. main.rs warns about
             // it at startup; here it simply does not win.
             _ => {}
@@ -64,7 +74,8 @@ impl Wire {
     /// a wire where two different callers share a partition.
     pub fn system_text(self, request: &Value) -> String {
         match self {
-            Wire::Anthropic => match request.get("system") {
+            // The readers hold the Converse request as its Anthropic-shaped view.
+            Wire::Anthropic | Wire::Converse => match request.get("system") {
                 Some(Value::String(s)) => s.clone(),
                 Some(Value::Array(blocks)) => concat_text_blocks(blocks),
                 _ => String::new(),
@@ -110,7 +121,7 @@ impl Wire {
             .and_then(|s| s.as_bool())
             .unwrap_or(false);
         let max_tokens = match self {
-            Wire::Anthropic => value.get("max_tokens").and_then(|m| m.as_u64()),
+            Wire::Anthropic | Wire::Converse => value.get("max_tokens").and_then(|m| m.as_u64()),
             // `max_tokens` is deprecated here and is refused outright by the
             // o-series, so the new name wins when both are present.
             Wire::OpenAi => value
@@ -119,7 +130,7 @@ impl Wire {
                 .or_else(|| value.get("max_tokens").and_then(|m| m.as_u64())),
         };
         let completions = match self {
-            Wire::Anthropic => 1,
+            Wire::Anthropic | Wire::Converse => 1,
             Wire::OpenAi => value
                 .get("n")
                 .and_then(|n| n.as_u64())

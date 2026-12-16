@@ -145,6 +145,9 @@ async fn post(
     let (uri, model) = match wire {
         Wire::Anthropic => ("/v1/messages", "claude-haiku-5-5"),
         Wire::OpenAi => ("/v1/chat/completions", "anthropic/claude-haiku-5.5"),
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     };
     let body = serde_json::json!({
         "model": model,
@@ -628,6 +631,9 @@ async fn post_with_headers(
     let (uri, model) = match wire {
         Wire::Anthropic => ("/v1/messages", "claude-haiku-5-5"),
         Wire::OpenAi => ("/v1/chat/completions", "anthropic/claude-haiku-5.5"),
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     };
     let body = serde_json::json!({
         "model": model,

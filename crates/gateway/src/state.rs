@@ -33,6 +33,26 @@ type History = Arc<Mutex<HashMap<String, Vec<u64>>>>;
 /// Set of run ids an operator has killed (hard stop, any mode).
 type Killed = Arc<Mutex<HashSet<String>>>;
 
+/// What the Converse door needs to know about its deployment (docs/29).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConverseSettings {
+    /// The `inferenceConfig.maxTokens` written into a request that names none
+    /// (`TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS`, 4096 unset).
+    pub default_max_tokens: u64,
+    /// The region the upstream origin names, when it names one: an ARN naming
+    /// another region is refused.
+    pub upstream_region: Option<String>,
+}
+
+impl Default for ConverseSettings {
+    fn default() -> Self {
+        ConverseSettings {
+            default_max_tokens: 4096,
+            upstream_region: None,
+        }
+    }
+}
+
 /// Cloneable handle to the gateway's shared state (all fields are `Arc`).
 #[derive(Clone)]
 pub struct AppState {
@@ -237,6 +257,10 @@ pub struct AppState {
     /// from the upstream URL. The other door refuses rather than forwarding a
     /// body the upstream cannot read.
     pub wire: crate::wire::Wire,
+    /// What the Converse door needs to know about its deployment (docs/29): the
+    /// `maxTokens` it writes into a request that names none, and the region of
+    /// the upstream an ARN's region must match. Unused on the other wires.
+    pub converse: ConverseSettings,
     /// Whether this process has read the control plane's money state (run
     /// spend, unit month, Cloud budgets and kills; invariant 103). Open unless
     /// `serve` configured a control plane that has not answered the seed yet.
@@ -763,6 +787,7 @@ impl AppState {
             // Every deployment that predates this field is Anthropic-only, so
             // that is the default until `main.rs` (or a test) sets otherwise.
             wire: crate::wire::Wire::Anthropic,
+            converse: ConverseSettings::default(),
             // No control plane until `serve` configures one, so nothing waits.
             seed: Arc::new(crate::seedgate::SeedGate::open()),
             replayed_unseeded: Arc::new(Mutex::new(Vec::new())),
@@ -1250,6 +1275,12 @@ impl AppState {
     /// field already is.
     pub fn with_wire(mut self, wire: crate::wire::Wire) -> Self {
         self.wire = wire;
+        self
+    }
+
+    /// Set what the Converse door needs to know about its deployment. Chainable.
+    pub fn with_converse(mut self, settings: ConverseSettings) -> Self {
+        self.converse = settings;
         self
     }
 

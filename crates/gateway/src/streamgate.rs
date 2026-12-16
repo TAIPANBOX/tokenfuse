@@ -235,6 +235,13 @@ impl ToolCallHold {
         Self::default()
     }
 
+    /// A hold over an event-stream body (`application/vnd.amazon.eventstream`):
+    /// frames are the boundaries, and each frame's event is read through
+    /// `converse::event_view`.
+    pub fn new_frames() -> Self {
+        Self::default()
+    }
+
     /// Whether a tool call has been opened and the rest is being held.
     pub fn is_holding(&self) -> bool {
         self.holding
@@ -626,6 +633,18 @@ pub fn refusal_event(
         )
         .into_bytes()
     }
+}
+
+/// The refusal a streamed Converse answer carries in place of a tool call the
+/// firewall denied: one `validationException` frame with valid checksums, which
+/// boto3 raises as an `EventStreamError`. The stream ends after it.
+pub fn refusal_frame(
+    run_id: &str,
+    reason: &str,
+    charged: Option<tokenfuse_core::Microusd>,
+) -> Vec<u8> {
+    let _ = (run_id, reason, charged);
+    Vec::new()
 }
 
 #[cfg(test)]

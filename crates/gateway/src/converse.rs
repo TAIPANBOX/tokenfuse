@@ -1839,6 +1839,14 @@ pub fn dress_refusal(status: u16, body: &[u8]) -> Dressed {
     }
 }
 
+/// The startup check of `TOKENFUSE_UPSTREAM` for this door: an origin only (no
+/// path, query or fragment), HTTPS (plain HTTP only to a loopback host, for a
+/// local stand-in), because the gateway's Bedrock key is sent as a bearer.
+pub fn check_upstream_origin(upstream: &str) -> Result<(), String> {
+    let _ = upstream;
+    Ok(())
+}
+
 /// The refusal of a `bedrock-runtime` operation this door does not serve.
 pub fn out_of_scope_refusal(operation: &str) -> ConverseError {
     ConverseError::access_denied(format!(

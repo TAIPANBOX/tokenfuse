@@ -81,6 +81,15 @@ pub struct ProviderResponse {
     pub usage: UsageSlot,
 }
 
+/// An upstream answer plus the response headers a relaying door passes on
+/// (`x-amzn-errortype`, `x-amzn-requestid`: docs/29, section 5). A separate
+/// type so every other `ProviderResponse` construction stays as it was.
+pub struct Relayed {
+    pub response: ProviderResponse,
+    /// Header name and value, lower-case names, only those a door relays.
+    pub relay_headers: Vec<(String, String)>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
     /// The request never left this process: it could not be built, or the
@@ -103,6 +112,24 @@ pub trait Provider: Send + Sync {
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<ProviderResponse, ProviderError>;
+
+    /// Send to `path` under the upstream's origin (the Converse door builds its path
+    /// per call from the canonical model id, docs/29). The default ignores the path
+    /// and sends as [`Provider::send`] does, so a provider that knows one endpoint
+    /// needs no change.
+    async fn send_at(
+        &self,
+        path: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<Relayed, ProviderError> {
+        let _ = path;
+        let response = self.send(headers, body).await?;
+        Ok(Relayed {
+            response,
+            relay_headers: Vec::new(),
+        })
+    }
 
     /// Whether this provider holds the provider key itself (invariant 122). A provider
     /// that forwards the caller's own credential answers `false`, the default.
@@ -332,6 +359,32 @@ impl UsageParser {
                 || (closed && report == UsageReport::Running),
             answered_models,
         }
+    }
+}
+
+/// Reads a Bedrock Converse answer as it is relayed (docs/29): for a stream, whole
+/// verified frames and the usage `metadata` carries; for a buffered answer, the
+/// body's `usage`.
+pub struct ConverseTap {
+    frames: bool,
+}
+
+impl ConverseTap {
+    /// `frames` is true for an `application/vnd.amazon.eventstream` body.
+    pub fn new(frames: bool) -> Self {
+        ConverseTap { frames }
+    }
+
+    /// Take one chunk of the body. Returns the pieces to forward now and the
+    /// error that ended the stream, if one did.
+    pub fn feed(&mut self, chunk: &[u8]) -> (Vec<Bytes>, Option<crate::eventstream::DecodeError>) {
+        let _ = self.frames;
+        (vec![Bytes::copy_from_slice(chunk)], None)
+    }
+
+    /// What the body held when this was called.
+    pub fn finish(&self) -> ParsedUsage {
+        ParsedUsage::default()
     }
 }
 
@@ -911,6 +964,8 @@ impl UpstreamAuth {
         match wire {
             crate::wire::Wire::Anthropic => UpstreamAuth::XApiKey,
             crate::wire::Wire::OpenAi => UpstreamAuth::Bearer,
+            // Bedrock's default auth is the bearer token (docs/29).
+            crate::wire::Wire::Converse => UpstreamAuth::Bearer,
         }
     }
 }

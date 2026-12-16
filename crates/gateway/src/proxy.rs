@@ -469,6 +469,19 @@ pub async fn chat_completions(
     handle(Wire::OpenAi, st, headers, body).await
 }
 
+/// The Bedrock Converse door: `POST /model/{modelId}/converse` and
+/// `/converse-stream`, with or without a `/run/{run_id}` prefix
+/// (`docs/29-the-bedrock-converse-door.md`).
+pub async fn converse_door(
+    State(st): State<AppState>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let _ = (&st, &uri, &headers, &body);
+    StatusCode::NOT_IMPLEMENTED.into_response()
+}
+
 /// The shared enforcement path both doors serve through, parameterised by
 /// which wire the caller spoke. `wire.parse_request` is not the only reader
 /// of the raw JSON: `taint::tool_uses_in`, `cache_eligible`, `semantic_core`
@@ -3935,7 +3948,11 @@ fn wire_mismatch(asked: Wire, serving: Wire) -> Response {
                 "this gateway serves {} only. Set TOKENFUSE_WIRE={} and point \
                  TOKENFUSE_UPSTREAM at an endpoint that speaks it, or call {}.",
                 serving.route_path(),
-                match asked { Wire::OpenAi => "openai", Wire::Anthropic => "anthropic" },
+                match asked {
+                    Wire::OpenAi => "openai",
+                    Wire::Anthropic => "anthropic",
+                    Wire::Converse => "converse",
+                },
                 serving.route_path(),
             ),
             "retryable": false,
@@ -4096,6 +4113,7 @@ fn report_price_fallback(
     let door = match wire {
         Wire::Anthropic => "anthropic",
         Wire::OpenAi => "openai",
+        Wire::Converse => "converse",
     };
     let outcome = st.events.emit(
         EventType::PriceFallback,
