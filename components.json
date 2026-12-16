@@ -122,6 +122,10 @@
             "required": false,
             "default": "30"
           },
+          "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS": {
+            "required": false,
+            "default": "4096"
+          },
           "TOKENFUSE_DATA_DIR": {
             "required": false
           },

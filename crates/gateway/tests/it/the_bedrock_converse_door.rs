@@ -1827,8 +1827,8 @@ async fn a_model_id_cannot_be_spelled_past_the_price_and_the_policy() {
     let paths = [
         // plain, encoded, double encoded, mixed case hex, an encoded slash
         format!("/model/{id}/converse"),
-        format!("/model/amazon.nova-micro-v1%3a0/converse"),
-        format!("/model/amazon.nova-micro-v1%253A0/converse"),
+        "/model/amazon.nova-micro-v1%3a0/converse".to_string(),
+        "/model/amazon.nova-micro-v1%253A0/converse".to_string(),
         "/model/amazon.nova-micro-v1%3A0%2Fconverse/converse".to_string(),
         "/model/amazon.nova-micro-v1%3A0/../amazon.nova-micro-v1%3A0/converse".to_string(),
         "/model/amazon.nova-micro-v1%3A0/converse/extra".to_string(),
