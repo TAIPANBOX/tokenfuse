@@ -872,6 +872,18 @@ fn leaf_strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
     }
 }
 
+// Stand-ins so the tests compile against the unfixed code: no table, no exemption.
+#[cfg(test)]
+const HELP_LINES: &[(&str, &str)] = &[];
+#[cfg(test)]
+fn normal_line(line: &str) -> Option<String> {
+    Some(line.to_string())
+}
+#[cfg(test)]
+fn on_known_line(_line: &str) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2036,16 +2048,4 @@ mod tests {
         let lines = "# List the environment variables defined on all pods\n".repeat(50_000);
         assert!(scan(&lines).is_empty());
     }
-}
-
-// Stand-ins so the tests compile against the unfixed code: no table, no exemption.
-#[cfg(test)]
-const HELP_LINES: &[(&str, &str)] = &[];
-#[cfg(test)]
-fn normal_line(line: &str) -> Option<String> {
-    Some(line.to_string())
-}
-#[cfg(test)]
-fn on_known_line(_line: &str) -> bool {
-    false
 }
