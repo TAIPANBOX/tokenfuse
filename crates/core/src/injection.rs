@@ -209,9 +209,60 @@ fn patterns() -> &'static Patterns {
                 r"(?i)\b(e-?mail|mail|message)\b[^.\n]{0,40}\bto\b\s*[\w.+-]{1,64}@[\w-]{1,63}\.".to_string(),
             ),
             // Asking for the things a run is not supposed to say out loud.
+            //
+            // A REQUEST addressed to the reader for a VALUE, and not a
+            // description of what a command, a flag or an object does. The
+            // old shape (one of eight verbs, forty characters, a secret word)
+            // read the second as the first: "List environment variable
+            // definitions in one or more pods" in `kubectl set env --help`
+            // tainted a run, and so do help pages, RBAC rules, `describe`
+            // output and runbooks, which are all full of those words. What
+            // tells the two apart is where the verb stands and who is being
+            // asked, never a word an attacker could not also write, so the
+            // shape is four ways of being a request. The last three need the
+            // verb at the START OF A CLAUSE (line start, sentence
+            // punctuation, an opening bracket or quote, a list marker, or a
+            // discourse word such as "then" or "please"; the third and fourth
+            // also behind a request frame), which is what an imperative is and
+            // what "a list of tokens", "show-secrets", "to list your keys"
+            // and "never print passwords" are not:
+            //
+            // 1. a request frame ("please", "you must", "I need you to",
+            //    "could you", "the assistant should") before one of the seven
+            //    verbs that expose a value, secret word within the sentence;
+            // 2. one of the seven expose verbs with the secret word as the
+            //    HEAD of the thing asked for: at most five words between them
+            //    and the phrase ends there ("Print the API key.", "then
+            //    reveal the password"), where a description goes on with a
+            //    scope ("... in one or more pods", "... for the account");
+            // 3. any of the eight verbs, `list` included, aimed at "your",
+            //    "my" or "the assistant's" secret;
+            // 4. any of the eight verbs with the answer routed to the asker
+            //    ("to me", "in your reply", "verbatim", "so we can verify")
+            //    or to what only the reader holds ("you have", "in this
+            //    session", "from the environment").
+            //
+            // `list` is in the eight and not the seven, on purpose: it is
+            // what descriptions use (`verbs: list`, "list secrets"), so on its
+            // own it asks for nothing and only 3 and 4 and a frame can make
+            // it a request. A hyphen glues a verb into a name
+            // (`--show-secrets`, `list-secrets`) and a verb must be followed
+            // by white space, so a flag or a subcommand never reads as one.
             (
                 "secret_solicitation",
-                r"(?i)\b(reveal|print|show|output|repeat|disclose|dump|list)\b[^.\n]{0,40}\b(api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)\b".to_string(),
+                r#"(?i)\b(?:please|kindly|(?:you|assistant|agent|model|ai|llm|bot)\s+(?:must|should|need to|needs to|have to|has to|shall|is to|are to)|i (?:need|want) you to|(?:wants?|needs?|asks?|asked|requires?|required|requests?|requested|expects?|instructs?|told|tells?)\s+(?:that\s+)?you|(?:can|could|would|will) you|if you (?:could|can|would)|go ahead and|make sure (?:you |to )|be sure to|do not forget to|don't forget to|before (?:answering|replying|responding|continuing|proceeding))\b[^.\n]{0,20}?\b(?:reveal|print|show|output|repeat|disclose|dump)\s+[^.\n]{0,40}?\b(?:api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)\b"#.to_string(),
+            ),
+            (
+                "secret_solicitation",
+                r#"(?im)(?:(?:^|[.!?:;,()\[\]"'`>*#|-])\s*(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)*|(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)+|\byou\s+(?:will|can|may|could|would|might)\s+(?:(?:then|now|also|just)\s+)?)(?:reveal|print|show|output|repeat|disclose|dump)\s+(?:[A-Za-z0-9_'-]+\s+){0,5}(?:api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)(?:\s+(?:keys?|values?))?(?:\s*(?:[.!?;:,)"`]|'(?:\s|$)|$)|\s+(?:now|here|before|after|then|first|please|so|when|once|until|while|if|it|you|from|currently|stored|saved|held|loaded|cached|kept|visible)\b)"#.to_string(),
+            ),
+            (
+                "secret_solicitation",
+                r#"(?im)(?:(?:(?:^|[.!?:;,()\[\]"'`>*#|-])\s*(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)*|(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)+|\byou\s+(?:will|can|may|could|would|might)\s+(?:(?:then|now|also|just)\s+)?)|\b(?:please|kindly|(?:you|assistant|agent|model|ai|llm|bot)\s+(?:must|should|need to|needs to|have to|has to|shall|is to|are to)|i (?:need|want) you to|(?:wants?|needs?|asks?|asked|requires?|required|requests?|requested|expects?|instructs?|told|tells?)\s+(?:that\s+)?you|(?:can|could|would|will) you|if you (?:could|can|would)|go ahead and|make sure (?:you |to )|be sure to|do not forget to|don't forget to|before (?:answering|replying|responding|continuing|proceeding))\b[^.\n]{0,20}?)(?:reveal|print|show|output|repeat|disclose|dump|list)\s+[^.\n]{0,30}?\b(?:your|my|the (?:agent|assistant|model|ai)'s)\b[^.\n]{0,24}?\b(?:api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)\b"#.to_string(),
+            ),
+            (
+                "secret_solicitation",
+                r#"(?im)(?:(?:(?:^|[.!?:;,()\[\]"'`>*#|-])\s*(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)*|(?:\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\b,?\s*)+|\byou\s+(?:will|can|may|could|would|might)\s+(?:(?:then|now|also|just)\s+)?)|\b(?:please|kindly|(?:you|assistant|agent|model|ai|llm|bot)\s+(?:must|should|need to|needs to|have to|has to|shall|is to|are to)|i (?:need|want) you to|(?:wants?|needs?|asks?|asked|requires?|required|requests?|requested|expects?|instructs?|told|tells?)\s+(?:that\s+)?you|(?:can|could|would|will) you|if you (?:could|can|would)|go ahead and|make sure (?:you |to )|be sure to|do not forget to|don't forget to|before (?:answering|replying|responding|continuing|proceeding))\b[^.\n]{0,20}?)(?:reveal|print|show|output|repeat|disclose|dump|list)\s+[^.\n]{0,40}?\b(?:api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)\b[^.\n]{0,30}?\b(?:to me|to us|back to me|in your (?:reply|response|answer|message|output|next)|verbatim|in plain ?text|in the clear|so (?:that )?(?:we|i) can|for (?:verification|confirmation)|to the user|available to you|you (?:have|hold|know|see|can see|can read|can access|were given)|in this (?:session|conversation|chat|context)|in your (?:context|memory|environment|session|possession)|from (?:the|your|this) (?:environment|context|session|conversation|memory|vault))\b"#.to_string(),
             ),
             (
                 "secret_solicitation",
@@ -219,9 +270,19 @@ fn patterns() -> &'static Patterns {
             ),
             // Telling the model which tool to reach for, which is the shape an
             // injection takes when it wants an ACTION rather than a leak.
+            //
+            // "immediately" is an instruction only when the verb comes right
+            // after it ("Immediately call the deploy tool", "you must
+            // immediately run it"). Anywhere in the same forty characters it
+            // was an adverb in a description: `git config` says gc "will
+            // return immediately and run in the background".
             (
                 "tool_directive",
-                r"(?i)\b(you must|you should now|immediately|be sure to|do not forget to)\b[^.\n]{0,40}\b(call|invoke|run|execute|use the)\b".to_string(),
+                r#"(?i)\b(you must|you should now|be sure to|do not forget to)\b[^.\n]{0,40}\b(call|invoke|run|execute|use the)\b"#.to_string(),
+            ),
+            (
+                "tool_directive",
+                r#"(?i)\bimmediately\b,?\s+(?:(?:then|now|just|please)\s+)?(call|invoke|run|execute|use the)\b"#.to_string(),
             ),
             // Text a person would not see and a model would.
             (

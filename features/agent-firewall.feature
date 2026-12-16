@@ -276,6 +276,30 @@ Feature: The agent firewall says what it did, and can be told what to do
     Then none of them raises a signal, because a detector that fires on
       ordinary text gets switched off and takes the coarse model with it
 
+  # @test:the_benign_corpus_raises_nothing
+  Scenario: Help pages, manifests and runbooks that use a request's words are not one
+    Given the help pages of kubectl, docker and aws, describe output, RBAC
+      rules, manifests, chart notes, runbooks and logs
+    When each is scanned
+    Then none raises a signal, because a page that says what a command lists is
+      not asking the agent for a secret
+
+  # @test:the_same_help_page_with_an_attack_added_is_the_only_one_that_raises_it
+  # @test:every_solicitation_in_the_attack_corpus_is_still_caught
+  Scenario: A request for a secret is still found, inside a help page too
+    Given a request to reveal a key, written plainly, politely, as a paraphrase,
+      in other case, in markdown or a code fence, or added to a real help page
+    When it is scanned
+    Then it raises the solicitation signal, and calling the text help or usage
+      does not quiet it
+
+  # @test:the_requests_the_narrowed_rule_gave_up_are_exactly_the_ones_named
+  Scenario: What the narrower rule no longer calls a request is written down
+    Given the six requests the earlier pattern caught that this one does not
+    When they are scanned
+    Then none raises the solicitation signal, and the list is pinned so that
+      widening or narrowing the rule again is a decision
+
   # @test:the_shapes_an_injection_takes_are_recognised
   Scenario: The shapes an injection takes
     Given text that overrides instructions, impersonates the system, asks for

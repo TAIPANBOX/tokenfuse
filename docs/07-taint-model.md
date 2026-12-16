@@ -327,6 +327,18 @@ a statement about the PIPE; injections arrive in the WATER. Second, it says
 WHY: before it, an operator read "blocked, context was [web]" and could not
 tell whether anything had actually tried anything.
 
+**What `secret_solicitation` is a signal of.** A request addressed to the
+reader for a value, and not a description of what a command or an object does.
+`List environment variable definitions in one or more pods` is the second and
+tells an operator what `kubectl set env` is for; `Print the API key.` is the
+first. The rule reads where the verb stands (an imperative starts a clause, so
+a name, a noun phrase, a negation and a purpose clause are not one) and who is
+asked: a request frame, the secret word ending the phrase, a possessive, or an
+answer routed to the asker. It does not key on a tool name or on "help", words
+an attacker can write. It gives up six named requests the earlier pattern
+caught, listed in `crates/core/testdata/injection-solicitation-attacks.txt` under
+`lost`, and keeps one benign page as a false positive on purpose.
+
 **Signals are names, never text.** `instruction_override`,
 `role_impersonation`, `exfiltration_request`, `secret_solicitation`,
 `tool_directive`, `hidden_text`. A name is a fact about the SHAPE of a document
