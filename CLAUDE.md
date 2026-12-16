@@ -1575,8 +1575,9 @@ build)`, `cloud apns (feature build)`.
    variable definitions in one or more pods" is both). Sixteen benign documents
    in `crates/core/testdata/injection-benign.txt` stay raising on purpose, group
    `residual`, the kubectl page that started this among them; the fix for those
-   is the operator's (review the call, pin the tool), not a regex the page's
-   author could write around. Measured against the old pattern (`scripts/injection-corpus-eval.py`): 15 false
+   is the operator's (a call a person reviewed supplies no label; a rule of
+   their own narrows what the label stops), not a regex the page's author
+   could write around. Measured against the old pattern (`scripts/injection-corpus-eval.py`): 15 false
    positives on 47 ordinary documents become 0; 56 of 3143 man pages
    raising the signal become 30; of 162 attack documents, 0 missed before and
    after, among them 49 adversarial paraphrases. `tool_directive` has the same

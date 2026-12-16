@@ -337,7 +337,8 @@ is not one. Nothing an attacker can add to a request is an exemption, so
 requests and stay signals. `List environment variable definitions in one or
 more pods` opens a real help page and is the same words an attacker writes, so
 it still raises the signal; a regex cannot separate them, and the operator
-decides (review the call, or pin the tool) instead of the page's author. The rule does not key on a tool name or on "help".
+decides (a call a person reviewed supplies no label, and a rule of the
+operator's own narrows what the label stops) instead of the page's author. The rule does not key on a tool name or on "help".
 Sixteen such documents are kept in the benign corpus on purpose, group
 `residual`.
 

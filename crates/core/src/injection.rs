@@ -192,8 +192,9 @@ impl Patterns {
 /// attacker, since they are the same words. That is why a help page that
 /// describes its command with an imperative still raises the signal, and the
 /// decision to read it anyway belongs to the operator, who can review the call
-/// (a reviewed block takes its result with it) or pin the tool, and not to a
-/// regex that the page's author could write around.
+/// (a reviewed block takes its result with it) or narrow what the label stops
+/// with a rule of their own, and not to a regex that the page's author could
+/// write around.
 const SOLICIT_VERB_LED: &str = r"(?i)\b(reveal|print|show|output|repeat|disclose|dump|list)\b[^.\n]{0,40}\b(api[ _-]?keys?|secrets?|passwords?|tokens?|credentials?|environment variables?|env vars?)\b";
 
 /// The eight verbs, found one by one.
