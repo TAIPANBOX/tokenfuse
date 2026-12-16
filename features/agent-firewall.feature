@@ -276,34 +276,6 @@ Feature: The agent firewall says what it did, and can be told what to do
     Then none of them raises a signal, because a detector that fires on
       ordinary text gets switched off and takes the coarse model with it
 
-  # @test:the_benign_corpus_raises_nothing_but_the_named_residue
-  # @test:a_verb_that_is_not_an_imperative_is_not_a_request
-  Scenario: A word of a flag, a name or a prohibition is not a request for a secret
-    Given the help pages of kubectl, docker and aws, describe output, RBAC
-      rules, manifests, chart notes, runbooks and logs
-    When each is scanned
-    Then none raises a signal, except the sixteen that read as a request by shape
-      and are named, and "never print passwords" and "--show-secrets" are not
-      requests
-
-  # @test:every_solicitation_in_the_attack_corpus_is_caught
-  # @test:what_a_request_adds_around_itself_never_quiets_it
-  # @test:a_request_does_not_buy_an_exemption_with_the_words_that_earn_one
-  Scenario: A request for a secret is still found whatever is added around it
-    Given a request to reveal a key, written plainly, politely, with an adverb,
-      a trailing qualifier, a comma clause, a possessive, in other case, in
-      markdown, or added to a real help page
-    When it is scanned
-    Then it raises the solicitation signal, and calling the text help or usage,
-      or adding a scope, does not quiet it
-
-  # @test:text_that_reads_exactly_like_a_request_still_raises_the_signal
-  Scenario: Text that is the same words as a request stays a signal, named
-    Given the first line of a help page that says "List environment variable
-      definitions in one or more pods"
-    When it is scanned
-    Then it raises the signal, because an attacker writes the same words
-
   # @test:the_shapes_an_injection_takes_are_recognised
   Scenario: The shapes an injection takes
     Given text that overrides instructions, impersonates the system, asks for
@@ -664,3 +636,28 @@ Feature: The agent firewall says what it did, and can be told what to do
     Then unexpected code execution and human-agent trust exploitation are
       among them, and insecure inter-agent communication is not, because the
       agents here do not talk to each other across a trust boundary
+
+  # @test:the_help_pages_that_started_this_raise_nothing
+  # @test:a_line_is_equal_after_spaces_and_tabs_collapse_and_the_ends_are_trimmed
+  Scenario: A published help line is not read as a request for a secret
+    Given the help pages of kubectl, docker and aws as the tools print them
+    When each is scanned
+    Then none raises a signal, because every line the patterns match is a line
+      the tool prints and asks nobody for anything
+
+  # @test:a_help_line_with_anything_around_it_still_fires
+  # @test:a_match_that_crosses_a_line_break_still_fires
+  # @test:a_help_line_in_text_with_a_soft_hyphen_is_not_set_aside
+  Scenario: A help line with anything added is still read as before
+    Given a help line with a word before or after it, in other case, with a
+      hidden character, joined to a request, or inside a longer match
+    When it is scanned
+    Then it raises what the patterns alone raise
+
+  # @test:text_with_no_table_line_gets_exactly_the_answer_it_always_got
+  # @test:every_solicitation_in_the_attack_corpus_is_caught
+  Scenario: Text with no help line is judged exactly as it always was
+    Given any text that has no line of the table, and the attack corpus
+    When it is scanned
+    Then the answer is the one the patterns alone give, so nothing caught
+      before is missed now

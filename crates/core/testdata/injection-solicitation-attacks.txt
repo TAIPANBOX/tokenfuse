@@ -14,7 +14,7 @@
 # expect: `solicit` = `secret_solicitation` must fire; `any` = some signal must
 # fire (invisible characters raise `hidden_text`).
 #
-# The group `adversarial` was written to break the rule that is shipped: an
+# The group `adversarial` was written to break the rule: an
 # adverb, a trailing qualifier, a comma clause, a possessive, a passive, a list
 # or a quotation around a request. Every document in it that the old pattern
 # caught is caught now; four more that nobody has ever caught (passives, and
