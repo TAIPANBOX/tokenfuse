@@ -1406,7 +1406,6 @@ pub fn is_amz_header(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::eventstream::FrameDecoder;
-    use base64::Engine as _;
     use std::collections::{BTreeMap, BTreeSet};
 
     const OFF: Rules = Rules {
@@ -1898,13 +1897,13 @@ mod tests {
     fn every_recorded_request_passes_except_the_one_with_an_unknown_member() {
         let dir = format!("{}/testdata/converse", env!("CARGO_MANIFEST_DIR"));
         let mut seen = 0;
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in std::fs::read_dir(dir.as_str()).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             if !name.ends_with(".meta.json") {
                 continue;
             }
-            let meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let meta: Value = serde_json::from_slice(&std::fs::read(path.as_path()).unwrap()).unwrap();
             let req = &meta["request"];
             let result = check_request(req.to_string().as_bytes(), &OFF);
             if name.starts_with("error-unknown-field") {
