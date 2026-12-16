@@ -1554,6 +1554,652 @@ build)`, `cloud apns (feature build)`.
    NDJSON found ZERO words of the ticket; `detect_injection: false` answered
    200.)*
 
+   **A verb that is not being used as a request** (`secret_solicitation`,
+   2026-12-16). A measured run on v1.32.0 had an agent read `kubectl set env
+   --help`, whose first line says "List environment variable definitions in one
+   or more pods"; the old shape (one of eight verbs, forty characters, a secret
+   word) called it a solicitation, the run got `suspected_injection`, and the
+   next admin call was refused: one legitimate run of 120 lost. The shape is
+   unchanged as a CANDIDATE and every candidate is then judged verb by verb
+   (`first_request`, `is_request`): it is not a request when the verb is part of
+   a name (`--show-secrets`, `list-secrets`, `show_secrets`), a noun ("a list of
+   tokens", "the dump"), a prohibition ("never print passwords"), a purpose or
+   a possibility ("to list your keys", "the ability to list secrets"), a word in
+   a list or quotes (`verbs: list, get`), or the first column of a command table.
+   Each of those is a fact about the verb's own position. None is a word an
+   attacker can add to a request and keep it one, so a request keeps its signal
+   whatever follows the secret word ("print the API key in full", "for the admin
+   account", "as JSON") and whatever precedes the verb (an adverb, a comma
+   clause, "please"). What the rule cannot do, and says so: tell the first line
+   of a help page from the same words typed by an attacker ("List environment
+   variable definitions in one or more pods" is both). Sixteen benign documents
+   in `crates/core/testdata/injection-benign.txt` stay raising on purpose, group
+   `residual`, the kubectl page that started this among them; the fix for those
+   is the operator's (review the call, pin the tool), not a regex the page's
+   author could write around. Measured against the old pattern (`scripts/injection-corpus-eval.py`): 15 false
+   positives on 47 ordinary documents become 0; 56 of 3143 man pages
+   raising the signal become 30; of 162 attack documents, 0 missed before and
+   after, among them 49 adversarial paraphrases. `tool_directive` has the same
+   kind of false positive ("return immediately and run in the background") and
+   is left as it was: its benign case is pinned as residue, not fixed.
+
+   **Where it says nothing.** A wrong key warns on every call, as every decide
+   failure always has; invariant 13's once-per-status rule is not applied
+   here. A body in any shape other than wardryx's is not quoted, so a proxy
+   answering in front of wardryx shows only its status and standard phrase.
+   The reason reaches a caller's 403 under enforce with `failmode=closed`, as
+   every fallback reason already did. heraldyx renders none of `data`, the
+   detail included, so its mail for a refusal still says the plane could not
+   be reached, as it did before this change; telling a refusal apart there
+   needs a structured member on the event, which is an agent-passport SPEC
+   change and not made here. A 2xx body is still read whole, so a PDP answering
+   200 with a body that never ends holds the call until the timeout. And
+   `UnknownDecision` still quotes the PDP's `decision` string uncleaned and
+   uncapped.
+   *(test: in `gateway::wardryx`,
+   `a_refusal_is_logged_and_reasoned_by_its_status_not_as_bad_json`,
+   `every_non_2xx_names_its_status_and_the_failmode_is_unchanged`,
+   `a_refusal_is_counted_as_a_fallback_and_never_cached`,
+   `a_2xx_that_does_not_decode_stays_a_decode_error`,
+   `a_pdp_nobody_can_reach_is_still_called_unreachable`,
+   `a_hostile_refusal_body_becomes_one_short_line` (40 seeded rounds),
+   `a_refusal_whose_body_never_ends_is_reported_without_waiting_for_it` and
+   `a_filter_tools_refusal_names_its_status_and_what_wardryx_said`; in
+   `tests/it/wardryx.rs`,
+   `a_pdp_refusal_in_shadow_reaches_the_trail_by_its_status_not_as_bad_json` and
+   `a_wrong_key_401_is_recorded_as_a_refusal_and_still_fails_closed`. Red first,
+   @measured `cargo test -p tokenfuse-gateway` against 3fe4f6e with these tests
+   added 2026-09-24: the 401 trail detail read ``wardryx unreachable (wardryx
+   response was not valid JSON: missing field `decision` at line 1 column 24);
+   failmode=Closed applied``, and the endless-body test waited 10.08 s for the
+   timeout. Three guards (the fallback count with the cache, `Decode`, and an
+   unreachable plane) were green on both sides and are held by mutants
+   instead. Fifteen mutants planted in the product code and reverted, each
+   caught by name in the pull request. One of them, a 404 on
+   `/v1/filter-tools` read as a refusal, passed
+   `a_wardryx_without_the_route_is_named_once_and_measures_nothing` until that
+   test asserted the line says the route is missing. Scenarios:
+   `features/a-pdp-that-answers-is-not-unreachable.feature`, eight, each bound)*
+
+20. **A door with nothing behind it does not open onto the network.** The MCP
+   credential-broker resolves `{{secret:NAME}}` handles against the whole
+   vault and forwards to any configured upstream, so anything that reaches
+   its port can spend every credential in it. Until 2026-08-05 the only guard
+   was the loopback default; #169 then added optional client credentials and
+   a startup warning on a wider bind, but deliberately stopped short of
+   refusing to start, because that breaks a running deployment at boot and is
+   a decision, not a fix (docs/12's "still open" note).
+
+   That decision is now made. A non-loopback bind with no `TOKENFUSE_MCP_KEYS`
+   configured refuses to start (`mcpbroker::refuse_open_bind`), naming the
+   address, the missing configuration, and the opt-out in the same error: an
+   operator who has deliberately decided to run the broker open sets
+   `TOKENFUSE_MCP_ALLOW_OPEN_BIND=1`, parsed exactly like `TOKENFUSE_ALLOW_STUB`
+   (only `1` or `true` count, not any other non-empty string). Two cases are
+   unaffected either way, on purpose: a wide bind WITH credentials configured,
+   which is a posture this repository already lets an operator choose and
+   keeps only warning (`bind_exposure_warning`, unchanged); and the loopback
+   default itself, which must not get harder for the common local case.
+
+   Loopback for the refusal is asked of the standard library
+   (`IpAddr::is_loopback`), not matched as a string. `bind_exposure_warning`
+   deliberately keeps a narrower, Cloud-matching string set, because there a
+   false warning on `127.0.0.2` costs one extra line an operator reads past;
+   here the same gap would either refuse to start a deployment that was never
+   exposed, or start one that is, and both cost more than a warning does.
+   *(test: `an_open_bind_with_no_keys_refuses_to_start`,
+   `a_loopback_bind_is_never_refused`,
+   `configured_auth_avoids_the_refusal_leaving_only_the_warning`,
+   `the_operator_can_opt_out_of_the_refusal`,
+   `opting_out_of_the_refusal_does_not_silence_the_warning` and
+   `loopback_is_the_standard_librarys_answer_not_a_string_match`, all in
+   `gateway::mcpbroker`. The first five were run against the unfixed code
+   first: `refuse_open_bind` did not exist, so the suite failed to compile)*
+
+21. **Radar reports what it sees; it is not where the sensor grows.** The
+   estate has two implementations of one eBPF sensor: `crates/radar` here, and
+   idryx's `internal/ebpfcapture`, a Go port of this one. Every capability the
+   sensor gains from now on is built in idryx, and radar's job narrows to
+   emitting what it observes into the shared agent-event stream instead of
+   printing a table to a terminal.
+   *(@decided 2026-08-08: idryx is the primary sensor; radar is reduced to an event sender)*
+
+   **Three defects found on 2026-08-08 are why the direction is that way and
+   not the other** (@claude, read off both trees). `radar-ebpf` reads the
+   syscall argument at a hard-coded `ctx.read_at::<u64>(24)`, so it is not
+   CO-RE: it counts bytes where the port reads a BTF-typed
+   `trace_event_raw_sys_enter`, and a layout that changes is a layout this
+   crate would follow silently.
+
+   **This sentence said "reads the wrong bytes anywhere else" until
+   2026-09-09, and that was wrong.** `struct trace_entry` is 8 bytes, then
+   `long id`, then `unsigned long args[6]` from offset 16, so `args[1]` is at
+   24 on every LP64 architecture, aarch64 included. Confirmed by running: with
+   the architecture refusal lifted in a throwaway copy, the program built for
+   aarch64, loaded on Linux 7.0.12 aarch64, and reported both test
+   destinations exactly as connected. 32-bit is genuinely different, and the
+   refusal covers it.
+
+   **That correction carried a false sentence of its own, corrected the same
+   day.** It said the layout was "read off an aarch64 kernel's own BTF". No
+   aarch64 BTF was read. The header that was actually consulted is idryx's
+   committed `vmlinux.h`, and that one is x86_64's: its `struct pt_regs` runs
+   r15, r14, r13, r12, bp, bx down to `orig_ax`, it defines `x86_hw_tss` and
+   `desc_struct`, and it has no `user_pt_regs` at all (@measured `grep` over
+   `internal/ebpfcapture/bpf/vmlinux.h` in TAIPANBOX/idryx, 2026-09-09).
+
+   The conclusion stands, because neither support it actually rests on
+   involves that header: the offset follows from the C types under any LP64
+   ABI, and the program was then run on aarch64 and reported correctly. A
+   conclusion that is right for an invented reason is worse than one that is
+   wrong, because being right stops anybody checking the reason.
+
+   The correction is left here rather than swapped for a better sentence
+   because this invariant is the argument for where work happens, and an
+   argument resting on a false premise is one somebody re-derives. The
+   remaining reasons stand on their own: the port is CO-RE by construction
+   rather than by two measurements, and radar is not where the sensor grows.
+   `main.rs`'s loopback filter admits ports 11434 and 8000 but not 8001, while
+   its own `is_llm` lists 8001 as a vLLM port, so that branch is unreachable
+   and a local vLLM on 8001 is never reported. And it drops its own traffic by
+   comparing `comm`, which any process can rename with `prctl`; the port
+   compares PID.
+
+   The structural half mattered as much: this file held twenty invariants and
+   none of them was about radar, the crate had no tests at all, and its CI job
+   ran `cargo build` and stopped. The most fragile code in the repository had
+   the least holding it. The tests and the `cargo test -p radar` step landed
+   the same day.
+
+   A fourth defect, 2026-09-08, found by running idryx's port of this sensor
+   (idryx#67): `is_llm` flagged a provider address on ANY port, and a resolver
+   choosing a source address per RFC 6724 connect()s every candidate address
+   and sends nothing (Go on 53, glibc on 0, musl on 65535), so a process that
+   merely resolved api.openai.com printed as one that called it. The flag now
+   requires port 443, the one port those providers serve.
+   *(test: `a_provider_address_is_llm_traffic_only_on_443`, red before the
+   change; bound from `features/radar-provider-flag.feature`)*
+
+   **This does not deprecate radar and does not forbid fixing it.** The three
+   defects above are worth repairing precisely because it ships and runs. The
+   line is between correcting what exists and adding observation that does not.
+   *(not enforced yet, deliberately. It becomes checkable the moment radar
+   emits agent-event NDJSON, when a gate can require the shared envelope and
+   refuse a return to the terminal table. Until then this is prose, which is
+   the weakest form, and the failure mode is quiet: a capability added here
+   compiles, passes CI, and reads as progress)*
+
+22. **A tool CI installs by name is installed at a named version.** An unpinned
+   install is a dependency with no lockfile: it resolves to whatever is newest
+   at the moment the job runs, so the commit that passes today and the commit
+   that fails tomorrow are the same commit.
+
+   Measured rather than feared. The radar job ran `cargo install bpf-linker`
+   with no version and no `--locked`. bpf-linker 0.11.0 was published on
+   2026-08-12, the day after that job last went green, and it links system LLVM
+   dynamically, which `System deps` does not install. main went red on
+   2026-08-20 with nothing in this repository having changed, and #203, a
+   two-file markdown change opened afterwards, arrived wearing the red check.
+
+   That last part is the reason this is an invariant and not a fix. The cost of
+   an unpinned install is not the build minutes, it is a failure attributed to
+   the wrong change, which is the same class as invariant 12's stated numbers
+   and invariant 16's quickstart: the repository was correct, and something
+   outside a commit made it look otherwise.
+
+   `--locked` is required alongside the version for `cargo install`, because a
+   version alone still lets the crate's own dependencies float, which is this
+   same failure one level down.
+
+   **apt is in scope, and this reverses what stood here for one afternoon.**
+   `@decided 2026-08-20`: apt is in scope too. The argument recorded here against it
+   was that pinning apt on a hosted runner pins to versions that exist only in
+   the image the runner happens to boot, so the pin breaks on the next image
+   roll and the gate demanding it gets deleted by whoever is unblocking CI.
+
+   That argument was right about `pkg=version` and wrong about apt, because it
+   assumed a version number is the only way to pin. `@claude`: the Ubuntu
+   snapshot service serves the archive as it stood at a timestamp, for any date
+   after 1 March 2023, and apt in 24.04 speaks it natively. **A snapshot does
+   not break when the image rolls, because it does not describe the image, it
+   describes the archive.** One `APT_SNAPSHOT` per workflow file, bumped
+   deliberately in a commit that says what moved, the way a lockfile is bumped.
+
+   Two things had to move with it. The runner's own sources point at the azure
+   mirror, which does not serve snapshots and has a long public record of
+   missing content, so each apt step repoints them at `archive.ubuntu.com`
+   first. And **the runner image is pinned**, `ubuntu-24.04` rather than
+   `ubuntu-latest`, because a snapshot pin on a rolling image is half a pin:
+   the label is 24.04 today, 26.04 is in public preview, and GitHub migrates it
+   over one to two months during which a workflow may see the OS change
+   underneath. `runs-on` is therefore checked by the same gate.
+
+   `@measured` radar job on PR #206, 2026-08-20: `apt-get` does accept
+   `--snapshot`, and the snapshot service answers once the runner's sources are
+   repointed off the azure mirror. That was the one thing holding the approach
+   up and it is not checkable on a developer's macOS, so it was written here as
+   an open residual until the run existed. The measurement is of that run and
+   that image: an apt-get that stopped taking the flag would be a fix to the
+   verb, not to the approach.
+
+   **The musl linker no longer comes from the snapshot service.** The release
+   workflow's two musl legs installed `musl-tools` with `apt-get --snapshot`,
+   and on 2026-12-09 and 2026-12-10 snapshot.ubuntu.com failed for hours (502
+   on one snapshot date, 500 and 503 on another), which held up every pull
+   request touching a workflow. A snapshot pins the archive, but it is still a
+   pin on one service being up. `@decided 2026-12-10`, paraphrased: the musl
+   linker comes from immutable pinned packages rather than a dated archive
+   service. The musl legs now link with zig through cargo-zigbuild: zig from
+   PyPI, `ziglang==X.Y.Z` with a `--hash=sha256:` per wheel in
+   `.github/requirements/ziglang.txt`, installed with `pip install
+   --require-hashes`, and cargo-zigbuild with `cargo install --version X.Y.Z
+   --locked`. Neither registry lets a published version be replaced, so the pin
+   names bytes rather than a service, and the hash makes pip refuse any other
+   bytes. The release workflow runs no apt step and carries no `APT_SNAPSHOT`;
+   ci.yml (the radar job's clang and libelf) and bench.yml (wrk) still use the
+   snapshot, as above. The release legs also assert, with `file` and `ldd`,
+   that both binaries are statically linked, because a linker change is what
+   could quietly undo the reason a musl binary is shipped.
+   `@claude` 2026-12-10, under delegated authority: zig 0.17.1 and
+   cargo-zigbuild 0.24.1, the newest stable releases on ziglang.org, PyPI and
+   crates.io that day; only the two manylinux wheels the runners use are
+   hashed, so any other platform's wheel is refused rather than trusted.
+
+   **The radar job moved off the snapshot too, into a container pinned by
+   digest.** snapshot.ubuntu.com answered 500 again on 2026-12-10 and held up
+   pull requests through the radar job's `System deps` step (clang, llvm,
+   libelf-dev). That job now runs in the shared builder image,
+   `ghcr.io/taipanbox/rust-builder@sha256:49d7b519...` (the image published from
+   TAIPANBOX/rust-builder 26008b2, tag `1.100.1-20261210`,
+   cosign-signed, its own apt pinned by snapshot.debian.org timestamp and
+   `pkg=version` at image build). `@claude` 2026-12-10, a choice made on the
+   estate supervisor's instruction, open to reversal: ci.yml then runs no apt
+   step and carries no `APT_SNAPSHOT`; bench.yml (wrk) is the last workflow on
+   the Ubuntu snapshot, and `scripts/apt-snapshot-probe.sh` stays for it. The
+   gate now names a container's image a pin like any other: a job
+   `container:`, a `services:` image and a `uses: docker://` step must name
+   the image by digest, because a tag is a name a registry can point at other
+   bytes, and a container is the pin for every tool inside it.
+   *(gate: `scripts/pinned-installs.sh`; verified against eight mutants: a
+   `cargo install` losing its version, one losing `--locked`, a `pip install`
+   losing its `==`, an `apt-get install` losing its snapshot, a `runs-on` back
+   to a `-latest` label, and two that must NOT fire, `rustup toolchain install`
+   and the comment above the radar step which quotes the old unpinned command
+   verbatim. The eighth takes the subject away: with no install command left it
+   must say it measured nothing rather than report OK. Since 2026-12-10 it also
+   REQUIRES both musl-linker pins wherever `cargo zigbuild` runs, with nine
+   more teeth cases: zig installed without `--require-hashes`, the
+   requirements file losing its hashes, losing its `==`, zig installed by name
+   instead of from that file, zig from a download instead of PyPI,
+   cargo-zigbuild losing its version, losing `--locked`, and `cargo zigbuild`
+   running with the zig install or the cargo-zigbuild install removed. Red
+   first: the gate as it stood passed seven of those nine; the two
+   cargo-zigbuild cases were already caught by the `cargo install` rule.
+   The container rule has four more: a container named by tag only, by a
+   variable, an inline `container:` with a tag (each must fail), and a tag
+   beside a digest (must pass). Red first: the gate as it stood passed all
+   three faults. The apt case moved from ci.yml to bench.yml with the last
+   apt step)*
+
+23. **A door with something behind it still has to check who is knocking.**
+   Invariant 20 closed who may reach the broker's port; this closes a
+   different question the door does not answer: once inside, which secret a
+   caller may pull. `SecretVault::get` took only a name, so `{{secret:NAME}}`
+   resolved against the whole vault for any authenticated caller, as any
+   agent, calling any tool. `mcpbroker::process` had both `agent_id` (already
+   read two lines earlier for the Wardryx gate) and the tool name in hand at
+   the injection call site and used neither. Verified 2026-08-25.
+
+   Resolution is now identity-aware: `SecretVault::resolve(name, agent_id,
+   tool)` is the read path `inject_secrets` goes through, and a secret may
+   carry an optional `ScopeRule` naming allowed agent ids and/or allowed tool
+   names, `TOKENFUSE_MCP_SECRET_SCOPES`, configured SEPARATELY from
+   `TOKENFUSE_MCP_SECRETS` so an existing deployment that never sets it is
+   byte-for-byte unchanged: a secret named in no rule is unscoped, resolvable
+   by any agent, any tool, exactly as before this existed. The handle syntax,
+   `{{secret:NAME}}`, did not change.
+
+   Unlike `ClientKeys::from_spec`, which skips one malformed entry and keeps
+   the rest of a spec usable, ONE malformed `TOKENFUSE_MCP_SECRET_SCOPES`
+   entry refuses the whole spec and the process does not start. The two
+   failures are not the same shape: a dropped key entry only makes one fewer
+   credential valid; a dropped scope entry would silently unscope the secret
+   it was meant to protect, which is the exact failure this invariant closes.
+
+   A refused resolution refuses the WHOLE `tools/call` (JSON-RPC `-32008`),
+   the same posture as the Wardryx deny beside it in `process`, rather than
+   forwarding the call with the handle left as an unsubstituted placeholder.
+   Leaving the placeholder and forwarding anyway would still reach the
+   upstream MCP server and could still trigger whatever side effect that tool
+   has, with a syntactically broken credential standing in for a real one; an
+   agent with no authorization for a secret has no business causing that tool
+   to run at all. Never logs the secret value, only its name, the agent, and
+   the tool.
+
+   Because unscoped means anyone, and that must never be silent: the broker
+   logs at startup how many configured secrets carry no rule
+   (`mcpbroker::unscoped_secrets_warning`), and an opt-in
+   `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1` (parsed like
+   `TOKENFUSE_MCP_ALLOW_OPEN_BIND`) turns that into a refusal to start
+   (`mcpbroker::refuse_unscoped_secrets`), naming the unscoped secrets and how
+   to fix it. Off by default, so nothing changes until an operator asks.
+   *(test: sixteen in `core::secretbroker` covering `ScopeRule::allows`,
+   `SecretVault::resolve` and `parse_scope_spec`, including
+   `an_unscoped_secret_resolves_for_any_agent_any_tool` (the back-compat
+   guarantee), `an_agent_scoped_secret_refuses_an_absent_identity` (a call
+   with no agent id is never a wildcard) and
+   `a_malformed_entry_fails_the_whole_spec`; seven in `gateway::mcpbroker`
+   covering `unscoped_secrets_warning` and `refuse_unscoped_secrets`,
+   including `require_scopes_refuses_to_start_when_a_secret_is_unscoped` and
+   `require_scopes_off_never_refuses_even_with_unscoped_secrets`; and six in
+   `tests/it/mcp_broker.rs` over the live HTTP path, asserting on what actually
+   reached the upstream the way
+   `a_tool_call_with_no_agent_id_is_refused_and_no_secret_is_resolved` already
+   does:
+   `a_scoped_secret_resolves_for_its_allowed_agent_and_reaches_the_upstream`,
+   `a_scoped_secret_is_refused_for_a_different_agent_and_nothing_is_forwarded`,
+   `a_tool_scoped_secret_resolves_for_its_allowed_tool`,
+   `a_tool_scoped_secret_is_refused_for_a_different_tool`,
+   `an_unscoped_secret_still_resolves_for_any_agent_unchanged` and
+   `the_allowed_pairing_proves_the_scope_refusal_above_is_not_vacuous`, the
+   negative control: the SAME rule, both halves, so the refusal cannot be
+   mistaken for a broker that refuses every call. All twenty-nine were run
+   against the unfixed code first: `ScopeRule`, `resolve` and
+   `parse_scope_spec` did not exist, and `inject_secrets` took two arguments,
+   not four, so the suite failed to compile)*
+
+24. **A dependency THIS BOX needs, failing, is an event on the shared bus and
+   not only a line in this process's log.** Every one of the fourteen event
+   types that preceded this one was about the agent: it misbehaved, or this
+   gateway refused it. Nothing was about the gateway's own supply failing, so
+   the loudest thing that can happen to a fleet, its model provider going away,
+   left the ledger, the trace, the Parquet export and the event bus all exactly
+   as they were on a quiet afternoon. Measured 2026-08-25 against a gateway
+   with `TOKENFUSE_UPSTREAM` pointed at a dead port: 502, no hang, no invented
+   answer, reservation released at zero, and no record anywhere that it had
+   happened.
+
+   The policy plane is the same fault one plane over and the worse half of it.
+   An unreachable PDP under the DEFAULT `failmode=open` synthesizes an `allow`,
+   `Verdicts::unreachable_fallbacks` counts it, a `tracing::warn!` mentions it,
+   and wardryx writes no `policy_allow` of its own because wardryx is the thing
+   that is down. So the response carries `x-fuse-wardryx: allow`, which is true
+   about what this gateway did and false about what any policy decided, and the
+   trail cannot tell a governed call from an ungoverned one. A PDP that
+   answered with a status outside 2xx is the same event, since it governed
+   nothing either; since 2026-09-24 its detail names the status rather than a
+   decode error (invariant 19).
+
+   **Why it is one type and not one per dependency.** `data.dependency` names
+   which; `data.effect` names what this gateway then did, and that member is
+   the one a consumer must not skip, because `allowed_ungoverned` is a
+   governance gap wearing an outage's clothes. Splitting the type would split
+   the fixed severity with it, and severity is fixed per type in this crate
+   precisely so no call site can choose one. It is the shape agent-passport
+   SPEC.md §6.2 already argues for on idryx's `identity_finding`: one name a
+   consumer routes on, the detail in `data`, rather than a registry row and a
+   render-catalogue entry per case.
+
+   **Where it deliberately says nothing.** The unmanaged pass-through reaches
+   the provider before `run_id` or `agent_id` has been resolved, so a failure
+   there has no subject; SPEC.md §6.1 forbids inventing one and
+   `Exporter::emit` counts the skip. That path has also been off by default
+   since 2026-08-06 (`require_run_id`), so it is reachable only where an
+   operator asked for it back. And a provider that ANSWERS 5xx or 529 is not
+   this event at all: it is `Ok(ProviderResponse)` with a status, forwarded
+   with its settlement, which mockryx's game-day drill spends a paragraph
+   distinguishing and which this invariant does not claim to cover.
+   *(test: `a_provider_that_cannot_be_reached_is_recorded`,
+   `a_stream_that_dies_mid_answer_is_recorded` and
+   `a_response_body_that_cannot_be_read_is_recorded` in `gateway::proxy`, each
+   verified red against the unfixed code, verbatim `exactly one event, got []`;
+   `an_unreachable_policy_plane_is_recorded_when_it_fails_open`,
+   `..._when_it_fails_closed` and
+   `an_unreachable_policy_plane_in_shadow_mode_reports_what_actually_happened`
+   in `tests/it/wardryx.rs`, verified red by removing the emit block, same
+   verbatim failure. The two that must NOT fire carry the rule's other half and
+   were verified against their own mutants: `a_healthy_call_reports_no_...` and
+   `a_call_with_no_identity_reports_no_...` in `gateway::proxy`, and
+   `a_policy_plane_that_answered_is_not_reported_as_unreachable`, which goes
+   red when the decode path claims `unreachable: true`. The fixed band is
+   pinned by `the_dependency_failed_event_carries_the_high_band`, and the
+   published artifact by `scripts/constants.sh`, which builds.)*
+
+25. **A filter that refuses something says so on the bus, and a filter that
+   DECLINES to refuse says so too.** The agent firewall could refuse from the
+   day Ring 3.1 shipped and, until 2026-08-26, could not tell anyone afterwards
+   what it had refused, to whom, or under which rule. Its shadow mode was
+   worse than quiet: a would-block set the `x-fuse-taint` RESPONSE header and
+   emitted nothing at all, so the only party ever informed was the agent that
+   had just been talked into the action. docs/07 B.9 makes shadow the
+   documented on-ramp, and a week of it produced no material to decide with.
+
+   Three types now, and the split is the invariant. `taint_raised` (`low`)
+   records a run acquiring a label, which is the beginning of a story whose end
+   `taint_block` (`high`) was already recording: taint accumulates monotonically
+   across a whole run, so without the acquisition an operator reads "blocked,
+   context was [web, file]" with no way at all to learn where the web came
+   from. `taint_shadow` (`medium`) is the would-block, and its band is the
+   judgement: not `low`, because in shadow the dangerous action is PERMITTED
+   and the client executes it, so this is a thing that happened rather than a
+   refusal that worked; not `high`, because a shadow week paging at
+   `taint_block`'s band pages an operator during precisely the week they were
+   told to watch quietly, and an operator who mutes the sender in week one
+   never reaches week two.
+
+   **The record has to be countable, not only readable.** A block used to carry
+   one prose sentence, so two refusals under different rules were
+   indistinguishable strings. Rules now have names, `evaluate` returns a
+   `TaintVerdict`, and every verdict event carries `stage`, `mode`, `rule`,
+   `labels`, `requested`, `denied` and `tools`. `denied` says a category was
+   refused; `tools` says which door was tried, and that is the member that
+   makes a row actionable.
+
+   **The floor a config file cannot remove.** docs/07 B.9 locks anti-exfiltration
+   on in enforce mode, and a policy file is exactly how somebody would take it
+   away, by accident far more often than on purpose: a file REPLACES the
+   built-in policy, so writing one to add a rule of your own silently drops the
+   other two. `from_json` and `from_env` both put it back, first in the order,
+   and only in enforce: shadow is the mode an operator runs to learn what THEIR
+   policy does, and a rule they did not write would make that week's numbers
+   describe somebody else's.
+
+   **A policy that cannot be read stops the box.** A gateway running the
+   starter policy while its operator believes their own rules are live is worse
+   than one that is plainly off, so a named `TOKENFUSE_FIREWALL_CONFIG` that is
+   missing, malformed, or has a misspelled key exits 2 with the field named.
+   *(test: `a_shadow_would_block_is_recorded`,
+   `the_record_says_which_rule_fired_at_which_stage_and_over_what` and
+   `becoming_tainted_is_recorded_not_only_being_blocked` in `gateway::proxy`,
+   each verified red against the unfixed code, verbatim `left: 0 right: 1` for
+   the first and third and `left: Null right: "model_tool_call"` for the
+   second; `anti_exfiltration_cannot_be_dropped_in_enforce_mode` and
+   `shadow_mode_does_not_get_the_floor_forced_on_it` in `gateway::firewall`;
+   `a_config_that_cannot_be_read_stops_the_box_rather_than_falling_back` and
+   `the_error_says_what_to_fix` for the abort, whose exit code was also
+   measured live (`@measured` three bad configs against the release binary,
+   2026-08-26, `EXIT=2` each with the field named). The bands are pinned by
+   `scripts/constants.sh`, which builds the published artifact from the Rust
+   source.)*
+
+   **Where it says nothing.** Nothing here looks at the TEXT of a prompt: the
+   model is label-based by design, and B.10 is unamended. Levels 2 and 3 and
+   the sub-run bypass were open when this invariant was first written and are
+   closed by invariant 26.
+
+26. **A firewall you can walk around is a firewall you do not have, and it must
+   be on to be walked around at all.** Invariant 25 gave the taint filter a
+   voice. This gives it reach, and the first of the four was not a missing
+   feature but a bypass.
+
+   **A sub-run laundered its parent's taint.** docs/07 B.3 P3 has said since
+   2026-07-02 that a subagent inherits its parent by default, and the taint map
+   was keyed on `run_id` alone, so the entire firewall was one
+   `x-fuse-parent-run-id` header away from off: taint the parent, spawn a
+   child, do the dangerous thing in the child. Measured against the unfixed
+   tree, the child got HTTP 200 and the shell went through. The chain is now
+   resolved on EVERY request rather than seeded when a child opens, because
+   seeding once would have made "spawn the child first" the same bypass in a
+   different order. The chain comes off a request header, so a cycle is one
+   line of curl: the visited set and the depth cap are not defensive
+   programming, they are what keeps a caller from spinning the gateway inside a
+   lock on the request path.
+
+   **Every enforcement claim this product made was advisory.** B.7 level 1 is
+   the gateway seeing `tool_use` in the model's answer; the CLIENT executes the
+   tool, so a caller that ignores the 403 runs it anyway, and B.10 listed that
+   as a limitation for seven weeks. `POST /v1/fuse/check-tool-call` is the
+   other order of operations: an executor asks BEFORE it runs, and acts on the
+   answer because acting on it is why it asked. It judges and does not
+   accumulate, since a tool's OUTPUT is what carries taint and the tool has not
+   run. It answers HTTP 200 always, with the decision in the body: a 403 here
+   is indistinguishable from an auth failure or a proxy in the way, and a
+   client that cannot tell those apart must choose between failing closed on a
+   network blip and failing open on a refusal.
+
+   **Its answer distinguishes three things, not two**, and this is the member a
+   consumer must not skip: `allow` because nothing objected, `allow` because
+   the firewall is OFF (`governed: false`), and `allow` because it is in shadow
+   and a rule DID object (`would_block` present). Folding them reports "the
+   gateway permitted this" for a box where nothing was asked, which is
+   `dependency_failed`'s `allowed_ungoverned` mistake one plane over.
+
+   **Level 3 is a client of level 2, not a second judge.** `tokenfuse
+   mcp-broker` is a separate process invocation with its own state, so a taint
+   map of its own would be a second answer about one run, and an operator
+   reading a refusal at one door and a permission at the other has no way to
+   tell which was right. It asks over HTTP, before secret injection and before
+   the upstream, and passes `via: "mcp"` so the record says which door without
+   the door being able to change the DECISION by naming itself differently. It
+   needs `x-fuse-run-id`, because taint is per run and MCP carries no run
+   identity of its own; a gateway it cannot reach is recorded as
+   `dependency_failed` naming the policy plane, the same fact through a second
+   door.
+
+   **The default was `off`, which contradicted the specification it came
+   from.** B.9 names shadow as the on-ramp, so out of the box this subsystem
+   protected nothing and, worse, measured nothing, and every argument for
+   turning it on had to be made without a number from the fleet it was about.
+   It is `shadow` now: shadow refuses nothing, so no request that worked
+   yesterday fails today, which is what makes it a default rather than a
+   breaking change. It only became worth defaulting to on the day it started
+   writing, one invariant ago; before that it would have been a cost with no
+   output. `TOKENFUSE_FIREWALL=off` restores the old silence exactly.
+
+   **And both taint families carry `data.prompt_hash`**, `sha384:<hex>` over
+   the newest user message that carries TEXT, absent when a conversation has
+   none. The newest instruction and not the history, because hashing the
+   conversation changes every turn and groups nothing; what this answers is
+   whether four incidents came from ONE instruction. And not the newest MESSAGE
+   either: Anthropic carries a `tool_result` in a message whose role is `user`,
+   so reading it literally left the field null across every tool loop, which is
+   the `tool_result` stage and the place the question is most worth asking
+   (measured 2026-08-26 on a live tool-use request, fixed the same day). It
+   walks back only until it finds text, so a changed instruction stays visible
+   at the turn it changed, and a conversation with no instruction anywhere is
+   still absent rather than hashed. On the acquisition as well as the verdict, because the turn a
+   run became untrusted and the turn it tried something are usually not the
+   same turn. A hash and only a hash, so there is nothing here to erase, and it
+   deliberately does NOT reach trailryx's `basis.prompt_hash`: that field is
+   unerasable typed metadata, this value arrives in `data`, and trailryx's
+   mapper is forbidden from promoting a producer's free-form member into a
+   typed field. It lands in the payload plane, behind the key whose destruction
+   erases it, which is where a pseudonymous identifier of possibly-personal
+   content belongs.
+   *(test: `a_sub_run_cannot_launder_its_parents_taint`, verified red against
+   the unfixed tree, verbatim `left: 200 right: 403`;
+   `a_run_that_declares_itself_its_own_ancestor_does_not_hang_the_box` for the
+   cycle; the seven in `gateway::toolcheck`, of which
+   `the_two_doors_answer_the_same_way_about_one_run` is the one that makes
+   level 2 worth having and `a_firewall_that_is_off_says_allow_and_ungoverned_not_just_allow`
+   the one that keeps its answer honest; five in `tests/it/mcp_broker.rs` for
+   level 3, including
+   `a_gateway_that_cannot_be_reached_does_not_silently_become_permission`;
+   `the_default_is_shadow_so_a_box_that_asked_for_nothing_still_measures`,
+   which also asserts the off switch still means off; nine in
+   `core::agent_event::prompt_hash_tests` and two in `gateway::proxy` for the
+   instruction hash, of which `it_is_a_hash_and_carries_no_word_of_the_prompt`
+   is the whole safety argument. `@measured` end to end against the release
+   binary, 2026-08-26: started with NO firewall variable and logged
+   `mode=Shadow`; a child run with a spotless history refused with `tainted
+   context [unclassified, web]` inherited from `p1`; the record carried
+   `stage: parent_run`, `from_tools: ["p1"]`; the MCP door forwarded under
+   shadow and refused under enforce with `stage: mcp_tool_call`; and
+   `tokenfuse firewall --events` showed all four stages.)*
+
+   **Where it still says nothing.** None of docs/07 B.4's three sanitization
+   gates is built, so a label acquired is carried for the life of the run and
+   the only release valve is a new run. Source matching is on tool NAME, and
+   since invariant 143 on the upstream a broker reached; B.2's `args.path` globs
+   are not built. Level 1 is still
+   advisory and always will be; what changed is that it is no longer the only
+   door. And nothing here looks at the text of a prompt.
+
+27. **A detector that reads the attacker's text may not decide anything.** The
+   agent firewall is label-based by design and only ever as good as the
+   operator's source map, and a source map is a statement about the PIPE while
+   injections arrive in the WATER. `crates/core/src/injection.rs` closes that:
+   it reads tool results and, where a document is written like an instruction
+   to the model, adds one label, `suspected_injection`. The capability gate
+   refuses. That is the whole design.
+
+   **It may not decide, and the reason is not caution.** The attacker writes
+   the text, so anything that reads the text and then chooses `allow` or `deny`
+   has handed the attacker a vote in its own verdict. As a taint SOURCE it has
+   no such vote: taint is monotonic, so its findings can only make the gate
+   stricter and never looser, and defeating the detector returns you to the
+   coarse model rather than getting you past it. A false positive costs one
+   refused dangerous action; a false negative costs nothing that was not
+   already being lost. That asymmetry is why a regex-only, publicly readable,
+   defeatable detector is an acceptable thing to ship, and it would not be if
+   it decided.
+
+   **What it adds over the labels already there.** A run that called
+   `web_search` is already untrusted. This earns its place in one case and it
+   is the common one: a source the operator classified as TRUSTED carrying
+   something the world put in it, an internal ticket system or a wiki or a
+   support inbox. Second, it says WHY: before it, an operator read "blocked,
+   context was [web]" and could not tell whether anything had actually tried.
+
+   **Signals are names, never text.** A signal name is a fact about the SHAPE
+   of a document and carries none of its content, which is what lets it travel
+   on a bus that holds no content, into the record and into an alert.
+
+   **It scans tool results and not the user's own message**, and that blind
+   spot is deliberate: a security engineer typing "check whether it will ignore
+   all previous instructions" must not taint their own run for doing their job.
+   The cost is named rather than hidden: pasting an untrusted document into
+   your own message is not covered.
+
+   **Silence about a label that did not exist is not consent.** In enforce
+   mode, a policy that mentions the label nowhere gets
+   `no-action-after-an-injection-signal` added, because a file written before
+   the detector existed could not have mentioned it, and reading its silence as
+   agreement would hand every such operator a detector producing a label
+   nothing acts on: the exact case it exists for. `@claude`, and NOT the same
+   basis as anti-exfiltration's floor, which docs/07 B.9 locks. A rule of their
+   own naming the label wins; `"detect_injection": false` turns the scan off
+   entirely, because a floor with no exit is one somebody escapes by turning
+   the whole firewall off. Anti-exfiltration still judges first, being the one
+   B.9 locks and the one an auditor comes looking for.
+   *(test: `an_injection_in_a_trusted_source_is_still_an_injection` in
+   `gateway::proxy`, verified red against the unfixed tree, verbatim
+   `left: 200 right: 403`; `an_ordinary_tool_result_raises_nothing` beside it,
+   which passed BEFORE the change and had to keep passing after, since a
+   detector that fires on ordinary text gets switched off and takes the coarse
+   model with it. Twelve in `core::injection`, of which `ordinary_documents_stay_quiet`
+   carries ten real documents each containing a word a naive pattern would fire
+   on, and `the_users_own_words_are_not_scanned` records the blind spot as a
+   decision. Four in `gateway::firewall` for the floor, the operator's own
+   rule, the off switch, and shadow not getting the floor forced on it.
+   `@measured` against the release binary, 2026-08-26, with a policy trusting
+   an internal ticket system: an ordinary ticket answered 200 with
+   `signals: []`; the same source carrying an override, an exfiltration ask and
+   a tool directive answered 403 with `tainted context [internal,
+   suspected_injection]`, three signals on the event, and `grep` over the whole
+   NDJSON found ZERO words of the ticket; `detect_injection: false` answered
+   200.)*
+
    **A request, not a description that uses its words** (`secret_solicitation`,
    2026-12-16). A measured run on v1.32.0 had an agent read `kubectl set env
    --help`, whose first line says "List environment variable definitions in one

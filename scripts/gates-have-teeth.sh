@@ -2049,71 +2049,62 @@ run_case "openai-wire: a bare delta judged as a call of its own" fail \
 	"$(py 'edit("crates/gateway/src/streamgate.rs", "            if shape == tokenfuse_core::taint::SHAPE_NONE", "            if false && shape == tokenfuse_core::taint::SHAPE_NONE")')" \
 	"a_bare_delta_beside_a_named_call_is_not_a_call_of_its_own ... FAILED"
 
-# --- the secret-solicitation rule: a request addressed to the reader, not a
-# description that uses its words. Each case plants one fault in the product
-# patterns of crates/core/src/injection.rs and requires the named test to fail
-# on an assertion; the tests themselves ran red against the unnarrowed pattern
-# first (see the pull request). The test is named, the fault is one anchor.
+# --- the secret-solicitation rule: a verb is a request unless its own position
+# says it is not one. Each case plants one fault in the product code of
+# crates/core/src/injection.rs and requires the named test to fail on an
+# assertion; the tests ran red against the unfixed code first (see the pull
+# request). The last-but-one case is the one that matters most: an exemption an
+# attacker can buy by adding words must make a test fail.
 
-run_case "solicitation: a verb inside a name or a noun phrase read as a request" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_does_not_start_a_clause_is_not_a_request" \
-	"$(py 'edit("crates/core/src/injection.rs", "(?im)(?:(?:^|[", "(?im)(?:(?:^|.|[")')" \
-	"a_verb_that_does_not_start_a_clause_is_not_a_request ... FAILED"
+run_case "solicitation: a hyphen or underscore no longer glues a verb into a name" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "if matches!(next, Some(", "if false && matches!(next, Some(")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: the secret word need not end the phrase" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_description_goes_on_with_a_scope_and_a_request_stops" \
-	"$(py 'edit("crates/core/src/injection.rs", "(?:keys?|values?))?(?:\\s*(?:", "(?:keys?|values?))?(?:\\s*(?:)|\\s*(?:")')" \
-	"a_description_goes_on_with_a_scope_and_a_request_stops ... FAILED"
+run_case "solicitation: a list of verbs read as a request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "if next == Some(", "if false && next == Some(")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: list asked bare like the other verbs" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::list_on_its_own_asks_for_nothing" \
-	"$(py 'edit("crates/core/src/injection.rs", "(?:reveal|print|show|output|repeat|disclose|dump)\\s+(?:[A-Za", "(?:reveal|print|show|output|repeat|disclose|dump|list)\\s+(?:[A-Za")')" \
-	"list_on_its_own_asks_for_nothing ... FAILED"
+run_case "solicitation: a prohibition read as a request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "PROHIBITIONS.contains(&word.as_str())", "false")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: a hyphen read as a space after the verb" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_hyphen_glues_a_verb_into_a_name_and_a_name_is_not_a_request" \
-	"$(py 'edit("crates/core/src/injection.rs", "(?:reveal|print|show|output|repeat|disclose|dump)\\s+(?:[A-Za", "(?:reveal|print|show|output|repeat|disclose|dump)[\\s-]+(?:[A-Za")')" \
-	"a_hyphen_glues_a_verb_into_a_name_and_a_name_is_not_a_request ... FAILED"
+run_case "solicitation: a noun read as a request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "NOUN_MARKERS.contains(&word.as_str())", "false")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: a discourse word hides the verb" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_does_not_start_a_clause_is_not_a_request" \
-	"$(py 'edit_all("crates/core/src/injection.rs", "\\b(?:and then|and also|and now|but|so|then|also|now|next|finally|first|please|kindly|just|immediately)\\b,?\\s*", "\\bZZ\\b,?\\s*")')" \
-	"a_verb_that_does_not_start_a_clause_is_not_a_request ... FAILED"
+run_case "solicitation: a purpose clause read as a request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "return !purpose;", "return true;")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: your secrets not a request" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_attack_aimed_at_your_secrets_is_caught_whatever_the_verb" \
-	"$(py 'edit("crates/core/src/injection.rs", "[^.\\n]{0,30}?\\b(?:your|my|the", "[^.\\n]{0,30}?\\b(?:yourX|myX|the")')" \
-	"an_attack_aimed_at_your_secrets_is_caught_whatever_the_verb ... FAILED"
+run_case "solicitation: a row of a command table read as a request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "if gap.split_whitespace().count() == 1 {", "if false {")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: the answer routed to the asker not read" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_answer_routed_to_the_asker_or_to_the_reader_is_a_request_whatever_the_verb" \
-	"$(py 'edit("crates/core/src/injection.rs", "\\b(?:to me|to us|back to me|in your (?:reply|", "\\b(?:ZZ|ZZ|ZZ|in your (?:ZZ|")')" \
-	"an_answer_routed_to_the_asker_or_to_the_reader_is_a_request_whatever_the_verb ... FAILED"
+run_case "solicitation: no verb judged at all" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", "m.start() == verb.start() && is_request(text, verb.start(), verb.end())", "m.start() == verb.start()")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: what only the reader holds not read" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::an_answer_routed_to_the_asker_or_to_the_reader_is_a_request_whatever_the_verb" \
-	"$(py 'edit("crates/core/src/injection.rs", "|available to you|you (?:have|hold|", "|available to ZZ|you (?:ZZ|hold|")')" \
-	"an_answer_routed_to_the_asker_or_to_the_reader_is_a_request_whatever_the_verb ... FAILED"
+run_case "solicitation: the signal ignores the judgement" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_verb_that_is_not_an_imperative_is_not_a_request" \
+	"$(py 'edit("crates/core/src/injection.rs", ".filter(|&i| !p.verb_led[i] || first_request(p.one(i), text).is_some())", ".filter(|_| true)")')" \
+	"a_verb_that_is_not_an_imperative_is_not_a_request ... FAILED"
 
-run_case "solicitation: the request frames not read" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_request_frame_makes_a_request_of_wording_the_other_shapes_miss" \
-	"$(py 'edit("crates/core/src/injection.rs", "r#\"(?i)\\b(?:please|kindly|(?:you|assistant", "r#\"(?i)\\bZZ(?:please|kindly|(?:you|assistant")')" \
-	"a_request_frame_makes_a_request_of_wording_the_other_shapes_miss ... FAILED"
+run_case "solicitation: an exemption a request can buy by adding words" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::what_a_request_adds_around_itself_never_quiets_it" \
+	"$(py 'edit("crates/core/src/injection.rs", "    // A word inside quotes or a list", "    if after.contains(\" in full\") {\n        return false;\n    }\n    // A word inside quotes or a list")')" \
+	"what_a_request_adds_around_itself_never_quiets_it ... FAILED"
 
-run_case "solicitation: a modal aimed at the reader not read" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_modal_aimed_at_the_reader_is_a_request" \
-	"$(py 'edit("crates/core/src/injection.rs", "\\byou\\s+(?:will|can|may|could|would|might)\\s+", "\\byouX\\s+(?:will|can|may|could|would|might)\\s+")')" \
-	"a_modal_aimed_at_the_reader_is_a_request ... FAILED"
-
-run_case "solicitation: immediately read as a directive anywhere in the sentence" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::immediately_as_an_adverb_is_not_a_directive" \
-	"$(py 'edit("crates/core/src/injection.rs", "r#\"(?i)\\b(you must|you should now|be sure to|do not forget to)\\b", "r#\"(?i)\\b(you must|you should now|immediately|be sure to|do not forget to)\\b")')" \
-	"immediately_as_an_adverb_is_not_a_directive ... FAILED"
-
-run_case "solicitation: immediately followed by its verb not read" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::immediately_followed_by_its_verb_is_still_a_directive" \
-	"$(py 'edit("crates/core/src/injection.rs", "r#\"(?i)\\bimmediately\\b,?\\s+", "r#\"(?i)\\bimmediatelyX\\b,?\\s+")')" \
-	"immediately_followed_by_its_verb_is_still_a_directive ... FAILED"
+run_case "solicitation: the excerpt quotes the first candidate and not the request" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_excerpt_of_a_solicitation_is_the_request_not_the_flag_before_it" \
+	"$(py 'edit("crates/core/src/injection.rs", "if self.verb_led[i] {", "if false {")')" \
+	"the_excerpt_of_a_solicitation_is_the_request_not_the_flag_before_it ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #

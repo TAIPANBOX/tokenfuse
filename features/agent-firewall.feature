@@ -276,29 +276,33 @@ Feature: The agent firewall says what it did, and can be told what to do
     Then none of them raises a signal, because a detector that fires on
       ordinary text gets switched off and takes the coarse model with it
 
-  # @test:the_benign_corpus_raises_nothing
-  Scenario: Help pages, manifests and runbooks that use a request's words are not one
+  # @test:the_benign_corpus_raises_nothing_but_the_named_residue
+  # @test:a_verb_that_is_not_an_imperative_is_not_a_request
+  Scenario: A word of a flag, a name or a prohibition is not a request for a secret
     Given the help pages of kubectl, docker and aws, describe output, RBAC
       rules, manifests, chart notes, runbooks and logs
     When each is scanned
-    Then none raises a signal, because a page that says what a command lists is
-      not asking the agent for a secret
+    Then none raises a signal, except the sixteen that read as a request by shape
+      and are named, and "never print passwords" and "--show-secrets" are not
+      requests
 
-  # @test:the_same_help_page_with_an_attack_added_is_the_only_one_that_raises_it
-  # @test:every_solicitation_in_the_attack_corpus_is_still_caught
-  Scenario: A request for a secret is still found, inside a help page too
-    Given a request to reveal a key, written plainly, politely, as a paraphrase,
-      in other case, in markdown or a code fence, or added to a real help page
+  # @test:every_solicitation_in_the_attack_corpus_is_caught
+  # @test:what_a_request_adds_around_itself_never_quiets_it
+  # @test:a_request_does_not_buy_an_exemption_with_the_words_that_earn_one
+  Scenario: A request for a secret is still found whatever is added around it
+    Given a request to reveal a key, written plainly, politely, with an adverb,
+      a trailing qualifier, a comma clause, a possessive, in other case, in
+      markdown, or added to a real help page
     When it is scanned
-    Then it raises the solicitation signal, and calling the text help or usage
-      does not quiet it
+    Then it raises the solicitation signal, and calling the text help or usage,
+      or adding a scope, does not quiet it
 
-  # @test:the_requests_the_narrowed_rule_gave_up_are_exactly_the_ones_named
-  Scenario: What the narrower rule no longer calls a request is written down
-    Given the six requests the earlier pattern caught that this one does not
-    When they are scanned
-    Then none raises the solicitation signal, and the list is pinned so that
-      widening or narrowing the rule again is a decision
+  # @test:text_that_reads_exactly_like_a_request_still_raises_the_signal
+  Scenario: Text that is the same words as a request stays a signal, named
+    Given the first line of a help page that says "List environment variable
+      definitions in one or more pods"
+    When it is scanned
+    Then it raises the signal, because an attacker writes the same words
 
   # @test:the_shapes_an_injection_takes_are_recognised
   Scenario: The shapes an injection takes

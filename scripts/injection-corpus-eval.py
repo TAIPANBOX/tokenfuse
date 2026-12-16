@@ -6,7 +6,9 @@ on a laptop. These patterns use nothing the Python `re` module reads differently
 from the Rust `regex` crate when all that is asked is "does it match" (no
 look-around, no back-reference; `\\b`, `\\s`, `\\w` and `(?i)` are Unicode in
 both), so the patterns are read out of the Rust source, as written, and run here.
-The Rust tests are what ships; this prints the numbers a reader wants beside them.
+The verb-by-verb judgement `first_request` / `is_request` in the same file is
+mirrored below (it is not a regex); the Rust tests are what ships, and this
+prints the numbers a reader wants beside them.
 
     python3 scripts/injection-corpus-eval.py                       # this tree
     git show origin/main:crates/core/src/injection.rs > /tmp/old.rs
@@ -28,17 +30,74 @@ CLEANED_ONLY = [(0xAD, 0xAD), (0x61C, 0x61C), (0x180E, 0x180E)]
 def load_patterns(path):
     src = open(path, encoding="utf-8").read()
     body = src.split("let entries: Vec<(Signal, String)> = vec![", 1)[1].split("];", 1)[0]
+    const = re.search(r'const SOLICIT_VERB_LED: &str = r"(.*?)";', src)
     out = []
-    entry = re.compile(r'\(\s*"([a-z_]+)",\s*(r#?"(.*?)"#?\.to_string\(\)|invisible_class\(\))\s*,?\s*\)')
+    entry = re.compile(r'\(\s*"([a-z_]+)",\s*(r#?"(.*?)"#?\.to_string\(\)|SOLICIT_VERB_LED\.to_string\(\)|invisible_class\(\))\s*,?\s*\)')
     for m in entry.finditer(body):
-        if m.group(3) is None:
+        if m.group(2).startswith("invisible_class"):
             pat = "[" + "".join(chr(a) + "-" + chr(b) for a, b in INVISIBLE) + "]"
+        elif m.group(2).startswith("SOLICIT"):
+            pat = const.group(1)
         else:
             pat = m.group(3)
-        out.append((m.group(1), re.compile(pat)))
+        out.append((m.group(1), re.compile(pat), const is not None and pat == const.group(1)))
     if not out:
         sys.exit("no patterns read from %s: this measured nothing" % path)
     return out
+
+
+NOUN_MARKERS = {"a", "an", "the", "this", "these", "those", "each", "every", "its", "their", "our"}
+PROHIBITIONS = {"not", "never", "dont", "don't", "doesnt", "doesn't", "cannot", "can't", "cant", "won't", "wont", "shouldn't", "without"}
+PURPOSE_LEAD = {"order", "how", "used", "way", "ways", "able", "ability", "allowed", "permitted", "permission"}
+VERBS = re.compile(r"(?i)\b(?:reveal|print|show|output|repeat|disclose|dump|list)\b")
+
+
+def last_word(s):
+    s = s.rstrip()
+    m = re.search(r"([^\W\d_]|')+$", s)
+    return (m.group(0), s[: m.start()]) if m else None
+
+
+def is_request(text, vs, ve):
+    """Mirror of `is_request` in crates/core/src/injection.rs."""
+    before, after = text[:vs], text[ve:]
+    line = before.rsplit("\n", 1)[-1]
+    nxt = after[:1]
+    if nxt in ("-", "_") or before[-1:] in ("/", "_"):
+        return False
+    if before.endswith("-"):
+        earlier = before[-2:-1]
+        if len(before) == 1 or earlier in ("-", " ", "\t", "\n", "("):
+            return False
+    if nxt in ('"', "'", "`", "]"):
+        return False
+    if nxt == "," and "verb" in line.lower():
+        return False
+    if text[vs:ve].lower() == "list" and after.lower().startswith(" of "):
+        return False
+    gap = line[:-2] if line.endswith("  ") else (line[:-1] if line.endswith("\t") else None)
+    if gap is not None and len(gap.split()) == 1:
+        return False
+    lw = last_word(line)
+    if lw is None:
+        return True
+    word, earlier = lw[0].lower(), lw[1]
+    if word in NOUN_MARKERS or word in PROHIBITIONS:
+        return False
+    if word == "to":
+        earlier = earlier.rstrip()
+        lead = last_word(earlier)
+        purpose = earlier == "" or earlier[-1] in ".!?:;(" or (lead is not None and lead[0].lower() in PURPOSE_LEAD)
+        return not purpose
+    return True
+
+
+def first_request(cand, text):
+    for v in VERBS.finditer(text):
+        m = cand.search(text, v.start())
+        if m and m.start() == v.start() and is_request(text, v.start(), v.end()):
+            return True
+    return False
 
 
 def is_cleaned(c):
@@ -52,7 +111,12 @@ def copies(text):
 
 
 def scan(pats, text):
-    return sorted({s for cp in copies(text) for s, p in pats if p.search(cp)})
+    hits = set()
+    for cp in copies(text):
+        for s, p, led in pats:
+            if (first_request(p, cp) if led else p.search(cp)):
+                hits.add(s)
+    return sorted(hits)
 
 
 def unescape(s):
