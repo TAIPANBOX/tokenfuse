@@ -2830,12 +2830,10 @@ mod tests {
                         v["index"].as_u64().unwrap(),
                         v["content_block"]["name"].as_str().unwrap().to_string(),
                     )),
-                    Some("content_block_delta") => {
-                        if v["delta"]["type"] == "input_json_delta" {
-                            args.entry(v["index"].as_u64().unwrap())
-                                .or_default()
-                                .push_str(v["delta"]["partial_json"].as_str().unwrap());
-                        }
+                    Some("content_block_delta") if v["delta"]["type"] == "input_json_delta" => {
+                        args.entry(v["index"].as_u64().unwrap())
+                            .or_default()
+                            .push_str(v["delta"]["partial_json"].as_str().unwrap());
                     }
                     _ => {}
                 }
