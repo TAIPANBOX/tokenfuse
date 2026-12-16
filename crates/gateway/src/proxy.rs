@@ -471,15 +471,224 @@ pub async fn chat_completions(
 
 /// The Bedrock Converse door: `POST /model/{modelId}/converse` and
 /// `/converse-stream`, with or without a `/run/{run_id}` prefix
-/// (`docs/29-the-bedrock-converse-door.md`).
+/// (`docs/29-the-bedrock-converse-door.md`). The other `bedrock-runtime`
+/// operations land here too, to be refused by name.
+///
+/// What is decided here, before the shared path: that this gateway serves the
+/// wire, that the call is not SigV4-signed, what the path says (parsed by hand
+/// from the raw path, because a model id may carry `%2F`), and which run the
+/// call names. Everything that costs or forwards is the shared path's.
 pub async fn converse_door(
     State(st): State<AppState>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let _ = (&st, &uri, &headers, &body);
-    StatusCode::NOT_IMPLEMENTED.into_response()
+    let mut headers = headers;
+    if st.wire != Wire::Converse {
+        return wire_mismatch(Wire::Converse, st.wire);
+    }
+    // A SigV4-signed call is a call for AWS, and signed over a body and a host
+    // this gateway would change: it is refused and nothing it carries goes on.
+    // The credential is never recorded, only the fact.
+    if crate::converse::is_sigv4(
+        headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+    ) {
+        let outcome = st.events.emit(
+            EventType::IdentityMismatch,
+            now_millis(),
+            Some(crate::refusedkeys::subject_or_unidentified("")),
+            None,
+            None,
+            serde_json::json!({"reason": "caller_signed_with_sigv4"}),
+        );
+        crate::events::log_outcome(EventType::IdentityMismatch, outcome);
+        return converse_error_response(&crate::converse::sigv4_refusal());
+    }
+    let raw = uri
+        .path_and_query()
+        .map(|p| p.as_str())
+        .unwrap_or_else(|| uri.path());
+    let route = match crate::converse::parse_route(raw) {
+        Ok(crate::converse::Parsed::Door(route)) => route,
+        Ok(crate::converse::Parsed::OutOfScope { operation }) => {
+            return converse_error_response(&crate::converse::out_of_scope_refusal(&operation));
+        }
+        Ok(crate::converse::Parsed::NotBedrock) => {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        Err(e) => return converse_error_response(&e),
+    };
+    // One run: the path's, the header's, or both when they are the same. Two
+    // headers that disagree are two runs, and so is a path that disagrees with
+    // its header.
+    let mut named: Vec<&str> = Vec::new();
+    for v in headers.get_all("x-fuse-run-id") {
+        match v.to_str() {
+            Ok(t) if !named.contains(&t) => named.push(t),
+            Ok(_) => {}
+            Err(_) => {
+                return converse_error_response(&crate::converse::ConverseError::validation(
+                    "x-fuse-run-id is not text",
+                ))
+            }
+        }
+    }
+    if named.len() > 1 {
+        return converse_error_response(&crate::converse::ConverseError::validation(
+            "x-fuse-run-id is named more than once, with different values",
+        ));
+    }
+    let merged =
+        match crate::converse::merge_run_ids(route.run_id.as_deref(), named.first().copied()) {
+            Ok(m) => m,
+            Err(e) => return converse_error_response(&e),
+        };
+    headers.remove("x-fuse-run-id");
+    if let Some(id) = merged {
+        match HeaderValue::from_str(&id) {
+            Ok(v) => {
+                headers.insert("x-fuse-run-id", v);
+            }
+            Err(_) => {
+                return converse_error_response(&crate::converse::ConverseError::validation(
+                    "the run id is not a legal header value",
+                ))
+            }
+        }
+    }
+    let call = ConverseCall {
+        route,
+        path: uri.path().to_string(),
+        max_tokens_added: None,
+        extra_scan_text: Vec::new(),
+        relay: Vec::new(),
+        upstream_status: None,
+    };
+    handle_with(Wire::Converse, st, headers, body, Some(call)).await
+}
+
+/// What the Converse door hands the shared path, and what the shared path
+/// hands back for the answer.
+pub(crate) struct ConverseCall {
+    route: crate::converse::Route,
+    /// The raw request path, the `htu` a DPoP proof names.
+    path: String,
+    /// Set by the admit step when the gateway wrote `maxTokens`.
+    max_tokens_added: Option<u64>,
+    /// Text the canonical body does not show a scanner (decoded documents).
+    extra_scan_text: Vec<String>,
+    /// Headers Bedrock sent that the caller's SDK reads.
+    relay: Vec<(String, String)>,
+    /// The status Bedrock answered with, when it was reached.
+    upstream_status: Option<u16>,
+}
+
+/// A refusal of the Converse door, shaped as Bedrock shapes its own.
+fn converse_error_response(e: &crate::converse::ConverseError) -> Response {
+    Response::builder()
+        .status(StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_REQUEST))
+        .header("content-type", "application/json")
+        .header("x-amzn-errortype", e.error_type())
+        .header("x-fuse", "blocked")
+        .body(Body::from(e.body()))
+        .expect("valid response")
+}
+
+/// The Converse request, checked and read: the canonical model id, the
+/// canonical body (which replaces what the caller sent), the reading view the
+/// rules read, and the figures the reservation needs.
+fn converse_admit(
+    st: &AppState,
+    call: &mut ConverseCall,
+    body: &mut Bytes,
+) -> Result<(serde_json::Value, crate::wire::ParsedRequest), crate::converse::ConverseError> {
+    let canonical = crate::converse::canonical_model_id(
+        &call.route.model_id,
+        st.converse.upstream_region.as_deref(),
+    )?;
+    let rules = crate::converse::Rules {
+        content_rules_on: st.dlp != DlpMode::Off
+            || st.dlp_pii != DlpMode::Off
+            || st.firewall.mode != FirewallMode::Off,
+        default_max_tokens: st.converse.default_max_tokens,
+    };
+    let checked = crate::converse::check_request(body, &rules)?;
+    *body = Bytes::from(checked.body);
+    call.max_tokens_added = checked.max_tokens_added;
+    if let Some(n) = checked.max_tokens_added {
+        tracing::info!(
+            model = %canonical,
+            max_tokens_added = n,
+            "the call named no maxTokens: the gateway wrote one and reserves for it"
+        );
+    }
+    call.extra_scan_text = checked.extra_scan_text;
+    let view = crate::converse::reading_view(&canonical, &checked.request);
+    let parsed = crate::wire::ParsedRequest {
+        model: canonical,
+        max_tokens: Some(checked.max_tokens),
+        stream: call.route.operation == crate::converse::Operation::ConverseStream,
+        completions: 1,
+    };
+    Ok((view, parsed))
+}
+
+/// What the Converse door adds to the answer the shared path made: the
+/// headers Bedrock sent, `x-fuse-max-tokens-added` when the gateway wrote the
+/// limit, and, on a refusal the gateway made, the shape and the error type
+/// boto3 reads. An answer Bedrock gave keeps its own body.
+async fn finish_converse(resp: Response, call: ConverseCall) -> Response {
+    let (mut parts, body) = resp.into_parts();
+    let status = parts.status.as_u16();
+    // Bedrock's own answer, relayed as it came: the status it sent is the one
+    // the caller got. A refusal made after the call (a tool call the policy
+    // denied, a body that broke) has another status and is the gateway's.
+    let bedrock_answered = call.upstream_status == Some(status);
+    let body = if status >= 400 && !bedrock_answered {
+        // A refusal this gateway made: small, JSON, and dressed so the SDK
+        // raises the exception that names it.
+        match axum::body::to_bytes(body, 256 * 1024).await {
+            Ok(bytes) => {
+                let dressed = crate::converse::dress_refusal(status, &bytes);
+                if let Ok(v) = HeaderValue::from_str(dressed.error_type) {
+                    parts.headers.insert("x-amzn-errortype", v);
+                }
+                parts.headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+                Body::from(dressed.body)
+            }
+            Err(_) => Body::empty(),
+        }
+    } else {
+        body
+    };
+    for (name, value) in &call.relay {
+        if let (Ok(n), Ok(v)) = (
+            axum::http::HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            parts.headers.insert(n, v);
+        }
+    }
+    // Bedrock answered with an error and named no type: the status names it.
+    if bedrock_answered && status >= 400 && !parts.headers.contains_key("x-amzn-errortype") {
+        parts.headers.insert(
+            "x-amzn-errortype",
+            HeaderValue::from_static(crate::converse::error_type_for_status(status)),
+        );
+    }
+    if let Some(n) = call.max_tokens_added {
+        if let Ok(v) = HeaderValue::from_str(&n.to_string()) {
+            parts.headers.insert("x-fuse-max-tokens-added", v);
+        }
+    }
+    Response::from_parts(parts, body)
 }
 
 /// The shared enforcement path both doors serve through, parameterised by
@@ -556,6 +765,19 @@ fn ceiling_usd_string(ceiling: Microusd) -> String {
 /// a refusal and a stream included, so no return path inside `handle_call`
 /// can forget either.
 async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Response {
+    handle_with(wire, st, headers, body, None).await
+}
+
+/// [`handle`], with what the Converse door brings (its parsed route) and takes
+/// back (the headers Bedrock sent, the status it answered with). The other doors
+/// pass `None` and are exactly what they were.
+async fn handle_with(
+    wire: Wire,
+    st: AppState,
+    headers: HeaderMap,
+    body: Bytes,
+    mut conv: Option<ConverseCall>,
+) -> Response {
     let mut clamped: Option<Microusd> = None;
     let mut raise_kept: Option<Microusd> = None;
     let mut permit: Option<crate::ratelimit::Permit> = None;
@@ -569,8 +791,12 @@ async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Re
         &mut raise_kept,
         &mut permit,
         &mut retired,
+        &mut conv,
     )
     .await;
+    if let Some(call) = conv {
+        resp = finish_converse(resp, call).await;
+    }
     // A call is in flight until its answer has gone out, streamed or not: the
     // permit rides the body and is given back when the body ends or the client
     // goes away (`crate::ratelimit`).
@@ -616,6 +842,7 @@ async fn handle_call(
     raise_kept: &mut Option<Microusd>,
     permit_slot: &mut Option<crate::ratelimit::Permit>,
     retired: &mut Option<String>,
+    conv: &mut Option<ConverseCall>,
 ) -> Response {
     // A process forwards to one upstream endpoint, so it serves the door
     // matching that upstream's shape and refuses the other one loudly, before
@@ -648,7 +875,10 @@ async fn handle_call(
     }
     // With `TOKENFUSE_AGENT_TOKENS` on, an agent token is the credential, and
     // the agent, its unit and its run principal come from it (`crate::agenttoken`).
-    let caller = match resolve_caller(&st, &headers, wire.route_path(), false) {
+    let door_path = conv
+        .as_ref()
+        .map_or_else(|| wire.route_path().to_string(), |c| c.path.clone());
+    let caller = match resolve_caller(&st, &headers, &door_path, false) {
         Ok(caller) => caller,
         Err(refused) => return refused,
     };
@@ -671,9 +901,21 @@ async fn handle_call(
         }
     }
 
-    let request: serde_json::Value =
-        serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
-    let mut parsed = wire.parse_request(&request);
+    let (request, mut parsed): (serde_json::Value, crate::wire::ParsedRequest) = match conv.as_mut()
+    {
+        // The Converse request is checked against the closed table and read
+        // through its view; what is forwarded is the canonical body.
+        Some(call) => match converse_admit(&st, call, &mut body) {
+            Ok(admitted) => admitted,
+            Err(e) => return converse_error_response(&e),
+        },
+        None => {
+            let request: serde_json::Value =
+                serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            let parsed = wire.parse_request(&request);
+            (request, parsed)
+        }
+    };
     // The instant this call is admitted (invariant 156): every price below is
     // the book's on this date, and the settlement guard keeps it.
     let admitted_at = now_millis();
@@ -685,7 +927,8 @@ async fn handle_call(
     // forbidden here, the request is simply missing the header that would let
     // it be accounted for, and the caller can fix that.
     let Some(run_id) = header_str(&headers, "x-fuse-run-id") else {
-        if st.require_run_id {
+        // The Converse door always meters: it has no unmanaged pass-through.
+        if st.require_run_id || conv.is_some() {
             return metering_required();
         }
         return match st.provider.send(headers, body).await {
@@ -812,7 +1055,7 @@ async fn handle_call(
         // accepted there instead. `wire` is guaranteed to equal `st.wire` by
         // this point (the mismatch guard above already refused otherwise),
         // so `wire.route_path()` is always this request's own door.
-        wire.route_path(),
+        &door_path,
         &declared_chain,
         chain_now,
         crate::revocations::hook(&st.revocations, chain_now),
@@ -1229,7 +1472,20 @@ async fn handle_call(
         );
         let mut applied = false;
         if st.router.mode == RouterMode::On && decision.routed() {
-            if let Some(new_body) = rewrite_model_field(&body, &decision.chosen_model) {
+            // A Converse body names no model: the model is in the path. A route is
+            // applied only to an id that is already canonical, which this door
+            // can address.
+            let rewritten = if conv.is_some() {
+                crate::converse::canonical_model_id(
+                    &decision.chosen_model,
+                    st.converse.upstream_region.as_deref(),
+                )
+                .is_ok_and(|c| c == decision.chosen_model)
+                .then(|| body.clone())
+            } else {
+                rewrite_model_field(&body, &decision.chosen_model)
+            };
+            if let Some(new_body) = rewritten {
                 body = new_body;
                 parsed.model = decision.chosen_model.clone();
                 router_route = Some((
@@ -1328,7 +1584,18 @@ async fn handle_call(
     // other scanner then refused is never reported as let through.
     let mut dlp_shadow: Vec<serde_json::Value> = Vec::new();
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        let text = String::from_utf8_lossy(&body).into_owned();
+        let mut text = String::from_utf8_lossy(&body).into_owned();
+        // Text the canonical body does not show a scanner (the decoded bytes of
+        // a text document on the Converse door) is scanned beside it, after the
+        // body, so a finding in it starts past `body_len`. It is found and it
+        // is never masked: there is nowhere in the body to mask it.
+        let body_len = text.len();
+        if let Some(call) = conv.as_ref() {
+            for extra in &call.extra_scan_text {
+                text.push('\n');
+                text.push_str(extra);
+            }
+        }
         let findings = if st.dlp != DlpMode::Off {
             dlp::scan(&text)
         } else {
@@ -1342,7 +1609,14 @@ async fn handle_call(
         let mut to_redact: Vec<dlp::Finding> = Vec::new();
         if !findings.is_empty() {
             let summary = dlp::summary(&findings);
-            match st.dlp {
+            // A secret that can be found and cannot be masked is a block.
+            let secret_mode =
+                if st.dlp == DlpMode::Mask && findings.iter().any(|f| f.end > body_len) {
+                    DlpMode::Block
+                } else {
+                    st.dlp
+                };
+            match secret_mode {
                 DlpMode::Block => {
                     let step = st
                         .ledger
@@ -1447,7 +1721,14 @@ async fn handle_call(
                         Some(&unit),
                     ));
                 }
-                match st.dlp_pii {
+                let pii_mode = if st.dlp_pii == DlpMode::Mask
+                    && pii_findings.iter().any(|f| f.end > body_len)
+                {
+                    DlpMode::Block
+                } else {
+                    st.dlp_pii
+                };
+                match pii_mode {
                     DlpMode::Block => return dlp_block(&run_id, &pii_summary),
                     DlpMode::Mask => {
                         let note = format!("masked {pii_summary}");
@@ -1477,7 +1758,7 @@ async fn handle_call(
         }
 
         if !to_redact.is_empty() {
-            body = Bytes::from(dlp::redact(&text, &to_redact).into_bytes());
+            body = Bytes::from(dlp::redact(&text[..body_len], &to_redact).into_bytes());
         }
     }
     // Both scanners have let the prompt through: say so on the bus.
@@ -1497,7 +1778,11 @@ async fn handle_call(
     // mode short-circuits before we spend anything; in shadow it just annotates.
     let mut cache_ctx: Option<CacheCtx> = None;
     let mut cache_note: Option<String> = None;
-    if !parsed.stream && st.cache.mode() != CacheMode::Off && cache_eligible(&request) {
+    if !parsed.stream
+        && wire != Wire::Converse
+        && st.cache.mode() != CacheMode::Off
+        && cache_eligible(&request)
+    {
         let task_type = header_str(&headers, "x-fuse-task-type").unwrap_or_default();
         let core = semantic_core(&request);
         let partition = SemanticCache::partition_key(
@@ -2498,10 +2783,28 @@ async fn handle_call(
     // this line awaits except the run reserve itself, whose `Reservation`
     // is not in the guard's hands until `hold_run` above returns.
     guard.dispatching();
-    let resp = match st.provider.send(headers, body).await {
+    let sent = match conv.as_ref() {
+        Some(call) => {
+            let path = crate::converse::upstream_path(call.route.operation, &parsed.model);
+            st.provider.send_at(&path, headers, body).await
+        }
+        None => st
+            .provider
+            .send(headers, body)
+            .await
+            .map(|response| crate::provider::Relayed {
+                response,
+                relay_headers: Vec::new(),
+            }),
+    };
+    let resp = match sent {
         Ok(r) => {
-            guard.answered(r.status, r.usage.clone());
-            r
+            guard.answered(r.response.status, r.response.usage.clone());
+            if let Some(call) = conv.as_mut() {
+                call.relay = r.relay_headers;
+                call.upstream_status = Some(r.response.status);
+            }
+            r.response
         }
         Err(e) => {
             // NotSent now has two sources: the request could not be built, or
@@ -2890,8 +3193,14 @@ fn stream_managed(
     // until the provider's stream ends and judged as the buffered path judges
     // them. Off, or a refusal (which carries no tool call), passes through as
     // it always has, byte for byte and unheld.
-    let hold = (st.firewall.mode != FirewallMode::Off && status.is_success())
-        .then(crate::streamgate::ToolCallHold::new);
+    let converse = st.wire == Wire::Converse;
+    let hold = (st.firewall.mode != FirewallMode::Off && status.is_success()).then(|| {
+        if converse {
+            crate::streamgate::ToolCallHold::new_frames()
+        } else {
+            crate::streamgate::ToolCallHold::new()
+        }
+    });
     let fw_state = st.clone();
     let openai_wire = st.wire == Wire::OpenAi;
     // The guard arrives already answered (invariant 50: `guard.answered` ran
@@ -3028,12 +3337,11 @@ fn stream_managed(
             );
             match verdict {
                 ToolCallVerdict::Blocked(reason) => {
-                    yield Bytes::from(crate::streamgate::refusal_event(
-                        openai_wire,
-                        &ev_run_id,
-                        &reason,
-                        charged,
-                    ));
+                    yield Bytes::from(if converse {
+                        crate::streamgate::refusal_frame(&ev_run_id, &reason, charged)
+                    } else {
+                        crate::streamgate::refusal_event(openai_wire, &ev_run_id, &reason, charged)
+                    });
                 }
                 ToolCallVerdict::Allowed | ToolCallVerdict::WouldBlock(_) => {
                     if !held.held.is_empty() {
@@ -3055,7 +3363,11 @@ fn stream_managed(
         .status(status)
         .header(
             "content-type",
-            resp.content_type.as_deref().unwrap_or("text/event-stream"),
+            resp.content_type.as_deref().unwrap_or(if converse {
+                "application/vnd.amazon.eventstream"
+            } else {
+                "text/event-stream"
+            }),
         )
         .header("x-fuse", "managed")
         .header("x-fuse-stream", "passthrough")
@@ -3218,6 +3530,12 @@ async fn buffered_managed(
         let parsed_json = serde_json::from_slice::<serde_json::Value>(&bytes);
         let unreadable_answer = status.is_success() && !bytes.is_empty() && parsed_json.is_err();
         let resp_json = parsed_json.unwrap_or(serde_json::Value::Null);
+        // A Converse answer is read through its Anthropic-shaped view.
+        let resp_json = if st.wire == Wire::Converse {
+            crate::converse::answer_view(&resp_json)
+        } else {
+            resp_json
+        };
         let provider_tools = taint::provider_tools_in(&resp_json);
         let (resp_tools, resp_calls) = if unreadable_answer {
             // A 2xx this gateway cannot parse (a tool input nested past the

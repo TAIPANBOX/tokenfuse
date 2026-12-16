@@ -84,6 +84,10 @@ pub struct ToolCallHold {
     /// The third member is the shape (`taint::SHAPE_*`): an entry carrying both a
     /// `function` and a `custom` object is two calls, each judged.
     openai_calls: BTreeMap<(u64, u64, u8), OpenAiCall>,
+    /// Set for an event-stream body (Bedrock ConverseStream): the frames are the
+    /// boundaries, and each frame's event is read as the Anthropic event it maps
+    /// to (`converse::event_view`).
+    frames: Option<crate::eventstream::FrameDecoder>,
 }
 
 /// One Anthropic `tool_use` block being held.
@@ -239,7 +243,10 @@ impl ToolCallHold {
     /// frames are the boundaries, and each frame's event is read through
     /// `converse::event_view`.
     pub fn new_frames() -> Self {
-        Self::default()
+        ToolCallHold {
+            frames: Some(crate::eventstream::FrameDecoder::new()),
+            ..Self::default()
+        }
     }
 
     /// Whether a tool call has been opened and the rest is being held.
@@ -249,6 +256,9 @@ impl ToolCallHold {
 
     /// Take one chunk of the provider's stream; return the bytes to forward now.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if self.frames.is_some() {
+            return self.push_frames(chunk);
+        }
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
         while let Some(end) = self.next_event_end() {
@@ -295,6 +305,43 @@ impl ToolCallHold {
             "content": blocks,
             "choices": [{"message": {"annotations": citations}}],
         }))
+    }
+
+    /// The frame-mode `push`: each whole, verified frame is read and then
+    /// forwarded or held as the SSE path does an event. A frame that fails its
+    /// checksum ends the stream here too: nothing from it on is passed.
+    fn push_frames(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let Some(decoder) = self.frames.as_mut() else {
+            return Vec::new();
+        };
+        let decoded = decoder.push(chunk);
+        let mut out = Vec::new();
+        for frame in decoded.frames {
+            let mut opens_tool = false;
+            if let Some(kind) = frame.event_type.as_deref() {
+                match serde_json::from_slice::<serde_json::Value>(&frame.payload) {
+                    Ok(payload) => {
+                        for view in crate::converse::event_view(kind, &payload) {
+                            opens_tool |= self.observe(&view);
+                        }
+                    }
+                    // A call-carrying event the reading cannot parse is held as an
+                    // unnamed call, which no policy names: it is judged, never passed.
+                    Err(_) if kind == "contentBlockStart" || kind == "contentBlockDelta" => {
+                        opens_tool |= self
+                            .observe(&crate::converse::unnamed_call_start(&serde_json::json!(0)));
+                    }
+                    Err(_) => {}
+                }
+            }
+            if self.holding || opens_tool {
+                self.holding = true;
+                self.held.extend_from_slice(&frame.raw);
+            } else {
+                out.extend_from_slice(&frame.raw);
+            }
+        }
+        out
     }
 
     /// One complete event: read it, then forward it or hold it.
@@ -643,8 +690,13 @@ pub fn refusal_frame(
     reason: &str,
     charged: Option<tokenfuse_core::Microusd>,
 ) -> Vec<u8> {
-    let _ = (run_id, reason, charged);
-    Vec::new()
+    let cost = charged
+        .map(|c| format!(", cost_usd {:.6}", c.as_usd()))
+        .unwrap_or_default();
+    crate::eventstream::encode_exception(
+        "validationException",
+        &format!("taint_blocked: {reason} (run {run_id}{cost})"),
+    )
 }
 
 #[cfg(test)]

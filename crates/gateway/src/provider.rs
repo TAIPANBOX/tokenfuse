@@ -365,26 +365,103 @@ impl UsageParser {
 /// Reads a Bedrock Converse answer as it is relayed (docs/29): for a stream, whole
 /// verified frames and the usage `metadata` carries; for a buffered answer, the
 /// body's `usage`.
+///
+/// Usage of a stream is the largest value per field over every `metadata` event
+/// (a late, smaller one never lowers what was seen). The number of calls is the
+/// number of distinct content-block indexes that opened one.
 pub struct ConverseTap {
     frames: bool,
+    decoder: crate::eventstream::FrameDecoder,
+    buf: Vec<u8>,
+    truncated: bool,
+    usage: Usage,
+    seen_usage: bool,
+    calls: std::collections::BTreeSet<u64>,
 }
 
 impl ConverseTap {
     /// `frames` is true for an `application/vnd.amazon.eventstream` body.
     pub fn new(frames: bool) -> Self {
-        ConverseTap { frames }
+        ConverseTap {
+            frames,
+            decoder: crate::eventstream::FrameDecoder::new(),
+            buf: Vec::new(),
+            truncated: false,
+            usage: Usage::default(),
+            seen_usage: false,
+            calls: std::collections::BTreeSet::new(),
+        }
     }
 
-    /// Take one chunk of the body. Returns the pieces to forward now and the
-    /// error that ended the stream, if one did.
+    /// Take one chunk of the body. Returns the pieces to forward now (whole,
+    /// verified frames, in a stream) and the error that ended the stream, if one
+    /// did: nothing from the bad frame on is returned.
     pub fn feed(&mut self, chunk: &[u8]) -> (Vec<Bytes>, Option<crate::eventstream::DecodeError>) {
-        let _ = self.frames;
-        (vec![Bytes::copy_from_slice(chunk)], None)
+        if !self.frames {
+            let room = UsageParser::CAP.saturating_sub(self.buf.len());
+            let take = room.min(chunk.len());
+            if take < chunk.len() {
+                self.truncated = true;
+            }
+            self.buf.extend_from_slice(&chunk[..take]);
+            return (vec![Bytes::copy_from_slice(chunk)], None);
+        }
+        let decoded = self.decoder.push(chunk);
+        let mut out = Vec::with_capacity(decoded.frames.len());
+        for frame in decoded.frames {
+            if frame.event_type.is_some() {
+                self.read_event(&frame);
+            }
+            out.push(Bytes::from(frame.raw));
+        }
+        (out, decoded.error)
+    }
+
+    fn read_event(&mut self, frame: &crate::eventstream::Frame) {
+        let Some(kind) = frame.event_type.as_deref() else {
+            return;
+        };
+        let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&frame.payload) else {
+            return;
+        };
+        if let Some(ix) = crate::converse::tool_call_index(kind, &payload) {
+            self.calls.insert(ix);
+        }
+        if let Some(u) = crate::converse::event_usage(kind, &payload) {
+            self.seen_usage = true;
+            let m = &mut self.usage;
+            m.input_tokens = m.input_tokens.max(u.input_tokens);
+            m.output_tokens = m.output_tokens.max(u.output_tokens);
+            m.cache_read_tokens = m.cache_read_tokens.max(u.cache_read_tokens);
+            m.cache_write_tokens = m.cache_write_tokens.max(u.cache_write_tokens);
+            m.cache_write_1h_tokens = m.cache_write_1h_tokens.max(u.cache_write_1h_tokens);
+            if u.reasoning_tokens.is_some() {
+                m.reasoning_tokens = m.reasoning_tokens.max(u.reasoning_tokens);
+            }
+        }
     }
 
     /// What the body held when this was called.
     pub fn finish(&self) -> ParsedUsage {
-        ParsedUsage::default()
+        if self.frames {
+            let mut usage = self.usage.clone();
+            usage.tool_calls = Some(self.calls.len() as u32);
+            return ParsedUsage {
+                usage,
+                truncated: false,
+                complete: self.seen_usage,
+                answered_models: Vec::new(),
+            };
+        }
+        let parsed = serde_json::from_slice::<serde_json::Value>(&self.buf)
+            .ok()
+            .and_then(|v| crate::converse::answer_usage(&v));
+        ParsedUsage {
+            complete: parsed.is_some() && !self.truncated,
+            usage: parsed.unwrap_or_default(),
+            truncated: self.truncated,
+            answered_models: Vec::new(),
+        }
     }
 }
 
@@ -1179,7 +1256,65 @@ impl Provider for HttpProvider {
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<ProviderResponse, ProviderError> {
-        let mut req = self.client.post(&self.endpoint).body(body.to_vec());
+        self.dispatch(&self.endpoint, headers, body, false)
+            .await
+            .map(|r| r.response)
+    }
+
+    /// The Converse door's send: `path` under the configured origin, and the
+    /// answer read by [`ConverseTap`]. The gateway's key goes out as a bearer
+    /// and only over https (plain http only to a loopback host, a local
+    /// stand-in): a request that would send it elsewhere is never built.
+    async fn send_at(
+        &self,
+        path: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<Relayed, ProviderError> {
+        if self.upstream_key.is_some() && !https_or_loopback(&self.endpoint) {
+            return Err(ProviderError::NotSent(
+                "the upstream is plain http to a host that is not loopback, and the gateway \
+                 holds a key for it"
+                    .to_string(),
+            ));
+        }
+        let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
+        self.dispatch(&url, headers, body, true).await
+    }
+}
+
+/// Whether `endpoint` is https, or plain http to a loopback host.
+fn https_or_loopback(endpoint: &str) -> bool {
+    if endpoint.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|a| a.is_loopback())
+}
+
+/// The response headers the Converse door relays from Bedrock to the caller.
+const CONVERSE_RELAY_HEADERS: &[&str] = &["x-amzn-errortype", "x-amzn-requestid"];
+
+impl HttpProvider {
+    async fn dispatch(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        body: Bytes,
+        converse: bool,
+    ) -> Result<Relayed, ProviderError> {
+        let mut req = self.client.post(url).body(body.to_vec());
         for name in FORWARD_HEADERS {
             // Brokered (invariant 122): the caller's own provider credential never leaves, and
             // the gateway's key is sent below instead.
@@ -1200,6 +1335,9 @@ impl Provider for HttpProvider {
                 }
                 req = req.header(*name, v);
             }
+        }
+        if converse && headers.get("content-type").is_none() {
+            req = req.header("content-type", "application/json");
         }
 
         if let Some(key) = &self.upstream_key {
@@ -1228,6 +1366,18 @@ impl Provider for HttpProvider {
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
+        let mut relay_headers = Vec::new();
+        if converse {
+            for name in CONVERSE_RELAY_HEADERS {
+                if let Some(v) = resp.headers().get(*name).and_then(|v| v.to_str().ok()) {
+                    relay_headers.push((name.to_string(), v.to_string()));
+                }
+            }
+        }
+        let frames = converse
+            && content_type
+                .as_deref()
+                .is_some_and(|c| c.starts_with("application/vnd.amazon.eventstream"));
 
         let usage: UsageSlot = Arc::new(Mutex::new(None));
         let usage_writer = Arc::clone(&usage);
@@ -1237,25 +1387,55 @@ impl Provider for HttpProvider {
         // breaks, publish the parsed usage into the shared slot: a provider that reported its
         // usage and then lost the connection still reported it (invariant 47), and what a body
         // that stopped short is charged is `ParsedUsage::complete`'s question, not this loop's.
-        let body = async_stream::try_stream! {
-            let mut parser = UsageParser::new();
-            futures::pin_mut!(upstream);
-            while let Some(chunk) = upstream.next().await {
-                let chunk = chunk.map_err(|e| {
-                    *usage_writer.lock().unwrap() = Some(parser.finish());
-                    ProviderError::Upstream(e.to_string())
-                })?;
-                parser.feed(&chunk);
-                yield chunk;
-            }
-            *usage_writer.lock().unwrap() = Some(parser.finish());
+        let body: BoxStream<'static, Result<Bytes, ProviderError>> = if converse {
+            // A Converse body is read by `ConverseTap`: a stream only as whole, verified
+            // frames. A frame that fails its checksum ends the body with an error and
+            // nothing from it on is passed (docs/29, section 6).
+            Box::pin(async_stream::try_stream! {
+                let mut tap = ConverseTap::new(frames);
+                futures::pin_mut!(upstream);
+                while let Some(chunk) = upstream.next().await {
+                    let chunk = chunk.map_err(|e| {
+                        *usage_writer.lock().unwrap() = Some(tap.finish());
+                        ProviderError::Upstream(e.to_string())
+                    })?;
+                    let (pieces, failed) = tap.feed(&chunk);
+                    for piece in pieces {
+                        yield piece;
+                    }
+                    if let Some(e) = failed {
+                        *usage_writer.lock().unwrap() = Some(tap.finish());
+                        Err(ProviderError::Upstream(format!(
+                            "the event stream from the upstream is damaged: {e:?}"
+                        )))?;
+                    }
+                }
+                *usage_writer.lock().unwrap() = Some(tap.finish());
+            })
+        } else {
+            Box::pin(async_stream::try_stream! {
+                let mut parser = UsageParser::new();
+                futures::pin_mut!(upstream);
+                while let Some(chunk) = upstream.next().await {
+                    let chunk = chunk.map_err(|e| {
+                        *usage_writer.lock().unwrap() = Some(parser.finish());
+                        ProviderError::Upstream(e.to_string())
+                    })?;
+                    parser.feed(&chunk);
+                    yield chunk;
+                }
+                *usage_writer.lock().unwrap() = Some(parser.finish());
+            })
         };
 
-        Ok(ProviderResponse {
-            status,
-            content_type,
-            body: Box::pin(body),
-            usage,
+        Ok(Relayed {
+            response: ProviderResponse {
+                status,
+                content_type,
+                body,
+                usage,
+            },
+            relay_headers,
         })
     }
 }

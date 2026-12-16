@@ -47,8 +47,17 @@ pub fn dlp_mode_from(value: Option<&str>) -> DlpMode {
 /// whole number from 1 to `converse::MAX_TOKENS_CEILING` is an error, so the
 /// process refuses to start rather than reserve for a limit nobody chose.
 pub fn converse_default_max_tokens_from(value: Option<&str>) -> Result<u64, String> {
-    let _ = value;
-    Ok(4096)
+    let Some(raw) = value else {
+        return Ok(4096);
+    };
+    let raw = raw.trim();
+    match raw.parse::<u64>() {
+        Ok(n) if (1..=crate::converse::MAX_TOKENS_CEILING).contains(&n) => Ok(n),
+        _ => Err(format!(
+            "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS={raw:?} is not a whole number from 1 to {}",
+            crate::converse::MAX_TOKENS_CEILING
+        )),
+    }
 }
 
 /// PII masks (`TOKENFUSE_DLP_PII`): the same four values, switched

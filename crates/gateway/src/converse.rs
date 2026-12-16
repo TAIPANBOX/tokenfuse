@@ -13,10 +13,6 @@
 //! [`Checked::body`], the canonical re-serialisation of the request that was
 //! judged.
 
-// Part 3 of the Converse door connects this module to the proxy and removes
-// this allow. Until then nothing outside the tests calls the helpers.
-#![allow(dead_code)]
-
 use std::fmt;
 
 use base64::Engine as _;
@@ -1528,7 +1524,7 @@ pub fn tool_call_index(event_type: &str, payload: &Value) -> Option<u64> {
     )
 }
 
-fn unnamed_call_start(ix: &Value) -> Value {
+pub(crate) fn unnamed_call_start(ix: &Value) -> Value {
     json!({
         "type": "content_block_start",
         "index": ix,
@@ -1843,7 +1839,45 @@ pub fn dress_refusal(status: u16, body: &[u8]) -> Dressed {
 /// path, query or fragment), HTTPS (plain HTTP only to a loopback host, for a
 /// local stand-in), because the gateway's Bedrock key is sent as a bearer.
 pub fn check_upstream_origin(upstream: &str) -> Result<(), String> {
-    let _ = upstream;
+    let (https, rest) = if let Some(r) = upstream.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = upstream.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(
+            "TOKENFUSE_UPSTREAM must start with https:// for the converse wire".to_string(),
+        );
+    };
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if authority.is_empty() {
+        return Err("TOKENFUSE_UPSTREAM names no host".to_string());
+    }
+    if authority.contains(['/', '?', '#', '@', ' ', '\\']) {
+        return Err(
+            "TOKENFUSE_UPSTREAM must be an origin only, with no path, query, fragment or \
+             credentials: the converse door builds the path itself"
+                .to_string(),
+        );
+    }
+    if !https {
+        let host = if let Some(v6) = authority.strip_prefix('[') {
+            v6.split(']').next().unwrap_or("")
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        let loopback = host.eq_ignore_ascii_case("localhost")
+            || host == "::1"
+            || host
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|a| a.is_loopback());
+        if !loopback {
+            return Err(
+                "TOKENFUSE_UPSTREAM is plain http to a host that is not loopback: the gateway's \
+                 Bedrock key is sent as a bearer and only over https"
+                    .to_string(),
+            );
+        }
+    }
     Ok(())
 }
 
