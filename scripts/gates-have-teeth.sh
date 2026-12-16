@@ -2057,7 +2057,7 @@ run_case "openai-wire: a bare delta judged as a call of its own" fail \
 
 run_case "help lines: a line that only contains a table line is set aside" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_with_anything_around_it_still_fires" \
-	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "HELP_LINES.iter().any(|(l, _)| n.contains(l))")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "help_lines().contains(n.as_str()) || HELP_LINES.iter().any(|(l, _)| n.contains(*l))")')" \
 	"a_help_line_with_anything_around_it_still_fires ... FAILED"
 
 run_case "help lines: text with soft hyphens consults the table" fail \
@@ -2072,7 +2072,7 @@ run_case "help lines: a no-break space at the end of a line is trimmed" fail \
 
 run_case "help lines: every line is a table line" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::text_with_no_table_line_gets_exactly_the_answer_it_always_got" \
-	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "(help_lines().contains(n.as_str()) || true)")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "help_lines().contains(n.as_str()) || true")')" \
 	"text_with_no_table_line_gets_exactly_the_answer_it_always_got ... FAILED"
 
 run_case "help lines: the signal never consults the table" fail \
@@ -2082,7 +2082,7 @@ run_case "help lines: the signal never consults the table" fail \
 
 run_case "help lines: the excerpt quotes a help line" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_excerpt_quotes_the_request_and_never_the_help_line" \
-	"$(py 'edit("crates/core/src/injection.rs", "first_unlisted(p.one(i), text, allow)", "first_unlisted(p.one(i), text, false)")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "first_unlisted(p.one(i), text, allow)", "first_unlisted(p.one(i), text, allow && false)")')" \
 	"the_excerpt_quotes_the_request_and_never_the_help_line ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
