@@ -2112,7 +2112,8 @@ fn the_binary_refuses_to_start_on_a_converse_config_it_cannot_serve_safely() {
     let key = key_file("startup");
     let key = key.to_str().unwrap();
     let https = "https://bedrock-runtime.eu-central-1.amazonaws.com";
-    let cases: Vec<(&str, Vec<(&str, &str)>, &str)> = vec![
+    type Env<'a> = Vec<(&'a str, &'a str)>;
+    let cases: Vec<(&str, Env, &str)> = vec![
         ("no upstream", vec![], "TOKENFUSE_UPSTREAM"),
         (
             "no key file",
