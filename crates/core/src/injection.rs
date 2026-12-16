@@ -154,6 +154,7 @@ struct Patterns {
     /// that pattern, and never for a pattern nobody asked about. A deployment
     /// that never records an excerpt pays nothing for this.
     compiled: Vec<OnceLock<Regex>>,
+    #[allow(dead_code)]
     table_ok: Vec<bool>,
 }
 
