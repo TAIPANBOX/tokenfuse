@@ -638,6 +638,7 @@ Feature: The agent firewall says what it did, and can be told what to do
       agents here do not talk to each other across a trust boundary
 
   # @test:the_help_pages_that_started_this_raise_nothing
+  # @test:the_kubectl_help_page_does_not_label_the_run_and_the_same_page_with_a_request_does
   # @test:a_line_is_equal_after_spaces_and_tabs_collapse_and_the_ends_are_trimmed
   Scenario: A published help line is not read as a request for a secret
     Given the help pages of kubectl, docker and aws as the tools print them
@@ -646,7 +647,8 @@ Feature: The agent firewall says what it did, and can be told what to do
       the tool prints and asks nobody for anything
 
   # @test:a_help_line_with_anything_around_it_still_fires
-  # @test:a_match_that_crosses_a_line_break_still_fires
+  # @test:a_listed_line_does_not_hide_a_match_that_overlaps_it_and_leaves_its_line
+  # @test:a_listed_line_is_silent_whatever_the_next_line_says_and_so_is_a_synonym_on_main
   # @test:a_help_line_in_text_with_a_soft_hyphen_is_not_set_aside
   Scenario: A help line with anything added is still read as before
     Given a help line with a word before or after it, in other case, with a
@@ -654,7 +656,7 @@ Feature: The agent firewall says what it did, and can be told what to do
     When it is scanned
     Then it raises what the patterns alone raise
 
-  # @test:text_with_no_table_line_gets_exactly_the_answer_it_always_got
+  # @test:the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed
   # @test:every_solicitation_in_the_attack_corpus_is_caught
   Scenario: Text with no help line is judged exactly as it always was
     Given any text that has no line of the table, and the attack corpus

@@ -8,7 +8,8 @@
 # holds that the pages as a whole raise nothing. Licences require attribution:
 # kubectl is Apache License 2.0, Copyright The Kubernetes Authors; the docker
 # CLI is Apache License 2.0, Copyright Docker, Inc.; the aws-cli is Apache
-# License 2.0, Copyright Amazon.com, Inc.
+# License 2.0, Copyright Amazon.com, Inc. (docker/cli also ships a NOTICE file;
+# the attribution above is the one these excerpts need.)
 #
 # Format: a line `### <id> | <group> | <provenance>`, then the text up to the next
 # such line (surrounding blank lines dropped).

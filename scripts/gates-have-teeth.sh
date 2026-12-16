@@ -2071,19 +2071,29 @@ run_case "help lines: a no-break space at the end of a line is trimmed" fail \
 	"a_help_line_with_anything_around_it_still_fires ... FAILED"
 
 run_case "help lines: every line is a table line" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::text_with_no_table_line_gets_exactly_the_answer_it_always_got" \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed" \
 	"$(py 'edit("crates/core/src/injection.rs", "help_lines().contains(n.as_str())", "help_lines().contains(n.as_str()) || true")')" \
-	"text_with_no_table_line_gets_exactly_the_answer_it_always_got ... FAILED"
+	"the_answer_is_the_rules_for_any_text_and_the_patterns_own_where_no_line_is_listed ... FAILED"
 
 run_case "help lines: the signal never consults the table" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_help_pages_that_started_this_raise_nothing" \
-	"$(py 'edit("crates/core/src/injection.rs", "!allow || first_unlisted(p.one(i), text, true).is_some()", "!allow || true || first_unlisted(p.one(i), text, true).is_some()")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "allow && p.table_ok[i]).is_some()", "allow && p.table_ok[i] && false).is_some()")')" \
 	"the_help_pages_that_started_this_raise_nothing ... FAILED"
 
 run_case "help lines: the excerpt quotes a help line" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_excerpt_quotes_the_request_and_never_the_help_line" \
-	"$(py 'edit("crates/core/src/injection.rs", "first_unlisted(p.one(i), text, allow)", "first_unlisted(p.one(i), text, allow && false)")')" \
-	"the_excerpt_quotes_the_request_and_never_the_help_line ... FAILED"
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::the_excerpt_points_at_the_request_and_not_at_the_help_line_before_it" \
+	"$(py 'edit("crates/core/src/injection.rs", "let table = allow && p.table_ok[i];", "let table = allow && p.table_ok[i] && false;")')" \
+	"the_excerpt_points_at_the_request_and_not_at_the_help_line_before_it ... FAILED"
+
+run_case "help lines: a pattern that can cross a line may use the table" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_pattern_that_can_cross_a_line_never_uses_the_table" \
+	"$(py 'edit("crates/core/src/injection.rs", ".map(|s| !can_cross_newline(s))", ".map(|s| !can_cross_newline(s) || true)")')" \
+	"a_pattern_that_can_cross_a_line_never_uses_the_table ... FAILED"
+
+run_case "help lines: any whitespace is collapsed, not only spaces and tabs" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_help_line_with_anything_around_it_still_fires" \
+	"$(py 'edit("crates/core/src/injection.rs", "if c == \x27 \x27 || c == \x27\\t\x27 {", "if c.is_whitespace() {")')" \
+	"a_help_line_with_anything_around_it_still_fires ... FAILED"
 
 # --- invariant 99: a long prompt is priced at its long rate -----------------
 #
