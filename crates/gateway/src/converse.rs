@@ -2429,6 +2429,37 @@ mod tests {
         assert_eq!(seen, 14);
     }
 
+    /// Amazon's Nova 2 pages (read 2026-12-16): at `maxReasoningEffort: "high"`
+    /// `maxTokens` must be unset, and the output can pass 65k tokens, up to
+    /// 128K on some problems. So the gateway adds no limit there and reserves
+    /// that documented ceiling.
+    #[test]
+    fn nova_2_at_high_reasoning_effort_gets_no_added_limit_and_the_documented_ceiling_reserved() {
+        let high = with(
+            base(),
+            "additionalModelRequestFields",
+            json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "high"}}),
+        );
+        let c = accepted(&high, &OFF);
+        assert_eq!(c.max_tokens_added, None, "no limit is added at high effort");
+        assert_eq!(c.max_tokens, 128_000, "the documented ceiling is reserved");
+        let sent: Value = serde_json::from_slice(&c.body).unwrap();
+        assert!(sent.get("inferenceConfig").is_none(), "{sent}");
+        // Any other effort, or reasoning off, still gets the gateway's limit.
+        for cfg in [
+            json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}}),
+            json!({"reasoningConfig": {"type": "disabled", "maxReasoningEffort": "high"}}),
+        ] {
+            let c = accepted(&with(base(), "additionalModelRequestFields", cfg), &OFF);
+            assert_eq!(c.max_tokens_added, Some(4096));
+        }
+        // A limit the caller sent is theirs, whatever the effort.
+        let mut own = high;
+        own["inferenceConfig"] = json!({"maxTokens": 900});
+        let c = accepted(&own, &OFF);
+        assert_eq!((c.max_tokens, c.max_tokens_added), (900, None));
+    }
+
     #[test]
     fn a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_for_it() {
         let c = accepted(&base(), &OFF);
@@ -2963,15 +2994,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_the_provider_ran_is_read_as_one() {
+    fn a_caller_cannot_mark_a_tool_use_in_its_history_as_one_the_provider_ran() {
+        // The loop detector and the result-to-call tie read only `tool_use`:
+        // a history marked `server_tool_use` would walk past both. While
+        // `systemTool` is refused no honest history carries the member.
         let req = json!({"messages": [{"role": "assistant", "content": [
             {"toolUse": {"toolUseId": "s1", "name": "web_search", "input": {}, "type": "server_tool_use"}}
         ]}]});
-        let c = accepted(&req, &OFF);
-        let view = reading_view("m.x", &c.request);
-        let block = &view["messages"][0]["content"][0];
-        assert_eq!(block["type"], "server_tool_use");
-        assert!(tokenfuse_core::taint::is_provider_tool_block(block));
+        refused(&req, &OFF, "messages[0].content[0].toolUse.type");
+        let plain = json!({"messages": [{"role": "assistant", "content": [
+            {"toolUse": {"toolUseId": "s1", "name": "web_search", "input": {}}}
+        ]}]});
+        let view = reading_view("m.x", &accepted(&plain, &OFF).request);
+        assert_eq!(view["messages"][0]["content"][0]["type"], "tool_use");
     }
 
     #[test]
@@ -3019,7 +3054,7 @@ mod tests {
                             "location": {"web": {"url": "u", "domain": "d"}}}]
                     }},
                     {"toolUse": {"toolUseId": "tu1", "name": "get_pods",
-                        "input": {"namespace": "shop"}, "type": "server_tool_use"}}
+                        "input": {"namespace": "shop"}}}
                 ]},
                 {"role": "user", "content": [{"toolResult": {
                     "toolUseId": "tu1",
@@ -3192,14 +3227,21 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_block_the_reading_does_not_know_is_judged_as_text() {
+    fn an_answer_block_the_reading_does_not_know_is_judged_as_a_call_with_no_name() {
         let answer = json!({"output": {"message": {"role": "assistant", "content": [
             {"newThing": {"a": "hidden-text"}}
         ]}}});
         let view = answer_view(&answer);
-        assert_eq!(view["content"][0]["type"], "text");
+        assert_eq!(view["content"][0]["type"], "tool_use");
+        assert_eq!(view["content"][0]["name"], "");
         assert!(view.to_string().contains("hidden-text"));
         assert_eq!(answer_view(&json!({}))["content"], json!([]));
+        // The same member in a REQUEST stays text: the caller wrote it.
+        let request = json!({"messages": [{"role": "user", "content": [
+            {"newThing": {"a": "hidden-text"}}
+        ]}]});
+        let view = reading_view("amazon.nova-lite-v1:0", &request);
+        assert_eq!(view["messages"][0]["content"][0]["type"], "text");
     }
 
     #[test]
@@ -3595,6 +3637,127 @@ mod tests {
         assert_eq!(v["message"], "run over budget");
         assert_eq!(v["error"]["type"], "budget_exceeded");
         assert_eq!(v["extra"], 1);
+    }
+
+    /// The bodies the pipeline really produces carry `error.reason`, never
+    /// `error.message`: the dressed message must show the reason, headed by the
+    /// type, or boto3 prints a status line and nothing else.
+    #[test]
+    fn every_body_the_pipeline_produces_reaches_the_message_with_its_reason() {
+        use tokenfuse_core::breaker::{BreakerReason, BreakerVerdict};
+        let verdict = |reason: BreakerReason, detail: &str| BreakerVerdict {
+            tripped: true,
+            reason: Some(reason),
+            detail: Some(detail.to_string()),
+            budget_usd: Some(1.0),
+            spent_usd: Some(2.0),
+            ..BreakerVerdict::allow()
+        };
+        let bodies: Vec<(u16, Value, &str, &str)> = vec![
+            (
+                402,
+                verdict(BreakerReason::BudgetExceeded, "run is over its budget")
+                    .to_error_json("r-1"),
+                "budget_exceeded",
+                "run is over its budget",
+            ),
+            (
+                402,
+                verdict(BreakerReason::Killed, "the run was killed").to_error_json("r-1"),
+                "killed",
+                "the run was killed",
+            ),
+            (
+                402,
+                verdict(BreakerReason::LoopDetected, "the same call five times")
+                    .to_error_json("r-1"),
+                "loop_detected",
+                "the same call five times",
+            ),
+            (
+                403,
+                json!({"error": {"type": "dlp_blocked", "run_id": "r-1",
+                    "reason": "1 secret(s): aws_access_key", "retryable": false}}),
+                "dlp_blocked",
+                "aws_access_key",
+            ),
+            (
+                403,
+                json!({"error": {"type": "taint_blocked", "run_id": "r-1",
+                    "reason": "exec is denied under web taint", "retryable": false}}),
+                "taint_blocked",
+                "exec is denied under web taint",
+            ),
+            (
+                400,
+                json!({"error": {"type": "metering_required",
+                    "reason": "send the run this call belongs to in `x-fuse-run-id`",
+                    "retryable": false}}),
+                "metering_required",
+                "x-fuse-run-id",
+            ),
+        ];
+        for (status, body, kind, reason) in bodies {
+            let d = dress_refusal(status, body.to_string().as_bytes());
+            let v: Value = serde_json::from_slice(&d.body).unwrap();
+            let m = v["message"].as_str().unwrap();
+            assert!(m.starts_with(kind), "{kind}: {m}");
+            assert!(m.contains(reason), "{kind}: {m}");
+            assert_eq!(v["error"]["type"], kind, "the product's error object stays");
+            assert_eq!(v["error"]["reason"], body["error"]["reason"]);
+        }
+    }
+
+    #[test]
+    fn sigv4_and_sigv4a_signatures_are_both_recognised() {
+        for a in [
+            "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261216/eu-central-1/bedrock/aws4_request",
+            "  aws4-hmac-sha256 Credential=x",
+            "AWS4-ECDSA-P256-SHA256 Credential=AKIAEXAMPLE/20261216/bedrock/aws4_request",
+            "aws4-ecdsa-p256-sha256 Credential=x",
+        ] {
+            assert!(is_sigv4(Some(a)), "{a}");
+        }
+        for a in ["Bearer sk-gateway", "Basic abc", "AWS4", ""] {
+            assert!(!is_sigv4(Some(a)), "{a}");
+        }
+        assert!(!is_sigv4(None));
+    }
+
+    #[test]
+    fn every_hour_entry_of_the_cache_details_is_added_not_the_largest() {
+        let u = read_usage(Some(&json!({
+            "inputTokens": 10, "outputTokens": 5,
+            "cacheDetails": [
+                {"inputTokens": 100, "ttl": "1h"},
+                {"inputTokens": 50, "ttl": "1h"},
+                {"inputTokens": 30, "ttl": "5m"}
+            ]
+        })))
+        .unwrap();
+        assert_eq!(u.cache_write_tokens, 180);
+        assert_eq!(u.cache_write_1h_tokens, 150);
+    }
+
+    #[test]
+    fn a_run_id_in_the_header_obeys_the_rule_a_path_does() {
+        let long = "x".repeat(MAX_RUN_ID_BYTES + 1);
+        for bad in ["a b", "a/b", "a%2Fb", "", long.as_str()] {
+            assert!(merge_run_ids(None, Some(bad)).is_err(), "{bad:?}");
+            assert!(merge_run_ids(Some("ok"), Some(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            merge_run_ids(None, Some("run-1")).unwrap().as_deref(),
+            Some("run-1")
+        );
+        assert_eq!(merge_run_ids(None, None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_reason_that_is_empty_still_gives_the_type_as_the_message() {
+        let d = dress_refusal(402, br#"{"error":{"type":"killed","reason":""}}"#);
+        let v: Value = serde_json::from_slice(&d.body).unwrap();
+        assert_eq!(v["message"], "killed");
     }
 
     #[test]

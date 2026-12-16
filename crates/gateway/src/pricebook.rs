@@ -3675,6 +3675,66 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// The `us.` profile of every Nova model that has a bare row, written out
+    /// by hand from AWS's Price List offer files for us-east-1, us-east-2 and
+    /// us-west-2 (publication 2026-12-11, read 2026-12-16; the three files
+    /// quote the same rates), per Mtok: input, output, cache read, cache write,
+    /// 1-hour write. Without these rows the profile fell to the fallback, which
+    /// is tens of times the real price.
+    #[test]
+    fn the_us_profile_of_a_nova_model_is_priced_at_the_us_rate_not_the_fallback() {
+        let book = default_price_book();
+        let want: Vec<(&str, (i64, i64, i64, i64, i64))> = vec![
+            (
+                "us.amazon.nova-2-lite-v1:0",
+                (330_000, 2_750_000, 82_500, 0, 0),
+            ),
+            ("us.amazon.nova-micro-v1:0", (35_000, 140_000, 8_750, 0, 0)),
+            ("us.amazon.nova-lite-v1:0", (60_000, 240_000, 15_000, 0, 0)),
+            (
+                "us.amazon.nova-pro-v1:0",
+                (800_000, 3_200_000, 200_000, 0, 0),
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (id, r) in want {
+            if !book.is_known(id) {
+                wrong.push(format!("{id}: no row, priced at the fallback"));
+                continue;
+            }
+            let p = book.price(id).unwrap();
+            let got = (
+                p.input_per_mtok.0,
+                p.output_per_mtok.0,
+                p.cache_read_per_mtok.0,
+                p.cache_write_per_mtok.0,
+                p.cache_write_1h_per_mtok.0,
+            );
+            if got != r {
+                wrong.push(format!("{id}: got {got:?}, the offer files say {r:?}"));
+            }
+            if book.cache_floor(id) != Some(CacheFloor::Tokens(1_000)) {
+                wrong.push(format!("{id}: no Nova cache floor"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// An id that names a model nobody priced is charged the fallback rate
+    /// (15 / 75 per Mtok) and says so; it is never free.
+    #[test]
+    fn a_well_formed_id_nobody_priced_costs_the_fallback_and_never_zero() {
+        let book = default_price_book();
+        let id = "apac.amazon.nova-lite-v1:0";
+        assert!(!book.is_known(id), "apac is priced per source region: none");
+        let usage = Usage {
+            input_tokens: 1_000,
+            output_tokens: 1_000,
+            ..Usage::default()
+        };
+        assert_eq!(book.cost(id, &usage), Some(Microusd(90_000)));
+    }
+
     /// The call that settled at the fallback: 1,000 input and 200 output
     /// tokens to Nova 2 Lite in Frankfurt cost 1,000 x 0.429 + 200 x 3.597 =
     /// 1,148.4 micro-USD, rounded up to 1,149, not the fallback's 30,000.

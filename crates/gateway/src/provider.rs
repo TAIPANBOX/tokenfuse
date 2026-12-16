@@ -1548,6 +1548,33 @@ impl Provider for StubProvider {
 mod tests {
     use super::*;
 
+    /// The key goes only to https, or to a loopback host: a loopback name in
+    /// front of an `@` is a user name, and the host is what follows it.
+    #[test]
+    fn the_key_guard_reads_the_host_after_any_user_info() {
+        for ok in [
+            "https://bedrock-runtime.eu-central-1.amazonaws.com",
+            "http://localhost",
+            "http://localhost:8080",
+            "http://127.0.0.1:9",
+            "http://[::1]:9/x",
+        ] {
+            assert!(https_or_loopback(ok), "{ok}");
+        }
+        for bad in [
+            "http://localhost:80@evil.example",
+            "http://[::1]@evil.example",
+            "http://127.0.0.1@evil.example/",
+            "http://localhost?@evil.example",
+            "http://localhost#@evil.example",
+            "http://localhost\\@evil.example",
+            "http://evil.example",
+            "ftp://localhost",
+        ] {
+            assert!(!https_or_loopback(bad), "{bad}");
+        }
+    }
+
     /// Invariant 156: the parser keeps the model names the provider says
     /// answered, from an OpenAI body or chunk and from Anthropic's
     /// `message_start`, distinct, at most four, each cut to 256 bytes.

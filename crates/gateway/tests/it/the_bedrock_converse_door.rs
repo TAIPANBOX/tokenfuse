@@ -533,6 +533,21 @@ fn typed(a: &Answer, status: u16, error_type: &str) {
     );
 }
 
+/// What boto3 shows as the message of a refusal the pipeline made: the reason
+/// the gateway gave, not only a status line.
+fn says(a: &Answer, needle: &str) {
+    let m = a.json()["message"].as_str().unwrap_or_default().to_string();
+    assert!(
+        m.contains(needle),
+        "the message boto3 shows names {needle:?}: {m:?} in {}",
+        a.text()
+    );
+    assert!(
+        !m.starts_with("the gateway refused the call"),
+        "a reason, not the generic line: {m:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The scenarios of docs/29 section 8
 // ---------------------------------------------------------------------------
@@ -752,6 +767,7 @@ async fn a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_f
         .set("x-fuse-budget-usd", "0.001");
     let a = send(&d.st, tight).await;
     typed(&a, 402, "ServiceQuotaExceededException");
+    says(&a, "budget");
     assert_eq!(d.up.calls().len(), 2, "the refused call never left");
     d.up.push(recorded("text", 0));
     let small = call(&converse_path(), &body_with(Some(10)))
@@ -1330,7 +1346,18 @@ async fn a_stream_cut_mid_way_still_settles_and_releases() {
         call(&stream_path(), &body_with(Some(100))).run("run-cut"),
     )
     .await;
-    assert!(a.broken || a.status != StatusCode::OK || !a.body.is_empty());
+    // What reached the caller is a prefix of the cut stream: never a usage
+    // event (the upstream never sent one) and never more than the three frames
+    // that were delivered.
+    let seen = FrameDecoder::new().push(&a.body);
+    assert!(seen.frames.len() <= 3, "{} frames", seen.frames.len());
+    assert!(
+        !seen
+            .frames
+            .iter()
+            .any(|f| f.event_type.as_deref() == Some("metadata")),
+        "a cut stream carries no usage the gateway could have invented"
+    );
     assert_eq!(reserved(&d.st, "run-cut").await, Microusd::ZERO);
     assert!(
         spent(&d.st, "run-cut").await > Microusd::ZERO,
@@ -1365,6 +1392,118 @@ async fn a_sigv4_signed_call_is_refused_and_nothing_it_sent_is_forwarded() {
     assert!(!std::fs::read_to_string(&d.bus)
         .unwrap()
         .contains("deadbeef"));
+}
+
+const SIGV4A: &str = "AWS4-ECDSA-P256-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261216/bedrock/aws4_request, SignedHeaders=host;x-amz-date, Signature=deadbeef";
+
+#[tokio::test]
+async fn a_sigv4a_signature_or_a_second_authorization_that_is_signed_is_refused_with_the_hint() {
+    let d = door("sigv4a").await;
+    // SigV4A, the multi-Region signature, is a signature too.
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(20)))
+            .set("authorization", SIGV4A)
+            .run("run-sigv4a"),
+    )
+    .await;
+    typed(&a, 403, "AccessDeniedException");
+    says(&a, "AWS_BEARER_TOKEN_BEDROCK");
+    // A gateway key first and a signature second is read as the signed call it is.
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(20)))
+            .also("authorization", SIGV4A)
+            .run("run-sigv4a-2"),
+    )
+    .await;
+    typed(&a, 403, "AccessDeniedException");
+    says(&a, "AWS_BEARER_TOKEN_BEDROCK");
+    assert!(d.up.untouched());
+}
+
+#[tokio::test]
+async fn sigv4_refusals_from_one_source_are_put_on_the_bus_once_a_minute() {
+    let d = door("sigv4-limit").await;
+    let signed = "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261216/eu-central-1/bedrock/aws4_request, SignedHeaders=host;x-amz-date, Signature=deadbeef";
+    for i in 0..6 {
+        let a = send(
+            &d.st,
+            call(&converse_path(), &body_with(Some(20)))
+                .set("authorization", signed)
+                .run(&format!("run-flood-{i}")),
+        )
+        .await;
+        typed(&a, 403, "AccessDeniedException");
+    }
+    assert_eq!(
+        on_bus(&d.bus, "identity_mismatch").len(),
+        1,
+        "six refusals from one source are one event and a count"
+    );
+}
+
+#[tokio::test]
+async fn a_get_on_the_door_is_a_typed_405_and_never_reaches_bedrock() {
+    let d = door("get").await;
+    let req = Request::get(converse_path()).body(Body::empty()).unwrap();
+    let resp = tokenfuse_gateway::app(d.st.clone())
+        .oneshot(req)
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        resp.headers()
+            .get("x-amzn-errortype")
+            .and_then(|v| v.to_str().ok()),
+        Some("ValidationException")
+    );
+    assert!(d.up.untouched());
+}
+
+#[tokio::test]
+async fn a_stream_answered_with_another_content_type_is_not_relayed_as_raw_bytes() {
+    let d = door("stream-ct").await;
+    d.up.push(json_answer(
+        200,
+        &[],
+        &json!({"output": {"message": {"role": "assistant", "content": [{"text": "SECRET-RAW"}]}}}),
+    ));
+    let a = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(100))).run("run-stream-ct"),
+    )
+    .await;
+    assert!(
+        !a.text().contains("SECRET-RAW"),
+        "bytes that are not frames were never verified, so they are not passed: {}",
+        a.text()
+    );
+    assert_eq!(reserved(&d.st, "run-stream-ct").await, Microusd::ZERO);
+}
+
+#[tokio::test]
+async fn an_error_type_bedrock_sent_does_not_replace_the_one_for_a_refusal_after_its_answer() {
+    let d = door_with("late-refusal", firewall_on).await;
+    d.up.push(json_answer(
+        200,
+        &[("x-amzn-errortype", "InternalServerException")],
+        &tool_answer("run_shell", json!({"cmd": "rm -rf /"}), 80, 30),
+    ));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &history_with_web_result().to_string()).run("run-late"),
+    )
+    .await;
+    assert!(a.status.as_u16() >= 400, "{}", a.text());
+    assert_eq!(
+        a.header("x-amzn-errortype").as_deref(),
+        Some(tokenfuse_gateway::converse::error_type_for_status(
+            a.status.as_u16()
+        )),
+        "the refusal is the gateway's: {}",
+        a.text()
+    );
 }
 
 #[tokio::test]
@@ -1445,6 +1584,14 @@ async fn every_refusal_on_the_converse_door_names_an_error_type_boto3_models() {
             "{what}: {}",
             a.text()
         );
+        // The refusals the pipeline makes say why, in the message boto3 shows.
+        match what {
+            "no run" => says(&a, "x-fuse-run-id"),
+            "secret" => says(&a, "aws_access_key"),
+            "killed" => says(&a, "killed"),
+            "budget" => says(&a, "budget"),
+            _ => {}
+        }
     }
     assert!(d.up.untouched(), "no refusal reached Bedrock");
 }
@@ -1491,6 +1638,7 @@ async fn a_run_that_cannot_afford_the_call_is_stopped_before_bedrock() {
     )
     .await;
     typed(&a, 402, "ServiceQuotaExceededException");
+    says(&a, "budget");
     assert!(d.up.untouched());
     assert_eq!(spent(&d.st, "run-poor").await, Microusd::ZERO);
 }
@@ -1508,6 +1656,7 @@ async fn a_secret_in_a_call_is_blocked_before_bedrock_and_the_event_names_no_sec
     )
     .await;
     typed(&a, 403, "AccessDeniedException");
+    says(&a, "aws_access_key");
     assert!(d.up.untouched());
     assert!(!std::fs::read_to_string(&d.bus)
         .unwrap_or_default()
@@ -1582,6 +1731,7 @@ async fn a_web_result_in_the_history_taints_the_run_and_an_exec_call_is_refused(
     .await;
     assert!(a.status.as_u16() >= 400, "{}", a.text());
     assert!(a.text().contains("taint_blocked"), "{}", a.text());
+    says(&a, "taint_blocked");
     assert!(
         !a.text().contains("rm -rf"),
         "the refused call is not handed back"
@@ -1652,6 +1802,7 @@ async fn the_same_tool_call_over_and_over_is_stopped() {
     assert_eq!(a.status, StatusCode::OK, "{}", a.text());
     let a = send(&d.st, call(&converse_path(), &history(6)).run("run-loop")).await;
     assert!(a.status.as_u16() >= 400, "{}", a.text());
+    says(&a, "loop_detected");
     assert_eq!(d.up.calls().len(), 1);
 }
 
@@ -1666,6 +1817,7 @@ async fn a_killed_run_is_stopped_before_bedrock() {
     .await;
     assert!(a.status.as_u16() >= 400, "{}", a.text());
     assert!(a.header("x-amzn-errortype").is_some());
+    says(&a, "killed");
     assert!(d.up.untouched());
 }
 
@@ -1695,6 +1847,80 @@ async fn cache_tokens_are_priced_on_a_buffered_answer() {
     let v: Value = serde_json::from_slice(&fixture("cache-write.response.json")).unwrap();
     let u = tokenfuse_gateway::converse::answer_usage(&v).unwrap();
     assert_eq!(spent(&d.st, "run-cache").await, settled(MODEL, &u));
+}
+
+/// The FOCUS row of one call, as a column-name to cell map, read the way the
+/// product writes it: the Parquet trace through the seller-stamping sink, then
+/// `focus-export`.
+async fn focus_row(dir: &std::path::Path, run: &str) -> std::collections::HashMap<String, String> {
+    let csv_path = dir.join("focus.csv");
+    for _ in 0..50 {
+        let args = tokenfuse_gateway::focusexport::Args {
+            traces: Some(dir.to_string_lossy().into_owned()),
+            out: Some(csv_path.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        if tokenfuse_gateway::focusexport::run(&args).await.is_ok() {
+            let csv = std::fs::read_to_string(&csv_path).unwrap();
+            let mut lines = csv.lines();
+            let header: Vec<String> = lines
+                .next()
+                .unwrap()
+                .split(',')
+                .map(str::to_string)
+                .collect();
+            if let Some(row) = lines.find(|l| l.contains(run)) {
+                return header
+                    .into_iter()
+                    .zip(row.split(',').map(str::to_string))
+                    .collect();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no FOCUS row for {run}");
+}
+
+#[tokio::test]
+async fn the_trace_and_the_focus_row_of_a_converse_call_name_the_model_the_seller_and_the_cache() {
+    let dir = std::env::temp_dir().join(format!("tf-converse-focus-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let parquet: Arc<dyn tokenfuse_gateway::sink::EventSink> =
+        Arc::new(tokenfuse_gateway::sink::ParquetSink::new(&dir, 1).unwrap());
+    let sink: Arc<dyn tokenfuse_gateway::sink::EventSink> = Arc::new(
+        tokenfuse_gateway::sink::ProviderNameSink::new(parquet.clone(), "AWS"),
+    );
+    let d = door_with("focus", |st| st.with_sink(sink)).await;
+    d.up.push(recorded("cache-write", 0));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(50))).run("run-focus"),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    parquet.flush();
+    let v: Value = serde_json::from_slice(&fixture("cache-write.response.json")).unwrap();
+    let u = tokenfuse_gateway::converse::answer_usage(&v).unwrap();
+    let row = focus_row(&dir, "run-focus").await;
+    assert_eq!(
+        row["x_model"], MODEL,
+        "the canonical id, not the caller's spelling"
+    );
+    assert_eq!(row["ProviderName"], "AWS");
+    assert_eq!(row["x_price_basis"], "known");
+    assert_eq!(
+        row["x_cache_write_tokens"],
+        u.cache_write_tokens.to_string()
+    );
+    assert_eq!(row["x_cache_read_tokens"], u.cache_read_tokens.to_string());
+    assert_eq!(row["x_tokens_in"], u.input_tokens.to_string());
+    assert_eq!(row["x_tokens_out"], u.output_tokens.to_string());
+    assert_eq!(
+        row["BilledCost"],
+        format!("{:.6}", settled(MODEL, &u).as_usd()),
+        "the row bills what the ledger settled"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test]
@@ -1917,12 +2143,8 @@ async fn a_query_string_on_the_door_never_reaches_bedrock() {
         .run("run-q"),
     )
     .await;
-    if a.status == StatusCode::OK {
-        assert_eq!(
-            d.up.calls()[0].path,
-            "/model/eu.amazon.nova-2-lite-v1%3A0/converse"
-        );
-    }
+    typed(&a, 400, "ValidationException");
+    assert!(d.up.untouched(), "a call with a query never left");
 }
 
 #[tokio::test]
@@ -1937,8 +2159,9 @@ async fn amz_headers_duplicates_and_content_encodings_cannot_ride_through() {
         .set("x-amzn-bedrock-performanceconfig-latency", "optimized")
         .set("x-amzn-bedrock-service-tier", "priority")
         .set("x-forwarded-for", "10.1.1.1");
-    let a = send(&d.st, c).await;
-    assert!(a.status.as_u16() < 500, "{}", a.text());
+    let a = send(&d.st, c.set("content-encoding", "gzip")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    assert_eq!(d.up.calls().len(), 1);
     for s in d.up.calls() {
         for (name, _) in s.headers.iter() {
             let n = name.as_str();
@@ -1946,8 +2169,24 @@ async fn amz_headers_duplicates_and_content_encodings_cannot_ride_through() {
                 !n.starts_with("x-amz") && !n.starts_with("x-fuse"),
                 "{n} leaked"
             );
+            assert_ne!(
+                n, "content-encoding",
+                "the caller's encoding is not Bedrock's"
+            );
         }
+        // Exactly one credential reaches Bedrock, and it is the gateway's own.
+        let auth: Vec<_> = s.headers.get_all("authorization").iter().collect();
+        assert_eq!(auth.len(), 1, "one authorization header");
+        assert_eq!(auth[0].to_str().unwrap(), format!("Bearer {BEDROCK_KEY}"));
     }
+    // A body that claims to be compressed and is not JSON is a 400 that never
+    // leaves the gateway.
+    let packed = call(&converse_path(), "\u{1f}\u{8b}\u{8}\u{0}not json at all")
+        .run("run-h2")
+        .set("content-encoding", "gzip");
+    let a = send(&d.st, packed).await;
+    typed(&a, 400, "ValidationException");
+    assert_eq!(d.up.calls().len(), 1, "the packed body never left");
 }
 
 #[tokio::test]

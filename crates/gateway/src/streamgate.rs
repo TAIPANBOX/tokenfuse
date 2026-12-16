@@ -755,6 +755,47 @@ mod tests {
         assert!(!text.contains("cost_usd"), "{text}");
     }
 
+    /// A Converse stream whose tool-call fragment arrives with no
+    /// `contentBlockStart` before it is held and judged as an unnamed call,
+    /// as an unknown member of an event is: it is never relayed as clean.
+    #[test]
+    fn a_tool_fragment_with_no_start_is_held_as_an_unnamed_call() {
+        let text = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":0,"delta":{"text":"hi"}}"#,
+        );
+        let tool = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{\"a\":1}"}}}"#,
+        );
+        let mut hold = ToolCallHold::new_frames();
+        assert_eq!(hold.push(&text), text, "text is relayed as it comes");
+        assert!(hold.push(&tool).is_empty(), "the fragment is held");
+        assert!(hold.is_holding());
+        let held = hold.finish();
+        assert_eq!(held.held, tool);
+        assert_eq!(held.calls.len(), 1, "judged as one call");
+    }
+
+    /// With the call's own `contentBlockStart` before it, the fragment joins
+    /// that call and no second one is made.
+    #[test]
+    fn a_tool_fragment_after_its_start_joins_that_call() {
+        let start = crate::eventstream::encode_event(
+            "contentBlockStart",
+            br#"{"contentBlockIndex":1,"start":{"toolUse":{"toolUseId":"t1","name":"get_pods"}}}"#,
+        );
+        let tool = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{}"}}}"#,
+        );
+        let mut hold = ToolCallHold::new_frames();
+        assert!(hold.push(&start).is_empty());
+        assert!(hold.push(&tool).is_empty());
+        let held = hold.finish();
+        assert_eq!(held.calls.len(), 1);
+    }
+
     const ANTHROPIC_TOOL_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\n\
 event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
 event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Writing it now.\"}}\n\n\

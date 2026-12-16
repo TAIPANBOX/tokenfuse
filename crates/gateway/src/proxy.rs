@@ -586,6 +586,13 @@ pub(crate) struct ConverseCall {
     upstream_status: Option<u16>,
 }
 
+/// SCAFFOLD for the red run: the real one types the refusals axum makes
+/// before the door runs.
+#[allow(dead_code)]
+pub(crate) async fn converse_rejections(resp: Response) -> Response {
+    resp
+}
+
 /// A refusal of the Converse door, shaped as Bedrock shapes its own.
 fn converse_error_response(e: &crate::converse::ConverseError) -> Response {
     Response::builder()
@@ -13026,5 +13033,122 @@ pub(crate) mod tests {
                 "HTTP {status}: a refused credential is not the provider's ill health"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod converse_finish_tests {
+    use super::*;
+
+    fn call() -> ConverseCall {
+        let route = match crate::converse::parse_route("/model/amazon.nova-lite-v1%3A0/converse") {
+            Ok(crate::converse::Parsed::Door(r)) => r,
+            _ => panic!("a door route"),
+        };
+        ConverseCall {
+            route,
+            path: String::new(),
+            max_tokens_added: None,
+            extra_scan_text: Vec::new(),
+            relay: Vec::new(),
+            upstream_status: None,
+        }
+    }
+
+    async fn body_json(resp: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| panic!("JSON: {bytes:?}"))
+    }
+
+    #[tokio::test]
+    async fn a_refusal_whose_body_cannot_be_read_still_gets_a_type_a_message_and_no_stale_length() {
+        let broken = futures::stream::iter(vec![Err::<Bytes, std::io::Error>(
+            std::io::Error::other("cut"),
+        )]);
+        let resp = Response::builder()
+            .status(402)
+            .header("content-length", "200")
+            .body(Body::from_stream(broken))
+            .unwrap();
+        let out = finish_converse(resp, call()).await;
+        assert_eq!(
+            out.headers().get("x-amzn-errortype").unwrap(),
+            "ServiceQuotaExceededException"
+        );
+        assert!(
+            out.headers().get("content-length").is_none(),
+            "the old length is not the length of what follows"
+        );
+        let v = body_json(out).await;
+        assert!(v["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn the_type_the_gateway_set_is_not_replaced_by_one_bedrock_sent_with_another_status() {
+        let resp = Response::builder()
+            .status(403)
+            .body(Body::from(
+                r#"{"error":{"type":"taint_blocked","reason":"a tool call was refused"}}"#,
+            ))
+            .unwrap();
+        let mut c = call();
+        c.upstream_status = Some(200);
+        c.relay = vec![
+            (
+                "x-amzn-errortype".to_string(),
+                "InternalServerException".to_string(),
+            ),
+            ("x-amzn-requestid".to_string(), "rid-1".to_string()),
+        ];
+        let out = finish_converse(resp, c).await;
+        assert_eq!(
+            out.headers().get("x-amzn-errortype").unwrap(),
+            "AccessDeniedException",
+            "the refusal is the gateway's, so its type is the gateway's"
+        );
+        assert_eq!(out.headers().get("x-amzn-requestid").unwrap(), "rid-1");
+    }
+
+    #[tokio::test]
+    async fn the_refusals_axum_makes_before_the_door_runs_are_typed_and_say_why() {
+        for (status, text) in [(405u16, ""), (413, "length limit exceeded")] {
+            let resp = Response::builder()
+                .status(status)
+                .header("content-type", "text/plain; charset=utf-8")
+                .body(Body::from(text))
+                .unwrap();
+            let out = converse_rejections(resp).await;
+            assert_eq!(
+                out.headers().get("x-amzn-errortype").unwrap(),
+                crate::converse::error_type_for_status(status),
+                "{status}"
+            );
+            assert_eq!(
+                out.headers().get("content-type").unwrap(),
+                "application/json"
+            );
+            let v = body_json(out).await;
+            assert!(v["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+        }
+        // A response that already names its type, and any other status, are
+        // left as they were.
+        let typed = Response::builder()
+            .status(405)
+            .header("x-amzn-errortype", "ValidationException")
+            .body(Body::from("kept"))
+            .unwrap();
+        let out = converse_rejections(typed).await;
+        assert_eq!(
+            axum::body::to_bytes(out.into_body(), 64).await.unwrap(),
+            "kept"
+        );
+        let ok = Response::builder()
+            .status(200)
+            .body(Body::from("ok"))
+            .unwrap();
+        let out = converse_rejections(ok).await;
+        assert!(out.headers().get("x-amzn-errortype").is_none());
     }
 }
