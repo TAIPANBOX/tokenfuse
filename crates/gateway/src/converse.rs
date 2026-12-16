@@ -1937,7 +1937,7 @@ pub fn sigv4_refusal() -> ConverseError {
 /// (`AWS4-ECDSA-P256-SHA256`).
 pub fn is_sigv4(authorization: Option<&str>) -> bool {
     authorization.is_some_and(|a| {
-        let scheme = a.trim_start().split_whitespace().next().unwrap_or("");
+        let scheme = a.split_whitespace().next().unwrap_or("");
         scheme.eq_ignore_ascii_case("AWS4-HMAC-SHA256")
             || scheme.eq_ignore_ascii_case("AWS4-ECDSA-P256-SHA256")
     })
