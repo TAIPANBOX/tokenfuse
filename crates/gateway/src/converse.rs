@@ -1903,7 +1903,8 @@ mod tests {
             if !name.ends_with(".meta.json") {
                 continue;
             }
-            let meta: Value = serde_json::from_slice(&std::fs::read(path.as_path()).unwrap()).unwrap();
+            let meta: Value =
+                serde_json::from_slice(&std::fs::read(path.as_path()).unwrap()).unwrap();
             let req = &meta["request"];
             let result = check_request(req.to_string().as_bytes(), &OFF);
             if name.starts_with("error-unknown-field") {
