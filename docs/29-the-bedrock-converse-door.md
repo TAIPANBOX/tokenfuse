@@ -1,6 +1,6 @@
 # 29 - the Bedrock Converse door: a third wire, the same enforcement
 
-> **Status:** design; the event-stream decoder (`eventstream.rs`) and the self-contained module `converse.rs` are built, the connection to `proxy.rs`, `provider.rs`, `streamgate.rs` and `wire.rs` is not. Everything here is `@claude` 2026-12-16
+> **Status:** built and proven. The event-stream decoder (`eventstream.rs`), the module `converse.rs` and the connection to `proxy.rs`, `provider.rs`, `streamgate.rs`, `wire.rs`, `lib.rs` and `main.rs` are in; the scenarios are `features/the-bedrock-converse-door.feature`, the mutants are cases in `scripts/gates-have-teeth.sh`, and section 14 lists where the build differs from the design below. Everything here is `@claude` 2026-12-16
 > unless it carries a source. Tier **T3**: the door is in the money path and in
 > the content-rule path, and a wrong answer in either is silent.
 
@@ -590,3 +590,74 @@ the CA bundle. Its gate that counts doors per gateway learns the third wire.
 
 **Both.** Until an operator map exists, agents must call Nova by id or by
 system inference profile, not by an application profile ARN.
+
+## 14. Deviations from the design above, as built
+
+The design text above is kept as written. Each line here is where the build
+differs, and the build is what is true.
+
+**The module (`converse.rs`).**
+
+- `event_view` returns a list. An unknown member of `delta` yields an unnamed
+  `content_block_start` plus an `input_json_delta` carrying the member's text, so
+  the hold starts even where no start event was seen.
+- `canonical_model_id` takes the upstream region (from `region_of_origin`) as a
+  parameter, so an ARN of another region is refused.
+- `maxTokens` above 1,000,000 is refused (the design said "positive integer");
+  the reservation arithmetic stays bounded.
+- In `additionalModelRequestFields`, `reasoningConfig` and `thinking` must be flat
+  objects of scalars whose keys are not output limits, tools or prompts, and
+  `inferenceConfig` there takes `topK` only.
+- A content block is a union and must name exactly one member; two are refused.
+- `video` and `audio` with every content rule off are accepted as media;
+  `toolResult` has no `audio`.
+- A `usage` with no readable count is `None`, as is `{}`; a usage of explicit
+  zeros is `Some`. `None` settles on the estimate.
+- A path that is not a Bedrock path, including `/run/..` followed by one, gives
+  `Parsed::NotBedrock`, which the converse routes answer with 404.
+
+**The connection.**
+
+- The semantic cache is skipped on this wire (`wire != Wire::Converse` in the
+  cache condition): a cached Converse answer would have to be rebuilt as an event
+  stream or a Bedrock body. `a_cached_answer_is_never_served_on_this_wire` holds it.
+- The refusal of a denied streamed tool call is `streamgate::refusal_frame`, one
+  `validationException` frame whose text is `taint_blocked: <reason> (run <id>,
+  cost_usd <x>)`; `refusal_event` is unchanged and serves the other two wires.
+- A call with no run id, in the path or in `x-fuse-run-id`, is a 400 on this door
+  whatever `TOKENFUSE_REQUIRE_RUN_ID` says. Two `x-fuse-run-id` headers with
+  different values are a 400; the same value twice is one run.
+- A Bedrock answer with a status of 400 or above and no `x-amzn-errortype` is
+  relayed with one chosen from its status (`error_type_for_status`); Bedrock's own
+  body is relayed as it came.
+- A converse route on a gateway serving another wire answers the existing
+  wire-mismatch 400; a non-Bedrock path on a converse gateway is a 404.
+- The model router's rewrite on this wire applies only to an id that is already
+  canonical and never edits the body.
+- The agent-token (DPoP) credential is read by the same `resolve_caller` as on the
+  other doors, with the raw request path as the proof's `htu`
+  (`a_dpop_bound_agent_token_works_on_this_door_and_a_missing_or_wrong_proof_is_refused`).
+- `main.rs` refuses to start (exit 2) without `TOKENFUSE_UPSTREAM`, without
+  `TOKENFUSE_UPSTREAM_KEY_FILE`, with an upstream that is not an origin or is plain
+  http to a host that is not loopback, and with an unreadable
+  `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (a whole number from 1 to 1,000,000,
+  default 4096).
+- `Provider::send_at` is a trait method with a default that calls `send`;
+  `HttpProvider::send_at` refuses to send the gateway's key over plain http to a
+  host that is not loopback. `HttpProvider::send` and `send_at` share one
+  `dispatch`, so `scripts/upstream-key-is-never-forwarded.sh` reads `dispatch`.
+
+**The proof.**
+
+- The scenarios in `features/the-bedrock-converse-door.feature` are grouped by what
+  a user gets rather than one per section 8 entry; each is bound to a named test and
+  `scripts/features-are-bound.sh` checks the binding both ways.
+- Section 11's mutants are cases of `scripts/gates-have-teeth.sh` (invariant 166),
+  one per fault, each naming the test that must go red; a mutant that survived would
+  have its own test, and a test the mutants showed too weak was strengthened:
+  `the_provider_key_never_travels_over_plain_http_to_a_host_that_is_not_loopback`
+  asserts the reason for the refusal, because an unresolvable host fails either way.
+- The red runs: tests over a scaffold that compiled, CI run 49902142243 (35 door
+  tests on assertions), and over stub bodies of the module, CI run 49892874454 (75
+  of 82 `converse::tests` on assertions).
+

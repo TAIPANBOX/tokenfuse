@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.32.0-brightgreen)
-![tests](https://img.shields.io/badge/tests-3001-brightgreen)
+![tests](https://img.shields.io/badge/tests-3142-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -211,7 +211,7 @@ A budget only means something if two gateways racing each other can't both spend
 
 ### 3. Drop-in, fail-open, and fast
 
-Point `TOKENFUSE_UPSTREAM` at Anthropic, or at an OpenAI-compatible endpoint - the gateway serves both `/v1/messages` and `/v1/chat/completions` from the same binary, and `TOKENFUSE_WIRE` (`anthropic` or `openai`) names which one a given process forwards to, inferred from the upstream URL when it isn't set, see [docs/02](docs/02-architecture.md) - and TokenFuse prices and enforces against all of it, with a fallback price for models it doesn't recognize rather than silently letting spend go untracked. It's a one-line base-URL swap, **shadow mode first** for the budget so it's risk-free to drop in, **fail-open** so it's never a single point of failure, runs offline against a built-in fake provider (`TOKENFUSE_ALLOW_STUB=1`, which exists so that nobody mistakes invented numbers for measured ones), and it's Rust: the enforcement decision itself adds well under a microsecond in-process (~0.4 µs p99 - see [BENCHMARKS.md](BENCHMARKS.md)).
+Point `TOKENFUSE_UPSTREAM` at Anthropic, or at an OpenAI-compatible endpoint - the gateway serves both `/v1/messages` and `/v1/chat/completions` from the same binary, and `TOKENFUSE_WIRE` (`anthropic` or `openai`; a third value, `converse`, serves Amazon Bedrock's Converse API and is never inferred, see [below](#amazon-bedrock-through-the-aws-sdk-the-converse-door)) names which one a given process forwards to, inferred from the upstream URL when it isn't set, see [docs/02](docs/02-architecture.md) - and TokenFuse prices and enforces against all of it, with a fallback price for models it doesn't recognize rather than silently letting spend go untracked. It's a one-line base-URL swap, **shadow mode first** for the budget so it's risk-free to drop in, **fail-open** so it's never a single point of failure, runs offline against a built-in fake provider (`TOKENFUSE_ALLOW_STUB=1`, which exists so that nobody mistakes invented numbers for measured ones), and it's Rust: the enforcement decision itself adds well under a microsecond in-process (~0.4 µs p99 - see [BENCHMARKS.md](BENCHMARKS.md)).
 
 ### 4. Catch a poisoned MCP tool for free, and gate CI on it
 
@@ -390,6 +390,35 @@ it does not make. Add the header (step 3), or set
 wire the header up. See [Safe by default](#-safe-by-default) for both.
 
 > The gateway serves two front doors from the same binary, through the same enforcement pipeline: the **Anthropic Messages API** (`/v1/messages`) and an OpenAI-compatible `/v1/chat/completions` ([docs/02](docs/02-architecture.md)), so OpenAI-style SDKs (and Ollama / vLLM clients) can point at it too. One gateway process forwards to one upstream, and `TOKENFUSE_WIRE` says which shape it speaks; unset, it's inferred from `TOKENFUSE_UPSTREAM`'s path, and a caller at the door this process doesn't serve is refused before anything is reserved. On a streamed `/v1/chat/completions` call, the gateway adds `stream_options: {"include_usage": true}` when the request didn't set it itself, so the caller's stream ends with one extra chunk after the model's own content: `choices` is empty on it and `usage` carries the token totals for the whole request. Setting `stream_options.include_usage` yourself, including to `false`, is left exactly as you wrote it, and this chunk is not added; a stream that then reports no usage is charged the pre-flight estimate, not measured and not free (invariant 43).
+
+#### Amazon Bedrock through the AWS SDK (the Converse door)
+
+A third door serves `Converse` and `ConverseStream` as the AWS SDKs send them, so an agent on a Nova model keeps its own request and answer format and gets the same budget stop, secret scan, tool-call judgement and loop stop as on the other two doors ([docs/29](docs/29-the-bedrock-converse-door.md)). It is on only when the operator declares it, `TOKENFUSE_WIRE=converse` (never inferred from the upstream), and it refuses to start unless `TOKENFUSE_UPSTREAM` is the origin of the `bedrock-runtime` endpoint (scheme and host, no path) over HTTPS (plain HTTP only to loopback) and the gateway holds the Bedrock API key in `TOKENFUSE_UPSTREAM_KEY_FILE`:
+
+```bash
+docker run -p 4100:4100 \
+  -e TOKENFUSE_WIRE=converse \
+  -e TOKENFUSE_UPSTREAM=https://bedrock-runtime.eu-central-1.amazonaws.com \
+  -e TOKENFUSE_UPSTREAM_KEY_FILE=/run/secrets/bedrock-key \
+  -v "$PWD/bedrock-key:/run/secrets/bedrock-key:ro" \
+  -e TOKENFUSE_CLIENT_KEYS=sk-gateway-example:billing \
+  ghcr.io/taipanbox/tokenfuse:v1.32.0
+```
+
+Point the SDK at it with three variables: the endpoint, the gateway's key as the bearer, and a region:
+
+```bash
+export AWS_ENDPOINT_URL_BEDROCK_RUNTIME=https://gateway.example.com/run/r-123
+export AWS_BEARER_TOKEN_BEDROCK=sk-gateway-example
+export AWS_REGION=eu-central-1
+```
+
+- **An HTTPS front is needed.** The AWS SDKs send a bearer token only over HTTPS, so the gateway sits behind a TLS terminator (a reverse proxy or an ingress); an SDK pointed at plain `http://` does not send the key.
+- **The run id rides in the endpoint prefix.** The endpoint setting is the one thing every SDK call shares, so `/run/<run-id>` before the model path names the run; an `x-fuse-run-id` header beside it must agree, and a call with no run id is refused `400`. The budget header is `x-fuse-budget-usd`, as on the other doors.
+- **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, guardrails and async invocations are refused by name.
+- **`maxTokens`.** A request that names none is given `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (default `4096`), and the reservation covers it; the response says so in `x-fuse-max-tokens-added`. A caller's own `maxTokens` is never changed.
+- **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
+- **No semantic cache on this wire.** A cached answer is never served here.
 
 ### Step 3. Give a run a budget
 
@@ -951,6 +980,7 @@ make services agree with each other are decided by the local orchestrators
 | [26 · OpenAI door](docs/26-the-openai-door.md) | The OpenAI-compatible `/v1/chat/completions` door: the same enforcement, a second wire shape |
 | [27 · Governed profile](docs/27-the-governed-profile.md) | `TOKENFUSE_PROFILE`: what an unconfigured gateway does, `governed` or `observe` |
 | [28 · Post-quantum TLS](docs/28-post-quantum-tls.md) | The hybrid X25519MLKEM768 key exchange on every outbound leg, the pinned groups, and the CNSA 2.0 measurements |
+| [29 · Bedrock Converse door](docs/29-the-bedrock-converse-door.md) | `Converse` and `ConverseStream` for the AWS SDKs: the same enforcement, a third wire shape, the model id and the event stream read once and verified |
 
 ---
 

@@ -20,12 +20,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokenfuse_core::taint::FirewallMode;
-use tokenfuse_core::{AnomalyConfig, DlpMode, Ledger, Microusd, Mode, Policy, Usage, Window};
+use tokenfuse_core::{
+    AnomalyConfig, CacheConfig, CacheMode, DlpMode, HashEmbedder, Ledger, Microusd, Mode, Policy,
+    SemanticCache, Usage, Window,
+};
+use tokenfuse_delegation::testing::{agent_token, cfg, proof_at, proof_for, Key};
+use tokenfuse_gateway::agenttoken::{AgentTokens, Mode as TokenMode};
+use tokenfuse_gateway::chainproof::Proving;
 use tokenfuse_gateway::clientkeys::ClientKeys;
 use tokenfuse_gateway::events::EventExporter;
 use tokenfuse_gateway::eventstream::{encode_event, Frame, FrameDecoder};
 use tokenfuse_gateway::firewall::FirewallConfig;
-use tokenfuse_gateway::provider::{HttpProvider, UpstreamAuth, UpstreamKey};
+use tokenfuse_gateway::provider::{HttpProvider, Provider, UpstreamAuth, UpstreamKey};
 use tokenfuse_gateway::state::{AppState, ConverseSettings};
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
@@ -35,6 +41,8 @@ const GATE_KEY: &str = "sk-gateway-converse-0123456789";
 const OTHER_KEY: &str = "sk-gateway-other-principal-98765";
 const BEDROCK_KEY: &str = "bedrock-api-key-held-by-the-gateway-7777";
 const AWS_SECRET: &str = "AKIAIOSFODNN7EXAMPLE";
+/// The origin a DPoP proof is signed for on this door.
+const ORIGIN: &str = "https://tokenfuse.acme.example";
 
 // ---------------------------------------------------------------------------
 // The stand-in for Bedrock
@@ -1223,6 +1231,10 @@ async fn a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame() {
         let msg = String::from_utf8_lossy(&last.payload).into_owned();
         assert!(msg.contains("taint_blocked"), "{msg}");
         assert!(msg.contains(&run), "{msg}");
+        assert!(
+            msg.contains("cost_usd"),
+            "the refusal names what it cost: {msg}"
+        );
         // The tool call itself never reached the caller.
         assert!(
             !out.iter()
@@ -1960,6 +1972,152 @@ async fn the_provider_key_never_travels_over_plain_http_to_a_host_that_is_not_lo
     .await;
     assert!(a.status.as_u16() >= 400, "{}", a.text());
     assert_eq!(spent(&st, "run-http").await, Microusd::ZERO);
+    // The send itself refuses, and says why: a request that failed to resolve
+    // or connect would also be an error, so the reason is what is asserted.
+    let keyed = |origin: &str| {
+        HttpProvider::new(origin.to_string())
+            .with_upstream_key(UpstreamKey::new(BEDROCK_KEY, UpstreamAuth::Bearer).unwrap())
+    };
+    let refused = Provider::send_at(
+        &keyed("http://bedrock-runtime.invalid.example"),
+        "/model/x/converse",
+        HeaderMap::new(),
+        Bytes::new(),
+    )
+    .await
+    .err()
+    .expect("plain http to a host that is not loopback is never sent");
+    assert!(refused.to_string().contains("not loopback"), "{refused}");
+    let loopback = Provider::send_at(
+        &keyed("http://127.0.0.1:9"),
+        "/model/x/converse",
+        HeaderMap::new(),
+        Bytes::new(),
+    )
+    .await
+    .err()
+    .expect("nothing listens on the discard port");
+    assert!(!loopback.to_string().contains("not loopback"), "{loopback}");
+}
+
+/// An agent token bound to a DPoP key is the credential on this door, with a
+/// proof that names the token and this door's own path. A call with no proof, a
+/// proof for another path, a proof that does not name the token and a replayed
+/// proof are each refused before anything is reserved or forwarded.
+#[tokio::test]
+async fn a_dpop_bound_agent_token_works_on_this_door_and_a_missing_or_wrong_proof_is_refused() {
+    let issuer = Key::new();
+    let holder = Key::new();
+    let d = door_with("agent-token", |st| {
+        st.with_chain_proof(
+            Some(Arc::new(Proving {
+                cfg: cfg(&issuer),
+                origins: vec![ORIGIN.to_string()],
+            })),
+            None,
+        )
+        .with_agent_tokens(Some(Arc::new(AgentTokens::new(TokenMode::Accept))))
+    })
+    .await;
+    let at = tokenfuse_gateway::sink::now_millis() / 1000;
+    let tok = agent_token(&issuer, &holder, at, json!({}));
+    let htu = |path: &str| format!("{ORIGIN}{path}");
+    let token_call = |run: &str, proof: Option<String>| {
+        let mut c = call(&converse_path(), &body_with(Some(50)))
+            .run(run)
+            .set("authorization", &format!("DPoP {tok}"));
+        if let Some(p) = proof {
+            c = c.set("dpop", &p);
+        }
+        c
+    };
+
+    // The proof that names the token and this door's path: admitted.
+    d.up.push(recorded("text", 0));
+    let good = proof_for(&holder, at, "POST", &htu(&converse_path()), "p-good", &tok);
+    let a = send(&d.st, token_call("run-token-1", Some(good.clone()))).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    assert!(spent(&d.st, "run-token-1").await > Microusd::ZERO);
+    let seen = d.up.calls();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        seen[0]
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok()),
+        Some(format!("Bearer {BEDROCK_KEY}").as_str()),
+        "the agent's token never goes on; the gateway's own key does"
+    );
+
+    // Each of these is refused, and none reaches Bedrock.
+    let refused = [
+        ("no proof", token_call("run-token-2", None)),
+        (
+            "a proof for the stream path",
+            token_call(
+                "run-token-3",
+                Some(proof_for(
+                    &holder,
+                    at,
+                    "POST",
+                    &htu(&stream_path()),
+                    "p-stream",
+                    &tok,
+                )),
+            ),
+        ),
+        (
+            "a proof that does not name the token",
+            token_call(
+                "run-token-4",
+                Some(proof_at(
+                    &holder,
+                    at,
+                    "POST",
+                    &htu(&converse_path()),
+                    "p-bare",
+                )),
+            ),
+        ),
+        ("a replayed proof", token_call("run-token-5", Some(good))),
+    ];
+    for (what, c) in refused {
+        let a = send(&d.st, c).await;
+        typed(&a, 401, "AccessDeniedException");
+        assert_eq!(a.json()["error"]["type"], "agent_token_refused", "{what}");
+    }
+    assert_eq!(d.up.calls().len(), 1, "no refused call reached Bedrock");
+}
+
+/// The semantic cache is skipped on this wire: a cached answer would have to be
+/// rebuilt as a Bedrock body or an event stream, so the same request asked
+/// twice with the cache on is two calls to Bedrock, each metered.
+#[tokio::test]
+async fn a_cached_answer_is_never_served_on_this_wire() {
+    let d = door_with("cache-on", |st| {
+        st.with_cache(Arc::new(SemanticCache::new(
+            Box::new(HashEmbedder::default()),
+            CacheConfig {
+                mode: CacheMode::On,
+                ..Default::default()
+            },
+        )))
+    })
+    .await;
+    d.up.push(recorded("text", 0));
+    d.up.push(recorded("text", 0));
+    for run in ["run-cache-1", "run-cache-2"] {
+        let a = send(&d.st, call(&converse_path(), &body_with(Some(50))).run(run)).await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+        assert_eq!(
+            a.body,
+            fixture("text.response.json"),
+            "{run}: Bedrock's own"
+        );
+        assert!(a.header("x-fuse-cache").is_none(), "{run}: no cache header");
+        assert_eq!(spent(&d.st, run).await, cost(MODEL, 52, 10, 0, 0), "{run}");
+    }
+    assert_eq!(d.up.calls().len(), 2, "both calls went to Bedrock");
 }
 
 // ---------------------------------------------------------------------------

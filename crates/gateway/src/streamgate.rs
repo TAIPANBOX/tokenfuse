@@ -726,6 +726,35 @@ mod tests {
         }
     }
 
+    /// Invariant 166: the Converse refusal is one verified `validationException`
+    /// frame, it names the price the call was charged, and it says nothing of a
+    /// price the gateway does not know.
+    #[test]
+    fn a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged() {
+        let read = |bytes: Vec<u8>| {
+            let mut d = crate::eventstream::FrameDecoder::new();
+            let out = d.push(&bytes);
+            assert_eq!(out.error, None);
+            assert_eq!(out.frames.len(), 1, "one frame");
+            assert_eq!(d.pending(), 0);
+            out.frames.into_iter().next().unwrap()
+        };
+        let f = read(refusal_frame(
+            "r1",
+            "tainted context [web] denies capability [write]",
+            Some(tokenfuse_core::Microusd(8_657)),
+        ));
+        assert_eq!(f.message_type.as_deref(), Some("exception"));
+        assert_eq!(f.exception_type.as_deref(), Some("validationException"));
+        let text = String::from_utf8(f.payload).unwrap();
+        assert!(text.contains("taint_blocked"), "{text}");
+        assert!(text.contains("run r1"), "{text}");
+        assert!(text.contains("cost_usd 0.008657"), "{text}");
+        let unknown = read(refusal_frame("r1", "x", None));
+        let text = String::from_utf8(unknown.payload).unwrap();
+        assert!(!text.contains("cost_usd"), "{text}");
+    }
+
     const ANTHROPIC_TOOL_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\n\
 event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
 event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Writing it now.\"}}\n\n\
