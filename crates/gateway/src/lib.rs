@@ -16,6 +16,7 @@ pub mod closure;
 pub mod cloudsink;
 pub mod compliancecli;
 pub mod constants;
+pub mod converse;
 pub mod declaredpins;
 pub mod declaredscan;
 pub mod declassify;
