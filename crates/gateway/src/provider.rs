@@ -1583,6 +1583,9 @@ mod tests {
             "http://localhost:8080",
             "http://127.0.0.1:9",
             "http://[::1]:9/x",
+            // The authority ends at `?` and `#`: the host here is localhost.
+            "http://localhost?@evil.example",
+            "http://localhost#@evil.example",
         ] {
             assert!(https_or_loopback(ok), "{ok}");
         }
@@ -1590,8 +1593,6 @@ mod tests {
             "http://localhost:80@evil.example",
             "http://[::1]@evil.example",
             "http://127.0.0.1@evil.example/",
-            "http://localhost?@evil.example",
-            "http://localhost#@evil.example",
             "http://localhost\\@evil.example",
             "http://evil.example",
             "ftp://localhost",
