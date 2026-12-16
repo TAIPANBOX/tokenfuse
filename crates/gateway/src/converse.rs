@@ -1,6 +1,3 @@
-//! RED COMMIT: signatures with stub bodies, every test of the module. The
-//! implementation follows in the next commit.
-//!
 //! The Bedrock Converse door's one reading of the Converse shapes.
 //!
 //! `docs/29-the-bedrock-converse-door.md` is the design. This module is
@@ -160,8 +157,11 @@ pub enum Parsed {
 /// Whether `id` is a legal run id for a path prefix: 1 to 256 bytes of
 /// visible ASCII, no `/` and no `%`.
 pub fn valid_run_id(id: &str) -> bool {
-    let _ = (id,);
-    false
+    !id.is_empty()
+        && id.len() <= MAX_RUN_ID_BYTES
+        && id
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b'/' && b != b'%')
 }
 
 /// Join the run id of the path and the one of the header. Both present and
@@ -170,8 +170,14 @@ pub fn merge_run_ids(
     path: Option<&str>,
     header: Option<&str>,
 ) -> Result<Option<String>, ConverseError> {
-    let _ = (path, header);
-    Ok(None)
+    match (path, header) {
+        (Some(p), Some(h)) if p != h => Err(ConverseError::validation(
+            "the run id in the endpoint path and the x-fuse-run-id header differ",
+        )),
+        (Some(p), _) => Ok(Some(p.to_string())),
+        (None, Some(h)) => Ok(Some(h.to_string())),
+        (None, None) => Ok(None),
+    }
 }
 
 fn hex_val(c: u8) -> Option<u8> {
@@ -227,16 +233,102 @@ fn out_of_scope(name: &str) -> Parsed {
 /// operation is [`Parsed::OutOfScope`]. Anything else is
 /// [`Parsed::NotBedrock`].
 pub fn parse_route(path_and_query: &str) -> Result<Parsed, ConverseError> {
-    let _ = (path_and_query,);
-    Ok(Parsed::NotBedrock)
+    let (path, has_query) = match path_and_query.find(['?', '#']) {
+        Some(i) => (&path_and_query[..i], true),
+        None => (path_and_query, false),
+    };
+    let Some(rest) = path.strip_prefix('/') else {
+        return Ok(Parsed::NotBedrock);
+    };
+    let segs: Vec<&str> = rest.split('/').collect();
+    let (run_raw, body) = if segs.len() >= 2 && segs[0] == "run" {
+        (Some(segs[1]), &segs[2..])
+    } else {
+        (None, &segs[..])
+    };
+    let Some(&first) = body.first() else {
+        return Ok(Parsed::NotBedrock);
+    };
+    match first {
+        "guardrail" | "guardrail-checks" => {
+            let name = if body.last() == Some(&"apply") {
+                "ApplyGuardrail"
+            } else {
+                "a guardrail operation"
+            };
+            return Ok(out_of_scope(name));
+        }
+        "async-invoke" => return Ok(out_of_scope("an async invoke operation")),
+        "model" => {}
+        _ => return Ok(Parsed::NotBedrock),
+    }
+    if body.len() < 3 {
+        return Err(ConverseError::validation(
+            "a Converse route is /model/{modelId}/converse or /model/{modelId}/converse-stream",
+        ));
+    }
+    if body.iter().any(|s| s.is_empty()) {
+        return Err(ConverseError::validation(
+            "the route has an empty path segment",
+        ));
+    }
+    let op_seg = body[body.len() - 1];
+    let operation = match op_seg {
+        "converse" => Operation::Converse,
+        "converse-stream" => Operation::ConverseStream,
+        "invoke" => return Ok(out_of_scope("InvokeModel")),
+        "invoke-with-response-stream" => return Ok(out_of_scope("InvokeModelWithResponseStream")),
+        "invoke-with-bidirectional-stream" => {
+            return Ok(out_of_scope("InvokeModelWithBidirectionalStream"))
+        }
+        "count-tokens" => return Ok(out_of_scope("CountTokens")),
+        other => return Ok(out_of_scope(&shown(other))),
+    };
+    if has_query {
+        return Err(ConverseError::validation(
+            "a query string is not accepted on a Converse route",
+        ));
+    }
+    if let Some(r) = run_raw {
+        if !valid_run_id(r) {
+            return Err(ConverseError::validation(
+                "the run id in the endpoint path must be 1 to 256 visible ASCII characters without / or %",
+            ));
+        }
+    }
+    let id_raw = body[1..body.len() - 1].join("/");
+    if id_raw.len() > MAX_ID_BYTES {
+        return Err(ConverseError::validation("the model id is too long"));
+    }
+    if !id_raw.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b':' | b'%' | b'/')
+    }) {
+        return Err(ConverseError::validation(
+            "the model id has a character outside the alphabet of a model id",
+        ));
+    }
+    let model_id = percent_decode_once(&id_raw)?;
+    if model_id.contains('%') {
+        return Err(ConverseError::validation(
+            "the model id is percent-encoded twice",
+        ));
+    }
+    Ok(Parsed::Door(Route {
+        operation,
+        run_id: run_raw.map(str::to_string),
+        model_id,
+    }))
 }
 
 /// The upstream path of a call, built from the canonical model id and never
 /// from the caller's path. The `:` of a version suffix is encoded as botocore
 /// encodes it.
 pub fn upstream_path(operation: Operation, canonical_model_id: &str) -> String {
-    let _ = (operation, canonical_model_id);
-    String::new()
+    let suffix = match operation {
+        Operation::Converse => "converse",
+        Operation::ConverseStream => "converse-stream",
+    };
+    format!("/model/{}/{suffix}", canonical_model_id.replace(':', "%3A"))
 }
 
 // ---------------------------------------------------------------------------
@@ -266,8 +358,19 @@ fn valid_region(r: &str) -> bool {
 /// The region of an upstream origin such as
 /// `https://bedrock-runtime.eu-central-1.amazonaws.com`.
 pub fn region_of_origin(origin: &str) -> Option<String> {
-    let _ = (origin,);
-    None
+    let rest = origin.split("://").nth(1).unwrap_or(origin);
+    let host = rest.split(['/', ':']).next().unwrap_or("");
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() == 4
+        && (parts[0] == "bedrock-runtime" || parts[0] == "bedrock-runtime-fips")
+        && parts[2] == "amazonaws"
+        && parts[3] == "com"
+        && valid_region(parts[1])
+    {
+        Some(parts[1].to_string())
+    } else {
+        None
+    }
 }
 
 /// Reduce the model id a caller wrote to the one string that is priced,
@@ -283,8 +386,23 @@ pub fn canonical_model_id(
     raw: &str,
     upstream_region: Option<&str>,
 ) -> Result<String, ConverseError> {
-    let _ = (upstream_region,);
-    Ok(raw.to_string())
+    if raw.is_empty() {
+        return Err(ConverseError::validation("the model id is empty"));
+    }
+    if raw.len() > MAX_ID_BYTES {
+        return Err(ConverseError::validation("the model id is too long"));
+    }
+    if raw.starts_with("arn:") {
+        return canonical_from_arn(raw, upstream_region);
+    }
+    if valid_bare_id(raw) {
+        Ok(raw.to_string())
+    } else {
+        Err(ConverseError::validation(format!(
+            "the model id `{}` is not a Bedrock model id or inference profile id",
+            shown(raw)
+        )))
+    }
 }
 
 fn canonical_from_arn(raw: &str, upstream_region: Option<&str>) -> Result<String, ConverseError> {
@@ -571,16 +689,72 @@ fn decode_text(b64: &str) -> Option<String> {
 /// name is refused, and the refusal names it. When the caller names no
 /// `maxTokens` the gateway's is written in.
 pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError> {
-    let _ = (rules,);
-    serde_json::from_slice::<Value>(raw)
-        .map(|request| Checked {
-            body: raw.to_vec(),
-            request,
-            max_tokens: 0,
-            max_tokens_added: None,
-            extra_scan_text: Vec::new(),
-        })
-        .map_err(|e| ConverseError::validation(e.to_string()))
+    let StrictValue(mut request) = serde_json::from_slice::<StrictValue>(raw).map_err(|e| {
+        let text = clip(&e.to_string(), 160);
+        ConverseError::validation(format!(
+            "the request body is not one valid JSON object: {text}"
+        ))
+    })?;
+    let Some(obj) = request.as_object_mut() else {
+        return Err(ConverseError::validation(
+            "the request body must be one JSON object",
+        ));
+    };
+    let mut ctx = Ctx {
+        rules,
+        texts: Vec::new(),
+    };
+    let mut caller_max: Option<u64> = None;
+    for (k, v) in obj.iter() {
+        match k.as_str() {
+            "messages" => check_messages(v, &mut ctx)?,
+            "system" => check_system(v)?,
+            "inferenceConfig" => caller_max = check_inference_config(v)?,
+            "toolConfig" => check_tool_config(v)?,
+            "additionalModelRequestFields" => check_additional(v)?,
+            "additionalModelResponseFieldPaths" => {
+                let p = "additionalModelResponseFieldPaths";
+                for (i, e) in need_array(v, p)?.iter().enumerate() {
+                    need_str(e, &index(p, i))?;
+                }
+            }
+            "requestMetadata" => check_request_metadata(v)?,
+            "serviceTier" => check_service_tier(v)?,
+            "performanceConfig" => check_performance_config(v)?,
+            "outputConfig" => check_output_config(v)?,
+            "guardrailConfig" | "projectIdentifier" | "promptVariables" => {
+                return Err(bad(
+                    &shown(k),
+                    "is refused: it bills or reads outside the usage this door settles on",
+                ));
+            }
+            _ => return Err(not_served(&shown(k))),
+        }
+    }
+    let default = rules.default_max_tokens.max(1);
+    let (max_tokens, added) = match caller_max {
+        Some(n) => (n, None),
+        None => {
+            let has_object = obj.get("inferenceConfig").is_some_and(Value::is_object);
+            if has_object {
+                if let Some(Value::Object(m)) = obj.get_mut("inferenceConfig") {
+                    m.insert("maxTokens".to_string(), json!(default));
+                }
+            } else {
+                obj.insert("inferenceConfig".to_string(), json!({"maxTokens": default}));
+            }
+            (default, Some(default))
+        }
+    };
+    let body = serde_json::to_vec(&request)
+        .map_err(|_| ConverseError::validation("the request could not be re-serialised"))?;
+    Ok(Checked {
+        body,
+        request,
+        max_tokens,
+        max_tokens_added: added,
+        extra_scan_text: ctx.texts,
+    })
 }
 
 fn check_messages(v: &Value, ctx: &mut Ctx) -> Check {
@@ -1217,8 +1391,74 @@ fn view_block_into(b: &Value, out: &mut Vec<Value>) {
 /// The view is read-only: it is never forwarded. `request` is
 /// [`Checked::request`].
 pub fn reading_view(model_id: &str, request: &Value) -> Value {
-    let _ = (model_id, request);
-    json!({})
+    let mut view = Map::new();
+    view.insert("model".to_string(), json!(model_id));
+    if let Some(n) = request
+        .pointer("/inferenceConfig/maxTokens")
+        .and_then(Value::as_u64)
+    {
+        view.insert("max_tokens".to_string(), json!(n));
+    }
+    if let Some(items) = request.get("system").and_then(Value::as_array) {
+        let mut blocks = Vec::new();
+        for b in items {
+            view_block_into(b, &mut blocks);
+        }
+        view.insert("system".to_string(), Value::Array(blocks));
+    }
+    let mut messages = Vec::new();
+    if let Some(items) = request.get("messages").and_then(Value::as_array) {
+        for m in items {
+            let mut content = Vec::new();
+            if let Some(blocks) = m.get("content").and_then(Value::as_array) {
+                for b in blocks {
+                    view_block_into(b, &mut content);
+                }
+            }
+            messages.push(json!({
+                "role": m.get("role").cloned().unwrap_or(Value::Null),
+                "content": content,
+            }));
+        }
+    }
+    view.insert("messages".to_string(), Value::Array(messages));
+    if let Some(items) = request
+        .pointer("/toolConfig/tools")
+        .and_then(Value::as_array)
+    {
+        let mut tools = Vec::new();
+        for t in items {
+            if let Some(spec) = t.get("toolSpec") {
+                let mut tool = Map::new();
+                tool.insert("name".to_string(), string_of(spec, "name"));
+                if let Some(d) = spec.get("description") {
+                    tool.insert("description".to_string(), d.clone());
+                }
+                if let Some(s) = spec.pointer("/inputSchema/json") {
+                    tool.insert("input_schema".to_string(), s.clone());
+                }
+                tools.push(Value::Object(tool));
+            }
+        }
+        view.insert("tools".to_string(), Value::Array(tools));
+    }
+    let mut extra = Map::new();
+    for (name, ptr) in [
+        ("requestMetadata", "/requestMetadata"),
+        (
+            "additionalModelRequestFields",
+            "/additionalModelRequestFields",
+        ),
+        ("textFormat", "/outputConfig/textFormat"),
+    ] {
+        if let Some(v) = request.pointer(ptr) {
+            extra.insert(name.to_string(), v.clone());
+        }
+    }
+    if !extra.is_empty() {
+        view.insert("x_converse".to_string(), Value::Object(extra));
+    }
+    Value::Object(view)
 }
 
 fn anthropic_usage(u: &Usage) -> Value {
@@ -1234,8 +1474,26 @@ fn anthropic_usage(u: &Usage) -> Value {
 /// blocks, `stop_reason` and `usage`. A block this reading does not know is
 /// carried as its JSON text, so it is judged and never dropped.
 pub fn answer_view(answer: &Value) -> Value {
-    let _ = (answer,);
-    json!({})
+    let mut content = Vec::new();
+    if let Some(blocks) = answer
+        .pointer("/output/message/content")
+        .and_then(Value::as_array)
+    {
+        for b in blocks {
+            view_block_into(b, &mut content);
+        }
+    }
+    let mut view = Map::new();
+    view.insert("type".to_string(), json!("message"));
+    view.insert("role".to_string(), json!("assistant"));
+    view.insert("content".to_string(), Value::Array(content));
+    if let Some(s) = answer.get("stopReason").and_then(Value::as_str) {
+        view.insert("stop_reason".to_string(), json!(s));
+    }
+    if let Some(u) = read_usage(answer.get("usage")) {
+        view.insert("usage".to_string(), anthropic_usage(&u));
+    }
+    Value::Object(view)
 }
 
 fn json_index(payload: &Value) -> Value {
@@ -1259,8 +1517,15 @@ fn start_opens_call(start: Option<&Value>) -> bool {
 /// The index of the content block a `contentBlockStart` event opens when it
 /// opens a call, for counting the calls of a stream.
 pub fn tool_call_index(event_type: &str, payload: &Value) -> Option<u64> {
-    let _ = (event_type, payload);
-    None
+    if event_type != "contentBlockStart" || !start_opens_call(payload.get("start")) {
+        return None;
+    }
+    Some(
+        payload
+            .get("contentBlockIndex")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    )
 }
 
 fn unnamed_call_start(ix: &Value) -> Value {
@@ -1279,8 +1544,102 @@ fn unnamed_call_start(ix: &Value) -> Value {
 /// A member of `start` or `delta` this reading does not know opens an unnamed
 /// call, so the hold starts and the call is judged with no name.
 pub fn event_view(event_type: &str, payload: &Value) -> Vec<Value> {
-    let _ = (event_type, payload);
-    Vec::new()
+    let ix = json_index(payload);
+    match event_type {
+        "messageStart" => vec![json!({
+            "type": "message_start",
+            "message": {
+                "role": payload.get("role").cloned().unwrap_or(Value::Null),
+                "content": [],
+            },
+        })],
+        "contentBlockStart" => {
+            let block = match payload.get("start") {
+                None | Some(Value::Null) => json!({"type": "text", "text": ""}),
+                Some(Value::Object(s)) if s.is_empty() => json!({"type": "text", "text": ""}),
+                Some(Value::Object(s)) if s.len() == 1 && s.contains_key("toolUse") => {
+                    let tu = &s["toolUse"];
+                    let mut b = tool_use_block(tu);
+                    if let Some(o) = b.as_object_mut() {
+                        o.insert("input".to_string(), json!({}));
+                    }
+                    b
+                }
+                Some(_) => json!({"type": "tool_use", "id": "", "name": "", "input": {}}),
+            };
+            vec![json!({"type": "content_block_start", "index": ix, "content_block": block})]
+        }
+        "contentBlockDelta" => {
+            let Some(d) = payload.get("delta").and_then(Value::as_object) else {
+                return vec![
+                    unnamed_call_start(&ix),
+                    json!({
+                        "type": "content_block_delta",
+                        "index": ix,
+                        "delta": {"type": "input_json_delta", "partial_json": ""},
+                    }),
+                ];
+            };
+            let mut out = Vec::new();
+            let mut unknown = Map::new();
+            for (k, x) in d {
+                match k.as_str() {
+                    "text" => out.push(json!({
+                        "type": "content_block_delta",
+                        "index": ix,
+                        "delta": {"type": "text_delta", "text": x.as_str().unwrap_or("")},
+                    })),
+                    "toolUse" => out.push(json!({
+                        "type": "content_block_delta",
+                        "index": ix,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": x.get("input").and_then(Value::as_str).unwrap_or(""),
+                        },
+                    })),
+                    "reasoningContent" => out.push(json!({
+                        "type": "content_block_delta",
+                        "index": ix,
+                        "delta": {
+                            "type": "thinking_delta",
+                            "thinking": x.get("text").and_then(Value::as_str).unwrap_or(""),
+                        },
+                    })),
+                    "citation" => out.push(json!({
+                        "type": "content_block_delta",
+                        "index": ix,
+                        "delta": {"type": "citations_delta", "citation": x},
+                    })),
+                    _ => {
+                        unknown.insert(k.clone(), x.clone());
+                    }
+                }
+            }
+            if !unknown.is_empty() {
+                out.insert(0, unnamed_call_start(&ix));
+                out.push(json!({
+                    "type": "content_block_delta",
+                    "index": ix,
+                    "delta": {
+                        "type": "input_json_delta",
+                        "partial_json": Value::Object(unknown).to_string(),
+                    },
+                }));
+            }
+            out
+        }
+        "contentBlockStop" => vec![json!({"type": "content_block_stop", "index": ix})],
+        "messageStop" => vec![json!({
+            "type": "message_delta",
+            "delta": {"stop_reason": payload.get("stopReason").cloned().unwrap_or(Value::Null)},
+        })],
+        "metadata" => {
+            let usage =
+                read_usage(payload.get("usage")).map_or_else(|| json!({}), |u| anthropic_usage(&u));
+            vec![json!({"type": "message_delta", "delta": {}, "usage": usage})]
+        }
+        _ => Vec::new(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1297,22 +1656,78 @@ pub fn event_view(event_type: &str, payload: &Value) -> Vec<Value> {
 /// `outputTokens`, or what `totalTokens` leaves over when that is larger
 /// (invariant 80). `tool_calls` is left `None`: only the content knows it.
 pub fn read_usage(usage: Option<&Value>) -> Option<Usage> {
-    let _ = (usage,);
-    None
+    let o = usage?.as_object()?;
+    let num = |k: &str| o.get(k).and_then(Value::as_u64);
+    let either = |a: &str, b: &str| match (num(a), num(b)) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        (x, y) => x.or(y),
+    };
+    let input = num("inputTokens");
+    let output = num("outputTokens");
+    let total = num("totalTokens");
+    let read = either("cacheReadInputTokens", "cacheReadInputTokenCount");
+    let write_named = either("cacheWriteInputTokens", "cacheWriteInputTokenCount");
+    let mut details_total: Option<u64> = None;
+    let mut details_1h: u64 = 0;
+    if let Some(details) = o.get("cacheDetails").and_then(Value::as_array) {
+        let mut sum = 0u64;
+        for d in details {
+            let n = d.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
+            sum = sum.saturating_add(n);
+            if d.get("ttl").and_then(Value::as_str) == Some("1h") {
+                details_1h = details_1h.max(n);
+            }
+        }
+        details_total = Some(sum);
+    }
+    if input.is_none()
+        && output.is_none()
+        && total.is_none()
+        && read.is_none()
+        && write_named.is_none()
+        && details_total.is_none()
+    {
+        return None;
+    }
+    let input_tokens = input.unwrap_or(0);
+    let cache_read = read.unwrap_or(0);
+    let cache_write = write_named.unwrap_or(0).max(details_total.unwrap_or(0));
+    let accounted = input_tokens
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
+    let left_over = total.map_or(0, |t| t.saturating_sub(accounted));
+    Some(Usage {
+        input_tokens,
+        output_tokens: output.unwrap_or(0).max(left_over),
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        cache_write_1h_tokens: details_1h.min(cache_write),
+        ..Usage::default()
+    })
 }
 
 /// The usage of a buffered answer, with `tool_calls` counted from its
 /// content. `None` when the answer names no usage.
 pub fn answer_usage(answer: &Value) -> Option<Usage> {
-    let _ = (answer,);
-    None
+    let mut usage = read_usage(answer.get("usage"))?;
+    let calls = answer
+        .pointer("/output/message/content")
+        .and_then(Value::as_array)
+        .map_or(0, |blocks| {
+            blocks.iter().filter(|b| b.get("toolUse").is_some()).count()
+        });
+    usage.tool_calls = Some(u32::try_from(calls).unwrap_or(u32::MAX));
+    Some(usage)
 }
 
 /// The usage a stream event names: only `metadata` carries it, and it arrives
 /// after `messageStop`.
 pub fn event_usage(event_type: &str, payload: &Value) -> Option<Usage> {
-    let _ = (event_type, payload);
-    None
+    if event_type == "metadata" {
+        read_usage(payload.get("usage"))
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1344,17 +1759,36 @@ fn clean_error_name(raw: &str) -> Option<String> {
 
 /// Read an upstream error answer the way botocore does.
 pub fn parse_upstream_error(errortype_header: Option<&str>, body: &[u8]) -> UpstreamError {
-    let _ = (errortype_header, body);
+    let parsed: Option<Value> = serde_json::from_slice(body).ok();
+    let from_header = errortype_header.and_then(clean_error_name);
+    let from_body = parsed
+        .as_ref()
+        .and_then(|v| v.get("code").or_else(|| v.get("__type")))
+        .and_then(Value::as_str)
+        .and_then(clean_error_name);
+    let message = parsed
+        .as_ref()
+        .and_then(|v| v.get("message").or_else(|| v.get("Message")))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     UpstreamError {
-        name: None,
-        message: None,
+        name: from_header.or(from_body),
+        message,
     }
 }
 
 /// The modelled error name a gateway-made refusal of this status carries.
 pub fn error_type_for_status(status: u16) -> &'static str {
-    let _ = (status,);
-    ""
+    match status {
+        401 | 403 => "AccessDeniedException",
+        402 => "ServiceQuotaExceededException",
+        404 => "ResourceNotFoundException",
+        408 => "ModelTimeoutException",
+        429 => "ThrottlingException",
+        502..=504 => "ServiceUnavailableException",
+        s if s >= 500 => "InternalServerException",
+        _ => "ValidationException",
+    }
 }
 
 /// A gateway-made refusal after dressing.
@@ -1371,35 +1805,68 @@ pub struct Dressed {
 /// typed error: the original `error` object and every field stay, and a
 /// top-level `message` is added when there is none.
 pub fn dress_refusal(status: u16, body: &[u8]) -> Dressed {
-    let _ = (status,);
+    let error_type = error_type_for_status(status);
+    let mut value: Value = match serde_json::from_slice(body) {
+        Ok(v @ Value::Object(_)) => v,
+        _ => json!({}),
+    };
+    let message = value
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            value
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| format!("the gateway refused the call ({status})"));
+    if let Some(o) = value.as_object_mut() {
+        o.entry("message".to_string())
+            .or_insert_with(|| json!(message));
+        o.entry("error".to_string())
+            .or_insert_with(|| json!({"type": error_type, "message": message}));
+    }
     Dressed {
-        error_type: "",
-        body: body.to_vec(),
+        error_type,
+        body: serde_json::to_vec(&value).unwrap_or_default(),
     }
 }
 
 /// The refusal of a `bedrock-runtime` operation this door does not serve.
 pub fn out_of_scope_refusal(operation: &str) -> ConverseError {
-    let _ = (operation,);
-    ConverseError::validation(String::new())
+    ConverseError::access_denied(format!(
+        "{operation} is not served by this gateway: only Converse and ConverseStream are"
+    ))
 }
 
 /// The refusal of a SigV4-signed call.
 pub fn sigv4_refusal() -> ConverseError {
-    ConverseError::validation(String::new())
+    ConverseError::access_denied(
+        "this gateway takes the gateway key as a bearer token, not a SigV4 signature: set AWS_BEARER_TOKEN_BEDROCK to the gateway key",
+    )
 }
 
 /// Whether an `Authorization` header value is a SigV4 signature.
 pub fn is_sigv4(authorization: Option<&str>) -> bool {
-    let _ = (authorization,);
-    false
+    authorization.is_some_and(|a| {
+        a.trim_start()
+            .get(..16)
+            .is_some_and(|p| p.eq_ignore_ascii_case("AWS4-HMAC-SHA256"))
+    })
 }
 
 /// Whether a request header belongs to AWS signing or the SDK and must never
 /// reach the upstream.
 pub fn is_amz_header(name: &str) -> bool {
-    let _ = (name,);
-    false
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("x-amz-") || lower.starts_with("x-amzn-") || lower.starts_with("amz-sdk-")
 }
 
 #[cfg(test)]

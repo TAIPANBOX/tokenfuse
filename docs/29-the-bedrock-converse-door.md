@@ -1,6 +1,6 @@
 # 29 - the Bedrock Converse door: a third wire, the same enforcement
 
-> **Status:** design; the event-stream decoder is built (`eventstream.rs`), the rest is not. Everything here is `@claude` 2026-12-16
+> **Status:** design; the event-stream decoder (`eventstream.rs`) and the self-contained module `converse.rs` are built, the connection to `proxy.rs`, `provider.rs`, `streamgate.rs` and `wire.rs` is not. Everything here is `@claude` 2026-12-16
 > unless it carries a source. Tier **T3**: the door is in the money path and in
 > the content-rule path, and a wrong answer in either is silent.
 
@@ -464,7 +464,7 @@ No change in `crates/core`. One new direct dependency, `crc32fast` (already in
 | file | change |
 |---|---|
 | `crates/gateway/src/eventstream.rs` (new) | `FrameDecoder` (incremental, verified, capped), header reader, `encode_exception` |
-| `crates/gateway/src/converse.rs` (new) | `Route::parse`, `canonical_model_id`, the member table and strict check, `canonical_body` (adds `maxTokens`), `reading_view`, `answer_view`, `event_view`, `dress_refusal`, the out-of-scope refusal |
+| `crates/gateway/src/converse.rs` (new, built) | `parse_route` (returns `Parsed::{Door, OutOfScope, NotBedrock}`), `merge_run_ids`, `canonical_model_id(raw, upstream_region)`, `region_of_origin`, `upstream_path`, `check_request` (strict parse, the member table, canonical body, adds `maxTokens`; returns `Checked`), `reading_view`, `answer_view`, `event_view` (a list: an unknown member opens an unnamed call as a start plus a delta), `tool_call_index`, `read_usage`, `answer_usage`, `event_usage`, `parse_upstream_error`, `error_type_for_status`, `dress_refusal`, `out_of_scope_refusal`, `sigv4_refusal`, `is_sigv4`, `is_amz_header`. Notes: DLP scans `Checked.body` and also `Checked.extra_scan_text` (the decoded bytes of text documents, which the base64 in the body hides); a usage with no readable count is `None`, never zero; `maxTokens` above 1,000,000 is refused; `inferenceConfig` is checked before the default is written |
 | `wire.rs` | `Wire::Converse`; every `match` gains its arm (`parse_request` reads the view, `from_declaration` takes `converse` only when declared, never inferred) |
 | `provider.rs` | `Provider::send_at(path, ..)` with a default that calls `send`; `HttpProvider` joins origin and path; `ProviderResponse.relay_headers` (`x-amzn-errortype`, `x-amzn-requestid`); `UsageParser` frame mode feeding `event_view` into the existing `merge_usage` and counter; `UpstreamAuth::default_for(Converse) = Bearer` |
 | `streamgate.rs` | frame boundaries beside SSE; `observe` unchanged (it reads views); `refusal_event` takes the wire |
