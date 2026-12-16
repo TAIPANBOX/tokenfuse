@@ -309,27 +309,27 @@ mod tests {
     const FIXTURE_STREAMS: [(&str, &[u8]); 6] = [
         (
             "text-stream",
-            &include_bytes!("../testdata/converse/text-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/text-stream.response.bin") as &[u8],
         ),
         (
             "tool-stream",
-            &include_bytes!("../testdata/converse/tool-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/tool-stream.response.bin") as &[u8],
         ),
         (
             "reasoning-stream",
-            &include_bytes!("../testdata/converse/reasoning-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/reasoning-stream.response.bin") as &[u8],
         ),
         (
             "unicode-stream",
-            &include_bytes!("../testdata/converse/unicode-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/unicode-stream.response.bin") as &[u8],
         ),
         (
             "cache-read-stream",
-            &include_bytes!("../testdata/converse/cache-read-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/cache-read-stream.response.bin") as &[u8],
         ),
         (
             "max-tokens-stream",
-            &include_bytes!("../testdata/converse/max-tokens-stream.response.bin")[..],
+            include_bytes!("../testdata/converse/max-tokens-stream.response.bin") as &[u8],
         ),
     ];
 
