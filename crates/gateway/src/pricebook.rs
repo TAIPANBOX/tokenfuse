@@ -3713,7 +3713,7 @@ mod tests {
     #[test]
     fn the_us_profile_of_a_nova_model_is_priced_at_the_us_rate_not_the_fallback() {
         let book = default_price_book();
-        let want: Vec<(&str, (i64, i64, i64, i64, i64))> = vec![
+        let want: Vec<(&str, Rates)> = vec![
             (
                 "us.amazon.nova-2-lite-v1:0",
                 (330_000, 2_750_000, 82_500, 0, 0),
