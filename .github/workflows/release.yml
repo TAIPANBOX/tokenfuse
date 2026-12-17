@@ -649,3 +649,5 @@ jobs:
           subject-name: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.repo }}
           subject-digest: ${{ steps.created.outputs.digest }}
           push-to-registry: true
+
+# probe: binaries of main for a live check, never merged
