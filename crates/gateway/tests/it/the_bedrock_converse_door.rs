@@ -876,7 +876,10 @@ async fn a_secret_in_any_text_member_is_found_whatever_its_json_spelling() {
         for (n, text) in spellings.iter().enumerate() {
             let a = send(
                 &d.st,
-                call(&converse_path(), text).run(&format!("run-secret-{what}-{n}")),
+                call(&converse_path(), text).run(&format!(
+                    "run-secret-{}-{n}",
+                    what.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+                )),
             )
             .await;
             assert!(
