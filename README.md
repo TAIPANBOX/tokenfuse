@@ -418,7 +418,7 @@ export AWS_REGION=eu-central-1
 - **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, guardrails and async invocations are refused by name.
 - **`maxTokens`.** A request that names none is given `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (default `4096`), and the reservation covers it; the response says so in `x-fuse-max-tokens-added`. A caller's own `maxTokens` is never changed. Nova 2 at `maxReasoningEffort: high` is the exception: the service wants `maxTokens` unset there and may write up to 128,000 tokens, so none is added and 128,000 is reserved.
 - **Prices.** The `eu.` and `us.` profiles of Nova 2 Lite, Micro, Lite and Pro have their own rows; an id nobody priced (`apac.`, `jp.`) is charged the fallback and says `x-fuse-price: fallback`. `serviceTier: flex` is priced at the standard rate, which is above AWS's flex price.
-- **Release.** The door is in the release after v1.32.0; the image tag above does not serve it.
+- **Release.** The door is in v1.33.0 and later; a v1.32.0 image does not serve it, so use v1.33.0 or newer.
 - **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
 - **No semantic cache on this wire.** A cached answer is never served here.
 
