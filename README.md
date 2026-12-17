@@ -413,6 +413,7 @@ export AWS_BEARER_TOKEN_BEDROCK=sk-gateway-example
 export AWS_REGION=eu-central-1
 ```
 
+- **No AWS credentials on the machine.** boto3 then looks for them at the instance metadata address on every new client, even though it uses the bearer key, which added about 2 s per client in our run. `AWS_EC2_METADATA_DISABLED=true` removes it.
 - **An HTTPS front is needed.** The AWS SDKs send a bearer token only over HTTPS, so the gateway sits behind a TLS terminator (a reverse proxy or an ingress); an SDK pointed at plain `http://` does not send the key.
 - **The run id rides in the endpoint prefix.** The endpoint setting is the one thing every SDK call shares, so `/run/<run-id>` before the model path names the run; an `x-fuse-run-id` header beside it must agree, and a call with no run id is refused `400`. The budget header is `x-fuse-budget-usd`, as on the other doors.
 - **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, guardrails and async invocations are refused by name.
