@@ -413,12 +413,13 @@ export AWS_BEARER_TOKEN_BEDROCK=sk-gateway-example
 export AWS_REGION=eu-central-1
 ```
 
+- **No AWS credentials on the machine.** boto3 then looks for them at the instance metadata address on every new client, even though it uses the bearer key, which added about 2 s per client in our run. `AWS_EC2_METADATA_DISABLED=true` removes it.
 - **An HTTPS front is needed.** The AWS SDKs send a bearer token only over HTTPS, so the gateway sits behind a TLS terminator (a reverse proxy or an ingress); an SDK pointed at plain `http://` does not send the key.
 - **The run id rides in the endpoint prefix.** The endpoint setting is the one thing every SDK call shares, so `/run/<run-id>` before the model path names the run; an `x-fuse-run-id` header beside it must agree, and a call with no run id is refused `400`. The budget header is `x-fuse-budget-usd`, as on the other doors.
 - **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, guardrails and async invocations are refused by name.
 - **`maxTokens`.** A request that names none is given `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (default `4096`), and the reservation covers it; the response says so in `x-fuse-max-tokens-added`. A caller's own `maxTokens` is never changed. Nova 2 at `maxReasoningEffort: high` is the exception: the service wants `maxTokens` unset there and may write up to 128,000 tokens, so none is added and 128,000 is reserved.
 - **Prices.** The `eu.` and `us.` profiles of Nova 2 Lite, Micro, Lite and Pro have their own rows; an id nobody priced (`apac.`, `jp.`) is charged the fallback and says `x-fuse-price: fallback`. `serviceTier: flex` is priced at the standard rate, which is above AWS's flex price.
-- **Release.** The door is in the release after v1.32.0; the image tag above does not serve it.
+- **Release.** The door is in v1.33.0 and later; a v1.32.0 image does not serve it, so use v1.33.0 or newer.
 - **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
 - **No semantic cache on this wire.** A cached answer is never served here.
 
