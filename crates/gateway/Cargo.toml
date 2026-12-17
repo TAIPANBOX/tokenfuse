@@ -50,6 +50,9 @@ async-trait = "0.1.89"
 futures = "0.3.32"
 bytes = "1.12.0"
 async-stream = "0.3.6"
+# CRC32 of the Bedrock event-stream frames (crate::eventstream). Already in Cargo.lock
+# through flate2; this adds a direct edge only.
+crc32fast = "1.5"
 # No TLS provider of reqwest's own: with `rustls-tls` it builds every client on
 # `ring`, which has no ML-KEM. Every client here is handed a rustls
 # configuration by crate::tls instead, on aws-lc-rs with the key exchange

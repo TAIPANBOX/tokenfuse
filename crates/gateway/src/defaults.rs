@@ -42,6 +42,24 @@ pub fn dlp_mode_from(value: Option<&str>) -> DlpMode {
     }
 }
 
+/// `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS`: the `maxTokens` the Converse door
+/// writes into a request that names none. Unset is 4096; a value that is not a
+/// whole number from 1 to `converse::MAX_TOKENS_CEILING` is an error, so the
+/// process refuses to start rather than reserve for a limit nobody chose.
+pub fn converse_default_max_tokens_from(value: Option<&str>) -> Result<u64, String> {
+    let Some(raw) = value else {
+        return Ok(4096);
+    };
+    let raw = raw.trim();
+    match raw.parse::<u64>() {
+        Ok(n) if (1..=crate::converse::MAX_TOKENS_CEILING).contains(&n) => Ok(n),
+        _ => Err(format!(
+            "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS={raw:?} is not a whole number from 1 to {}",
+            crate::converse::MAX_TOKENS_CEILING
+        )),
+    }
+}
+
 /// PII masks (`TOKENFUSE_DLP_PII`): the same four values, switched
 /// independently of the secret scanner.
 ///
@@ -747,6 +765,23 @@ pub fn max_run_budget_from_env() -> Option<Microusd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_converse_default_max_tokens_is_4096_unset_and_refuses_what_it_cannot_read() {
+        assert_eq!(converse_default_max_tokens_from(None), Ok(4096));
+        assert_eq!(converse_default_max_tokens_from(Some(" 2048 ")), Ok(2048));
+        assert_eq!(converse_default_max_tokens_from(Some("1")), Ok(1));
+        assert_eq!(
+            converse_default_max_tokens_from(Some("1000000")),
+            Ok(crate::converse::MAX_TOKENS_CEILING)
+        );
+        for bad in ["", "0", "-1", "1.5", "ten", "1000001", "4096 tokens"] {
+            assert!(
+                converse_default_max_tokens_from(Some(bad)).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+    }
 
     #[test]
     fn secret_scanning_is_on_when_nothing_is_configured() {

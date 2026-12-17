@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":414},"output":{"message":{"content":[{"text":"Hello! How can"}],"role":"assistant"}},"stopReason":"max_tokens","usage":{"inputTokens":47,"outputTokens":5,"serverToolUsage":{},"totalTokens":52}}

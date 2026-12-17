@@ -1,0 +1,48 @@
+{
+ "operation": "converse",
+ "modelId": "eu.amazon.nova-2-lite-v1:0",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "request": {
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "text": "List the pods in namespace shop. Use the tool."
+     }
+    ]
+   }
+  ],
+  "toolConfig": {
+   "tools": [
+    {
+     "toolSpec": {
+      "name": "get_pods",
+      "description": "List pods in a namespace",
+      "inputSchema": {
+       "json": {
+        "type": "object",
+        "properties": {
+         "namespace": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "namespace"
+        ]
+       }
+      }
+     }
+    }
+   ]
+  },
+  "inferenceConfig": {
+   "maxTokens": 200
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}

@@ -84,6 +84,10 @@ pub struct ToolCallHold {
     /// The third member is the shape (`taint::SHAPE_*`): an entry carrying both a
     /// `function` and a `custom` object is two calls, each judged.
     openai_calls: BTreeMap<(u64, u64, u8), OpenAiCall>,
+    /// Set for an event-stream body (Bedrock ConverseStream): the frames are the
+    /// boundaries, and each frame's event is read as the Anthropic event it maps
+    /// to (`converse::event_view`).
+    frames: Option<crate::eventstream::FrameDecoder>,
 }
 
 /// One Anthropic `tool_use` block being held.
@@ -235,6 +239,16 @@ impl ToolCallHold {
         Self::default()
     }
 
+    /// A hold over an event-stream body (`application/vnd.amazon.eventstream`):
+    /// frames are the boundaries, and each frame's event is read through
+    /// `converse::event_view`.
+    pub fn new_frames() -> Self {
+        ToolCallHold {
+            frames: Some(crate::eventstream::FrameDecoder::new()),
+            ..Self::default()
+        }
+    }
+
     /// Whether a tool call has been opened and the rest is being held.
     pub fn is_holding(&self) -> bool {
         self.holding
@@ -242,6 +256,9 @@ impl ToolCallHold {
 
     /// Take one chunk of the provider's stream; return the bytes to forward now.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if self.frames.is_some() {
+            return self.push_frames(chunk);
+        }
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
         while let Some(end) = self.next_event_end() {
@@ -288,6 +305,55 @@ impl ToolCallHold {
             "content": blocks,
             "choices": [{"message": {"annotations": citations}}],
         }))
+    }
+
+    /// The frame-mode `push`: each whole, verified frame is read and then
+    /// forwarded or held as the SSE path does an event. A frame that fails its
+    /// checksum ends the stream here too: nothing from it on is passed.
+    fn push_frames(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let Some(decoder) = self.frames.as_mut() else {
+            return Vec::new();
+        };
+        let decoded = decoder.push(chunk);
+        let mut out = Vec::new();
+        for frame in decoded.frames {
+            let mut opens_tool = false;
+            if let Some(kind) = frame.event_type.as_deref() {
+                match serde_json::from_slice::<serde_json::Value>(&frame.payload) {
+                    Ok(payload) => {
+                        // A tool fragment of a block no start opened is held as
+                        // an unnamed call, the way an unknown member is.
+                        if kind == "contentBlockDelta"
+                            && payload.pointer("/delta/toolUse").is_some()
+                        {
+                            let ix = payload.get("contentBlockIndex").and_then(|i| i.as_u64());
+                            if !self.anthropic_blocks.iter().any(|c| c.index == ix) {
+                                opens_tool |= self.observe(&crate::converse::unnamed_call_start(
+                                    &ix.map_or(serde_json::Value::Null, |i| serde_json::json!(i)),
+                                ));
+                            }
+                        }
+                        for view in crate::converse::event_view(kind, &payload) {
+                            opens_tool |= self.observe(&view);
+                        }
+                    }
+                    // A call-carrying event the reading cannot parse is held as an
+                    // unnamed call, which no policy names: it is judged, never passed.
+                    Err(_) if kind == "contentBlockStart" || kind == "contentBlockDelta" => {
+                        opens_tool |= self
+                            .observe(&crate::converse::unnamed_call_start(&serde_json::json!(0)));
+                    }
+                    Err(_) => {}
+                }
+            }
+            if self.holding || opens_tool {
+                self.holding = true;
+                self.held.extend_from_slice(&frame.raw);
+            } else {
+                out.extend_from_slice(&frame.raw);
+            }
+        }
+        out
     }
 
     /// One complete event: read it, then forward it or hold it.
@@ -628,6 +694,23 @@ pub fn refusal_event(
     }
 }
 
+/// The refusal a streamed Converse answer carries in place of a tool call the
+/// firewall denied: one `validationException` frame with valid checksums, which
+/// boto3 raises as an `EventStreamError`. The stream ends after it.
+pub fn refusal_frame(
+    run_id: &str,
+    reason: &str,
+    charged: Option<tokenfuse_core::Microusd>,
+) -> Vec<u8> {
+    let cost = charged
+        .map(|c| format!(", cost_usd {:.6}", c.as_usd()))
+        .unwrap_or_default();
+    crate::eventstream::encode_exception(
+        "validationException",
+        &format!("taint_blocked: {reason} (run {run_id}{cost})"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,6 +736,76 @@ mod tests {
             let unknown = String::from_utf8(refusal_event(openai, "r1", "x", None)).unwrap();
             assert!(!unknown.contains("cost_usd"), "{unknown}");
         }
+    }
+
+    /// Invariant 166: the Converse refusal is one verified `validationException`
+    /// frame, it names the price the call was charged, and it says nothing of a
+    /// price the gateway does not know.
+    #[test]
+    fn a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged() {
+        let read = |bytes: Vec<u8>| {
+            let mut d = crate::eventstream::FrameDecoder::new();
+            let out = d.push(&bytes);
+            assert_eq!(out.error, None);
+            assert_eq!(out.frames.len(), 1, "one frame");
+            assert_eq!(d.pending(), 0);
+            out.frames.into_iter().next().unwrap()
+        };
+        let f = read(refusal_frame(
+            "r1",
+            "tainted context [web] denies capability [write]",
+            Some(tokenfuse_core::Microusd(8_657)),
+        ));
+        assert_eq!(f.message_type.as_deref(), Some("exception"));
+        assert_eq!(f.exception_type.as_deref(), Some("validationException"));
+        let text = String::from_utf8(f.payload).unwrap();
+        assert!(text.contains("taint_blocked"), "{text}");
+        assert!(text.contains("run r1"), "{text}");
+        assert!(text.contains("cost_usd 0.008657"), "{text}");
+        let unknown = read(refusal_frame("r1", "x", None));
+        let text = String::from_utf8(unknown.payload).unwrap();
+        assert!(!text.contains("cost_usd"), "{text}");
+    }
+
+    /// A Converse stream whose tool-call fragment arrives with no
+    /// `contentBlockStart` before it is held and judged as an unnamed call,
+    /// as an unknown member of an event is: it is never relayed as clean.
+    #[test]
+    fn a_tool_fragment_with_no_start_is_held_as_an_unnamed_call() {
+        let text = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":0,"delta":{"text":"hi"}}"#,
+        );
+        let tool = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{\"a\":1}"}}}"#,
+        );
+        let mut hold = ToolCallHold::new_frames();
+        assert_eq!(hold.push(&text), text, "text is relayed as it comes");
+        assert!(hold.push(&tool).is_empty(), "the fragment is held");
+        assert!(hold.is_holding());
+        let held = hold.finish();
+        assert_eq!(held.held, tool);
+        assert_eq!(held.calls.len(), 1, "judged as one call");
+    }
+
+    /// With the call's own `contentBlockStart` before it, the fragment joins
+    /// that call and no second one is made.
+    #[test]
+    fn a_tool_fragment_after_its_start_joins_that_call() {
+        let start = crate::eventstream::encode_event(
+            "contentBlockStart",
+            br#"{"contentBlockIndex":1,"start":{"toolUse":{"toolUseId":"t1","name":"get_pods"}}}"#,
+        );
+        let tool = crate::eventstream::encode_event(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{}"}}}"#,
+        );
+        let mut hold = ToolCallHold::new_frames();
+        assert!(hold.push(&start).is_empty());
+        assert!(hold.push(&tool).is_empty());
+        let held = hold.finish();
+        assert_eq!(held.calls.len(), 1);
     }
 
     const ANTHROPIC_TOOL_STREAM: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":120,\"output_tokens\":1}}}\n\n\

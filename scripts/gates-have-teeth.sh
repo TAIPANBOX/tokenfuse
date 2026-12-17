@@ -2357,7 +2357,7 @@ run_case "streamed-tools: the Anthropic wire's tool calls not read" fail \
 
 run_case "streamed-tools: the held call leaks before the refusal" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_anthropic_tool_call_the_taint_denies_is_refused" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "                    yield Bytes::from(crate::streamgate::refusal_event(", "                    yield Bytes::from(held.held.clone());\n                    yield Bytes::from(crate::streamgate::refusal_event(")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(", "                    yield Bytes::from(held.held.clone());\n                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(")')" \
 	"a_streamed_anthropic_tool_call_the_taint_denies_is_refused ... FAILED"
 
 # The OpenAI wire puts a tool marker on every argument delta, so this mutant is
@@ -2365,7 +2365,7 @@ run_case "streamed-tools: the held call leaks before the refusal" fail \
 # input_json_delta events with no name, which the mutant forwards, so that test is the one that goes red.
 run_case "streamed-tools: only the event that opened the call is held" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_anthropic_tool_call_the_taint_denies_is_refused" \
-	"$(py 'edit("crates/gateway/src/streamgate.rs", "        if self.holding || opens_tool {", "        if opens_tool {")')" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "        if self.holding || opens_tool {\n            self.holding = true;\n            self.held.extend_from_slice(&raw);", "        if opens_tool {\n            self.holding = true;\n            self.held.extend_from_slice(&raw);")')" \
 	"a_streamed_anthropic_tool_call_the_taint_denies_is_refused ... FAILED"
 
 # --- invariant 102: a served page builds no markup from data ----------------
@@ -2822,7 +2822,7 @@ run_case "act-label: the report renamed away, so the gate measured nothing" fail
 
 # --- invariant 122: a brokered gateway never forwards the caller's provider key ---
 #
-# The script gate holds the copy loop in HttpProvider::send (the skip is taken only when the
+# The script gate holds the copy loop in HttpProvider::dispatch (the skip is taken only when the
 # gateway holds the key, the header list is exactly the two credentials, the gateway's own key
 # is sent). The product mutants are the ways the bypass comes back silently: the caller's key
 # refused less often, the stock SDK's key header ignored, the gateway's key never sent.
@@ -3724,7 +3724,7 @@ run_case "a paid refusal: the broken 2xx's 502 names no price" fail \
 
 run_case "a paid refusal: the streamed refusal event names no price" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_streamed_refusal_names_what_the_call_cost" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "                        &reason,\n                        charged,\n                    ));", "                        &reason,\n                        charged.filter(|_| false),\n                    ));")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "crate::streamgate::refusal_event(openai_wire, &ev_run_id, &reason, charged)", "crate::streamgate::refusal_event(openai_wire, &ev_run_id, &reason, charged.filter(|_| false))")')" \
 	"a_streamed_refusal_names_what_the_call_cost ... FAILED"
 
 # Invariant 163: header text is made legal. Two product mutants: the conversion
@@ -3800,6 +3800,225 @@ run_case "loops: the binary ships growth with no floor" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact loop_detector_stops_loops_not_work::the_first_steps_of_a_small_conversation_are_not_a_runaway" \
 	"$(py 'edit("crates/gateway/src/main.rs", "min_tokens: 8_000", "min_tokens: 0")')" \
 	"the_first_steps_of_a_small_conversation_are_not_a_runaway ... FAILED"
+
+# --- invariant 166: the Converse door forwards what it judged to the model it priced ---
+#
+# Not a script gate: held by cargo test, through the real router, a real HttpProvider and a
+# stand-in for Bedrock that answers with recorded bytes. Each case plants one fault that
+# would be silent on the money or on the policy, and requires the test named for it to go
+# red. In order: the settlement reads only the first metadata; the default maxTokens is
+# not what the reservation covers; the caller's bytes go on instead of the canonical body;
+# the decoded bytes of a text document are never scanned; a streamed tool call reaches the
+# agent before the policy decides (released early, never held, held only at its opening
+# frame); the refusal frame names no price and is not told it, and is built with a wrong
+# checksum; a frame that fails its checksum is passed on; two run ids are accepted as one;
+# an ARN of another region is accepted; the id as sent reaches the price and the policy; a
+# SigV4 caller is not refused; the provider key travels over plain http or is echoed to
+# the caller; the semantic cache serves this wire; the proof is checked against the wrong
+# path. Then the faults of the review of the first pull request: an s3Location allowed, an
+# unclassified member inert, the additional-fields allowlist open to an output limit, the
+# priority tier allowed, cache tokens added into the input count, the upstream path taken
+# from the caller, a model id decoded twice, an unknown stream member read as text or
+# opening no call, InvokeModel served, a refusal without its type or with the wrong one,
+# the wire inferred from the URL, a caller's maxTokens replaced, a reason left out of the
+# message, SigV4A accepted, a caller's own tool use marked as the provider's. Every needle
+# names the test that must fail, so a fault that breaks something else is WRONG REASON and
+# not a pass. The first nineteen follow the order of docs/29 section 11; docs/29 section 14
+# names the faults of section 11 that have no case and why.
+run_case "converse: the settlement ignores the last metadata" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::usage_is_the_largest_metadata_in_the_stream" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "        if let Some(u) = crate::converse::event_usage(kind, &payload) {\n            self.seen_usage = true;", "        if let Some(u) = crate::converse::event_usage(kind, &payload).filter(|_| !self.seen_usage) {\n            self.seen_usage = true;")')" \
+	"usage_is_the_largest_metadata_in_the_stream ... FAILED"
+
+run_case "converse: the default maxTokens is not reserved" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_for_it" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "(default, Some(default))", "(1024, Some(default))")')" \
+	"a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_for_it ... FAILED"
+
+run_case "converse: the caller's bytes are forwarded, not the canonical body" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_for_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    *body = Bytes::from(checked.body);\n    call.max_tokens_added", "    let _ = checked.body;\n    call.max_tokens_added")')" \
+	"a_call_with_no_max_tokens_is_forwarded_with_the_gateways_and_reserved_for_it ... FAILED"
+
+run_case "converse: the text of a document is not scanned by DLP" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_secret_in_any_text_member_is_found_whatever_its_json_spelling" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "            for extra in &call.extra_scan_text {", "            for extra in call.extra_scan_text.iter().take(0) {")')" \
+	"a_secret_in_any_text_member_is_found_whatever_its_json_spelling ... FAILED"
+
+run_case "converse: a streamed tool call is released before the policy decides" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(", "                    yield Bytes::from(held.held.clone());\n                    yield Bytes::from(if converse {\n                        crate::streamgate::refusal_frame(")')" \
+	"a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame ... FAILED"
+
+run_case "converse: the frame hold is never engaged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "            crate::streamgate::ToolCallHold::new_frames()\n        } else {", "            crate::streamgate::ToolCallHold::new()\n        } else {")')" \
+	"a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame ... FAILED"
+
+run_case "converse: only the frame that opened the call is held" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            if self.holding || opens_tool {\n                self.holding = true;\n                self.held.extend_from_slice(&frame.raw);", "            if opens_tool {\n                self.holding = true;\n                self.held.extend_from_slice(&frame.raw);")')" \
+	"a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame ... FAILED"
+
+run_case "converse: the refusal frame names no price" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", ".map(|c| format!(\", cost_usd {:.6}\", c.as_usd()))", ".map(|_c| String::new())")')" \
+	"a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged ... FAILED"
+
+run_case "converse: the streamed refusal is not told what the call cost" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "crate::streamgate::refusal_frame(&ev_run_id, &reason, charged)", "crate::streamgate::refusal_frame(&ev_run_id, &reason, charged.filter(|_| false))")')" \
+	"a_streamed_tool_call_denied_by_taint_becomes_an_exception_frame ... FAILED"
+
+run_case "converse: the refusal frame is built with a wrong checksum" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged" \
+	"$(py 'edit("crates/gateway/src/eventstream.rs", "    let message_crc = crc32fast::hash(&out);", "    let message_crc = crc32fast::hash(&out) ^ 1;")')" \
+	"a_refusal_frame_is_one_verified_exception_that_names_the_price_it_was_charged ... FAILED"
+
+run_case "converse: a frame that fails its message checksum is passed through" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded" \
+	"$(py 'edit("crates/gateway/src/eventstream.rs", "    if crc32fast::hash(&buf[..total - TRAILER]) != be32(&buf[total - TRAILER..total]) {", "    if false && crc32fast::hash(&buf[..total - TRAILER]) != be32(&buf[total - TRAILER..total]) {")')" \
+	"a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded ... FAILED"
+
+run_case "converse: a path and a header naming two runs are accepted" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_run_id_in_the_path_and_a_different_one_in_the_header_are_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        (Some(p), Some(h)) if p != h => Err(", "        (Some(p), Some(h)) if false && p != h => Err(")')" \
+	"a_run_id_in_the_path_and_a_different_one_in_the_header_are_refused ... FAILED"
+
+run_case "converse: an ARN of another region is accepted" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::an_arn_of_another_region_or_a_wrong_account_is_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        if region != up {", "        if false && region != up {")')" \
+	"an_arn_of_another_region_or_a_wrong_account_is_refused ... FAILED"
+
+run_case "converse: the id as sent, not the canonical one, reaches the price and the policy" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_arn_a_profile_arn_and_the_bare_id_are_one_model_to_price_and_policy" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        model: canonical,\n        max_tokens: Some(checked.max_tokens),", "        model: call.route.model_id.clone(),\n        max_tokens: Some(checked.max_tokens),")')" \
+	"an_arn_a_profile_arn_and_the_bare_id_are_one_model_to_price_and_policy ... FAILED"
+
+run_case "converse: a SigV4 caller is not refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_sigv4_signed_call_is_refused_and_nothing_it_sent_is_forwarded" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        .any(|v| crate::converse::is_sigv4(v.to_str().ok()))", "        .any(|v| false && crate::converse::is_sigv4(v.to_str().ok()))")')" \
+	"a_sigv4_signed_call_is_refused_and_nothing_it_sent_is_forwarded ... FAILED"
+
+run_case "converse: the key goes over plain http to a host that is not loopback" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_provider_key_never_travels_over_plain_http_to_a_host_that_is_not_loopback" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "        if self.upstream_key.is_some() && !https_or_loopback(&self.endpoint) {", "        if false && self.upstream_key.is_some() && !https_or_loopback(&self.endpoint) {")')" \
+	"the_provider_key_never_travels_over_plain_http_to_a_host_that_is_not_loopback ... FAILED"
+
+run_case "converse: the gateway's own provider key is echoed to the caller" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::nothing_that_identifies_the_gateways_provider_key_reaches_the_caller" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "        let mut relay_headers = Vec::new();\n        if converse {", "        let mut relay_headers = Vec::new();\n        if let Some(key) = &self.upstream_key {\n            let (n, v) = key.header();\n            relay_headers.push((n.to_string(), v));\n        }\n        if converse {")')" \
+	"nothing_that_identifies_the_gateways_provider_key_reaches_the_caller ... FAILED"
+
+run_case "converse: the semantic cache serves this wire" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_cached_answer_is_never_served_on_this_wire" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        && wire != Wire::Converse\n        && st.cache.mode()", "        && st.cache.mode()")')" \
+	"a_cached_answer_is_never_served_on_this_wire ... FAILED"
+
+run_case "converse: the proof is checked against another door's path" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_dpop_bound_agent_token_works_on_this_door_and_a_missing_or_wrong_proof_is_refused" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "|c| c.path.clone());", "|c| { let _ = &c.path; wire.route_path().to_string() });")')" \
+	"a_dpop_bound_agent_token_works_on_this_door_and_a_missing_or_wrong_proof_is_refused ... FAILED"
+
+run_case "converse: the upstream path is the caller's raw path" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_run_id_may_ride_in_the_endpoint_path" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let path = crate::converse::upstream_path(call.route.operation, &parsed.model);", "let path = call.path.clone();")')" \
+	"the_run_id_may_ride_in_the_endpoint_path ... FAILED"
+
+run_case "converse: the model id is decoded twice" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::double_encoding_is_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "    if model_id.contains(\x27%\x27) {", "    if model_id.contains(\x27\\u{1}\x27) {")')" \
+	"double_encoding_is_refused ... FAILED"
+
+run_case "converse: a caller's own maxTokens is replaced by the default" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_callers_own_max_tokens_is_never_changed" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        Some(n) => (n, None),", "        Some(_) => (default, Some(default)),")')" \
+	"a_callers_own_max_tokens_is_never_changed ... FAILED"
+
+run_case "converse: an unclassified member is inert" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_member_the_table_does_not_name_is_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        \x22citationsContent\x22 => need_object(v, &p).map(|_| ()),\n        _ => Err(not_served(&p)),", "        \x22citationsContent\x22 => need_object(v, &p).map(|_| ()),\n        _ => Ok(()),")')" \
+	"a_member_the_table_does_not_name_is_refused ... FAILED"
+
+run_case "converse: an s3Location source is allowed" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::any_s3_location_is_refused_with_every_rule_off" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "    if source.contains_key(\x22s3Location\x22) {", "    if source.contains_key(\x22s3Location-never\x22) {"); edit("crates/gateway/src/converse.rs", "    closed(s, &sp, &[\x22bytes\x22])?;", "    closed(s, &sp, &[\x22bytes\x22, \x22s3Location\x22])?;")')" \
+	"any_s3_location_is_refused_with_every_rule_off ... FAILED"
+
+run_case "converse: the additionalModelRequestFields allowlist lets an output limit through" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::an_output_limit_tools_or_a_prompt_cannot_ride_in_the_additional_fields" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "            \x22top_k\x22 | \x22topK\x22 => {", "            \x22top_k\x22 | \x22topK\x22 | \x22max_tokens\x22 | \x22maxTokens\x22 => {")')" \
+	"an_output_limit_tools_or_a_prompt_cannot_ride_in_the_additional_fields ... FAILED"
+
+run_case "converse: the json of a tool result is left out of the view" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_json_tool_result_is_in_the_view_as_its_text" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "                        if k == \x22json\x22 {\n                            content.push(text_block(&x.to_string()));", "                        if k == \x22json\x22 {\n                            let _ = &x;")')" \
+	"a_json_tool_result_is_in_the_view_as_its_text ... FAILED"
+
+run_case "converse: cache tokens are added into the input count" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::cache_tokens_are_never_added_into_the_input_count" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        input_tokens,\n        output_tokens: output.unwrap_or(0).max(left_over),", "        input_tokens: input_tokens + cache_read + cache_write,\n        output_tokens: output.unwrap_or(0).max(left_over),")')" \
+	"cache_tokens_are_never_added_into_the_input_count ... FAILED"
+
+run_case "converse: an unknown member of a stream start is read as text" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::an_unknown_member_in_start_opens_an_unnamed_call" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "                Some(_) => json!({\x22type\x22: \x22tool_use\x22, \x22id\x22: \x22\x22, \x22name\x22: \x22\x22, \x22input\x22: {}}),", "                Some(_) => json!({\x22type\x22: \x22text\x22, \x22text\x22: \x22\x22}),")')" \
+	"an_unknown_member_in_start_opens_an_unnamed_call ... FAILED"
+
+run_case "converse: an unknown member of a stream delta opens no call" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::an_unknown_member_in_delta_opens_an_unnamed_call_with_its_text_as_input" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "                out.insert(0, unnamed_call_start(&ix));", "                let _ = &ix;")')" \
+	"an_unknown_member_in_delta_opens_an_unnamed_call_with_its_text_as_input ... FAILED"
+
+run_case "converse: InvokeModel is served through the door" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::other_bedrock_operations_are_recognised_by_name" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        \x22invoke\x22 => return Ok(out_of_scope(\x22InvokeModel\x22)),", "        \x22invoke\x22 => Operation::Converse,")')" \
+	"other_bedrock_operations_are_recognised_by_name ... FAILED"
+
+run_case "converse: a refusal loses its error type" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_run_that_cannot_afford_the_call_is_stopped_before_bedrock" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        let dressed = crate::converse::dress_refusal(status, &bytes);", "        let mut dressed = crate::converse::dress_refusal(status, &bytes);\n        dressed.error_type = \x22\x22;")')" \
+	"a_run_that_cannot_afford_the_call_is_stopped_before_bedrock ... FAILED"
+
+run_case "converse: a budget refusal is a ThrottlingException" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::every_refusal_status_gets_a_modelled_error_type" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        402 => \x22ServiceQuotaExceededException\x22,", "        402 => \x22ThrottlingException\x22,")')" \
+	"every_refusal_status_gets_a_modelled_error_type ... FAILED"
+
+run_case "converse: the priority tier is allowed" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_price_changing_tier_is_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        Some(\x22priority\x22 | \x22reserved\x22) => Err(bad(\n            &tp,\n            \x22is a price-changing tier this door does not serve at the list price\x22,\n        )),", "        Some(\x22priority\x22 | \x22reserved\x22) => Ok(()),")')" \
+	"a_price_changing_tier_is_refused ... FAILED"
+
+run_case "converse: the wire is inferred from a Bedrock upstream URL" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact wire::tests::a_bedrock_upstream_url_alone_never_makes_the_converse_wire" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "            Some(u) if u.contains(\x22/chat/completions\x22) => Wire::OpenAi,", "            Some(u) if u.contains(\x22/chat/completions\x22) => Wire::OpenAi,\n            Some(u) if u.contains(\x22bedrock-runtime\x22) => Wire::Converse,")')" \
+	"a_bedrock_upstream_url_alone_never_makes_the_converse_wire ... FAILED"
+
+run_case "converse: the stream keeps relaying after a frame fails its checksum" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "if let Some(e) = failed {", "if let Some(e) = failed.filter(|_| false) {")')" \
+	"a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded ... FAILED"
+
+run_case "converse: a refusal's reason is left out of the message" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::every_body_the_pipeline_produces_reaches_the_message_with_its_reason" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "            match (named(\x22/error/type\x22), named(\x22/error/reason\x22)) {", "            match (named(\x22/error/type\x22), named(\x22/error/reason-never\x22)) {")')" \
+	"every_body_the_pipeline_produces_reaches_the_message_with_its_reason ... FAILED"
+
+run_case "converse: an unknown block of a buffered answer is read as text" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::an_answer_block_the_reading_does_not_know_is_judged_as_a_call_with_no_name" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "                if KNOWN_BLOCK_MEMBERS.contains(&k.as_str()) {", "                if true || KNOWN_BLOCK_MEMBERS.contains(&k.as_str()) {")')" \
+	"an_answer_block_the_reading_does_not_know_is_judged_as_a_call_with_no_name ... FAILED"
+
+run_case "converse: a caller marks its own tool use as one the provider ran" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::a_caller_cannot_mark_a_tool_use_in_its_history_as_one_the_provider_ran" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "    closed(o, p, &[\x22toolUseId\x22, \x22name\x22, \x22input\x22])?;", "    closed(o, p, &[\x22toolUseId\x22, \x22name\x22, \x22input\x22, \x22type\x22])?;")')" \
+	"a_caller_cannot_mark_a_tool_use_in_its_history_as_one_the_provider_ran ... FAILED"
+
+run_case "converse: a SigV4A signature is not refused" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::sigv4_and_sigv4a_signatures_are_both_recognised" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)\n            || scheme.eq_ignore_ascii_case(\x22AWS4-ECDSA-P256-SHA256\x22)", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)")')" \
+	"sigv4_and_sigv4a_signatures_are_both_recognised ... FAILED"
 
 if [ -n "$phase" ]; then
 	exit 0

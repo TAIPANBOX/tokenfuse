@@ -1,0 +1,26 @@
+{
+ "operation": "converse",
+ "modelId": "amazon.no-such-model-v1:0",
+ "status": 400,
+ "headers": {
+  "content-type": "application/json",
+  "x-amzn-errortype": "ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/"
+ },
+ "request": {
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "text": "hi"
+     }
+    ]
+   }
+  ],
+  "inferenceConfig": {
+   "maxTokens": 5
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}

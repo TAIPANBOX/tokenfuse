@@ -1,0 +1,32 @@
+{
+ "operation": "converse-stream",
+ "modelId": "eu.amazon.nova-2-lite-v1:0",
+ "status": 200,
+ "headers": {
+  "content-type": "application/vnd.amazon.eventstream",
+  "transfer-encoding": "chunked"
+ },
+ "request": {
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "text": "A shelf holds 3 boxes of 14 items, 5 items are removed. How many remain?"
+     }
+    ]
+   }
+  ],
+  "additionalModelRequestFields": {
+   "reasoningConfig": {
+    "type": "enabled",
+    "maxReasoningEffort": "low"
+   }
+  },
+  "inferenceConfig": {
+   "maxTokens": 600
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}

@@ -1111,10 +1111,13 @@ async fn serve() {
     };
 
     if let Some(d) = declared.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        if !d.eq_ignore_ascii_case("openai") && !d.eq_ignore_ascii_case("anthropic") {
+        if !d.eq_ignore_ascii_case("openai")
+            && !d.eq_ignore_ascii_case("anthropic")
+            && !d.eq_ignore_ascii_case("converse")
+        {
             tracing::warn!(
                 value = %d,
-                "TOKENFUSE_WIRE is neither `anthropic` nor `openai`; falling back to the \
+                "TOKENFUSE_WIRE is none of `anthropic`, `openai` or `converse`; falling back to the \
                  shape implied by TOKENFUSE_UPSTREAM"
             );
         }
@@ -1163,6 +1166,46 @@ async fn serve() {
         );
         std::process::exit(2);
     }
+
+    // The Converse door (docs/29): the gateway's own key for Bedrock is a bearer, so
+    // the process refuses to start without one, without an upstream that is an origin
+    // over https (plain http only to a loopback stand-in), or with a default
+    // `maxTokens` it cannot read. Nothing here has a stub to fall back to: the stub's
+    // answer is not a Converse answer.
+    let converse_settings = if wire == Wire::Converse {
+        let Some(origin) = upstream_url.as_deref() else {
+            refuse_start(
+                "TOKENFUSE_WIRE=converse needs TOKENFUSE_UPSTREAM (the bedrock-runtime origin); \
+                 the built-in stub does not answer Converse",
+            );
+        };
+        if std::env::var("TOKENFUSE_UPSTREAM_KEY_FILE")
+            .ok()
+            .is_none_or(|f| f.trim().is_empty())
+        {
+            refuse_start(
+                "TOKENFUSE_WIRE=converse needs TOKENFUSE_UPSTREAM_KEY_FILE: the gateway holds the \
+                 Bedrock key and a caller's own AWS credential is never forwarded",
+            );
+        }
+        if let Err(e) = tokenfuse_gateway::converse::check_upstream_origin(origin.trim()) {
+            refuse_start(&e);
+        }
+        let default_max_tokens = match tokenfuse_gateway::defaults::converse_default_max_tokens_from(
+            std::env::var("TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS")
+                .ok()
+                .as_deref(),
+        ) {
+            Ok(n) => n,
+            Err(e) => refuse_start(&e),
+        };
+        tokenfuse_gateway::state::ConverseSettings {
+            default_max_tokens,
+            upstream_region: tokenfuse_gateway::converse::region_of_origin(origin.trim()),
+        }
+    } else {
+        tokenfuse_gateway::state::ConverseSettings::default()
+    };
 
     tracing::info!(?wire, path = %wire.route_path(), "serving one door");
 
@@ -1347,6 +1390,7 @@ async fn serve() {
     .with_identity(Arc::new(identity_map), identity_strict, units.clone())
     .with_agent_id_mode(agent_id_mode)
     .with_wire(wire)
+    .with_converse(converse_settings)
     .with_profile(profile);
 
     // Who may call the observability/kill routes (CLAUDE.md invariant, see

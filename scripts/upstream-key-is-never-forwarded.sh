@@ -7,7 +7,7 @@
 # Until invariant 122 the gateway forwarded the caller's `authorization` and
 # `x-api-key` upstream unchanged, so an agent that held the provider key called
 # the provider directly and nothing metered that call. The fix is one copy loop
-# in `HttpProvider::send`: when the gateway holds the provider key it skips the
+# in `HttpProvider::dispatch`: when the gateway holds the provider key it skips the
 # two credential headers in `PROVIDER_CREDENTIAL_HEADERS` and sends its own key
 # instead. The regression this gate exists for is that loop being edited so the
 # skip no longer happens when the key is held, which compiles, passes every
@@ -17,7 +17,7 @@
 #
 # In crates/gateway/src/provider.rs, three literal facts:
 #   1. the list of credential headers is exactly authorization and x-api-key;
-#   2. inside `async fn send`, the copy loop skips a credential header only when
+#   2. inside `async fn dispatch`, the copy loop skips a credential header only when
 #      the gateway holds the key (`self.upstream_key.is_some()`), so an
 #      unbrokered gateway forwards exactly as it did before;
 #   3. the gateway's own key is sent upstream from `self.upstream_key`.
@@ -52,35 +52,36 @@ if ! grep -qF -- 'const PROVIDER_CREDENTIAL_HEADERS: &[&str] = &["authorization"
 	exit 1
 fi
 
-# The body of `async fn send` in `impl Provider for HttpProvider` (the trait
-# declares one too), from its signature to the first line that closes a
-# four-space-indented block after it. The guard must be inside it.
+# The body of `async fn dispatch` in `impl HttpProvider`, the one copy loop both
+# `send` and the Converse door's `send_at` go through, from its signature to the
+# first line that closes a four-space-indented block after it. The guard must be
+# inside it.
 send_body=$(awk '
-	/^impl Provider for HttpProvider \{/ { in_impl = 1 }
-	in_impl && /^    async fn send\(/ { inside = 1 }
+	/^impl HttpProvider \{/ { in_impl = 1 }
+	in_impl && /^    async fn dispatch\(/ { inside = 1 }
 	inside { print }
 	inside && /^    }$/ { exit }
 ' "$owner")
 
 if [ -z "$send_body" ]; then
-	printf 'FAIL: %s has no `async fn send`, so this gate measured nothing.\n' "$owner"
+	printf 'FAIL: %s has no `async fn dispatch`, so this gate measured nothing.\n' "$owner"
 	exit 1
 fi
 
 guard='if self.upstream_key.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {'
 if ! grep -qF -- "$guard" <<<"$send_body"; then
-	printf 'FAIL: the copy loop in HttpProvider::send no longer skips the caller'\''s provider credential when the gateway holds the key.\n'
-	printf '      expected, inside send: %s\n' "$guard"
+	printf 'FAIL: the copy loop in HttpProvider::dispatch no longer skips the caller'\''s provider credential when the gateway holds the key.\n'
+	printf '      expected, inside dispatch: %s\n' "$guard"
 	fail=1
 fi
 
 if ! grep -qF -- 'if let Some(key) = &self.upstream_key {' <<<"$send_body"; then
-	printf 'FAIL: HttpProvider::send no longer sends the gateway'\''s own key from self.upstream_key.\n'
+	printf 'FAIL: HttpProvider::dispatch no longer sends the gateway'\''s own key from self.upstream_key.\n'
 	fail=1
 fi
 
 if ! grep -qF -- 'let (name, value) = key.header();' <<<"$send_body"; then
-	printf 'FAIL: HttpProvider::send no longer takes the upstream header from key.header().\n'
+	printf 'FAIL: HttpProvider::dispatch no longer takes the upstream header from key.header().\n'
 	fail=1
 fi
 

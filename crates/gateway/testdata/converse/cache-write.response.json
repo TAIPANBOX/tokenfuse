@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":514},"output":{"message":{"content":[{"text":"Sorry, I can't provide specific operational details or"}],"role":"assistant"}},"stopReason":"max_tokens","usage":{"cacheReadInputTokenCount":0,"cacheReadInputTokens":0,"cacheWriteInputTokenCount":2803,"cacheWriteInputTokens":2803,"inputTokens":7,"outputTokens":10,"serverToolUsage":{},"totalTokens":2820}}

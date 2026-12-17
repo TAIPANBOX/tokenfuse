@@ -1,0 +1,17 @@
+{
+ "operation": "converse-stream",
+ "modelId": "eu.amazon.nova-2-lite-v1:0",
+ "status": 400,
+ "headers": {
+  "content-type": "application/json",
+  "x-amzn-errortype": "ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/"
+ },
+ "request": {
+  "messages": [],
+  "inferenceConfig": {
+   "maxTokens": 5
+  }
+ },
+ "recorded": "2026-12-16",
+ "region": "eu-central-1"
+}

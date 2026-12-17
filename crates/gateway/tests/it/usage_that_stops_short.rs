@@ -111,6 +111,9 @@ async fn call(
     let uri = match wire {
         Wire::Anthropic => "/v1/messages",
         Wire::OpenAi => "/v1/chat/completions",
+        Wire::Converse => {
+            unreachable!("the Converse door is driven by tests/it/the_bedrock_converse_door.rs")
+        }
     };
     let response = tokenfuse_gateway::app(state)
         .oneshot(

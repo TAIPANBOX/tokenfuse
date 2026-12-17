@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":420},"output":{"message":{"content":[{"text":"Hi, hello, hi there, greetings."}],"role":"assistant"}},"stopReason":"end_turn","usage":{"inputTokens":52,"outputTokens":10,"serverToolUsage":{},"totalTokens":62}}
