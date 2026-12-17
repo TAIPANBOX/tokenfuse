@@ -3942,7 +3942,7 @@ run_case "converse: an unclassified member is inert" fail \
 
 run_case "converse: an s3Location source is allowed" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::any_s3_location_is_refused_with_every_rule_off" \
-	"$(py 'edit("crates/gateway/src/converse.rs", "    if source.contains_key(\x22s3Location\x22) {", "    if source.contains_key(\x22s3Location-never\x22) {")')" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "    if source.contains_key(\x22s3Location\x22) {", "    if source.contains_key(\x22s3Location-never\x22) {"); edit("crates/gateway/src/converse.rs", "    closed(s, &sp, &[\x22bytes\x22])?;", "    closed(s, &sp, &[\x22bytes\x22, \x22s3Location\x22])?;")')" \
 	"any_s3_location_is_refused_with_every_rule_off ... FAILED"
 
 run_case "converse: the additionalModelRequestFields allowlist lets an output limit through" fail \

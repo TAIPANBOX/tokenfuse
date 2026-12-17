@@ -1179,7 +1179,11 @@ async fn a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded() {
     )
     .await;
     assert!(
-        a.broken || a.body.len() <= clean_prefix + frames[2].len(),
+        a.broken,
+        "the stream ends in an error at the bad frame, not as a clean end"
+    );
+    assert!(
+        a.body.len() <= clean_prefix + frames[2].len(),
         "the stream ends at the bad frame"
     );
     assert_eq!(
@@ -1207,7 +1211,8 @@ async fn a_frame_that_fails_its_crc_ends_the_stream_and_is_never_forwarded() {
         call(&stream_path(), &body_with(Some(100))).run("run-pre"),
     )
     .await;
-    assert!(a.body.is_empty() || a.broken, "{}", a.text());
+    assert!(a.broken, "{}", a.text());
+    assert!(a.body.is_empty(), "{}", a.text());
 }
 
 #[tokio::test]
