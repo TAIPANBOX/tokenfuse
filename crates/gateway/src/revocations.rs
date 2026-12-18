@@ -354,6 +354,16 @@ mod tests {
     }
 
     #[test]
+    fn the_default_poll_is_three_seconds_and_is_the_one_a_url_alone_falls_into() {
+        assert_eq!(DEFAULT_INTERVAL_MS, 3_000);
+        let w = wanted(env(&[("TOKENFUSE_DELEGATION_REVOCATIONS", URL)]), true);
+        let Wanted::On { interval_ms, .. } = w else {
+            panic!("a URL alone must turn the poller on: {w:?}");
+        };
+        assert_eq!(interval_ms, 3_000);
+    }
+
+    #[test]
     fn a_url_that_is_not_absolute_http_is_refused() {
         for bad in [
             "/v1/revocations",
