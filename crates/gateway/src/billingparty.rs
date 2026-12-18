@@ -283,6 +283,14 @@ mod tests {
             ("https://api.anthropic.com/v1/messages", Some(ANTHROPIC)),
             ("https://api.openai.com/v1/chat/completions", Some(OPENAI)),
             ("https://openrouter.ai/api/v1/chat/completions", Some(OPENROUTER)),
+            // Direct vendors and resellers the price book prices (#584).
+            ("https://api.deepseek.com/chat/completions", Some("DeepSeek")),
+            ("https://api.moonshot.ai/v1/chat/completions", Some("Moonshot AI")),
+            ("https://api.z.ai/api/paas/v4/chat/completions", Some("Z.ai")),
+            ("https://api.mistral.ai/v1/chat/completions", Some("Mistral AI")),
+            ("https://api.groq.com/openai/v1/chat/completions", Some("Groq")),
+            ("https://api.together.xyz/v1/chat/completions", Some("Together AI")),
+            ("https://api.fireworks.ai/inference/v1/chat/completions", Some("Fireworks AI")),
         ];
         for (url, want) in cases {
             assert_eq!(from_upstream_url(url), want, "{url}");
@@ -304,6 +312,14 @@ mod tests {
             "https://evilaiplatform.googleapis.com.example/v1",
             "https://openai.azure.com.example/x",
             "https://api.openai.com.example/v1",
+            "https://api.deepseek.com.example/v1",
+            "https://api.moonshot.ai.example/v1",
+            "https://api.z.ai.example/v1",
+            "https://api.mistral.ai.example/v1",
+            "https://api.groq.com.example/v1",
+            "https://api.together.xyz.example/v1",
+            "https://api.fireworks.ai.example/v1",
+            "https://evil-api.groq.com/v1",
             "not a url",
             "",
         ] {

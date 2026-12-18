@@ -248,6 +248,33 @@ mod tests {
         );
     }
 
+    /// `gen_ai.system` names the platform that served the call, not the model's
+    /// vendor (#585): a Bedrock call to an `openai.*` model is `aws.bedrock`.
+    #[test]
+    fn gen_ai_system_names_the_platform_that_served_the_call() {
+        for (seller, model, want) in [
+            ("AWS", "openai.gpt-oss-20b-1:0", Some("aws.bedrock")),
+            ("Google Cloud", "gemini-3.6-flash", Some("gcp.vertex_ai")),
+            ("Microsoft", "gpt-5", Some("az.ai.inference")),
+            // A seller with no well-known value falls back to the model name.
+            ("Acme Cloud", "claude-sonnet", Some("anthropic")),
+            ("Acme Cloud", "my-private-finetune-v3", None),
+        ] {
+            let mut r = rec();
+            r.model = model.into();
+            r.provider_name = Some(seller.into());
+            let v = otlp_json(&r, "tokenfuse");
+            let attrs = v["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+                .as_array()
+                .unwrap();
+            let got = attrs
+                .iter()
+                .find(|a| a["key"] == "gen_ai.system")
+                .map(|a| a["value"]["stringValue"].as_str().unwrap().to_string());
+            assert_eq!(got.as_deref(), want, "{seller} / {model}");
+        }
+    }
+
     #[test]
     fn gen_ai_system_is_omitted_for_an_unknown_model() {
         // Honesty: an unrecognized model name yields no gen_ai.system rather
