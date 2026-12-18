@@ -8445,7 +8445,7 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     a token caller there needs the gateway to hold the provider key (invariant 122). stdio carries
     no token. The open-bind warning (invariant 119) and the health detail do not count the token
     door. The unit a delegation exchange copied from an agent token is not read. The revocation
-    latency (about one 12 s poll) is designed, not measured here.
+    latency (about one poll, 3 s by default since 2026-12-18, 12 s before) is designed, not measured here.
     *(test: `delegation::tests`, twelve, among them
     `a_delegation_token_is_never_an_agent_token_and_the_reverse`,
     `a_proof_that_does_not_name_this_token_is_refused`,
