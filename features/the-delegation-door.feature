@@ -14,9 +14,9 @@ Feature: One binary, two processes, and the same door in both
   Scenario: An operator who names only a list gets the safe policy
     Given a revocation URL and no other revocation setting
     When the process reads its environment
-    Then it polls at a fifth of the maximum age and refuses an unanswerable
-      miss, so four consecutive failed polls are needed before the fail mode
-      is asked anything at all
+    Then it polls every three seconds, a twentieth of the maximum age, and
+      refuses an unanswerable miss, so twenty consecutive failed polls are
+      needed before the fail mode is asked anything at all
 
   # @test:a_list_to_poll_with_no_door_to_check_is_refused
   Scenario: A check that could never fire is refused rather than started

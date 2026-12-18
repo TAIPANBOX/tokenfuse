@@ -37,11 +37,14 @@ use tokenfuse_delegation::revocations::{
 
 /// How often the poller asks, when the operator names no interval.
 ///
-/// A fifth of [`DEFAULT_MAX_AGE_SECS`], so four consecutive fetches have to
-/// fail before a miss stops being answered from the list. One failed poll is a
-/// blip and should not change what the door answers; four in a row is an
-/// outage, and that is the one the fail mode is for.
-pub const DEFAULT_INTERVAL_MS: u64 = 12_000;
+/// Three seconds, a twentieth of [`DEFAULT_MAX_AGE_SECS`], so twenty
+/// consecutive fetches have to fail before a miss stops being answered from
+/// the list. One failed poll is a blip and should not change what the door
+/// answers; a minute of them is an outage, and that is the one the fail mode is
+/// for. Until 2026-12-18 this was 12 s, a fifth of the maximum age;
+/// `@decided 2026-12-18`: a revoked token stops working within about three
+/// seconds at both doors, and the maximum age is unchanged.
+pub const DEFAULT_INTERVAL_MS: u64 = 3_000;
 
 /// A body bigger than this is refused. The list comes off somebody else's wire
 /// and this runs for the life of the process.
@@ -351,6 +354,16 @@ mod tests {
             "four consecutive polls must fail before a miss stops being answered \
              from the list, or one blip changes what the door says"
         );
+    }
+
+    #[test]
+    fn the_default_poll_is_three_seconds_and_is_the_one_a_url_alone_falls_into() {
+        assert_eq!(DEFAULT_INTERVAL_MS, 3_000);
+        let w = wanted(env(&[("TOKENFUSE_DELEGATION_REVOCATIONS", URL)]), true);
+        let Wanted::On { interval_ms, .. } = w else {
+            panic!("a URL alone must turn the poller on: {w:?}");
+        };
+        assert_eq!(interval_ms, 3_000);
     }
 
     #[test]
