@@ -41,3 +41,9 @@ Feature: A Bedrock call is billed to the agent that made it
     Given the mode turned on beside a key file, without a role, without base credentials, or mistyped
     When the gateway starts
     Then it exits naming what is wrong and never prints the base secret, and a whole configuration starts and names its role
+
+  # @test:an_agent_named_only_by_a_header_is_never_signed_for
+  Scenario: An agent id the credential does not vouch for is not signed for
+    Given a call whose agent id is only a header, or names an agent its key is not bound to
+    When it reaches the door
+    Then it is refused as a typed error and neither STS nor Bedrock is called

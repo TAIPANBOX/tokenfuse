@@ -3844,8 +3844,13 @@ run_case "per-agent: the door sends a per-agent call unsigned" fail \
 
 run_case "per-agent: a call that names no agent is not refused at the door" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "if conv.is_some() && st.provider.signs_per_agent() && agent_id.trim().is_empty() {", "if false && agent_id.trim().is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if agent_id.trim().is_empty() {\n        return Some(\n", "    if false {\n        return Some(\n")')" \
 	"a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent ... FAILED"
+
+run_case "per-agent: an agent named only by a header is signed for" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::an_agent_named_only_by_a_header_is_never_signed_for" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if token_admitted || (strict == StrictMode::Enforce && key_names_its_agents) {", "if true {")')" \
+	"an_agent_named_only_by_a_header_is_never_signed_for ... FAILED"
 
 run_case "per-agent: the caller's requestMetadata agent is kept" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::request_metadata_carries_the_gateways_agent_and_team" \

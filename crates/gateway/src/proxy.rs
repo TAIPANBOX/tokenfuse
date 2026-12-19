@@ -645,6 +645,32 @@ pub(crate) async fn converse_rejections(resp: Response) -> Response {
 }
 
 /// A refusal of the Converse door, shaped as Bedrock shapes its own.
+/// Why the Converse door in `assume-role-per-agent` will not sign a call for
+/// `agent_id` (invariant 167), or `None` when it will: the agent is named and
+/// is bound to the credential, by an agent token or by the key's own
+/// identity-map entry under strict enforce.
+pub fn per_agent_refusal(
+    agent_id: &str,
+    token_admitted: bool,
+    strict: StrictMode,
+    key_names_its_agents: bool,
+) -> Option<&'static str> {
+    if agent_id.trim().is_empty() {
+        return Some(
+            "this door signs each call under the calling agent's own AWS role session, and \
+             the call names no agent: send x-fuse-agent-id, or a credential bound to one",
+        );
+    }
+    if token_admitted || (strict == StrictMode::Enforce && key_names_its_agents) {
+        return None;
+    }
+    Some(
+        "this door signs each call under the calling agent's own AWS role session, so the \
+         agent must be bound to the credential: an agent token, or a client key whose \
+         identity-map entry names its agents under TOKENFUSE_IDENTITY_STRICT=enforce",
+    )
+}
+
 fn converse_error_response(e: &crate::converse::ConverseError) -> Response {
     Response::builder()
         .status(StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_REQUEST))
@@ -2470,13 +2496,24 @@ async fn handle_call(
     };
 
     // Invariant 167: a door that signs each call under the calling agent's role
-    // session has no session to sign for when the call names no agent, so it is
-    // refused here, before anything is reserved.
-    if conv.is_some() && st.provider.signs_per_agent() && agent_id.trim().is_empty() {
-        return converse_error_response(&crate::converse::ConverseError::access_denied(
-            "this door signs each call under the calling agent's own AWS role session, and the \
-             call names no agent: send x-fuse-agent-id, or a credential bound to one",
-        ));
+    // session bills AWS as that agent, so the agent must be one the credential
+    // vouches for: an agent token's subject, or an agent a client key's own
+    // identity-map entry names under strict enforce. An agent id that is only
+    // a header, or a call that names none, is refused here, before anything
+    // is reserved.
+    if conv.is_some() && st.provider.signs_per_agent() {
+        if let Some(refusal) = per_agent_refusal(
+            &agent_id,
+            caller.agent.is_some(),
+            identity_strict,
+            st.identity
+                .key_binding(&key_id)
+                .is_some_and(|b| !b.agents.is_empty()),
+        ) {
+            return converse_error_response(&crate::converse::ConverseError::access_denied(
+                refusal,
+            ));
+        }
     }
 
     // Invariant 50: one guard owns this call's reservations from here (the

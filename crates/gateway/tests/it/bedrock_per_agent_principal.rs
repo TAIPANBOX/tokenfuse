@@ -21,13 +21,18 @@ use std::time::Duration;
 use tokenfuse_core::{Ledger, Microusd, Mode, Policy};
 use tokenfuse_gateway::awsauth::{self, Credentials, RoleConfig, RolePerAgent, SignInput};
 use tokenfuse_gateway::clientkeys::ClientKeys;
+use tokenfuse_gateway::identitymap::{IdentityMap, StrictMode};
 use tokenfuse_gateway::provider::HttpProvider;
 use tokenfuse_gateway::state::{AppState, ConverseSettings};
+use tokenfuse_gateway::unitledger::UnitLedger;
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
 
 const MODEL: &str = "eu.amazon.nova-2-lite-v1:0";
 const GATE_KEY: &str = "sk-gateway-per-agent-0123456789";
+/// The key the identity map binds to agent A, and the one it binds to agent B.
+const KEY_A: &str = "sk-gateway-per-agent-flint-000001";
+const KEY_B: &str = "sk-gateway-per-agent-beryl-000002";
 const ROLE: &str = "arn:aws:iam::123456789012:role/tokenfuse-bedrock-agents";
 const BASE_ID: &str = "gateway-base-key-id-for-tests";
 const BASE_SECRET: &str = "gateway-base-secret-not-a-real-one";
@@ -244,7 +249,9 @@ struct Door {
     aws: Aws,
 }
 
-async fn door(tag: &str) -> Door {
+/// The door; `bound` gives each agent a client key the identity map binds to
+/// it under strict enforce, otherwise one key and no map.
+async fn door(tag: &str, bound: bool) -> Door {
     let aws = Aws::default();
     let (sts, bedrock) = spawn(&aws).await;
     let role = RolePerAgent::new(
@@ -270,21 +277,49 @@ async fn door(tag: &str) -> Door {
         "bedrock-per-agent-principal",
     )
     .with_client_keys(Arc::new(
-        ClientKeys::from_spec(&format!("{GATE_KEY}:billing")).unwrap(),
+        ClientKeys::from_spec(&format!("{GATE_KEY}:billing,{KEY_A}:key-a,{KEY_B}:key-b")).unwrap(),
     ))
     .with_wire(Wire::Converse)
     .with_converse(ConverseSettings {
         default_max_tokens: 64,
         upstream_region: Some(REGION.to_string()),
     });
+    let st = if bound {
+        let path = base_credentials_file(tag).with_file_name("identity.json");
+        std::fs::write(
+            &path,
+            json!({
+                "units": [{"id": "routers"}],
+                "keys": [
+                    {"key_id": "key-a", "unit": "routers", "agents": [AGENT_A]},
+                    {"key_id": "key-b", "unit": "routers", "agents": [AGENT_B]}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let map = IdentityMap::from_path(&path).expect("the map loads");
+        st.with_identity(
+            Arc::new(map),
+            StrictMode::Enforce,
+            Arc::new(UnitLedger::default()),
+        )
+    } else {
+        st
+    };
     Door { st, aws }
 }
 
-async fn converse(st: &AppState, agent: Option<&str>, run: &str) -> (StatusCode, HeaderMap, Value) {
+async fn converse(
+    st: &AppState,
+    key: &str,
+    agent: Option<&str>,
+    run: &str,
+) -> (StatusCode, HeaderMap, Value) {
     let path = format!("/model/{}/converse", MODEL.replace(':', "%3A"));
     let mut req = Request::post(path.as_str())
         .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {GATE_KEY}"))
+        .header("authorization", format!("Bearer {key}"))
         .header("x-fuse-run-id", run)
         .header("x-fuse-budget-usd", "5");
     if let Some(a) = agent {
@@ -321,9 +356,9 @@ async fn reserved_and_spent(st: &AppState, run: &str) -> (Microusd, Microusd) {
 
 #[tokio::test]
 async fn two_agents_behind_one_gateway_sign_as_two_principals() {
-    let d = door("two").await;
-    let (a, _, _) = converse(&d.st, Some(AGENT_A), "run-a").await;
-    let (b, _, _) = converse(&d.st, Some(AGENT_B), "run-b").await;
+    let d = door("two", true).await;
+    let (a, _, _) = converse(&d.st, KEY_A, Some(AGENT_A), "run-a").await;
+    let (b, _, _) = converse(&d.st, KEY_B, Some(AGENT_B), "run-b").await;
     assert_eq!(a, StatusCode::OK);
     assert_eq!(b, StatusCode::OK);
 
@@ -372,7 +407,7 @@ async fn two_agents_behind_one_gateway_sign_as_two_principals() {
         );
         assert!(c.authorization.starts_with("AWS4-HMAC-SHA256 Credential="));
         assert!(
-            !c.authorization.contains(GATE_KEY),
+            !c.authorization.contains(KEY_A) && !c.authorization.contains(KEY_B),
             "the caller's gateway key never reaches Bedrock"
         );
         assert!(c
@@ -386,13 +421,14 @@ async fn two_agents_behind_one_gateway_sign_as_two_principals() {
     assert_eq!(meta(&calls[0])["agent"], AGENT_A);
     assert_eq!(meta(&calls[1])["agent"], AGENT_B);
     assert_eq!(meta(&calls[0])["ticket"], "T-1");
+    assert_eq!(meta(&calls[0])["team"], "routers");
 }
 
 #[tokio::test]
 async fn an_agents_session_is_held_and_not_asked_for_again() {
-    let d = door("held").await;
+    let d = door("held", true).await;
     for i in 0..3 {
-        let (s, _, _) = converse(&d.st, Some(AGENT_A), &format!("run-held-{i}")).await;
+        let (s, _, _) = converse(&d.st, KEY_A, Some(AGENT_A), &format!("run-held-{i}")).await;
         assert_eq!(s, StatusCode::OK);
     }
     assert_eq!(
@@ -409,8 +445,8 @@ async fn an_agents_session_is_held_and_not_asked_for_again() {
 
 #[tokio::test]
 async fn a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent() {
-    let d = door("noagent").await;
-    let (status, headers, body) = converse(&d.st, None, "run-noagent").await;
+    let d = door("noagent", false).await;
+    let (status, headers, body) = converse(&d.st, GATE_KEY, None, "run-noagent").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(
         headers
@@ -435,9 +471,9 @@ async fn a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_se
 
 #[tokio::test]
 async fn a_role_sts_refuses_sends_nothing_to_bedrock_and_charges_nothing() {
-    let d = door("refused").await;
+    let d = door("refused", true).await;
     *d.aws.refuse_sts.lock().unwrap() = true;
-    let (status, _, body) = converse(&d.st, Some(AGENT_A), "run-refused").await;
+    let (status, _, body) = converse(&d.st, KEY_A, Some(AGENT_A), "run-refused").await;
     assert!(status.is_server_error(), "{status} {body}");
     let text = body.to_string();
     assert!(
@@ -450,6 +486,36 @@ async fn a_role_sts_refuses_sends_nothing_to_bedrock_and_charges_nothing() {
         reserved_and_spent(&d.st, "run-refused").await,
         (Microusd::ZERO, Microusd::ZERO)
     );
+}
+
+#[tokio::test]
+async fn an_agent_named_only_by_a_header_is_never_signed_for() {
+    // No identity map: the agent id is the caller's header, so signing for it
+    // would let one caller bill as any agent.
+    let d = door("header", false).await;
+    let (status, headers, body) = converse(&d.st, GATE_KEY, Some(AGENT_A), "run-header").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        headers
+            .get("x-amzn-errortype")
+            .and_then(|v| v.to_str().ok()),
+        Some("AccessDeniedException")
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("bound to the credential"),
+        "{body}"
+    );
+    // A key the map binds to agent A cannot name agent B.
+    let bound = door("header-bound", true).await;
+    let (status, _, body) = converse(&bound.st, KEY_A, Some(AGENT_B), "run-other").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(d.aws.sts.lock().unwrap().is_empty());
+    assert!(bound.aws.sts.lock().unwrap().is_empty());
+    assert!(d.aws.bedrock.lock().unwrap().is_empty());
+    assert!(bound.aws.bedrock.lock().unwrap().is_empty());
 }
 
 // ---------------------------------------------------------------------------

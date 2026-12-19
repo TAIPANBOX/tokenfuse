@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.34.0-brightgreen)
-![tests](https://img.shields.io/badge/tests-3205-brightgreen)
+![tests](https://img.shields.io/badge/tests-3206-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -422,7 +422,7 @@ export AWS_REGION=eu-central-1
 - **Release.** Added in v1.33.0.
 - **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
 - **No semantic cache on this wire.** A cached answer is never served here.
-- **Who AWS bills: one key, or a role session per agent.** By default the door sends one Bedrock API key (`TOKENFUSE_UPSTREAM_KEY_FILE`), so every agent behind it bills as the one principal behind that key. With `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent` the gateway holds base AWS credentials instead, asks STS for a session of one role per agent, and signs each call with SigV4 under it. The session name comes from the agent id the door resolved (`agent://acme.example/routers/flint` becomes `acme.example+routers+flint`), so CUR 2.0's `line_item_iam_principal` reads `assumed-role/<role>/<session>` per agent, and the call's `requestMetadata` carries `agent` and `team` (the unit) for the invocation log. A call that names no agent is refused `403`. New after v1.34.0 (tokenfuse#593).
+- **Who AWS bills: one key, or a role session per agent.** By default the door sends one Bedrock API key (`TOKENFUSE_UPSTREAM_KEY_FILE`), so every agent behind it bills as the one principal behind that key. With `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent` the gateway holds base AWS credentials instead, asks STS for a session of one role per agent, and signs each call with SigV4 under it. The session name comes from the agent id the door resolved (`agent://acme.example/routers/flint` becomes `acme.example+routers+flint`), so CUR 2.0's `line_item_iam_principal` reads `assumed-role/<role>/<session>` per agent, and the call's `requestMetadata` carries `agent` and `team` (the unit) for the invocation log. The agent must be bound to the credential (an agent token, or a client key the identity map binds to its agents under `TOKENFUSE_IDENTITY_STRICT=enforce`); a call that names no agent, or names one only by a header, is refused `403`. New after v1.34.0 (tokenfuse#593).
 
 ### Step 3. Give a run a budget
 

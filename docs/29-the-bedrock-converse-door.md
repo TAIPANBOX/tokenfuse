@@ -706,7 +706,7 @@ option of tokenfuse#593 is built: `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent
 | step | what happens |
 |---|---|
 | startup | the role ARN, the base credential file, the region and the STS origin are checked; anything missing or unusable exits 2 |
-| a call | the door resolves the agent as on every door; none is a 403 before anything is reserved |
+| a call | the door resolves the agent as on every door; it must be bound to the credential (an agent token, or a key the identity map binds to its agents under strict enforce), and none, or one named only by a header, is a 403 before anything is reserved |
 | the session | `session_name(agent_id)` is asked of STS `AssumeRole` once and held until a minute before it ends |
 | the request | `requestMetadata.agent` and `.team` are set by the gateway, then the call is signed with SigV4 under the session |
 | AWS | CloudTrail records the `AssumeRole` and the call under `assumed-role/<role>/<session>`; CUR 2.0 carries the same principal per line |
