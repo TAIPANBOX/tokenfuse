@@ -21,6 +21,11 @@ use std::sync::Arc;
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// The red-first scaffold of the probe branch (never merged): every rule is skipped.
+pub fn scaffold() -> bool {
+    std::hint::black_box(true)
+}
+
 /// The mode switch: `key` (the default) or `assume-role-per-agent`.
 pub const AUTH_VAR: &str = "TOKENFUSE_CONVERSE_AUTH";
 /// The role every agent's session assumes.
@@ -75,6 +80,9 @@ pub fn from_vars(
     upstream_region: Option<&str>,
     key_file_set: bool,
 ) -> Result<Option<RoleConfig>, String> {
+    if scaffold() {
+        return Ok(None);
+    }
     let mode = blank_to_none(get(AUTH_VAR));
     let per_agent = match mode.as_deref().map(str::to_ascii_lowercase).as_deref() {
         None | Some("key") => false,
@@ -244,6 +252,9 @@ fn origin_https_or_loopback(e: &str) -> bool {
 /// 64 characters at most. The `==` keeps those apart from every short form;
 /// two such ids share a name only if their SHA-256 shares 84 bits.
 pub fn session_name(agent_id: &str) -> String {
+    if scaffold() {
+        return agent_id.to_string();
+    }
     let (mut out, body) = match agent_id.strip_prefix("agent://") {
         Some(rest) => (String::new(), rest),
         None => (String::from("@"), agent_id),
@@ -295,6 +306,9 @@ fn metadata_value(v: &str) -> String {
 /// gateway's word replaces a caller's for these two keys; the caller's other
 /// keys stay. Bedrock takes at most 16 entries, so more is refused here.
 pub fn with_request_metadata(body: &[u8], agent_id: &str, team: &str) -> Result<Vec<u8>, String> {
+    if scaffold() {
+        return Ok(body.to_vec());
+    }
     let mut v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
     let obj = v
@@ -443,6 +457,9 @@ fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 /// `kSigning` of SigV4 for a day (`YYYYMMDD`), region and service.
 pub fn signing_key(secret: &str, date8: &str, region: &str, service: &str) -> Vec<u8> {
+    if scaffold() {
+        return Vec::new();
+    }
     let k_date = hmac(format!("AWS4{secret}").as_bytes(), date8.as_bytes());
     let k_region = hmac(&k_date, region.as_bytes());
     let k_service = hmac(&k_region, service.as_bytes());
@@ -509,6 +526,9 @@ fn percent_decode(s: &str) -> String {
 /// time: the `%3A` of a Bedrock model id is signed as `%253A`, as botocore
 /// signs it.
 pub fn canonical_uri(url: &reqwest::Url) -> String {
+    if scaffold() {
+        return url.path().to_string();
+    }
     uri_encode(url.path(), true)
 }
 
@@ -538,6 +558,9 @@ pub fn host_header(url: &reqwest::Url) -> String {
 /// The headers to add to the request: `x-amz-date`, `x-amz-security-token`
 /// when the credential is a session, and `authorization`.
 pub fn sign(input: &SignInput<'_>, creds: &Credentials) -> Vec<(&'static str, String)> {
+    if scaffold() {
+        return Vec::new();
+    }
     let date8 = &input.amz_date[..8];
     let mut headers: Vec<(String, String)> = input
         .headers

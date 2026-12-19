@@ -655,6 +655,9 @@ pub fn per_agent_refusal(
     strict: StrictMode,
     key_names_its_agents: bool,
 ) -> Option<&'static str> {
+    if crate::awsauth::scaffold() {
+        return None;
+    }
     if agent_id.trim().is_empty() {
         return Some(
             "this door signs each call under the calling agent's own AWS role session, and \
