@@ -1072,7 +1072,7 @@ mod tests {
         // A role setting without the mode is refused, not ignored.
         assert!(from_vars(&vars(&[(ROLE_ARN_VAR, ROLE)]), true, region, true).is_err());
         assert!(from_vars(&vars(&[(AUTH_VAR, "assume-role")]), true, region, false).is_err());
-        let on = |extra: &[(&str, &str)]| {
+        let on = |extra: &[(&'static str, &'static str)]| {
             let mut v = vec![
                 (AUTH_VAR, "assume-role-per-agent"),
                 (ROLE_ARN_VAR, ROLE),
