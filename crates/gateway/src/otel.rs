@@ -69,6 +69,22 @@ fn gen_ai_system(model: &str) -> Option<&'static str> {
     }
 }
 
+/// The OTel GenAI `gen_ai.system` value for a platform that sells models of
+/// other makers, by the seller name the gateway resolved at startup, or `None`
+/// for a seller with no well-known value.
+fn gen_ai_platform(seller: &str) -> Option<&'static str> {
+    use crate::billingparty::{AWS, GOOGLE_CLOUD, MICROSOFT};
+    if seller == AWS {
+        Some("aws.bedrock")
+    } else if seller == GOOGLE_CLOUD {
+        Some("gcp.vertex_ai")
+    } else if seller == MICROSOFT {
+        Some("az.ai.inference")
+    } else {
+        None
+    }
+}
+
 fn hash64(parts: &[&str]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in parts {
@@ -113,7 +129,12 @@ pub fn otlp_json(rec: &CallRecord, service: &str) -> serde_json::Value {
         attr_i("gen_ai.usage.input_tokens", rec.input_tokens as i64),
         attr_i("gen_ai.usage.output_tokens", rec.output_tokens as i64),
     ];
-    if let Some(system) = gen_ai_system(&rec.model) {
+    // The platform that served the call comes first (#585): a Bedrock call to an
+    // `openai.*` model is `aws.bedrock`, not `openai`. The seller is stamped on the
+    // record from the upstream's configuration (invariant 158); with none, or one
+    // with no well-known value, the model-name heuristic stands.
+    let platform = rec.provider_name.as_deref().and_then(gen_ai_platform);
+    if let Some(system) = platform.or_else(|| gen_ai_system(&rec.model)) {
         attributes.push(attr_s("gen_ai.system", system));
     }
     attributes.extend([
@@ -246,6 +267,33 @@ mod tests {
             Some("anthropic"),
             "a claude model maps to gen_ai.system=anthropic"
         );
+    }
+
+    /// `gen_ai.system` names the platform that served the call, not the model's
+    /// vendor (#585): a Bedrock call to an `openai.*` model is `aws.bedrock`.
+    #[test]
+    fn gen_ai_system_names_the_platform_that_served_the_call() {
+        for (seller, model, want) in [
+            ("AWS", "openai.gpt-oss-20b-1:0", Some("aws.bedrock")),
+            ("Google Cloud", "gemini-3.6-flash", Some("gcp.vertex_ai")),
+            ("Microsoft", "gpt-5", Some("az.ai.inference")),
+            // A seller with no well-known value falls back to the model name.
+            ("Acme Cloud", "claude-sonnet", Some("anthropic")),
+            ("Acme Cloud", "my-private-finetune-v3", None),
+        ] {
+            let mut r = rec();
+            r.model = model.into();
+            r.provider_name = Some(seller.into());
+            let v = otlp_json(&r, "tokenfuse");
+            let attrs = v["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+                .as_array()
+                .unwrap();
+            let got = attrs
+                .iter()
+                .find(|a| a["key"] == "gen_ai.system")
+                .map(|a| a["value"]["stringValue"].as_str().unwrap().to_string());
+            assert_eq!(got.as_deref(), want, "{seller} / {model}");
+        }
     }
 
     #[test]

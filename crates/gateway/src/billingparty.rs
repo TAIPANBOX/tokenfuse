@@ -66,7 +66,8 @@ const AZURE_SUFFIXES: &[&str] = &[
 /// - Vertex AI: `aiplatform.googleapis.com` and `<region>-aiplatform...`:
 ///   Google Cloud.
 /// - Azure AI endpoints ([`AZURE_SUFFIXES`]): Microsoft.
-/// - The vendors' own APIs and OpenRouter, by their exact hosts.
+/// - The vendors' own APIs, the resellers the price book prices and OpenRouter, by their
+///   exact hosts.
 pub fn from_upstream_url(url: &str) -> Option<&'static str> {
     let parsed = reqwest::Url::parse(url.trim()).ok()?;
     let host = parsed.host_str()?.to_ascii_lowercase();
@@ -91,6 +92,15 @@ fn from_host(host: &str) -> Option<&'static str> {
         "api.anthropic.com" => Some(ANTHROPIC),
         "api.openai.com" => Some(OPENAI),
         "openrouter.ai" => Some(OPENROUTER),
+        // Direct vendors and resellers the price book prices, each named as itself (#584),
+        // so the startup warning is left for custom domains, proxies and IP addresses.
+        "api.deepseek.com" => Some("DeepSeek"),
+        "api.moonshot.ai" | "api.moonshot.cn" => Some("Moonshot AI"),
+        "api.z.ai" => Some("Z.ai"),
+        "api.mistral.ai" => Some("Mistral AI"),
+        "api.groq.com" => Some("Groq"),
+        "api.together.xyz" => Some("Together AI"),
+        "api.fireworks.ai" => Some("Fireworks AI"),
         _ => None,
     }
 }
@@ -283,6 +293,14 @@ mod tests {
             ("https://api.anthropic.com/v1/messages", Some(ANTHROPIC)),
             ("https://api.openai.com/v1/chat/completions", Some(OPENAI)),
             ("https://openrouter.ai/api/v1/chat/completions", Some(OPENROUTER)),
+            // Direct vendors and resellers the price book prices (#584).
+            ("https://api.deepseek.com/chat/completions", Some("DeepSeek")),
+            ("https://api.moonshot.ai/v1/chat/completions", Some("Moonshot AI")),
+            ("https://api.z.ai/api/paas/v4/chat/completions", Some("Z.ai")),
+            ("https://api.mistral.ai/v1/chat/completions", Some("Mistral AI")),
+            ("https://api.groq.com/openai/v1/chat/completions", Some("Groq")),
+            ("https://api.together.xyz/v1/chat/completions", Some("Together AI")),
+            ("https://api.fireworks.ai/inference/v1/chat/completions", Some("Fireworks AI")),
         ];
         for (url, want) in cases {
             assert_eq!(from_upstream_url(url), want, "{url}");
@@ -304,6 +322,14 @@ mod tests {
             "https://evilaiplatform.googleapis.com.example/v1",
             "https://openai.azure.com.example/x",
             "https://api.openai.com.example/v1",
+            "https://api.deepseek.com.example/v1",
+            "https://api.moonshot.ai.example/v1",
+            "https://api.z.ai.example/v1",
+            "https://api.mistral.ai.example/v1",
+            "https://api.groq.com.example/v1",
+            "https://api.together.xyz.example/v1",
+            "https://api.fireworks.ai.example/v1",
+            "https://evil-api.groq.com/v1",
             "not a url",
             "",
         ] {
