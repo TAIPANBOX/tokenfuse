@@ -83,6 +83,10 @@ struct Bucket {
 #[derive(Debug)]
 pub struct KeyLimiter {
     limits: Limits,
+    /// Limits a key's identity-map entry names for itself (#592), by principal
+    /// (`key:<id>`).
+    #[allow(dead_code)] // scaffold: read from the next commit
+    overrides: HashMap<String, Limits>,
     buckets: Mutex<HashMap<String, Bucket>>,
     inflight: Mutex<HashMap<String, u32>>,
 }
@@ -117,14 +121,27 @@ impl Drop for Permit {
 
 impl KeyLimiter {
     pub fn new(limits: Limits) -> Arc<Self> {
+        Self::with_overrides(limits, HashMap::new())
+    }
+
+    /// A limiter whose gateway-wide `limits` a principal in `overrides` replaces
+    /// for itself alone (#592).
+    pub fn with_overrides(limits: Limits, overrides: HashMap<String, Limits>) -> Arc<Self> {
         Arc::new(Self {
             limits,
+            overrides,
             buckets: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// The limits that apply to `principal`: its own when its map entry names
+    /// any, else the gateway-wide ones.
+    pub fn limits_for(&self, _principal: &str) -> Limits {
         self.limits
     }
 
@@ -178,6 +195,18 @@ impl KeyLimiter {
         }
         Ok(permit)
     }
+}
+
+/// What a `keys[]` entry names for itself laid over the gateway-wide `base`
+/// (#592): a field the entry omits inherits the base value; a rate with no burst
+/// of its own gets the rate (at least 1), as the gateway-wide default does.
+pub fn compose(
+    base: Limits,
+    _rps: Option<f64>,
+    _burst: Option<f64>,
+    _concurrency: Option<u32>,
+) -> Limits {
+    base
 }
 
 /// Read the three variables. Unset or blank is off; a set value that is not a
@@ -259,6 +288,152 @@ mod tests {
             burst,
             concurrency,
         })
+    }
+
+    fn with_one_override(base: Limits, key: &str, own: Limits) -> Arc<KeyLimiter> {
+        let mut m = HashMap::new();
+        m.insert(format!("key:{key}"), own);
+        KeyLimiter::with_overrides(base, m)
+    }
+
+    #[test]
+    fn a_key_with_its_own_rate_is_not_held_to_the_gateway_wide_one() {
+        let base = Limits {
+            rps: Some(1.0),
+            burst: 1.0,
+            concurrency: None,
+        };
+        let own = Limits {
+            rps: Some(100.0),
+            burst: 100.0,
+            concurrency: None,
+        };
+        let k = with_one_override(base, "operator", own);
+        let t = Instant::now();
+        for i in 0..50 {
+            k.admit("key:operator", t)
+                .unwrap_or_else(|_| panic!("call {i} of the operator key was refused"));
+        }
+        k.admit("key:agent", t).unwrap();
+        assert_eq!(
+            k.admit("key:agent", t).unwrap_err().limit,
+            Limit::Rate,
+            "a key with no entry of its own keeps the gateway-wide rate"
+        );
+    }
+
+    #[test]
+    fn a_key_with_a_tighter_own_rate_is_held_to_it() {
+        let base = Limits {
+            rps: Some(100.0),
+            burst: 100.0,
+            concurrency: None,
+        };
+        let own = Limits {
+            rps: Some(1.0),
+            burst: 1.0,
+            concurrency: None,
+        };
+        let k = with_one_override(base, "leaky", own);
+        let t = Instant::now();
+        k.admit("key:leaky", t).unwrap();
+        assert_eq!(k.admit("key:leaky", t).unwrap_err().limit, Limit::Rate);
+        k.admit("key:other", t).unwrap();
+        k.admit("key:other", t).unwrap();
+    }
+
+    #[test]
+    fn a_key_with_its_own_concurrency_is_held_to_it() {
+        let base = Limits {
+            rps: None,
+            burst: 1.0,
+            concurrency: Some(10),
+        };
+        let own = Limits {
+            rps: None,
+            burst: 1.0,
+            concurrency: Some(1),
+        };
+        let k = with_one_override(base, "leaky", own);
+        let t = Instant::now();
+        let _held = k.admit("key:leaky", t).unwrap();
+        assert_eq!(
+            k.admit("key:leaky", t).unwrap_err().limit,
+            Limit::Concurrency
+        );
+    }
+
+    #[test]
+    fn a_limit_a_key_names_works_when_the_gateway_has_none() {
+        let own = compose(
+            Limits {
+                rps: None,
+                burst: 1.0,
+                concurrency: None,
+            },
+            Some(2.0),
+            None,
+            None,
+        );
+        assert_eq!(
+            own,
+            Limits {
+                rps: Some(2.0),
+                burst: 2.0,
+                concurrency: None
+            }
+        );
+        let k = with_one_override(
+            Limits {
+                rps: None,
+                burst: 1.0,
+                concurrency: None,
+            },
+            "k",
+            own,
+        );
+        let t = Instant::now();
+        k.admit("key:k", t).unwrap();
+        k.admit("key:k", t).unwrap();
+        assert_eq!(k.admit("key:k", t).unwrap_err().limit, Limit::Rate);
+        for _ in 0..100 {
+            std::mem::forget(k.admit("key:other", t).unwrap());
+        }
+    }
+
+    #[test]
+    fn what_a_key_omits_it_inherits_from_the_gateway() {
+        let base = Limits {
+            rps: Some(5.0),
+            burst: 20.0,
+            concurrency: Some(3),
+        };
+        assert_eq!(compose(base, None, None, None), base);
+        assert_eq!(
+            compose(base, None, None, Some(9)),
+            Limits {
+                rps: Some(5.0),
+                burst: 20.0,
+                concurrency: Some(9)
+            }
+        );
+        assert_eq!(
+            compose(base, Some(0.5), None, None),
+            Limits {
+                rps: Some(0.5),
+                burst: 1.0,
+                concurrency: Some(3)
+            },
+            "a rate of its own brings a burst of its own, at least 1"
+        );
+        assert_eq!(
+            compose(base, Some(8.0), Some(40.0), None),
+            Limits {
+                rps: Some(8.0),
+                burst: 40.0,
+                concurrency: Some(3)
+            }
+        );
     }
 
     #[test]
