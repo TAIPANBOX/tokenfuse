@@ -85,7 +85,6 @@ pub struct KeyLimiter {
     limits: Limits,
     /// Limits a key's identity-map entry names for itself (#592), by principal
     /// (`key:<id>`).
-    #[allow(dead_code)] // scaffold: read from the next commit
     overrides: HashMap<String, Limits>,
     buckets: Mutex<HashMap<String, Bucket>>,
     inflight: Mutex<HashMap<String, u32>>,
@@ -141,16 +140,20 @@ impl KeyLimiter {
 
     /// The limits that apply to `principal`: its own when its map entry names
     /// any, else the gateway-wide ones.
-    pub fn limits_for(&self, _principal: &str) -> Limits {
-        self.limits
+    pub fn limits_for(&self, principal: &str) -> Limits {
+        self.overrides
+            .get(principal)
+            .copied()
+            .unwrap_or(self.limits)
     }
 
     /// Admit one call for `principal` at `now`, or say which limit refuses it.
     /// Concurrency is checked first and takes nothing from the bucket when it
     /// refuses; a call the bucket refuses is not counted in flight.
     pub fn admit(self: &Arc<Self>, principal: &str, now: Instant) -> Result<Permit, Refusal> {
+        let lim = self.limits_for(principal);
         let mut counted = false;
-        if let Some(max) = self.limits.concurrency {
+        if let Some(max) = lim.concurrency {
             let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
             let n = inflight.entry(principal.to_string()).or_insert(0);
             if *n >= max {
@@ -167,8 +170,8 @@ impl KeyLimiter {
             principal: principal.to_string(),
             counted,
         };
-        if let Some(rps) = self.limits.rps {
-            let burst = self.limits.burst;
+        if let Some(rps) = lim.rps {
+            let burst = lim.burst;
             let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
             if buckets.len() >= MAX_TRACKED && !buckets.contains_key(principal) {
                 buckets
@@ -202,11 +205,20 @@ impl KeyLimiter {
 /// of its own gets the rate (at least 1), as the gateway-wide default does.
 pub fn compose(
     base: Limits,
-    _rps: Option<f64>,
-    _burst: Option<f64>,
-    _concurrency: Option<u32>,
+    rps: Option<f64>,
+    burst: Option<f64>,
+    concurrency: Option<u32>,
 ) -> Limits {
-    base
+    let burst = match (burst, rps) {
+        (Some(b), _) => b,
+        (None, Some(r)) => r.max(1.0),
+        (None, None) => base.burst,
+    };
+    Limits {
+        rps: rps.or(base.rps),
+        burst,
+        concurrency: concurrency.or(base.concurrency),
+    }
 }
 
 /// Read the three variables. Unset or blank is off; a set value that is not a

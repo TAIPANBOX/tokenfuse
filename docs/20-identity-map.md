@@ -92,6 +92,16 @@ artifacts - passports, descriptors - are JSON already):
   not the reverse. Literal key ids only; a blank entry or one containing `*`
   refuses to load. Example: `{"key_id": "coordinator", "unit": "ops",
   "may_parent": ["worker-1", "worker-2"]}`.
+- `keys[].rps`, `keys[].burst`, `keys[].concurrency` (optional, added by #592) set the
+  rate (calls per second), the bucket size and the calls in flight for this key alone,
+  laid over `TOKENFUSE_KEY_RPS`, `TOKENFUSE_KEY_BURST` and `TOKENFUSE_KEY_CONCURRENCY`
+  (invariant 148). A field the entry omits inherits the gateway-wide value; a `rps` with
+  no `burst` gets a bucket of that rate, at least 1. A key with a limit of its own is
+  limited even when the gateway sets none, and every other key stays as it was. A value
+  that is not a number in range (`rps` above 0 and at most 1000000, `burst` from 1 to
+  1000000 and only beside an `rps`, `concurrency` a whole number from 1 to 1000000)
+  refuses to load, naming the key. A map without these fields reads exactly as before.
+  Example: `{"key_id": "operator", "unit": "ops", "rps": 50, "concurrency": 20}`.
 - `prefixes` is the fallback for traffic with no key: pure attribution, never
   a mismatch, because nothing is authenticated to check against.
 

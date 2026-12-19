@@ -1289,6 +1289,8 @@ async fn serve() {
     // falling back to "off", mirroring TOKENFUSE_CLIENT_KEYS above: a typo in
     // an env var must never silently disable what the operator believes is on.
     let identity_map = tokenfuse_gateway::identitymap::IdentityMap::from_env();
+    // #592: the limits a key's entry names for itself, laid over the gateway-wide ones below.
+    let key_limit_overrides = identity_map.key_limit_overrides();
     // Strict mode governs ONLY the key<->agent binding check; unit budgets
     // follow TOKENFUSE_MODE like every other budget. An unknown value exits
     // (same posture as an unusable map: refuse, never guess).
@@ -1463,6 +1465,13 @@ async fn serve() {
         );
     }
     state = state.with_key_limits(key_limits);
+    if !key_limit_overrides.is_empty() {
+        tracing::info!(
+            keys = key_limit_overrides.len(),
+            "per-key limits named in the identity map, laid over the gateway-wide ones"
+        );
+    }
+    state = state.with_key_overrides(key_limit_overrides);
 
     // Semantic cache: TOKENFUSE_CACHE = off | shadow | on. Default OFF since
     // invariant 63 (issue #319): SemanticCache::get's single global lock and

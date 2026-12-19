@@ -225,7 +225,6 @@ struct KeyBinding {
     shared: bool,
     /// The per-key limits the entry names (#592), read by
     /// [`IdentityMap::key_limit_overrides`].
-    #[allow(dead_code)] // scaffold: read from the next commit
     limits: KeyLimitSpec,
 }
 
@@ -575,6 +574,42 @@ impl IdentityMap {
                     )));
                 }
             }
+            // #592: a limit a key names for itself is a number the limiter can use;
+            // anything else refuses the map, naming the key and the field, as a bad
+            // gateway-wide value refuses to start (invariant 148).
+            if let Some(v) = k.rps {
+                if !(v.is_finite() && v > 0.0 && v <= 1_000_000.0) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has rps {v}, which must be a number of calls per \
+                         second above 0 and at most 1000000",
+                        k.key_id
+                    )));
+                }
+            }
+            if let Some(v) = k.burst {
+                if !(v.is_finite() && (1.0..=1_000_000.0).contains(&v)) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has burst {v}, which must be a number from 1 to \
+                         1000000",
+                        k.key_id
+                    )));
+                }
+                if k.rps.is_none() {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has a burst and no rps; a burst bounds a rate",
+                        k.key_id
+                    )));
+                }
+            }
+            if let Some(v) = k.concurrency {
+                if !(1..=1_000_000).contains(&v) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has concurrency {v}, which must be a whole number \
+                         from 1 to 1000000",
+                        k.key_id
+                    )));
+                }
+            }
             keys.insert(
                 k.key_id,
                 KeyBinding {
@@ -700,7 +735,13 @@ impl IdentityMap {
     /// value where the limiter is built.
     #[must_use]
     pub fn key_limit_overrides(&self) -> HashMap<String, KeyLimitSpec> {
-        HashMap::new()
+        self.keys
+            .iter()
+            .filter(|(_, b)| {
+                b.limits.rps.is_some() || b.limits.burst.is_some() || b.limits.concurrency.is_some()
+            })
+            .map(|(id, b)| (id.clone(), b.limits))
+            .collect()
     }
 
     /// The key ids whose entry says `"shared": true` (invariant 159), sorted.
