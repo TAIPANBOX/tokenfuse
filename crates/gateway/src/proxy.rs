@@ -645,6 +645,32 @@ pub(crate) async fn converse_rejections(resp: Response) -> Response {
 }
 
 /// A refusal of the Converse door, shaped as Bedrock shapes its own.
+/// Why the Converse door in `assume-role-per-agent` will not sign a call for
+/// `agent_id` (invariant 167), or `None` when it will: the agent is named and
+/// is bound to the credential, by an agent token or by the key's own
+/// identity-map entry under strict enforce.
+pub fn per_agent_refusal(
+    agent_id: &str,
+    token_admitted: bool,
+    strict: StrictMode,
+    key_names_its_agents: bool,
+) -> Option<&'static str> {
+    if agent_id.trim().is_empty() {
+        return Some(
+            "this door signs each call under the calling agent's own AWS role session, and \
+             the call names no agent: send x-fuse-agent-id, or a credential bound to one",
+        );
+    }
+    if token_admitted || (strict == StrictMode::Enforce && key_names_its_agents) {
+        return None;
+    }
+    Some(
+        "this door signs each call under the calling agent's own AWS role session, so the \
+         agent must be bound to the credential: an agent token, or a client key whose \
+         identity-map entry names its agents under TOKENFUSE_IDENTITY_STRICT=enforce",
+    )
+}
+
 fn converse_error_response(e: &crate::converse::ConverseError) -> Response {
     Response::builder()
         .status(StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_REQUEST))
@@ -2469,6 +2495,27 @@ async fn handle_call(
         }
     };
 
+    // Invariant 167: a door that signs each call under the calling agent's role
+    // session bills AWS as that agent, so the agent must be one the credential
+    // vouches for: an agent token's subject, or an agent a client key's own
+    // identity-map entry names under strict enforce. An agent id that is only
+    // a header, or a call that names none, is refused here, before anything
+    // is reserved.
+    if conv.is_some() && st.provider.signs_per_agent() {
+        if let Some(refusal) = per_agent_refusal(
+            &agent_id,
+            caller.agent.is_some(),
+            identity_strict,
+            st.identity
+                .key_binding(&key_id)
+                .is_some_and(|b| !b.agents.is_empty()),
+        ) {
+            return converse_error_response(&crate::converse::ConverseError::access_denied(
+                refusal,
+            ));
+        }
+    }
+
     // Invariant 50: one guard owns this call's reservations from here (the
     // unit half is held, or would have been) to its terminal transition, and
     // decides on `Drop` what each outcome is charged, rather than whoever
@@ -2846,11 +2893,31 @@ async fn handle_call(
     // otherwise (invariant 50): nothing between the guard's creation and
     // this line awaits except the run reserve itself, whose `Reservation`
     // is not in the guard's hands until `hold_run` above returns.
+    // Invariant 167: a call signed under the agent's role session also names the
+    // agent and its unit in `requestMetadata`, which Bedrock writes to its
+    // invocation log. The gateway's word replaces a caller's for these two keys.
+    let per_agent = conv.is_some() && st.provider.signs_per_agent();
+    if per_agent {
+        match crate::awsauth::with_request_metadata(&body, &agent_id, &unit) {
+            Ok(tagged) => body = Bytes::from(tagged),
+            Err(e) => {
+                // `guard` drops on this return: NotDispatched releases both halves.
+                return converse_error_response(&crate::converse::ConverseError::validation(e));
+            }
+        }
+    }
+
     guard.dispatching();
     let sent = match conv.as_ref() {
         Some(call) => {
             let path = crate::converse::upstream_path(call.route.operation, &parsed.model);
-            st.provider.send_at(&path, headers, body).await
+            if per_agent {
+                st.provider
+                    .send_at_as(&path, &agent_id, headers, body)
+                    .await
+            } else {
+                st.provider.send_at(&path, headers, body).await
+            }
         }
         None => st
             .provider

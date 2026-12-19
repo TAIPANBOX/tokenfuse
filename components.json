@@ -122,9 +122,29 @@
             "required": false,
             "default": "30"
           },
+          "TOKENFUSE_CONVERSE_AUTH": {
+            "required": false,
+            "default": "key"
+          },
+          "TOKENFUSE_CONVERSE_AWS_CREDENTIALS_FILE": {
+            "required": false
+          },
           "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS": {
             "required": false,
             "default": "4096"
+          },
+          "TOKENFUSE_CONVERSE_ROLE_ARN": {
+            "required": false
+          },
+          "TOKENFUSE_CONVERSE_SESSION_SECONDS": {
+            "required": false,
+            "default": "900"
+          },
+          "TOKENFUSE_CONVERSE_SIGNING_REGION": {
+            "required": false
+          },
+          "TOKENFUSE_CONVERSE_STS_ENDPOINT": {
+            "required": false
           },
           "TOKENFUSE_DATA_DIR": {
             "required": false

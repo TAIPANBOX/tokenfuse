@@ -1006,6 +1006,21 @@ async fn serve() {
     // The provider key the gateway holds for the upstream, if the operator gave one (invariant
     // 122). Refuses to start on a key file it cannot use.
     let upstream_key = upstream_key_from_env(upstream_url.is_some(), wire);
+    // Invariant 167: in place of that key, a role session per agent on the Converse door.
+    // Closed by default (`TOKENFUSE_CONVERSE_AUTH` unset is the key); set and unusable, or
+    // set beside a key file, it refuses to start.
+    let role_per_agent = match tokenfuse_gateway::awsauth::from_vars(
+        &|k| std::env::var(k).ok(),
+        wire == Wire::Converse,
+        upstream_url
+            .as_deref()
+            .and_then(|o| tokenfuse_gateway::converse::region_of_origin(o.trim()))
+            .as_deref(),
+        upstream_key.is_some(),
+    ) {
+        Ok(cfg) => cfg,
+        Err(e) => refuse_start(&e),
+    };
     // Invariant 158: the party that sells and invoices this gateway's upstream,
     // from its configuration (TOKENFUSE_UPSTREAM_PROVIDER, else the upstream's
     // host), later stamped on every trace row so the FOCUS export names AWS,
@@ -1062,15 +1077,30 @@ async fn serve() {
     let provider: Arc<dyn Provider> = match (upstream, allow_stub) {
         (Some(url), _) => {
             tracing::info!(%url, "forwarding to real upstream");
-            match upstream_key {
-                Some(key) => {
+            match (role_per_agent, upstream_key) {
+                (Some(cfg), _) => {
+                    tracing::info!(
+                        role = %cfg.role_arn,
+                        region = %cfg.region,
+                        sts = %cfg.sts_endpoint,
+                        "each Converse call is signed with SigV4 under the calling agent's own \
+                         session of this role (TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent); \
+                         base credentials read from TOKENFUSE_CONVERSE_AWS_CREDENTIALS_FILE"
+                    );
+                    let role = tokenfuse_gateway::awsauth::RolePerAgent::new(
+                        cfg,
+                        &tokenfuse_gateway::tls::Roots::Public,
+                    );
+                    Arc::new(HttpProvider::new(url).with_role_per_agent(Arc::new(role)))
+                }
+                (None, Some(key)) => {
                     tracing::info!(
                         "upstream provider key held by the gateway, sent as the {} header, read from TOKENFUSE_UPSTREAM_KEY_FILE",
                         key.header_name()
                     );
                     Arc::new(HttpProvider::new(url).with_upstream_key(key))
                 }
-                None => {
+                (None, None) => {
                     eprintln!(
                         "tokenfuse: WARNING ************************************************"
                     );
@@ -1182,10 +1212,14 @@ async fn serve() {
         if std::env::var("TOKENFUSE_UPSTREAM_KEY_FILE")
             .ok()
             .is_none_or(|f| f.trim().is_empty())
+            && !std::env::var(tokenfuse_gateway::awsauth::AUTH_VAR)
+                .ok()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("assume-role-per-agent"))
         {
             refuse_start(
-                "TOKENFUSE_WIRE=converse needs TOKENFUSE_UPSTREAM_KEY_FILE: the gateway holds the \
-                 Bedrock key and a caller's own AWS credential is never forwarded",
+                "TOKENFUSE_WIRE=converse needs TOKENFUSE_UPSTREAM_KEY_FILE, or \
+                 TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent: the gateway holds the Bedrock \
+                 credential and a caller's own AWS credential is never forwarded",
             );
         }
         if let Err(e) = tokenfuse_gateway::converse::check_upstream_origin(origin.trim()) {

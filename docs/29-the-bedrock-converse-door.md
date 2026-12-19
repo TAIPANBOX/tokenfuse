@@ -696,3 +696,24 @@ differs, and the build is what is true.
   `topP` and `maxTokens` unset, and may write well over 65,000 tokens (up to
   128,000). The door then adds no `maxTokens` and reserves 128,000.
 - The provider client of a loopback (plain http) endpoint ignores the system proxy.
+
+## 16. A role session per agent (tokenfuse#593, invariant 167)
+
+The first version of this door sent one Bedrock API key for every agent, so
+AWS cost data could not tell the agents behind one gateway apart. The second
+option of tokenfuse#593 is built: `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent`.
+
+| step | what happens |
+|---|---|
+| startup | the role ARN, the base credential file, the region and the STS origin are checked; anything missing or unusable exits 2 |
+| a call | the door resolves the agent as on every door; it must be bound to the credential (an agent token, or a key the identity map binds to its agents under strict enforce), and none, or one named only by a header, is a 403 before anything is reserved |
+| the session | `session_name(agent_id)` is asked of STS `AssumeRole` once and held until a minute before it ends |
+| the request | `requestMetadata.agent` and `.team` are set by the gateway, then the call is signed with SigV4 under the session |
+| AWS | CloudTrail records the `AssumeRole` and the call under `assumed-role/<role>/<session>`; CUR 2.0 carries the same principal per line |
+
+The option-1 static key stays the default and is unchanged. The IAM objects an
+operator creates: one role whose trust policy lets the gateway's base principal
+call `sts:AssumeRole`, and whose policy allows `bedrock:InvokeModel` and
+`bedrock:InvokeModelWithResponseStream` on the models the door serves (the
+Converse operations are authorised by those two actions).
+

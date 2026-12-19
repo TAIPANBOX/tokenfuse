@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.34.0-brightgreen)
-![tests](https://img.shields.io/badge/tests-3186-brightgreen)
+![tests](https://img.shields.io/badge/tests-3206-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -422,6 +422,7 @@ export AWS_REGION=eu-central-1
 - **Release.** Added in v1.33.0.
 - **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
 - **No semantic cache on this wire.** A cached answer is never served here.
+- **Who AWS bills: one key, or a role session per agent.** By default the door sends one Bedrock API key (`TOKENFUSE_UPSTREAM_KEY_FILE`), so every agent behind it bills as the one principal behind that key. With `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent` the gateway holds base AWS credentials instead, asks STS for a session of one role per agent, and signs each call with SigV4 under it. The session name comes from the agent id the door resolved (`agent://acme.example/routers/flint` becomes `acme.example+routers+flint`), so CUR 2.0's `line_item_iam_principal` reads `assumed-role/<role>/<session>` per agent, and the call's `requestMetadata` carries `agent` and `team` (the unit) for the invocation log. The agent must be bound to the credential (an agent token, or a client key the identity map binds to its agents under `TOKENFUSE_IDENTITY_STRICT=enforce`); a call that names no agent, or names one only by a header, is refused `403`. New after v1.34.0 (tokenfuse#593).
 
 ### Step 3. Give a run a budget
 
@@ -862,7 +863,13 @@ Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v
 | `TOKENFUSE_KEY_BURST` | the rate, at least 1 | The most calls a caller's bucket holds at once; needs `TOKENFUSE_KEY_RPS`. |
 | `TOKENFUSE_KEY_CONCURRENCY` | unset (off) | Calls in flight per caller, counted until the answer, streamed or not, has gone out; over it the call is refused `429`. |
 | `TOKENFUSE_MAX_BODY_BYTES` | `16777216` (16 MiB) | The most request-body bytes the gateway accepts; a larger body is refused. A value that is not a number is ignored. |
-| `TOKENFUSE_WIRE` | inferred from `TOKENFUSE_UPSTREAM`'s path, else `anthropic` | Which front door this process serves: `anthropic`, `openai` or `converse`. `converse` (Amazon Bedrock's Converse API) is never inferred and needs `TOKENFUSE_UPSTREAM` (the `bedrock-runtime` origin over HTTPS) and `TOKENFUSE_UPSTREAM_KEY_FILE`; without them the process exits 2. |
+| `TOKENFUSE_WIRE` | inferred from `TOKENFUSE_UPSTREAM`'s path, else `anthropic` | Which front door this process serves: `anthropic`, `openai` or `converse`. `converse` (Amazon Bedrock's Converse API) is never inferred and needs `TOKENFUSE_UPSTREAM` (the `bedrock-runtime` origin over HTTPS) and `TOKENFUSE_UPSTREAM_KEY_FILE` or `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent`; without them the process exits 2. |
+| `TOKENFUSE_CONVERSE_AUTH` | `key` | Which AWS principal the Converse door bills as: `key` sends `TOKENFUSE_UPSTREAM_KEY_FILE` for every agent; `assume-role-per-agent` signs each call with SigV4 under the calling agent's own session of `TOKENFUSE_CONVERSE_ROLE_ARN` (invariant 167), and refuses to start beside a key file. Any other word exits 2. |
+| `TOKENFUSE_CONVERSE_ROLE_ARN` | unset | The IAM role every agent's session assumes; required in `assume-role-per-agent`, refused in `key`. |
+| `TOKENFUSE_CONVERSE_AWS_CREDENTIALS_FILE` | unset | The gateway's base AWS credentials for STS, in the JSON shape `aws configure export-credentials` prints (`AccessKeyId`, `SecretAccessKey`, optional `SessionToken`); read again at every STS call, so a rotated file is used at once. Required in `assume-role-per-agent`. |
+| `TOKENFUSE_CONVERSE_STS_ENDPOINT` | `https://sts.<region>.amazonaws.com` | The STS origin to ask; https, or plain http only to a loopback host. |
+| `TOKENFUSE_CONVERSE_SIGNING_REGION` | the region of `TOKENFUSE_UPSTREAM` | The region SigV4 signs for; needed when the upstream is not a `bedrock-runtime.<region>.amazonaws.com` origin. |
+| `TOKENFUSE_CONVERSE_SESSION_SECONDS` | `900` | The life of each role session asked of STS, 900 to 3600; a session is used until a minute before it ends. |
 | `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` | `4096` | The `maxTokens` the Converse door writes into a request that names none, and reserves for; a caller's own is never changed. A value that is not a whole number from 1 to 1,000,000 refuses to start. |
 | `TOKENFUSE_AGENT_ID_MODE` | `off` | What to do with an `agent_id` the agent-event envelope would reject: `off` records and counts it, `warn` also logs a warning naming it, `enforce` refuses the request with `400` before it reaches a provider. Any other value exits at startup. |
 | `TOKENFUSE_WASM_POLICY` | unset ⇒ no WASM policy | Path to a WASM policy file. Only a binary built with `--features wasm` reads it, and the default release build is not one. |
