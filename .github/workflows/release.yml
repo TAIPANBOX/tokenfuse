@@ -40,6 +40,7 @@ on:
   # `apt-get update --snapshot` line, and no run before a tag could have shown
   # it. A workflow that only runs on a tag is tested by the tag, which is the
   # one moment nothing may fail.
+  # (probe: builds the binaries of main for the tokenfuse#593 live run; not for merge)
   pull_request:
     paths: [".github/workflows/release.yml"]
 
