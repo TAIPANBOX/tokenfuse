@@ -1254,6 +1254,41 @@ impl AppState {
         self
     }
 
+    /// Lay the limits a key's identity-map entry names for itself over the
+    /// gateway-wide ones (#592), keyed by key id. With no gateway-wide limit set,
+    /// a key that names one is limited alone and every other key stays unlimited.
+    /// Call after [`Self::with_key_limits`]. Chainable.
+    pub fn with_key_overrides(
+        mut self,
+        specs: std::collections::HashMap<String, crate::identitymap::KeyLimitSpec>,
+    ) -> Self {
+        if specs.is_empty() {
+            return self;
+        }
+        let base =
+            self.key_limits
+                .as_ref()
+                .map(|l| l.limits())
+                .unwrap_or(crate::ratelimit::Limits {
+                    rps: None,
+                    burst: 1.0,
+                    concurrency: None,
+                });
+        let overrides = specs
+            .into_iter()
+            .map(|(id, s)| {
+                (
+                    format!("key:{id}"),
+                    crate::ratelimit::compose(base, s.rps, s.burst, s.concurrency),
+                )
+            })
+            .collect();
+        self.key_limits = Some(crate::ratelimit::KeyLimiter::with_overrides(
+            base, overrides,
+        ));
+        self
+    }
+
     pub fn with_admin_gate(mut self, gate: AdminGate) -> Self {
         self.admin_gate = gate;
         self

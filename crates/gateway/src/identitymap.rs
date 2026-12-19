@@ -223,6 +223,17 @@ struct KeyBinding {
     /// Invariant 159: the map said `"shared": true`, so the entry may speak as
     /// more than one agent. Read by [`IdentityMap::shared_key_ids`] only.
     shared: bool,
+    /// The per-key limits the entry names (#592), read by
+    /// [`IdentityMap::key_limit_overrides`].
+    limits: KeyLimitSpec,
+}
+
+/// The limits one `keys[]` entry names for itself (#592); `None` is "inherit".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyLimitSpec {
+    pub rps: Option<f64>,
+    pub burst: Option<f64>,
+    pub concurrency: Option<u32>,
 }
 
 /// A `prefixes[]` entry, resolved.
@@ -418,6 +429,15 @@ struct WireKey {
     /// any agent it names.
     #[serde(default)]
     shared: bool,
+    /// Per-key limits (#592): calls per second, bucket size and calls in
+    /// flight for this key alone. Absent on every older map, which is "the
+    /// gateway-wide value", so an old map reads exactly as before.
+    #[serde(default)]
+    rps: Option<f64>,
+    #[serde(default)]
+    burst: Option<f64>,
+    #[serde(default)]
+    concurrency: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -554,6 +574,42 @@ impl IdentityMap {
                     )));
                 }
             }
+            // #592: a limit a key names for itself is a number the limiter can use;
+            // anything else refuses the map, naming the key and the field, as a bad
+            // gateway-wide value refuses to start (invariant 148).
+            if let Some(v) = k.rps {
+                if !(v.is_finite() && v > 0.0 && v <= 1_000_000.0) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has rps {v}, which must be a number of calls per \
+                         second above 0 and at most 1000000",
+                        k.key_id
+                    )));
+                }
+            }
+            if let Some(v) = k.burst {
+                if !(v.is_finite() && (1.0..=1_000_000.0).contains(&v)) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has burst {v}, which must be a number from 1 to \
+                         1000000",
+                        k.key_id
+                    )));
+                }
+                if k.rps.is_none() {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has a burst and no rps; a burst bounds a rate",
+                        k.key_id
+                    )));
+                }
+            }
+            if let Some(v) = k.concurrency {
+                if !(1..=1_000_000).contains(&v) {
+                    return Err(LoadError::Invalid(format!(
+                        "keys[].key_id {:?} has concurrency {v}, which must be a whole number \
+                         from 1 to 1000000",
+                        k.key_id
+                    )));
+                }
+            }
             keys.insert(
                 k.key_id,
                 KeyBinding {
@@ -562,6 +618,11 @@ impl IdentityMap {
                     created,
                     may_parent: k.may_parent,
                     shared: k.shared,
+                    limits: KeyLimitSpec {
+                        rps: k.rps,
+                        burst: k.burst,
+                        concurrency: k.concurrency,
+                    },
                 },
             );
         }
@@ -667,6 +728,20 @@ impl IdentityMap {
             ));
         }
         out
+    }
+
+    /// The per-key limits the map names, by key id, for the keys that name any
+    /// (#592). A field a key omits is `None` here and inherits the gateway-wide
+    /// value where the limiter is built.
+    #[must_use]
+    pub fn key_limit_overrides(&self) -> HashMap<String, KeyLimitSpec> {
+        self.keys
+            .iter()
+            .filter(|(_, b)| {
+                b.limits.rps.is_some() || b.limits.burst.is_some() || b.limits.concurrency.is_some()
+            })
+            .map(|(id, b)| (id.clone(), b.limits))
+            .collect()
     }
 
     /// The key ids whose entry says `"shared": true` (invariant 159), sorted.
@@ -1941,6 +2016,97 @@ mod tests {
     fn the_map_the_launchers_minted_on_2026_12_10_is_refused() {
         match IdentityMap::parse(SHARED_AGENTS_KEY) {
             Err(LoadError::Invalid(msg)) => assert!(msg.contains("agents"), "{msg}"),
+            other => panic!("expected LoadError::Invalid, got {other:?}"),
+        }
+    }
+
+    const LIMITED_KEYS: &str = r#"{"units": [{"id": "agents"}],
+        "keys": [
+          {"key_id": "operator", "unit": "agents", "agents": ["agent://acme.example/op"],
+           "rps": 50, "burst": 100, "concurrency": 20},
+          {"key_id": "leaky", "unit": "agents", "agents": ["agent://acme.example/leaky"],
+           "rps": 0.5},
+          {"key_id": "plain", "unit": "agents", "agents": ["agent://acme.example/plain"]}
+        ]}"#;
+
+    #[test]
+    fn a_key_names_its_own_limits_and_one_that_names_none_inherits() {
+        let map = IdentityMap::parse(LIMITED_KEYS).expect("the limits load");
+        let got = map.key_limit_overrides();
+        assert_eq!(
+            got.get("operator"),
+            Some(&KeyLimitSpec {
+                rps: Some(50.0),
+                burst: Some(100.0),
+                concurrency: Some(20)
+            })
+        );
+        assert_eq!(
+            got.get("leaky"),
+            Some(&KeyLimitSpec {
+                rps: Some(0.5),
+                burst: None,
+                concurrency: None
+            })
+        );
+        assert!(
+            !got.contains_key("plain"),
+            "a key naming no limit has no entry"
+        );
+    }
+
+    #[test]
+    fn a_map_written_before_per_key_limits_reads_as_before() {
+        let map = IdentityMap::parse(
+            SHARED_AGENTS_KEY
+                .replacen(
+                    r#""unit": "agents","#,
+                    r#""unit": "agents", "shared": true,"#,
+                    1,
+                )
+                .as_str(),
+        )
+        .expect("loads");
+        assert!(map.key_limit_overrides().is_empty());
+    }
+
+    #[test]
+    fn an_unusable_per_key_limit_refuses_the_map_naming_the_key() {
+        for (field, value) in [
+            ("rps", "0"),
+            ("rps", "-1"),
+            ("rps", "2000000"),
+            ("burst", "0.5"),
+            ("burst", "2000000"),
+            ("concurrency", "0"),
+            ("concurrency", "2000000"),
+        ] {
+            let raw = format!(
+                r#"{{"units": [{{"id": "agents"}}],
+                "keys": [{{"key_id": "k1", "unit": "agents",
+                "agents": ["agent://acme.example/a"], "{field}": {value}}}]}}"#
+            );
+            match IdentityMap::parse(&raw) {
+                Err(LoadError::Invalid(msg)) => {
+                    assert!(
+                        msg.contains("k1") && msg.contains(field),
+                        "{field}={value}: {msg}"
+                    )
+                }
+                other => panic!("{field}={value}: expected LoadError::Invalid, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_burst_with_no_rate_on_the_key_is_refused() {
+        let raw = r#"{"units": [{"id": "agents"}],
+            "keys": [{"key_id": "k1", "unit": "agents",
+            "agents": ["agent://acme.example/a"], "burst": 5}]}"#;
+        match IdentityMap::parse(raw) {
+            Err(LoadError::Invalid(msg)) => {
+                assert!(msg.contains("k1") && msg.contains("burst"), "{msg}")
+            }
             other => panic!("expected LoadError::Invalid, got {other:?}"),
         }
     }
