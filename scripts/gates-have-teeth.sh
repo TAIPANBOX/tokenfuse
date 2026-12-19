@@ -3844,12 +3844,12 @@ run_case "per-agent: the door sends a per-agent call unsigned" fail \
 
 run_case "per-agent: a call that names no agent is not refused at the door" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "    if agent_id.trim().is_empty() {\n        return Some(\n", "    if false {\n        return Some(\n")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if agent_id.trim().is_empty() {\n        return Some(\n", "    if agent_id.trim().is_empty() && false {\n        return Some(\n")')" \
 	"a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent ... FAILED"
 
 run_case "per-agent: an agent named only by a header is signed for" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::an_agent_named_only_by_a_header_is_never_signed_for" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "if token_admitted || (strict == StrictMode::Enforce && key_names_its_agents) {", "if true {")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if token_admitted || (strict == StrictMode::Enforce && key_names_its_agents) {", "if token_admitted || strict == StrictMode::Enforce || key_names_its_agents || !agent_id.is_empty() {")')" \
 	"an_agent_named_only_by_a_header_is_never_signed_for ... FAILED"
 
 run_case "per-agent: the caller's requestMetadata agent is kept" fail \
@@ -3878,9 +3878,9 @@ run_case "per-agent: the model id path is signed encoded once" fail \
 	"the_model_ids_colon_is_signed_encoded_twice ... FAILED"
 
 run_case "per-agent: two agent ids map to one session name" fail \
-	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::session_names_are_valid_and_distinct_across_a_sweep" \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::an_agent_id_becomes_a_readable_session_name" \
 	"$(py 'edit("crates/gateway/src/awsauth.rs", "            b\x27/\x27 => out.push(\x27+\x27),", "            b\x27/\x27 | b\x27+\x27 => out.push(\x27+\x27),")')" \
-	"session_names_are_valid_and_distinct_across_a_sweep ... FAILED"
+	"an_agent_id_becomes_a_readable_session_name ... FAILED"
 
 run_case "converse: the settlement ignores the last metadata" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::usage_is_the_largest_metadata_in_the_stream" \

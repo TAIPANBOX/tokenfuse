@@ -953,6 +953,8 @@ mod tests {
         assert_eq!(session_name("flint"), "@flint");
         assert_eq!(session_name("agent://a=b"), "a=3Db");
         assert_eq!(session_name("agent://x@y"), "x=40y");
+        // `/` and `+` are two agents, never one session.
+        assert_ne!(session_name("agent://a/b"), session_name("agent://a+b"));
     }
 
     #[test]
