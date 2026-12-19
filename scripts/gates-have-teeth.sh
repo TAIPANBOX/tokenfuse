@@ -2836,6 +2836,11 @@ run_case "upstream-key: the copy loop never skips the caller's credential" fail 
 	"$(py 'edit("crates/gateway/src/provider.rs", "if self.upstream_key.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {", "if false && self.upstream_key.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {")')" \
 	"no longer skips the caller"
 
+run_case "upstream-key: the copy loop forwards the caller's credential beside a per-agent signature" fail \
+	"./scripts/upstream-key-is-never-forwarded.sh" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "if self.role_per_agent.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {", "if false && PROVIDER_CREDENTIAL_HEADERS.contains(name) {")')" \
+	"when the gateway signs per agent"
+
 run_case "upstream-key: the gateway's own key is not sent upstream" fail \
 	"./scripts/upstream-key-is-never-forwarded.sh" \
 	"$(py 'edit("crates/gateway/src/provider.rs", "let (name, value) = key.header();", "let (name, value) = (\"x-api-key\", String::new());")')" \
@@ -3825,6 +3830,53 @@ run_case "loops: the binary ships growth with no floor" fail \
 # names the test that must fail, so a fault that breaks something else is WRONG REASON and
 # not a pass. The first nineteen follow the order of docs/29 section 11; docs/29 section 14
 # names the faults of section 11 that have no case and why.
+# --- invariant 167: a role session per agent on the Converse door, named mutants (T3) ---
+
+run_case "per-agent: every agent signs under one shared session" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::two_agents_behind_one_gateway_sign_as_two_principals" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "let session = crate::awsauth::session_name(agent_id);", "let session = crate::awsauth::session_name(\"agent://shared\");")')" \
+	"two_agents_behind_one_gateway_sign_as_two_principals ... FAILED"
+
+run_case "per-agent: the door sends a per-agent call unsigned" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::two_agents_behind_one_gateway_sign_as_two_principals" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", ".send_at_as(&path, &agent_id, headers, body)\n", ".send_at(&path, headers, body)\n")')" \
+	"two_agents_behind_one_gateway_sign_as_two_principals ... FAILED"
+
+run_case "per-agent: a call that names no agent is not refused at the door" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if conv.is_some() && st.provider.signs_per_agent() && agent_id.trim().is_empty() {", "if false && agent_id.trim().is_empty() {")')" \
+	"a_call_that_names_no_agent_is_refused_before_anything_is_reserved_or_sent ... FAILED"
+
+run_case "per-agent: the caller's requestMetadata agent is kept" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::request_metadata_carries_the_gateways_agent_and_team" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "    meta.insert(\n        \"agent\".to_string(),\n        serde_json::Value::String(metadata_value(agent_id)),\n    );", "    meta.entry(\"agent\".to_string())\n        .or_insert(serde_json::Value::String(metadata_value(agent_id)));")')" \
+	"request_metadata_carries_the_gateways_agent_and_team ... FAILED"
+
+run_case "per-agent: an agent's session is asked of STS on every call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::an_agents_session_is_held_and_not_asked_for_again" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "if h.until > now.saturating_add(REFRESH_MARGIN_SECS) {", "if false && h.until > now.saturating_add(REFRESH_MARGIN_SECS) {")')" \
+	"an_agents_session_is_held_and_not_asked_for_again ... FAILED"
+
+run_case "per-agent: a key file is accepted beside the per-agent role" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::the_mode_is_closed_by_default_and_every_fault_refuses" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "    if key_file_set {", "    if false && key_file_set {")')" \
+	"the_mode_is_closed_by_default_and_every_fault_refuses ... FAILED"
+
+run_case "per-agent: the session token is sent but not signed" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::a_session_credential_signs_its_token_and_sends_it" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "        headers.push((\"x-amz-security-token\".to_string(), t.to_string()));", "        let _ = t;")')" \
+	"a_session_credential_signs_its_token_and_sends_it ... FAILED"
+
+run_case "per-agent: the model id path is signed encoded once" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::the_model_ids_colon_is_signed_encoded_twice" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "    uri_encode(url.path(), true)\n}", "    url.path().to_string()\n}")')" \
+	"the_model_ids_colon_is_signed_encoded_twice ... FAILED"
+
+run_case "per-agent: two agent ids map to one session name" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact awsauth::tests::session_names_are_valid_and_distinct_across_a_sweep" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "            b\x27/\x27 => out.push(\x27+\x27),", "            b\x27/\x27 | b\x27+\x27 => out.push(\x27+\x27),")')" \
+	"session_names_are_valid_and_distinct_across_a_sweep ... FAILED"
+
 run_case "converse: the settlement ignores the last metadata" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::usage_is_the_largest_metadata_in_the_stream" \
 	"$(py 'edit("crates/gateway/src/provider.rs", "        if let Some(u) = crate::converse::event_usage(kind, &payload) {\n            self.seen_usage = true;", "        if let Some(u) = crate::converse::event_usage(kind, &payload).filter(|_| !self.seen_usage) {\n            self.seen_usage = true;")')" \

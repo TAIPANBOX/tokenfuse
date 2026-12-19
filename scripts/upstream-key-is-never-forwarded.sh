@@ -75,6 +75,16 @@ if ! grep -qF -- "$guard" <<<"$send_body"; then
 	fail=1
 fi
 
+# The same skip when the door signs per agent (invariant 167): the gateway then
+# holds a role, not a key, and the caller's credential must not ride beside the
+# signature.
+role_guard='if self.role_per_agent.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {'
+if ! grep -qF -- "$role_guard" <<<"$send_body"; then
+	printf 'FAIL: the copy loop in HttpProvider::dispatch no longer skips the caller'\''s provider credential when the gateway signs per agent.\n'
+	printf '      expected, inside dispatch: %s\n' "$role_guard"
+	fail=1
+fi
+
 if ! grep -qF -- 'if let Some(key) = &self.upstream_key {' <<<"$send_body"; then
 	printf 'FAIL: HttpProvider::dispatch no longer sends the gateway'\''s own key from self.upstream_key.\n'
 	fail=1

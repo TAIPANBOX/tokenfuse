@@ -142,6 +142,25 @@ pub trait Provider: Send + Sync {
     fn forwards_caller_credential(&self) -> bool {
         false
     }
+
+    /// Whether this provider signs each call under a role session of the agent that made it
+    /// (invariant 167). Only an `HttpProvider` given a [`crate::awsauth::RolePerAgent`] does.
+    fn signs_per_agent(&self) -> bool {
+        false
+    }
+
+    /// [`Provider::send_at`] on behalf of `agent_id`. The default ignores the agent; a
+    /// provider that [`signs_per_agent`](Provider::signs_per_agent) signs under its role session.
+    async fn send_at_as(
+        &self,
+        path: &str,
+        agent_id: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<Relayed, ProviderError> {
+        let _ = agent_id;
+        self.send_at(path, headers, body).await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1193,6 +1212,8 @@ pub struct HttpProvider {
     endpoint: String,
     /// The provider key this gateway holds for the upstream, when it is brokered (invariant 122).
     upstream_key: Option<UpstreamKey>,
+    /// A role session per agent, signing each Converse call with SigV4 (invariant 167).
+    role_per_agent: Option<Arc<crate::awsauth::RolePerAgent>>,
 }
 
 impl HttpProvider {
@@ -1201,6 +1222,19 @@ impl HttpProvider {
     pub fn with_upstream_key(mut self, key: UpstreamKey) -> HttpProvider {
         self.upstream_key = Some(key);
         self
+    }
+
+    /// Signs every Converse call under the calling agent's role session (invariant 167), in
+    /// place of a static key: the gateway holds the credential, and forwards none of the
+    /// caller's.
+    pub fn with_role_per_agent(mut self, role: Arc<crate::awsauth::RolePerAgent>) -> HttpProvider {
+        self.role_per_agent = Some(role);
+        self
+    }
+
+    /// Whether the gateway holds the upstream credential, a key or a role.
+    fn holds_credential(&self) -> bool {
+        self.upstream_key.is_some() || self.role_per_agent.is_some()
     }
 
     pub fn new(endpoint: impl Into<String>) -> Self {
@@ -1246,6 +1280,7 @@ impl HttpProvider {
             client,
             endpoint,
             upstream_key: None,
+            role_per_agent: None,
         }
     }
 }
@@ -1253,11 +1288,15 @@ impl HttpProvider {
 #[async_trait]
 impl Provider for HttpProvider {
     fn brokers_key(&self) -> bool {
-        self.upstream_key.is_some()
+        self.holds_credential()
     }
 
     fn forwards_caller_credential(&self) -> bool {
-        self.upstream_key.is_none()
+        !self.holds_credential()
+    }
+
+    fn signs_per_agent(&self) -> bool {
+        self.role_per_agent.is_some()
     }
 
     async fn send(
@@ -1265,7 +1304,7 @@ impl Provider for HttpProvider {
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<ProviderResponse, ProviderError> {
-        self.dispatch(&self.endpoint, headers, body, false)
+        self.dispatch(&self.endpoint, headers, body, false, None)
             .await
             .map(|r| r.response)
     }
@@ -1280,6 +1319,13 @@ impl Provider for HttpProvider {
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
+        if self.role_per_agent.is_some() {
+            // A signed call needs the agent it is signed for; one that names none is not
+            // sent under anybody's session.
+            return Err(ProviderError::NotSent(
+                "the door signs per agent and the call names no agent".to_string(),
+            ));
+        }
         if self.upstream_key.is_some() && !https_or_loopback(&self.endpoint) {
             return Err(ProviderError::NotSent(
                 "the upstream is plain http to a host that is not loopback, and the gateway \
@@ -1288,7 +1334,42 @@ impl Provider for HttpProvider {
             ));
         }
         let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
-        self.dispatch(&url, headers, body, true).await
+        self.dispatch(&url, headers, body, true, None).await
+    }
+
+    /// The Converse door's send under `agent_id`'s role session (invariant 167): the
+    /// session is asked of STS (or held), and the call is signed with SigV4 for it. A
+    /// session STS will not give is `NotSent`: no byte went to Bedrock.
+    async fn send_at_as(
+        &self,
+        path: &str,
+        agent_id: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<Relayed, ProviderError> {
+        let Some(role) = self.role_per_agent.as_ref() else {
+            return self.send_at(path, headers, body).await;
+        };
+        if agent_id.trim().is_empty() {
+            return Err(ProviderError::NotSent(
+                "the door signs per agent and the call names no agent".to_string(),
+            ));
+        }
+        if !https_or_loopback(&self.endpoint) {
+            return Err(ProviderError::NotSent(
+                "the upstream is plain http to a host that is not loopback, and the gateway \
+                 signs for it"
+                    .to_string(),
+            ));
+        }
+        let session = crate::awsauth::session_name(agent_id);
+        let creds = role
+            .credentials_for(&session)
+            .await
+            .map_err(|e| ProviderError::NotSent(format!("no role session for {session}: {e}")))?;
+        let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
+        self.dispatch(&url, headers, body, true, Some((role.as_ref(), &creds)))
+            .await
     }
 }
 
@@ -1328,12 +1409,17 @@ impl HttpProvider {
         headers: HeaderMap,
         body: Bytes,
         converse: bool,
+        signer: Option<(&crate::awsauth::RolePerAgent, &crate::awsauth::Credentials)>,
     ) -> Result<Relayed, ProviderError> {
         let mut req = self.client.post(url).body(body.to_vec());
         for name in FORWARD_HEADERS {
             // Brokered (invariant 122): the caller's own provider credential never leaves, and
             // the gateway's key is sent below instead.
             if self.upstream_key.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {
+                continue;
+            }
+            // Signed per agent (invariant 167): the same, and the signature goes in below.
+            if self.role_per_agent.is_some() && PROVIDER_CREDENTIAL_HEADERS.contains(name) {
                 continue;
             }
             if let Some(v) = headers.get(*name) {
@@ -1361,9 +1447,36 @@ impl HttpProvider {
         }
 
         // Building is proof that no bytes were dispatched.
-        let request = req
+        let mut request = req
             .build()
             .map_err(|e| ProviderError::NotSent(e.to_string()))?;
+        // Signed last, over the request as it will go out (invariant 167).
+        if let Some((role, creds)) = signer {
+            let content_type = request
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
+            let stamp = crate::awsauth::amz_date(role.now());
+            let signed = crate::awsauth::sign(
+                &crate::awsauth::SignInput {
+                    method: "POST",
+                    url: request.url(),
+                    headers: &[("content-type", content_type.as_str())],
+                    body: &body,
+                    region: role.region(),
+                    service: "bedrock",
+                    amz_date: &stamp,
+                },
+                creds,
+            );
+            for (name, value) in signed {
+                let value = reqwest::header::HeaderValue::from_str(&value)
+                    .map_err(|e| ProviderError::NotSent(format!("a signed header: {e}")))?;
+                request.headers_mut().insert(name, value);
+            }
+        }
         // Redirects are not followed, so a connect error here is the only
         // hop's handshake failing and the request never left. Anything after
         // the connection existed (a reset or EOF after the POST was written,
