@@ -1731,6 +1731,17 @@ mod tests {
             .collect()
     }
 
+    /// The lines of THIS sink: tests that hold no log lock share the capture, so a
+    /// count of transition lines is taken only over the lines naming this test's
+    /// own control plane address.
+    fn lines_of<'a>(log: &'a str, level: &str, needle: &str, base: &str) -> Vec<&'a str> {
+        let own = format!("{base}/");
+        lines_at(log, level, needle)
+            .into_iter()
+            .filter(|l| l.contains(&own))
+            .collect()
+    }
+
     // --- the stub control plane -------------------------------------------
 
     /// Answers `/v1/ingest` with `statuses` in order, repeating the last one
@@ -2227,7 +2238,7 @@ mod tests {
         clear_log();
 
         let (base, toggle) = toggle_control_plane(Plane::Down).await;
-        let sink = CloudSink::new(base, "k");
+        let sink = CloudSink::new(base.clone(), "k");
 
         let mut expected = Vec::new();
         for i in 1..=20 {
@@ -2256,7 +2267,7 @@ mod tests {
         })
         .await;
         assert_eq!(
-            lines_at(&log_text(), "WARN", QUEUED).len(),
+            lines_of(&log_text(), "WARN", QUEUED, &base).len(),
             1,
             "{}",
             log_text()
@@ -2290,14 +2301,14 @@ mod tests {
         clear_log();
 
         let (base, toggle) = toggle_control_plane(Plane::Down).await;
-        let sink = CloudSink::new(base, "k");
+        let sink = CloudSink::new(base.clone(), "k");
 
         for i in 1..=20 {
             sink.record(record_named(&format!("t1-{i:02}")));
         }
         sink.flush();
         wait_for("the first batch to queue", || sink.queued() == 20).await;
-        assert_eq!(lines_at(&log_text(), "WARN", QUEUED).len(), 1);
+        assert_eq!(lines_of(&log_text(), "WARN", QUEUED, &base).len(), 1);
 
         // Wait for each attempt to actually finish (the debug line count to
         // grow) before pushing the next: two flushes fired back to back with
@@ -2316,7 +2327,7 @@ mod tests {
             })
             .await;
         }
-        assert_eq!(lines_at(&log_text(), "WARN", QUEUED).len(), 1);
+        assert_eq!(lines_of(&log_text(), "WARN", QUEUED, &base).len(), 1);
 
         toggle.set(Plane::Up);
         flush_when_idle(&sink).await;
@@ -2333,7 +2344,7 @@ mod tests {
                 == 4
         })
         .await;
-        assert_eq!(lines_at(&log_text(), "WARN", QUEUED).len(), 2);
+        assert_eq!(lines_of(&log_text(), "WARN", QUEUED, &base).len(), 2);
     }
 
     /// A full queue drops the oldest records, and says so once, at the real
