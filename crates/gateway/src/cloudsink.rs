@@ -1736,7 +1736,10 @@ mod tests {
     /// own control plane address.
     fn lines_of<'a>(log: &'a str, level: &str, needle: &str, base: &str) -> Vec<&'a str> {
         let own = format!("{base}/");
-        lines_at(log, level, needle).into_iter().filter(|l| l.contains(&own)).collect()
+        lines_at(log, level, needle)
+            .into_iter()
+            .filter(|l| l.contains(&own))
+            .collect()
     }
 
     // --- the stub control plane -------------------------------------------
