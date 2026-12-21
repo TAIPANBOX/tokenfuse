@@ -20,8 +20,10 @@ use tokenfuse_core::{
 const RUNS: [&str; 5] = ["a", "b", "c", "d", "h"];
 /// Parents a run may declare: the runs above and one that is never opened.
 const PARENTS: [&str; 5] = ["a", "b", "c", "d", "ghost"];
-/// Values at the far end of a counter, and the largest one a restore takes back.
-const EDGES: [u64; 4] = [u64::MAX, u64::MAX - 1, u64::MAX / 2 + 1, u64::MAX / 2];
+/// The largest id or generation a restore takes back, the model's own statement of the rule.
+const LARGEST_TAKEN: u64 = u64::MAX / 2;
+/// Values at the far end of a counter, and both sides of the rule above.
+const EDGES: [u64; 4] = [u64::MAX, u64::MAX - 1, LARGEST_TAKEN + 1, LARGEST_TAKEN];
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -178,7 +180,7 @@ fn kind(e: &BudgetError) -> Result<Refusal, String> {
         BudgetError::UnknownParent { .. } => Ok(Refusal::UnknownParent),
         BudgetError::RunClosed { .. } => Ok(Refusal::Closed),
         BudgetError::Exceeded { run_id, .. } => Ok(Refusal::Exceeded(run_id.clone())),
-        BudgetError::ChainTooDeep { .. } => Err(format!("a chain of six runs is too deep: {e}")),
+        BudgetError::ChainTooDeep { .. } => Err(format!("no chain here is that deep: {e}")),
     }
 }
 
@@ -195,6 +197,7 @@ struct Reached {
     restored: u64,
     hostile_refused: u64,
     hostile_taken: u64,
+    own_refused: u64,
 }
 
 #[derive(Default)]
@@ -373,6 +376,13 @@ fn open(
     let Ok(opened) = got else {
         return Ok(());
     };
+    let held = m.runs.get(run).filter(|r| !r.closed).map(|r| r.budget);
+    let raise = held.is_some_and(|h| i128::from(budget) > h) && basis == BudgetBasis::Caller;
+    check!(
+        opened.raise_refused == raise.then_some(Microusd(budget)),
+        "open {run} at {budget} over {held:?} reported {:?} as refused",
+        opened.raise_refused
+    );
     match m.runs.get_mut(run).filter(|r| !r.closed) {
         Some(r) => {
             if r.parent.is_none() {
@@ -410,14 +420,25 @@ fn restart(
     reached: &mut Reached,
 ) -> Result<Ledger, String> {
     m.held.retain(|h| h.outstanding);
-    let mut entries: Vec<Outstanding> = m
-        .held
-        .iter()
-        .map(|h| Outstanding {
+    let mut entries: Vec<Outstanding> = Vec::new();
+    for h in &m.held {
+        // The parent of the chain's last run, unless that run was reopened since.
+        let last = h.reservation.chain.last().expect("never empty");
+        let tail_parent = m
+            .runs
+            .get(&last.run_id)
+            .filter(|r| r.generation == last.generation)
+            .and_then(|r| r.parent.clone());
+        let got = old.tail_parent(&h.reservation);
+        check!(
+            got == tail_parent,
+            "tail parent {got:?}, expected {tail_parent:?}"
+        );
+        entries.push(Outstanding {
             reservation: h.reservation.clone(),
-            tail_parent: old.tail_parent(&h.reservation),
-        })
-        .collect();
+            tail_parent,
+        });
+    }
     let ours = entries.len();
     let hostile = hostile.filter(|(id, _, _)| m.held.iter().all(|h| h.reservation.id != *id));
     if let Some((id, generation, step)) = hostile {
@@ -436,30 +457,44 @@ fn restart(
             tail_parent: None,
         });
     }
+
+    // Taken back or not is decided here, never read from the ledger's report. A record the
+    // ledger issued itself is refused by the same rule once a hostile one near the bound
+    // moved the counters past it.
+    let taken = |e: &Outstanding| {
+        let r = &e.reservation;
+        r.id <= LARGEST_TAKEN && r.chain.iter().all(|l| l.generation <= LARGEST_TAKEN)
+    };
+    let ids = |want: bool| -> Vec<u64> {
+        let kept = entries.iter().filter(|e| taken(e) == want);
+        kept.map(|e| e.reservation.id).collect()
+    };
     let fresh = Ledger::new();
     let report = fresh.restore_outstanding(&entries);
     check!(
-        entries[..ours]
-            .iter()
-            .all(|e| report.restored.contains(&e.reservation.id)),
-        "a reservation this ledger issued was not restored: {report:?}"
+        report.restored == ids(true)
+            && report.out_of_range == ids(false)
+            && report.invalid + report.duplicate == 0,
+        "expected {:?} taken back and {:?} refused: {report:?}",
+        ids(true),
+        ids(false)
     );
-    reached.restored += ours as u64;
-    if let Some((id, _, _)) = hostile {
-        if report.restored.contains(&id) {
-            reached.hostile_taken += 1;
-            m.held.push(Held {
-                reservation: entries[ours].reservation.clone(),
-                outstanding: true,
-            });
-        } else {
-            reached.hostile_refused += 1;
-            check!(
-                report.invalid == 1,
-                "a refused record was not counted: {report:?}"
-            );
+    for (n, e) in entries.iter().enumerate() {
+        match (n < ours, taken(e)) {
+            (true, true) => reached.restored += 1,
+            (true, false) => reached.own_refused += 1,
+            (false, true) => reached.hostile_taken += 1,
+            (false, false) => reached.hostile_refused += 1,
         }
     }
+    entries.retain(taken);
+    m.held = entries
+        .iter()
+        .map(|e| Held {
+            reservation: e.reservation.clone(),
+            outstanding: true,
+        })
+        .collect();
 
     // Settled spend and every run with nothing outstanding are gone with the old process.
     m.ids = m.held.iter().map(|h| h.reservation.id).collect();
@@ -471,13 +506,24 @@ fn restart(
             budget: 0,
             spent: 0,
             steps: 0,
-            // Which parent comes back has its own tests; the money below does not depend on it.
-            parent: fresh.run_info(&l.run_id).and_then(|i| i.parent),
+            parent: None,
             generation: 0,
             admitted: true,
             closed: false,
         });
         r.generation = r.generation.max(l.generation);
+    }
+    // A run's parent is the next run on the first chain that names one for it.
+    for e in &entries {
+        let chain = &e.reservation.chain;
+        for (n, l) in chain.iter().enumerate() {
+            let above = chain.get(n + 1).map(|next| next.run_id.clone());
+            let above = above.or_else(|| e.tail_parent.clone());
+            let r = m.runs.get_mut(&l.run_id).expect("just listed");
+            if r.generation == l.generation && r.parent.is_none() {
+                r.parent = above.filter(|p| *p != l.run_id);
+            }
+        }
     }
     for h in &m.held {
         let r = m
@@ -665,6 +711,7 @@ fn the_ledger_agrees_with_its_model_on_every_sequence() {
         restored,
         hostile_refused,
         hostile_taken,
+        own_refused,
     } = reached;
     for (what, n) in [
         ("granted", granted),
@@ -677,6 +724,7 @@ fn the_ledger_agrees_with_its_model_on_every_sequence() {
         ("restored", restored),
         ("hostile record refused", hostile_refused),
         ("hostile record taken", hostile_taken),
+        ("own record past the bound refused", own_refused),
     ] {
         assert!(n >= 100, "the sweep reached '{what}' only {n} times");
     }

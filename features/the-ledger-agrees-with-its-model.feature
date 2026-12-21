@@ -16,8 +16,15 @@ Feature: The ledger agrees with its model
   Scenario: A corrupted journal record cannot make two calls share a number
     Given a journal record whose id or generation is at the far end of its range
     When the gateway puts its outstanding reservations back
-    Then that record is refused and counted, and nothing is credited for it
+    Then that record is refused and nothing is credited for it
     And the largest number that is taken back still leaves a fresh one above it
+
+  # @test:a_record_numbered_out_of_range_is_named_and_its_line_is_kept
+  Scenario: The operator can find a record that was refused for its number
+    Given a journal with one record numbered out of range and one ordinary record
+    When the gateway puts its outstanding reservations back
+    Then the ordinary record is held again on its run and its unit
+    And the other one is named by its id, with its line still in the journal
 
   # @test:a_step_count_at_its_ceiling_stays_there
   Scenario: A record with an impossible step count keeps its liability
