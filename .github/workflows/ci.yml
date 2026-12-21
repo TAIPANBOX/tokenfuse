@@ -240,17 +240,16 @@ jobs:
           grep -F "ledger_model::the_ledger_agrees_with_its_model_on_every_sequence ... ok" "$RUNNER_TEMP/tests.txt"
           grep -F "ledger::tests::a_record_numbered_at_the_end_of_a_counter_is_refused ... ok" "$RUNNER_TEMP/tests.txt"
       # Kani brings its own pinned nightly, whose new lints are not this
-      # repository's, so its build does not deny warnings.
+      # repository's, so its build does not deny warnings. Unset, not empty:
+      # Kani hands an empty RUSTFLAGS to rustc as an empty file name.
       - name: Install Kani
-        env:
-          RUSTFLAGS: ""
         run: |
+          unset RUSTFLAGS
           cargo install kani-verifier --version 0.68.0 --locked
           cargo kani setup
       - name: The proofs hold for every value
-        env:
-          RUSTFLAGS: ""
         run: |
+          unset RUSTFLAGS
           set -o pipefail
           cargo kani -p tokenfuse-core 2>&1 | tee "$RUNNER_TEMP/kani.txt"
           # A run that found no proof also exits 0, so the count is part of the check.
@@ -260,9 +259,8 @@ jobs:
       # A proof that cannot fail proves nothing: each fault below must break the
       # proof that names it.
       - name: The proofs fail on the faults they exist to catch
-        env:
-          RUSTFLAGS: ""
         run: |
+          unset RUSTFLAGS
           must_break() { # harness, text, replacement
             python3 - "$2" "$3" <<'PY'
           import sys
