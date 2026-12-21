@@ -14,3 +14,4 @@
 
 mod codex_money_review;
 mod fable_missed;
+mod ledger_model;

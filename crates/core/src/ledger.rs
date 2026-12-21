@@ -2061,6 +2061,64 @@ mod tests {
         assert!(report.restored.is_empty() && report.runs_created.is_empty());
     }
 
+    /// A number at the far end of its range would leave the counter nowhere to go: the next
+    /// one issued wraps in a release build and reuses a number a live reservation holds.
+    #[test]
+    fn a_record_numbered_at_the_end_of_a_counter_is_refused() {
+        let old = Ledger::new();
+        old.open_run("parent", usd(5.0), None).expect("opens");
+        old.open_run("child", usd(5.0), Some("parent"))
+            .expect("opens");
+        let good = outstanding(&old, &old.reserve("child", usd(0.3)).unwrap());
+        let at = |number: u64| {
+            let mut id = good.clone();
+            id.reservation.id = number;
+            let mut leaf = good.clone();
+            leaf.reservation.generation = number;
+            leaf.reservation.chain[0].generation = number;
+            let mut ancestor = good.clone();
+            ancestor.reservation.chain[1].generation = number;
+            [id, leaf, ancestor]
+        };
+        for number in [u64::MAX, u64::MAX - 1, u64::MAX / 2 + 1] {
+            for entry in at(number) {
+                let report = Ledger::new().restore_outstanding(std::slice::from_ref(&entry));
+                assert_eq!(report.invalid, 1, "{number}: {entry:?}");
+                assert!(report.restored.is_empty() && report.runs_created.is_empty());
+            }
+        }
+        // The largest number taken back still leaves room above it.
+        for entry in at(u64::MAX / 2) {
+            let fresh = Ledger::new();
+            let report = fresh.restore_outstanding(std::slice::from_ref(&entry));
+            assert_eq!(report.restored, vec![entry.reservation.id]);
+            let opened = fresh.open_run("new", usd(5.0), None).expect("opens");
+            assert!(entry
+                .reservation
+                .chain
+                .iter()
+                .all(|l| opened.generation > l.generation));
+            assert!(fresh.reserve("new", usd(0.1)).unwrap().id > entry.reservation.id);
+        }
+    }
+
+    /// A step is a count, not a handle: at its ceiling it stays there, and the liability of
+    /// the record that carried it is kept.
+    #[test]
+    fn a_step_count_at_its_ceiling_stays_there() {
+        let old = Ledger::new();
+        old.open_run("r", usd(5.0), None).expect("opens");
+        let mut entry = outstanding(&old, &old.reserve("r", usd(0.3)).unwrap());
+        entry.reservation.step = u32::MAX;
+        let fresh = Ledger::new();
+        fresh.restore_outstanding(std::slice::from_ref(&entry));
+        assert_eq!(fresh.snapshot("r").unwrap().reserved, usd(0.3));
+        fresh.open_run("r", usd(5.0), None).expect("opens");
+        assert_eq!(fresh.reserve("r", usd(0.1)).unwrap().step, u32::MAX);
+        assert_eq!(fresh.reserve_unchecked("r", usd(0.1)).step, u32::MAX);
+        assert_eq!(fresh.snapshot("r").unwrap().steps, u32::MAX);
+    }
+
     #[test]
     fn a_run_already_in_this_ledger_is_never_touched_by_a_restore() {
         let old = Ledger::new();

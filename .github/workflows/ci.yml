@@ -217,6 +217,24 @@ jobs:
       - name: no pipe ends in a grep that leaves early
         run: ./scripts/no-reader-leaves-a-pipe-early.sh
 
+  # The ledger decides whether money may be spent, and a wrong answer there is
+  # silent. The model test runs here in the release profile, the way the gateway
+  # ships: integer overflow panics in a debug build and wraps in a release one.
+  ledger:
+    name: ledger proofs (model, release profile)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: The ledger's tests, in the release profile
+        run: cargo test --release -p tokenfuse-core --no-fail-fast -- ledger
+
   python-sdk:
     name: python sdk
     runs-on: ubuntu-24.04
