@@ -217,6 +217,73 @@ jobs:
       - name: no pipe ends in a grep that leaves early
         run: ./scripts/no-reader-leaves-a-pipe-early.sh
 
+  # The ledger decides whether money may be spent, and a wrong answer there is
+  # silent. The model test runs here in the release profile, the way the gateway
+  # ships: integer overflow panics in a debug build and wraps in a release one.
+  ledger:
+    name: ledger proofs (model, Kani)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: The ledger's tests, in the release profile
+        run: |
+          set -o pipefail
+          cargo test --release -p tokenfuse-core --no-fail-fast -- ledger 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+          # A filter that matches nothing also exits 0.
+          grep -F "ledger_model::the_ledger_agrees_with_its_model_on_every_sequence ... ok" "$RUNNER_TEMP/tests.txt"
+          grep -F "ledger::tests::a_record_numbered_at_the_end_of_a_counter_is_refused ... ok" "$RUNNER_TEMP/tests.txt"
+      # Kani brings its own pinned nightly, whose new lints are not this
+      # repository's, so its build does not deny warnings. Unset, not empty:
+      # Kani hands an empty RUSTFLAGS to rustc as an empty file name.
+      - name: Install Kani
+        run: |
+          unset RUSTFLAGS
+          cargo install kani-verifier --version 0.68.0 --locked
+          cargo kani setup
+      - name: The proofs hold for every value
+        run: |
+          unset RUSTFLAGS
+          set -o pipefail
+          cargo kani -p tokenfuse-core 2>&1 | tee "$RUNNER_TEMP/kani.txt"
+          # A run that found no proof also exits 0, so the count is part of the check.
+          want=$(grep -c '#\[kani::proof\]' crates/core/src/ledger.rs)
+          test "$want" -gt 0
+          grep -F "Complete - $want successfully verified harnesses, 0 failures, $want total." "$RUNNER_TEMP/kani.txt"
+      # A proof that cannot fail proves nothing: each fault below must break the
+      # proof that names it.
+      - name: The proofs fail on the faults they exist to catch
+        run: |
+          unset RUSTFLAGS
+          must_break() { # harness, text, replacement
+            python3 - "$2" "$3" <<'PY'
+          import sys
+          path = "crates/core/src/ledger.rs"
+          source = open(path).read()
+          assert source.count(sys.argv[1]) == 1, "STALE: the text to break is not there exactly once"
+          open(path, "w").write(source.replace(sys.argv[1], sys.argv[2]))
+          PY
+            if cargo kani -p tokenfuse-core --harness "$1" >"$RUNNER_TEMP/broken.txt" 2>&1; then
+              echo "TOOTHLESS: $1 still holds with: $3"; exit 1
+            fi
+            grep -F "VERIFICATION:- FAILED" "$RUNNER_TEMP/broken.txt" || { cat "$RUNNER_TEMP/broken.txt"; exit 1; }
+            git checkout -q -- crates/core/src/ledger.rs
+          }
+          must_break a_call_is_admitted_exactly_when_the_true_sum_fits_the_budget \
+            'Some(would) if would <= s.budget => None,' 'Some(would) if would < s.budget => None,'
+          must_break a_call_is_admitted_exactly_when_the_true_sum_fits_the_budget \
+            '.and_then(|c| c.checked_add(estimate))' '.map(|c| c.saturating_add(estimate))'
+          must_break a_counter_continued_from_any_restored_number_has_two_to_the_63_fresh_ones \
+            'const MAX_RESTORED_NUMBER: u64 = u64::MAX / 2;' 'const MAX_RESTORED_NUMBER: u64 = u64::MAX - 1;'
+          must_break a_settlement_releases_what_was_reserved_and_charges_what_it_cost \
+            's.reserved.saturating_sub(reserved)' 's.reserved.saturating_sub(actual)'
+
   python-sdk:
     name: python sdk
     runs-on: ubuntu-24.04
@@ -390,22 +457,25 @@ jobs:
         run: ./scripts/audit.sh
 
   # The required check. Its name stays, because branch protection names it. It
-  # passes only when the audit job and every teeth shard passed: a skipped
+  # passes only when the audit job, the ledger proofs and every teeth shard passed: a skipped
   # or cancelled need reads as not success, so it fails here too.
   security:
     name: security (cargo audit)
-    needs: [audit, teeth]
+    needs: [audit, teeth, ledger]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: audit and every teeth shard passed
+      - name: audit, the ledger proofs and every teeth shard passed
         env:
           AUDIT: ${{ needs.audit.result }}
           TEETH: ${{ needs.teeth.result }}
+          LEDGER: ${{ needs.ledger.result }}
         run: |
           echo "cargo audit: $AUDIT" >>"$GITHUB_STEP_SUMMARY"
           echo "teeth, every shard: $TEETH" >>"$GITHUB_STEP_SUMMARY"
+          echo "ledger proofs: $LEDGER" >>"$GITHUB_STEP_SUMMARY"
           test "$AUDIT" = success
+          test "$LEDGER" = success
           test "$TEETH" = success
 
   # Decides whether the radar job below has anything to test. radar is its own

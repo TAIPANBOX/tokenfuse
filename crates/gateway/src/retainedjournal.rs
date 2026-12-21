@@ -575,7 +575,31 @@ pub async fn replay_at_startup(
     } else {
         tracing::info!(path = %dir.join(FILE_NAME).display(), "{line}");
     }
+    if let Some(line) = out_of_range_line(&runs.out_of_range) {
+        tracing::warn!(path = %dir.join(FILE_NAME).display(), "{line}");
+    }
     Ok(report)
+}
+
+/// What an operator is told about records numbered too high to take back: which lines, and that
+/// nothing holds their liability. The first few ids are enough to find them.
+fn out_of_range_line(ids: &[u64]) -> Option<String> {
+    const NAMED: usize = 16;
+    if ids.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = ids.iter().take(NAMED).map(u64::to_string).collect();
+    let more = ids.len().saturating_sub(NAMED);
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{} retained reservations were not restored: an id or generation is in the upper half of its range, which only a corrupted or edited journal leads to. Neither their run nor their unit holds the amount, and they cannot be closed from the console. Their lines stay in the journal, reservation id {}{more}",
+        ids.len(),
+        named.join(", ")
+    ))
 }
 
 /// The line `serve` prints before it exits 2 on a journal that exists and cannot be opened or
@@ -681,6 +705,42 @@ mod tests {
         assert_eq!(listed[0].unit, entry.unit);
         assert_eq!(listed[0].retained_at_millis, now);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A record numbered too high to take back holds nothing on either ledger, its line stays,
+    /// and the operator is told its id. The record beside it is restored as usual.
+    #[test]
+    fn a_record_numbered_out_of_range_is_named_and_its_line_is_kept() {
+        let now = crate::sink::now_millis();
+        let (old, old_units) = (Ledger::new(), capped());
+        let (good, tail) = retained_pair(&old, &old_units, "good", None, Microusd(500), now);
+        let (mut bad, _) = retained_pair(&old, &old_units, "bad", None, Microusd(700), now);
+        bad.run.id = u64::MAX;
+        let ledger = Arc::new(Ledger::new());
+        let units = capped();
+        let registry = Retained::default();
+        let report = replay(
+            ReadReport {
+                records: vec![Record::retained(&good, tail), Record::retained(&bad, None)],
+                ..Default::default()
+            },
+            &LocalLedger(ledger.clone()),
+            &units,
+            &registry,
+            now,
+        );
+        let runs = report.runs.as_ref().unwrap();
+        assert_eq!(runs.restored, vec![good.run.id]);
+        assert_eq!(runs.out_of_range, vec![u64::MAX]);
+        assert!(ledger.snapshot("bad").is_none());
+        assert_eq!(units.reserved("ops", now), Microusd(500));
+        assert_eq!((registry.len(), report.keep.len()), (1, 2));
+        let line = out_of_range_line(&runs.out_of_range).unwrap();
+        assert!(line.contains(&u64::MAX.to_string()), "{line}");
+        assert_eq!(out_of_range_line(&[]), None);
+        let many: Vec<u64> = (1..=20).collect();
+        let line = out_of_range_line(&many).unwrap();
+        assert!(line.ends_with("15, 16 and 4 more"), "{line}");
     }
 
     /// A unit half taken in a month that has since rolled over is not put back: the

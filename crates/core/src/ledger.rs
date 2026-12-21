@@ -189,8 +189,12 @@ pub struct Restored {
     /// Reservations whose id was already outstanding here, or repeated in the batch.
     pub duplicate: usize,
     /// Reservations refused as malformed: an empty chain, a leaf that is not `chain[0]`, a
-    /// generation that disagrees with `chain[0]`, a zero id or generation, a negative amount.
+    /// generation that disagrees with `chain[0]`, an id or generation that is zero, a
+    /// negative amount.
     pub invalid: usize,
+    /// Reservations refused because their id or a generation is in the upper half of its
+    /// range, by id: the counters could not continue from there. Their liability is not held.
+    pub out_of_range: Vec<u64>,
     /// Chain links not credited: the run was closed and reopened under a later generation in
     /// the process that wrote them (that process had already lost the link's share on the
     /// reopen), or the run already exists in this ledger and was not created by this restore.
@@ -241,6 +245,22 @@ struct Inner {
     next_generation: u64,  // pre-incremented: first issued value is 1
     next_reservation: u64, // pre-incremented: first issued value is 1
     outstanding: HashSet<u64>,
+}
+
+/// The largest reservation id or generation [`Ledger::restore_outstanding`] takes back.
+///
+/// The counters continue from the largest number restored, and a counter at the end of its
+/// range has no fresh number left: a release build wraps to 0 and goes on to reuse the ids of
+/// live reservations, and the second of two calls sharing an id settles as `NotOutstanding`,
+/// its spend recorded nowhere. This ledger numbers from 1, so it reaches the upper half only
+/// by continuing from a record that was already near this bound; what it issues past the
+/// bound is then refused at the next restart too, and named in [`Restored::out_of_range`].
+const MAX_RESTORED_NUMBER: u64 = u64::MAX / 2;
+
+/// Replace a reservation on one run by what the call really cost.
+fn release(s: &mut RunState, reserved: Microusd, actual: Microusd) {
+    s.reserved = s.reserved.saturating_sub(reserved);
+    s.spent = s.spent.saturating_add(actual);
 }
 
 /// Bump a counter and return the new value. Pre-incremented: the first call
@@ -482,7 +502,7 @@ impl Ledger {
             s.admitted_ever = true;
         }
         let leaf = inner.runs.get_mut(run_id).expect("leaf");
-        leaf.steps += 1;
+        leaf.steps = leaf.steps.saturating_add(1);
         let step = leaf.steps;
         let generation = links[0].generation;
         let id = bump(&mut inner.next_reservation);
@@ -565,7 +585,7 @@ impl Ledger {
             s.admitted_ever = true;
         }
         let leaf = inner.runs.get_mut(run_id).expect("leaf");
-        leaf.steps += 1;
+        leaf.steps = leaf.steps.saturating_add(1);
         let step = leaf.steps;
         let generation = leaf.generation;
         let id = bump(&mut inner.next_reservation);
@@ -599,8 +619,7 @@ impl Ledger {
         for link in &reservation.chain {
             match inner.runs.get_mut(&link.run_id) {
                 Some(s) if s.generation == link.generation => {
-                    s.reserved = s.reserved.saturating_sub(reservation.amount);
-                    s.spent = s.spent.saturating_add(actual);
+                    release(s, reservation.amount, actual);
                     links += 1;
                 }
                 _ => dropped += 1,
@@ -653,7 +672,9 @@ impl Ledger {
     /// rebuilt only from reservations, never from settled spend.
     ///
     /// The id and generation counters move past everything restored, so nothing issued here
-    /// afterwards can collide with a restored handle. Idempotent: an id already outstanding is
+    /// afterwards can collide with a restored handle. A record numbered in the upper half is
+    /// refused, one this ledger issued itself after taking back a record near the bound
+    /// included ([`Restored::out_of_range`]). Idempotent: an id already outstanding is
     /// counted as a duplicate and changes nothing.
     pub fn restore_outstanding(&self, entries: &[Outstanding]) -> Restored {
         let mut inner = self.inner.lock().unwrap();
@@ -663,15 +684,22 @@ impl Ledger {
         let mut valid: Vec<&Outstanding> = Vec::new();
         for e in entries {
             let r = &e.reservation;
-            let well_formed = r.id != 0
-                && r.generation != 0
+            let numbers = || {
+                let links = r.chain.iter().map(|l| l.generation);
+                [r.id, r.generation].into_iter().chain(links)
+            };
+            // Neither an id nor a generation is ever issued as 0.
+            let well_formed = numbers().all(|n| n != 0)
                 && r.amount >= Microusd::ZERO
                 && r.chain
                     .first()
-                    .is_some_and(|l| l.run_id == r.run_id && l.generation == r.generation)
-                && r.chain.iter().all(|l| l.generation != 0);
+                    .is_some_and(|l| l.run_id == r.run_id && l.generation == r.generation);
             if !well_formed {
                 report.invalid += 1;
+                continue;
+            }
+            if numbers().any(|n| n > MAX_RESTORED_NUMBER) {
+                report.out_of_range.push(r.id);
                 continue;
             }
             if inner.outstanding.contains(&r.id) || !seen.insert(r.id) {
@@ -2061,6 +2089,65 @@ mod tests {
         assert!(report.restored.is_empty() && report.runs_created.is_empty());
     }
 
+    /// A number at the far end of its range would leave the counter nowhere to go: the next
+    /// one issued wraps in a release build and reuses a number a live reservation holds.
+    #[test]
+    fn a_record_numbered_at_the_end_of_a_counter_is_refused() {
+        let old = Ledger::new();
+        old.open_run("parent", usd(5.0), None).expect("opens");
+        old.open_run("child", usd(5.0), Some("parent"))
+            .expect("opens");
+        let good = outstanding(&old, &old.reserve("child", usd(0.3)).unwrap());
+        let at = |number: u64| {
+            let mut id = good.clone();
+            id.reservation.id = number;
+            let mut leaf = good.clone();
+            leaf.reservation.generation = number;
+            leaf.reservation.chain[0].generation = number;
+            let mut ancestor = good.clone();
+            ancestor.reservation.chain[1].generation = number;
+            [id, leaf, ancestor]
+        };
+        for number in [u64::MAX, u64::MAX - 1, u64::MAX / 2 + 1] {
+            for entry in at(number) {
+                let report = Ledger::new().restore_outstanding(std::slice::from_ref(&entry));
+                assert_eq!(report.out_of_range, vec![entry.reservation.id]);
+                assert_eq!(report.invalid, 0, "{number}: {entry:?}");
+                assert!(report.restored.is_empty() && report.runs_created.is_empty());
+            }
+        }
+        // The largest number taken back still leaves room above it.
+        for entry in at(u64::MAX / 2) {
+            let fresh = Ledger::new();
+            let report = fresh.restore_outstanding(std::slice::from_ref(&entry));
+            assert_eq!(report.restored, vec![entry.reservation.id]);
+            let opened = fresh.open_run("new", usd(5.0), None).expect("opens");
+            assert!(entry
+                .reservation
+                .chain
+                .iter()
+                .all(|l| opened.generation > l.generation));
+            assert!(fresh.reserve("new", usd(0.1)).unwrap().id > entry.reservation.id);
+        }
+    }
+
+    /// A step is a count, not a handle: at its ceiling it stays there, and the liability of
+    /// the record that carried it is kept.
+    #[test]
+    fn a_step_count_at_its_ceiling_stays_there() {
+        let old = Ledger::new();
+        old.open_run("r", usd(5.0), None).expect("opens");
+        let mut entry = outstanding(&old, &old.reserve("r", usd(0.3)).unwrap());
+        entry.reservation.step = u32::MAX;
+        let fresh = Ledger::new();
+        fresh.restore_outstanding(std::slice::from_ref(&entry));
+        assert_eq!(fresh.snapshot("r").unwrap().reserved, usd(0.3));
+        fresh.open_run("r", usd(5.0), None).expect("opens");
+        assert_eq!(fresh.reserve("r", usd(0.1)).unwrap().step, u32::MAX);
+        assert_eq!(fresh.reserve_unchecked("r", usd(0.1)).step, u32::MAX);
+        assert_eq!(fresh.snapshot("r").unwrap().steps, u32::MAX);
+    }
+
     #[test]
     fn a_run_already_in_this_ledger_is_never_touched_by_a_restore() {
         let old = Ledger::new();
@@ -2141,6 +2228,73 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+/// Proofs, not samples: Kani checks each for every value the types can hold, inside the
+/// assumptions written in it. They cover the arithmetic a decision rests on. How the ledger
+/// strings those steps together is what `tests/it/ledger_model.rs` plays out.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn amount() -> Microusd {
+        let v: i64 = kani::any();
+        kani::assume(v >= 0);
+        Microusd(v)
+    }
+
+    fn run(budget: i64, reserved: Microusd, spent: Microusd) -> RunState {
+        RunState {
+            budget: Microusd(budget),
+            reserved,
+            spent,
+            steps: 0,
+            parent: None,
+            generation: 1,
+            admitted_ever: false,
+            closed: false,
+        }
+    }
+
+    #[kani::proof]
+    fn a_call_is_admitted_exactly_when_the_true_sum_fits_the_budget() {
+        let s = run(kani::any(), amount(), amount());
+        let estimate = amount();
+        let sum = i128::from(s.spent.0) + i128::from(s.reserved.0) + i128::from(estimate.0);
+        match exceeds(&s, estimate) {
+            None => assert!(sum <= i128::from(s.budget.0)),
+            Some(would) => {
+                assert!(sum > i128::from(s.budget.0));
+                assert!(i128::from(would.0) == sum.min(i128::from(i64::MAX)));
+            }
+        }
+    }
+
+    /// Within one process: the counter that continues from the largest number a restore takes
+    /// back. Which numbers a restore takes back is the model's to check.
+    #[kani::proof]
+    fn a_counter_continued_from_any_restored_number_has_two_to_the_63_fresh_ones() {
+        let restored: u64 = kani::any();
+        kani::assume((1..=MAX_RESTORED_NUMBER).contains(&restored));
+        let issued_since: u64 = kani::any();
+        kani::assume(issued_since < 1 << 63);
+        let counter = restored.checked_add(issued_since);
+        assert!(counter.is_some_and(|c| c < u64::MAX));
+        let mut counter = counter.unwrap();
+        let next = bump(&mut counter);
+        assert!(next > restored && next - restored == issued_since + 1);
+    }
+
+    #[kani::proof]
+    fn a_settlement_releases_what_was_reserved_and_charges_what_it_cost() {
+        let (others, reserved, spent, actual) = (amount(), amount(), amount(), amount());
+        kani::assume(others.checked_add(reserved).is_some());
+        let mut s = run(0, others.saturating_add(reserved), spent);
+        release(&mut s, reserved, actual);
+        assert!(s.reserved == others);
+        let sum = i128::from(spent.0) + i128::from(actual.0);
+        assert!(i128::from(s.spent.0) == sum.min(i128::from(i64::MAX)));
     }
 }
 
