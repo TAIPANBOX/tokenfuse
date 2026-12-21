@@ -15,3 +15,7 @@ regex = "1"
 # transitive workspace dep (via crates/cloud); pinned here so core can hash the
 # chain without an I/O dependency.
 sha2 = "0.10"
+
+# `cfg(kani)` holds the proofs in src/ledger.rs; only `cargo kani` sets it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

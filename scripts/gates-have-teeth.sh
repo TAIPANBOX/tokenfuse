@@ -3332,6 +3332,46 @@ fi
 # stale silently: a gate added without a case looks exactly like a gate with
 # nothing to catch, and that is the whole thing this file exists to deny. So
 # the list is checked against what is actually on disk.
+# --- invariant 168: the ledger agrees with its model ------------------------
+#
+# Product mutants, held by cargo test: each is a way the ledger answers a money
+# question wrongly without an error. The Kani proofs have their own three in the
+# `ledger` job of ci.yml, which is the only job that installs Kani.
+run_case "ledger: a record numbered at the end of a counter is taken back" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact ledger::tests::a_record_numbered_at_the_end_of_a_counter_is_refused" \
+	"$(py 'edit("crates/core/src/ledger.rs", "    (1..=MAX_RESTORED_NUMBER).contains(&number)", "    number != 0")')" \
+	"a_record_numbered_at_the_end_of_a_counter_is_refused ... FAILED"
+
+run_case "ledger: a step count at its ceiling wraps" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact ledger::tests::a_step_count_at_its_ceiling_stays_there" \
+	"$(py 'edit("crates/core/src/ledger.rs", "leaf.steps.saturating_add(1)", "leaf.steps.wrapping_add(1)")')" \
+	"a_step_count_at_its_ceiling_stays_there ... FAILED"
+
+run_case "ledger: the leaf's ancestors are not asked" fail \
+	"cargo test -p tokenfuse-core --test it -- --exact ledger_model::the_ledger_agrees_with_its_model_on_every_sequence" \
+	"$(py 'edit("crates/core/src/ledger.rs", "        // Check every level first (all-or-nothing).\n        for link in &links {", "        for link in links.iter().take(1) {")')" \
+	"the_ledger_agrees_with_its_model_on_every_sequence ... FAILED"
+
+run_case "ledger: a call that uses the budget up exactly is refused" fail \
+	"cargo test -p tokenfuse-core --test it -- --exact ledger_model::the_ledger_agrees_with_its_model_on_every_sequence" \
+	"$(py 'edit("crates/core/src/ledger.rs", "Some(would) if would <= s.budget => None,", "Some(would) if would < s.budget => None,")')" \
+	"the_ledger_agrees_with_its_model_on_every_sequence ... FAILED"
+
+run_case "ledger: a settlement charges a run reopened since" fail \
+	"cargo test -p tokenfuse-core --test it -- --exact ledger_model::the_ledger_agrees_with_its_model_on_every_sequence" \
+	"$(py 'edit("crates/core/src/ledger.rs", "Some(s) if s.generation == link.generation => {\n                    s.reserved", "Some(s) => {\n                    s.reserved")')" \
+	"the_ledger_agrees_with_its_model_on_every_sequence ... FAILED"
+
+run_case "ledger: a reservation can be settled twice" fail \
+	"cargo test -p tokenfuse-core --test it -- --exact ledger_model::the_ledger_agrees_with_its_model_on_every_sequence" \
+	"$(py 'edit("crates/core/src/ledger.rs", "if !inner.outstanding.remove(&reservation.id) {", "if !inner.outstanding.contains(&reservation.id) {")')" \
+	"the_ledger_agrees_with_its_model_on_every_sequence ... FAILED"
+
+run_case "ledger: a restore leaves the id counter behind" fail \
+	"cargo test -p tokenfuse-core --test it -- --exact ledger_model::the_ledger_agrees_with_its_model_on_every_sequence" \
+	"$(py 'edit("crates/core/src/ledger.rs", "            inner.next_reservation = inner.next_reservation.max(r.id);\n", "")')" \
+	"the_ledger_agrees_with_its_model_on_every_sequence ... FAILED"
+
 # --- invariant 121: every door judges a call's own arguments ---------------
 #
 # Product mutants, held by cargo test: each is a way a read carrying the run's
