@@ -623,6 +623,17 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_limits_neither_agent_nor_tool_leaves_the_secret_unscoped() {
+        assert_eq!(
+            scoped("gh=args:arguments.headers.Authorization").unscoped_names(),
+            vec!["gh"]
+        );
+        for spec in ["gh=agents:a1", "gh=tools:t1;args:arguments.x"] {
+            assert!(scoped(spec).unscoped_names().is_empty(), "{spec}");
+        }
+    }
+
+    #[test]
     fn plain_values_untouched() {
         let vault = SecretVault::from_pairs("a=1");
         let mut v = json!({ "n": 42, "s": "no handles here", "b": true });
