@@ -3923,7 +3923,7 @@ run_case "guardrail: guardContent narrows what it reads" fail \
 
 run_case "guardrail: DRAFT is accepted as a version" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version" \
-	"$(py 'edit("crates/gateway/src/guardrail.rs", ".filter(|(id, v)| is_identifier(id) && is_numeric_version(v));", ".filter(|(id, v)| is_identifier(id) && !v.is_empty());")')" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", ".filter(|(id, v)| is_identifier(id) && is_numeric_version(v));", ".filter(|(id, v)| is_identifier(id) && (is_numeric_version(v) || !v.is_empty()));")')" \
 	"the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version ... FAILED"
 
 run_case "guardrail: the output ceiling is counted in tokens, not characters" fail \
