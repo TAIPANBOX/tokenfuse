@@ -3898,13 +3898,18 @@ run_case "secret: a dotted key is two members" fail \
 
 run_case "secret: a path-scoped one is part of a longer string" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_is_never_part_of_a_longer_string" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "            == Some(name)\n", "            .map_or(true, |_| true)\n")')" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "w.strip_suffix(CLOSE)) == Some(name)", "w.strip_suffix(CLOSE)).map_or(true, |_| true)")')" \
 	"a_path_scoped_secret_is_never_part_of_a_longer_string ... FAILED"
 
 run_case "secret: an args clause takes any name" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::an_args_clause_that_names_no_argument_refuses_the_spec" \
 	"$(py 'edit("crates/core/src/secretbroker.rs", "values.iter().find(|p| !is_argument_path(p))", "values.iter().find(|p| !is_argument_path(p) && p.is_empty())")')" \
 	"an_args_clause_that_names_no_argument_refuses_the_spec ... FAILED"
+
+run_case "secret: an args clause alone counts as a scope" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_args_only_rule" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none())", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none() && r.args.is_none())")')" \
+	"a_governed_broker_refuses_to_start_with_an_args_only_rule ... FAILED"
 
 run_case "secret: governed starts with an unscoped one" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_unscoped_secret" \

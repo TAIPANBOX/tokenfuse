@@ -290,7 +290,9 @@ start while any configured secret has no `TOKENFUSE_MCP_SECRET_SCOPES` rule**,
 naming the secrets and how to fix it. `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`
 (`1`/`true`/`0`/`false`) overrides the profile either way; under
 `TOKENFUSE_PROFILE=observe` it is off unless set. A rule with `agents:` or
-`tools:` alone satisfies it.
+`tools:` alone satisfies it. A rule with `args:` alone does not: it says where
+the secret may stand and leaves every agent and tool free to use it, so the
+secret counts as unscoped.
 
 This is a separate axis from the door (`TOKENFUSE_MCP_KEYS`,
 `refuse_open_bind`, section "The broker's own door" in docs/12): the door

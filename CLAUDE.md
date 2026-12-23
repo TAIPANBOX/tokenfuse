@@ -1240,7 +1240,8 @@ build)`, `cloud apns (feature build)`.
    A handle is substituted only in `params.arguments`. A rule may name argument
    paths (`args:arguments.headers.Authorization`): that secret stands only at
    one of them, whole or after `Bearer `, compared member by member. Under the
-   governed profile the broker refuses to start with a secret that has no rule.
+   governed profile the broker refuses to start with a secret whose rule limits
+   neither agents nor tools, or that has none.
    (gate: the `secret:` cases of `scripts/gates-have-teeth.sh`)
 
    *(test: sixteen in `core::secretbroker` covering `ScopeRule::allows`,

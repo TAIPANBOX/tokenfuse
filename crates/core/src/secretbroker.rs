@@ -362,7 +362,13 @@ impl SecretVault {
     pub fn unscoped_names(&self) -> Vec<&str> {
         self.secrets
             .keys()
-            .filter(|name| !self.scopes.contains_key(name.as_str()))
+            // A rule that names argument paths alone leaves every agent and
+            // every tool free to use the secret: it is not a scope.
+            .filter(|name| {
+                self.scopes
+                    .get(name.as_str())
+                    .is_none_or(|r| r.agents.is_none() && r.tools.is_none())
+            })
             .map(String::as_str)
             .collect()
     }
@@ -777,7 +783,7 @@ mod tests {
         let mut vault = SecretVault::new();
         vault.insert("gh", "ghp_REAL");
         vault.set_scope("gh", ScopeRule::agents(["agent-a"]));
-        let mut v = json!({ "auth": "Bearer {{secret:gh}}" });
+        let mut v = json!({ "arguments": { "auth": "Bearer {{secret:gh}}" } });
 
         let inj = inject_secrets(&mut v, &vault, Some("agent-mallory"), "any_tool");
         assert_eq!(inj.replaced, 0);
@@ -787,7 +793,7 @@ mod tests {
         );
         assert_eq!(inj.refused, vec!["gh".to_string()]);
         assert_eq!(
-            v["auth"], "Bearer {{secret:gh}}",
+            v["arguments"]["auth"], "Bearer {{secret:gh}}",
             "the handle must stay verbatim, never a substituted or empty value"
         );
     }
@@ -797,12 +803,12 @@ mod tests {
         let mut vault = SecretVault::new();
         vault.insert("gh", "ghp_REAL");
         vault.set_scope("gh", ScopeRule::agents(["agent-a"]));
-        let mut v = json!({ "auth": "Bearer {{secret:gh}}" });
+        let mut v = json!({ "arguments": { "auth": "Bearer {{secret:gh}}" } });
 
         let inj = inject_secrets(&mut v, &vault, Some("agent-a"), "any_tool");
         assert_eq!(inj.replaced, 1);
         assert!(inj.refused.is_empty());
-        assert_eq!(v["auth"], "Bearer ghp_REAL");
+        assert_eq!(v["arguments"]["auth"], "Bearer ghp_REAL");
     }
 
     // --- parse_scope_spec --------------------------------------------------
