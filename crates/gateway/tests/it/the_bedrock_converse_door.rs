@@ -3241,3 +3241,139 @@ async fn raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on() {
     assert_eq!(a.status.as_u16(), 400, "{}", a.text());
     assert!(d.up.calls().is_empty());
 }
+
+/// An answer the output side of the guardrail stopped, with its tokens billed.
+fn stopped_output() -> Value {
+    let mut b = answered_body();
+    b["stopReason"] = json!("guardrail_intervened");
+    b
+}
+
+#[tokio::test]
+async fn an_answer_stopped_on_the_way_out_is_charged_for_its_tokens() {
+    let (d, rows) = guarded("g-out-stopped", |_| {}).await;
+    d.up.push(json_answer(200, &[], &stopped_output()));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("go-1"),
+    )
+    .await;
+    let tokens = cost(MODEL, 52, 10, 0, 0);
+    assert_eq!(
+        spent(&d.st, "go-1").await,
+        Microusd(tokens.0 + ANSWERED_GUARD_COST)
+    );
+    // And the trace says the guardrail acted, apart from the calls it only read.
+    assert_eq!(rows.guard()[0].decision, "guardrail_intervened");
+}
+
+#[tokio::test]
+async fn zero_token_usage_without_an_intervention_is_not_free() {
+    let (d, _rows) = guarded("g-zero", |_| {}).await;
+    let mut b = answered_body();
+    b["usage"] = json!({"inputTokens": 0, "outputTokens": 0, "totalTokens": 0});
+    d.up.push(json_answer(200, &[], &b));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gz-1"),
+    )
+    .await;
+    assert!(spent(&d.st, "gz-1").await.0 > ANSWERED_GUARD_COST);
+}
+
+#[tokio::test]
+async fn a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type() {
+    let (d, _rows) = guarded("g-stop-trace", |_| {}).await;
+    let mut frames = stream_with_trace(
+        52,
+        10,
+        Some(trace(assessment(1, 0), Some(assessment(1, 1)))),
+        "end_turn",
+    );
+    let n = frames.len();
+    frames[n - 2] = ev(
+        "messageStop",
+        json!({"stopReason": "end_turn",
+               "trace": trace(assessment(0, 0), None)}),
+    );
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gs-1"),
+    )
+    .await;
+    assert!(!s.text().contains("match-value"), "{}", s.text());
+    let out = frames_of(&s.body);
+    assert_eq!(out[n - 2].event_type.as_deref(), Some("messageStop"));
+    assert_eq!(out[n - 1].event_type.as_deref(), Some("metadata"));
+}
+
+#[tokio::test]
+async fn a_metadata_frame_that_cannot_be_read_is_not_relayed() {
+    let (d, _rows) = guarded("g-bad-meta", |_| {}).await;
+    let mut frames = stream_with_trace(52, 10, None, "end_turn");
+    let n = frames.len();
+    frames[n - 1] = encode_event("metadata", br#"{"trace": "match-value@example.test"#);
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gm-1"),
+    )
+    .await;
+    assert!(!s.text().contains("match-value"), "{}", s.text());
+}
+
+#[tokio::test]
+async fn a_second_trace_in_a_stream_is_added_to_the_first() {
+    let (d, rows) = guarded("g-two-traces", |_| {}).await;
+    let one = trace(assessment(1, 0), Some(assessment(1, 1)));
+    let mut frames = stream_with_trace(52, 10, Some(one.clone()), "end_turn");
+    frames.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "trace": one}),
+    ));
+    d.up.push(eventstream_answer(&frames, 0));
+    send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gt2-1"),
+    )
+    .await;
+    assert_eq!(rows.guard()[0].cost_microusd, 2 * ANSWERED_GUARD_COST);
+}
+
+#[tokio::test]
+async fn a_stream_that_stops_being_readable_ends_with_an_exception() {
+    let (d, _rows) = guarded("g-broken", |_| {}).await;
+    let mut frames = stream_with_trace(52, 10, None, "end_turn");
+    let n = frames.len();
+    frames.truncate(n - 2);
+    frames.push(vec![0xAA; 64]);
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gb-1"),
+    )
+    .await;
+    let out = frames_of(&s.body);
+    let last = out.last().expect("frames were relayed");
+    assert_eq!(last.message_type.as_deref(), Some("exception"), "{last:?}");
+}
+
+#[test]
+fn a_guardrail_setting_that_is_not_text_refuses_to_start() {
+    use std::os::unix::ffi::OsStringExt;
+    let odd = std::ffi::OsString::from_vec(vec![b'g', b'r', 0xff, b':', b'1']);
+    let got =
+        Guardrail::from_env(|name| (name == "TOKENFUSE_CONVERSE_GUARDRAIL").then(|| odd.clone()));
+    assert!(got.is_err(), "{got:?}");
+    assert!(tokenfuse_gateway::awsauth::env_text(Some(odd)).is_some());
+}
+
+#[test]
+fn the_guardrail_prices_say_the_day_they_were_read() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/tokenfuse-constants.json"
+    ))
+    .unwrap();
+    assert_eq!(contract["price_book"]["guardrail"]["as_of"], "2026-12-23");
+}

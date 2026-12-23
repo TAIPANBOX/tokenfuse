@@ -7532,6 +7532,34 @@ mod tests {
         assert!(!s.take_dirty(), "take clears the flag");
     }
 
+    #[test]
+    fn a_guardrail_row_counts_no_call_in_any_rollup() {
+        let s = Store::new();
+        let now = now_millis();
+        let mut allow = rec_at("r-g", 100, now);
+        allow.unit = "treasury".into();
+        allow.model = "m-1".into();
+        let mut guard = allow.clone();
+        guard.decision = "guardrail".into();
+        guard.cost_microusd = 30;
+        let mut acted = guard.clone();
+        acted.decision = "guardrail_intervened".into();
+        s.ingest("o", &[allow, guard, acted]);
+        let run = s.runs("o").remove(0);
+        assert_eq!((run.calls, run.spent_microusd, run.blocked), (1, 160, 0));
+        assert_eq!(run.last_decision, "allow");
+        assert_eq!(
+            (run.models[0].calls, run.models[0].spent_microusd),
+            (1, 160)
+        );
+        assert_eq!(s.units_at("o", now)[0].month_calls, 1);
+        assert_eq!(s.units_at("o", now)[0].month_spent_microusd, 160);
+        let buckets = s.series("o", None, 60_000, 60_000, now + 1);
+        assert_eq!(buckets.iter().map(|b| b.calls).sum::<u64>(), 1);
+        assert_eq!(buckets.iter().map(|b| b.cost_microusd).sum::<i64>(), 160);
+        assert_eq!(s.spend_window("o", 1, now).calls, 1);
+    }
+
     fn rec_at(run: &str, cost: i64, ts: i64) -> CallRecord {
         CallRecord {
             run_id: run.into(),

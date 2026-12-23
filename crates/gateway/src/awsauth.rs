@@ -278,6 +278,11 @@ pub fn valid_session_name(s: &str) -> bool {
 // Session identity
 // ---------------------------------------------------------------------------
 
+/// An environment value as text; a value that is not UTF-8 is still a value.
+pub fn env_text(v: Option<std::ffi::OsString>) -> Option<String> {
+    v.and_then(|v| v.into_string().ok())
+}
+
 /// Whose identity a call carries to AWS.
 pub const SESSION_IDENTITY_VAR: &str = "TOKENFUSE_CONVERSE_SESSION_IDENTITY";
 /// `on` makes the gateway write `requestMetadata` itself.

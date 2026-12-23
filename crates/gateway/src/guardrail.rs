@@ -230,6 +230,20 @@ impl Guardrail {
         Ok(Some(g))
     }
 
+    /// The five guardrail settings as `get` holds them.
+    pub fn from_env(
+        get: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Result<Option<Self>, String> {
+        let v = |name: &str| get(name).and_then(|v| v.into_string().ok());
+        Self::from_env_values(
+            v("TOKENFUSE_CONVERSE_GUARDRAIL").as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARD_CONTENT").as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE").as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES").as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_TRACE").as_deref(),
+        )
+    }
+
     fn stream_mode(&self) -> &'static str {
         if self.stream_async {
             "async"

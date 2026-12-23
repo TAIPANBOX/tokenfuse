@@ -318,7 +318,10 @@ async fn door_with(tag: &str, bound: bool, per_run: bool, metadata: bool) -> Doo
         st.with_identity(
             Arc::new(map),
             StrictMode::Enforce,
-            Arc::new(UnitLedger::default()),
+            Arc::new(UnitLedger::new(HashMap::from([(
+                "routers".to_string(),
+                Microusd::from_usd(1000.0),
+            )]))),
         )
     } else {
         st
@@ -819,4 +822,87 @@ async fn a_run_session_is_never_served_to_another_agent() {
     role.credentials_for_run(AGENT_A, "task-7").await.unwrap();
     assert_eq!(aws.sts.lock().unwrap().len(), 2);
     assert_eq!(role.held_sessions(), 2);
+}
+
+fn now_ms() -> i64 {
+    tokenfuse_gateway::sink::now_millis()
+}
+
+#[tokio::test]
+async fn a_refused_call_leaves_nothing_on_the_unit() {
+    // A run id STS would not take, on a session per run.
+    let d = door_with("unit-run", true, true, false).await;
+    let (status, _, body) = converse(&d.st, KEY_A, Some(AGENT_A), "task:7").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(d.st.units.reserved("routers", now_ms()), Microusd::ZERO);
+    // An agent the credential does not vouch for, on a session per agent.
+    let d = door_with("unit-agent", false, false, false).await;
+    let path = base_credentials_file("unit-agent").with_file_name("units.json");
+    std::fs::write(
+        &path,
+        json!({"units": [{"id": "routers"}],
+               "keys": [{"key_id": "billing", "unit": "routers"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let st = d.st.clone().with_identity(
+        Arc::new(IdentityMap::from_path(&path).expect("the map loads")),
+        StrictMode::Warn,
+        Arc::new(UnitLedger::new(HashMap::from([(
+            "routers".to_string(),
+            Microusd::from_usd(1000.0),
+        )]))),
+    );
+    let (status, _, body) = converse(&st, GATE_KEY, Some(AGENT_A), "task-7").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(st.units.reserved("routers", now_ms()), Microusd::ZERO);
+}
+
+fn run_role(tag: &str, sts: String, clock: Arc<std::sync::atomic::AtomicU64>) -> RolePerAgent {
+    RolePerAgent::new(
+        RoleConfig {
+            role_arn: ROLE.to_string(),
+            credentials_file: base_credentials_file(tag),
+            sts_endpoint: sts,
+            region: REGION.to_string(),
+            session_seconds: 900,
+        },
+        &tokenfuse_gateway::tls::Roots::Public,
+    )
+    .with_clock(Arc::new(move || {
+        clock.load(std::sync::atomic::Ordering::SeqCst)
+    }))
+    .with_run_sessions()
+}
+
+#[tokio::test]
+async fn first_calls_of_one_run_made_together_ask_sts_once() {
+    let aws = Aws::default();
+    let (sts, _) = spawn(&aws).await;
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(NOW));
+    let role = run_role("together", sts, clock);
+    let asked = (0..8).map(|_| role.credentials_for_run(AGENT_A, "task-7"));
+    for got in futures::future::join_all(asked).await {
+        got.unwrap();
+    }
+    assert_eq!(aws.sts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refusal_by_sts_is_held_for_a_few_seconds() {
+    let aws = Aws::default();
+    let (sts, _) = spawn(&aws).await;
+    *aws.refuse_sts.lock().unwrap() = true;
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(NOW));
+    let role = run_role("held-refusal", sts, clock.clone());
+    for _ in 0..3 {
+        role.credentials_for_run(AGENT_A, "task-7")
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(aws.sts.lock().unwrap().len(), 1, "one refusal, asked once");
+    *aws.refuse_sts.lock().unwrap() = false;
+    clock.store(NOW + 6, std::sync::atomic::Ordering::SeqCst);
+    role.credentials_for_run(AGENT_A, "task-7").await.unwrap();
+    assert_eq!(aws.sts.lock().unwrap().len(), 2);
 }
