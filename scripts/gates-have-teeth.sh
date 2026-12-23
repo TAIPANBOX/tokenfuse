@@ -3986,7 +3986,7 @@ run_case "per-agent: every agent signs under one shared session" fail \
 
 run_case "per-agent: the door sends a per-agent call unsigned" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::two_agents_behind_one_gateway_sign_as_two_principals" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", ".send_at_as(&path, &agent_id, headers, body)\n", ".send_at(&path, headers, body)\n")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", ".send_at_as(&path, &agent_id, &session_run, headers, body)\n", ".send_at(&path, headers, body)\n")')" \
 	"two_agents_behind_one_gateway_sign_as_two_principals ... FAILED"
 
 run_case "per-agent: a call that names no agent is not refused at the door" fail \

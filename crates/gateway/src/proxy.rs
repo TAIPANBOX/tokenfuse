@@ -1974,10 +1974,6 @@ async fn handle_call(
         admitted_at,
     )
     .unwrap_or(Microusd::ZERO);
-    // The guardrail's charge is reserved with the tokens, in the same budget
-    // and the same unit cap, before anything is sent.
-    let meter = conv.as_ref().and_then(|c| c.guardrail.clone());
-    let estimate = estimate.saturating_add(meter.as_ref().map_or(Microusd::ZERO, |m| m.reserve()));
     report_price_fallback(
         &st,
         wire,
@@ -1986,6 +1982,10 @@ async fn handle_call(
         &run_id,
         chain_on_record,
     );
+    // The guardrail's charge is reserved with the tokens, in the same budget
+    // and the same unit cap, before anything is sent.
+    let meter = conv.as_ref().and_then(|c| c.guardrail.clone());
+    let estimate = estimate.saturating_add(meter.as_ref().map_or(Microusd::ZERO, |m| m.reserve()));
 
     // `open_run` above just committed (the in-process ledger applies
     // synchronously; the raft ledger's write returned only after a majority

@@ -3203,6 +3203,8 @@ fn the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_cha
             "inputSchema": {"json": {}}}}]}
     });
     assert_eq!(one(v, 250), 3 * per_unit);
+    // 500 tokens are 2,000 characters, two units: the ceiling is not the token count.
+    assert_eq!(one(json!({"messages": []}), 500), 2 * per_unit);
     // An image is one image unit of the content filter.
     let img = json!({"messages": [{"role": "user", "content": [
         {"image": {"format": "png", "source": {"bytes": "AAAA"}}}
