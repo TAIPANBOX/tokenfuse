@@ -799,5 +799,6 @@ not merged, so that nothing of a caller's own, content or a person's name among
 it, reaches the invocation log. Bedrock takes up to 256 characters of letters,
 digits, white space and `:_@$#=/+,-.` in a value; one that does not fit is left
 out, counted and warned about, never rewritten. The gateway records no task,
-arm or state of a run, so it writes none. Off, the door behaves as before:
+arm or state of a run, so it writes none. `agent` is the agent id every trace row carries; only the
+per-agent and per-run modes require it to be bound to the credential. Off, the door behaves as before:
 in a per-agent mode it sets `agent` and `team` over a caller's own.
