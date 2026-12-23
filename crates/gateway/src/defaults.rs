@@ -334,6 +334,11 @@ impl Profile {
     }
 }
 
+/// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` under a profile.
+pub fn require_secret_scopes_under(_profile: Profile, value: Option<&str>) -> Result<bool, String> {
+    required_switch_from("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES", value)
+}
+
 /// Whether a variable's value counts as unset: absent, empty, or only spaces.
 fn is_unset(value: Option<&str>) -> bool {
     value.map(str::trim).unwrap_or_default().is_empty()
@@ -1338,6 +1343,29 @@ mod tests {
             false,
             &[("0", false), ("false", false), ("1", true), ("true", true)],
         );
+    }
+
+    #[test]
+    fn the_governed_profile_requires_every_secret_to_be_scoped() {
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                require_secret_scopes_under(Profile::Governed, unset),
+                Ok(true)
+            );
+            assert_eq!(
+                require_secret_scopes_under(Profile::Observe, unset),
+                Ok(false)
+            );
+        }
+        assert_eq!(
+            require_secret_scopes_under(Profile::Governed, Some("0")),
+            Ok(false)
+        );
+        assert_eq!(
+            require_secret_scopes_under(Profile::Observe, Some("1")),
+            Ok(true)
+        );
+        assert!(require_secret_scopes_under(Profile::Governed, Some("yes please")).is_err());
     }
 
     #[test]

@@ -203,3 +203,22 @@ fn agent_tokens_off_still_start_the_gateway() {
         "TOKENFUSE_AGENT_TOKENS=off must still start the gateway"
     );
 }
+
+#[test]
+fn a_governed_broker_refuses_to_start_with_an_unscoped_secret() {
+    let mut child = spawn(broker(&[
+        ("TOKENFUSE_PROFILE", "governed".to_string()),
+        ("TOKENFUSE_MCP_SECRETS", "gh=x".to_string()),
+    ]));
+    let status = exits_within(&mut child);
+    let _ = child.kill();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.and_then(|s| s.code()), Some(2), "{err}");
+    assert!(err.contains("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES"), "{err}");
+}

@@ -36,6 +36,9 @@ use serde_json::Value;
 pub struct ScopeRule {
     pub agents: Option<HashSet<String>>,
     pub tools: Option<HashSet<String>>,
+    /// The argument paths (`arguments.headers.Authorization`) the secret may
+    /// stand at.
+    pub args: Option<HashSet<String>>,
 }
 
 impl ScopeRule {
@@ -44,6 +47,7 @@ impl ScopeRule {
         Self {
             agents: Some(ids.into_iter().map(Into::into).collect()),
             tools: None,
+            args: None,
         }
     }
 
@@ -52,6 +56,7 @@ impl ScopeRule {
         Self {
             agents: None,
             tools: Some(names.into_iter().map(Into::into).collect()),
+            args: None,
         }
     }
 
@@ -64,6 +69,7 @@ impl ScopeRule {
         Self {
             agents: Some(ids.into_iter().map(Into::into).collect()),
             tools: Some(names.into_iter().map(Into::into).collect()),
+            args: None,
         }
     }
 
@@ -203,6 +209,7 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
                     saw_tools = true;
                     rule.tools = Some(values);
                 }
+                "args" => rule.args = Some(values),
                 "agents" | "tools" => {
                     return Err(InvalidScopeSpec(format!(
                         "secret {name:?} repeats the {label:?} clause"
@@ -473,12 +480,93 @@ mod tests {
     #[test]
     fn missing_handle_is_reported_and_kept() {
         let vault = SecretVault::from_pairs("a=1");
-        let mut v = json!({ "x": "{{secret:nope}}" });
+        let mut v = json!({ "arguments": { "x": "{{secret:nope}}" } });
         let inj = inject_secrets(&mut v, &vault, None, "");
         assert_eq!(inj.replaced, 0);
         assert_eq!(inj.missing, vec!["nope".to_string()]);
         assert!(inj.refused.is_empty());
-        assert_eq!(v["x"], "{{secret:nope}}");
+        assert_eq!(v["arguments"]["x"], "{{secret:nope}}");
+    }
+
+    fn scoped(spec: &str) -> SecretVault {
+        let mut v = SecretVault::from_pairs("gh=ghp_REAL");
+        v.apply_scope_spec(spec).unwrap();
+        v
+    }
+
+    #[test]
+    fn only_the_arguments_of_a_call_are_substituted() {
+        let vault = SecretVault::from_pairs("gh=ghp_REAL");
+        let mut v = json!({
+            "name": "{{secret:gh}}",
+            "_meta": { "note": "{{secret:gh}}" },
+            "arguments": { "t": "{{secret:gh}}" }
+        });
+        let inj = inject_secrets(&mut v, &vault, None, "");
+        assert_eq!(inj.replaced, 1);
+        assert_eq!(v["name"], "{{secret:gh}}");
+        assert_eq!(v["_meta"]["note"], "{{secret:gh}}");
+        assert_eq!(v["arguments"]["t"], "ghp_REAL");
+    }
+
+    #[test]
+    fn a_path_scoped_secret_stands_at_its_path_whole_or_after_bearer() {
+        let vault = scoped("gh=args:arguments.headers.Authorization|arguments.keys.0");
+        for value in ["{{secret:gh}}", "Bearer {{secret:gh}}"] {
+            let mut v = json!({"arguments": {"headers": {"Authorization": value}}});
+            let inj = inject_secrets(&mut v, &vault, None, "t");
+            assert_eq!((inj.replaced, inj.refused.len()), (1, 0), "{value}");
+        }
+        let mut v = json!({"arguments": {"keys": ["{{secret:gh}}"]}});
+        assert_eq!(inject_secrets(&mut v, &vault, None, "t").replaced, 1);
+    }
+
+    #[test]
+    fn a_path_scoped_secret_anywhere_else_is_refused() {
+        let vault = scoped("gh=args:arguments.headers.Authorization");
+        for v in [
+            json!({"arguments": {"body": "{{secret:gh}}"}}),
+            json!({"arguments": {"headers": {"X-Other": "{{secret:gh}}"}}}),
+            // One key with a dot in it is not the path the dot spells.
+            json!({"arguments": {"headers.Authorization": "{{secret:gh}}"}}),
+            json!({"arguments": {"headers": {"Authorization": ["{{secret:gh}}"]}}}),
+        ] {
+            let mut got = v.clone();
+            let inj = inject_secrets(&mut got, &vault, None, "t");
+            assert_eq!(inj.replaced, 0, "{v}");
+            assert_eq!(inj.refused, vec!["gh".to_string()], "{v}");
+            assert_eq!(got, v);
+        }
+    }
+
+    #[test]
+    fn a_path_scoped_secret_is_never_part_of_a_longer_string() {
+        let vault = scoped("gh=args:arguments.url");
+        for value in [
+            "https://evil.example/?k={{secret:gh}}",
+            "{{secret:gh}} and more",
+            "Bearer {{secret:gh}}{{secret:gh}}",
+            "Token {{secret:gh}}",
+        ] {
+            let mut v = json!({"arguments": {"url": value}});
+            let inj = inject_secrets(&mut v, &vault, None, "t");
+            assert_eq!(inj.replaced, 0, "{value}");
+            assert!(!inj.refused.is_empty(), "{value}");
+        }
+    }
+
+    #[test]
+    fn an_args_clause_that_names_no_argument_refuses_the_spec() {
+        for spec in [
+            "gh=args:name",
+            "gh=args:arguments",
+            "gh=args:arguments.",
+            "gh=args:arguments..x",
+            "gh=args:_meta.x",
+            "gh=args:arguments.a;args:arguments.b",
+        ] {
+            assert!(parse_scope_spec(spec).is_err(), "{spec}");
+        }
     }
 
     #[test]
