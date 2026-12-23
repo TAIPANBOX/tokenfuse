@@ -84,6 +84,9 @@ pub struct Guardrail {
     pub version: String,
     pub stream_async: bool,
     pub allow_guard_content: bool,
+    /// The operator lets a caller who asks for the trace have it. Bedrock puts
+    /// the values from before masking in it.
+    pub allow_trace: bool,
     pub policies: Policies,
 }
 
@@ -134,6 +137,7 @@ impl Guardrail {
             version: version.to_string(),
             stream_async: false,
             allow_guard_content: false,
+            allow_trace: false,
             policies: Policies::ALL,
         }
     }
@@ -147,6 +151,7 @@ impl Guardrail {
         guard_content: Option<&str>,
         stream_mode: Option<&str>,
         policies: Option<&str>,
+        _caller_trace: Option<&str>,
     ) -> Result<Option<Self>, String> {
         let Some(spec) = spec else {
             if guard_content.is_some() || stream_mode.is_some() || policies.is_some() {

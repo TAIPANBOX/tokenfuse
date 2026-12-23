@@ -2903,9 +2903,27 @@ async fn a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation(
             .remove("outputAssessments");
         b
     };
-    for (i, b) in [no_trace, bad_units, unknown_unit, no_output_side]
-        .into_iter()
-        .enumerate()
+    let unknown_member = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["streamAssessments"] = json!([assessment(5, 5)]);
+        b
+    };
+    let reasoning_of_no_policy = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["automatedReasoningPolicyUnits"] = json!(2);
+        b
+    };
+    for (i, b) in [
+        no_trace,
+        bad_units,
+        unknown_unit,
+        no_output_side,
+        unknown_member,
+        reasoning_of_no_policy,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let tag = format!("g-unread-{i}");
         let (d, rows) = guarded(&tag, |_| {}).await;
@@ -3014,14 +3032,65 @@ async fn the_trace_reaches_only_a_caller_who_asked_for_it() {
     assert_eq!(last["usage"]["inputTokens"], 52);
     assert!(last.get("trace").is_none());
 
-    let asked = json!({
-        "messages": [{"role": "user", "content": [{"text": "hello"}]}],
-        "guardrailConfig": {"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": "enabled"}
-    })
-    .to_string();
+    // The operator allowed it: the caller who asks has it, the others do not.
+    let (d, _rows) = guarded("g-trace-allowed", |g| g.allow_trace = true).await;
     d.up.push(json_answer(200, &[], &answered_body()));
-    let a = send(&d.st, call(&converse_path(), &asked).run("gt-3")).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &asking("enabled")).run("gt-3"),
+    )
+    .await;
     assert!(a.text().contains("inputAssessment"), "{}", a.text());
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gt-4"),
+    )
+    .await;
+    assert!(!a.text().contains("inputAssessment"), "{}", a.text());
+}
+
+fn asking(trace: &str) -> String {
+    json!({
+        "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+        "guardrailConfig": {"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": trace}
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows() {
+    let (d, rows) = guarded("g-trace-asked", |_| {}).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    d.up.push(eventstream_answer(
+        &stream_with_trace(
+            52,
+            10,
+            Some(trace(assessment(1, 0), Some(assessment(1, 1)))),
+            "end_turn",
+        ),
+        0,
+    ));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &asking("enabled_full")).run("gk-1"),
+    )
+    .await;
+    let s = send(&d.st, call(&stream_path(), &asking("enabled")).run("gk-2")).await;
+    for text in [a.text(), s.text()] {
+        for leaked in ["match-value", "model-output-value", "inputAssessment"] {
+            assert!(!text.contains(leaked), "{text}");
+        }
+    }
+    // Bedrock is asked for no more than the bill needs.
+    for seen in d.up.calls() {
+        let body: Value = serde_json::from_slice(&seen.body).unwrap();
+        assert_eq!(body["guardrailConfig"]["trace"], "enabled");
+    }
+    // The units were read before the trace was taken out, and nothing matched is on a row.
+    assert_eq!(rows.guard()[0].cost_microusd, ANSWERED_GUARD_COST);
+    let written = format!("{:?}", rows.0.lock().unwrap());
+    assert!(!written.contains("match-value"), "{written}");
 }
 
 #[tokio::test]
@@ -3047,7 +3116,7 @@ async fn an_answer_whose_trace_cannot_be_removed_is_not_relayed() {
 
 #[test]
 fn the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version() {
-    let ok = |s: &str| Guardrail::from_env_values(Some(s), None, None, None);
+    let ok = |s: &str| Guardrail::from_env_values(Some(s), None, None, None, None);
     for bad in [
         "",
         "gr",
@@ -3072,9 +3141,12 @@ fn the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_ve
     let arn = "arn:aws:bedrock:eu-central-1:123456789012:guardrail/abc123";
     let g = ok(&format!("{arn}:1")).unwrap().unwrap();
     assert_eq!((g.identifier.as_str(), g.version.as_str()), (arn, "1"));
-    assert_eq!(Guardrail::from_env_values(None, None, None, None), Ok(None));
+    assert_eq!(
+        Guardrail::from_env_values(None, None, None, None, None),
+        Ok(None)
+    );
     let with = |c: Option<&str>, m: Option<&str>, p: Option<&str>| {
-        Guardrail::from_env_values(Some("gr:1"), c, m, p)
+        Guardrail::from_env_values(Some("gr:1"), c, m, p, None)
     };
     assert!(
         with(Some("allow"), Some("async"), Some("content,topic"))
@@ -3097,9 +3169,14 @@ fn the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_ve
     assert!(with(None, Some("later"), None).is_err());
     assert!(with(None, None, Some("contnet")).is_err());
     assert!(with(None, None, Some("")).is_err());
+    let trace = |v: Option<&str>| Guardrail::from_env_values(Some("gr:1"), None, None, None, v);
+    assert!(!trace(None).unwrap().unwrap().allow_trace);
+    assert!(trace(Some("allow")).unwrap().unwrap().allow_trace);
+    assert!(trace(Some("yes")).is_err());
+    assert!(Guardrail::from_env_values(None, None, None, None, Some("allow")).is_err());
     // The companion settings without a guardrail are a mistake, not a no-op.
-    assert!(Guardrail::from_env_values(None, Some("allow"), None, None).is_err());
-    assert!(Guardrail::from_env_values(None, None, Some("sync"), None).is_err());
+    assert!(Guardrail::from_env_values(None, Some("allow"), None, None, None).is_err());
+    assert!(Guardrail::from_env_values(None, None, Some("sync"), None, None).is_err());
 }
 
 #[test]
@@ -3148,4 +3225,17 @@ fn the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_cha
             .0,
         2 * 150
     );
+}
+
+#[tokio::test]
+async fn raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on() {
+    let (d, _rows) = guarded("g-raw-fields", |_| {}).await;
+    let body = json!({
+        "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+        "additionalModelResponseFieldPaths": ["/content"]
+    })
+    .to_string();
+    let a = send(&d.st, call(&converse_path(), &body).run("gp-1")).await;
+    assert_eq!(a.status.as_u16(), 400, "{}", a.text());
+    assert!(d.up.calls().is_empty());
 }

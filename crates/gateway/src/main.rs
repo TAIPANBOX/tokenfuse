@@ -1242,6 +1242,7 @@ async fn serve() {
         env("TOKENFUSE_CONVERSE_GUARD_CONTENT").as_deref(),
         env("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE").as_deref(),
         env("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES").as_deref(),
+        env("TOKENFUSE_CONVERSE_GUARDRAIL_TRACE").as_deref(),
     ) {
         Ok(g) => g,
         Err(e) => refuse_start(&e),
