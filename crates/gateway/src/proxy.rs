@@ -560,6 +560,7 @@ pub async fn converse_door(
         extra_scan_text: Vec::new(),
         relay: Vec::new(),
         upstream_status: None,
+        guardrail: None,
     };
     handle_with(Wire::Converse, st, headers, body, Some(call)).await
 }
@@ -3646,10 +3647,10 @@ async fn buffered_managed(
     let mut unreadable_trace = false;
     let bytes = match guard.meter().filter(|_| status.is_success()) {
         Some(m) => match m.read_answer(&bytes) {
-            Some(relayed) => Bytes::from(relayed),
+            Some(relayed) => relayed,
             None => {
                 unreadable_trace = true;
-                Bytes::new()
+                Vec::new()
             }
         },
         None => bytes,
@@ -13225,6 +13226,7 @@ mod converse_finish_tests {
             extra_scan_text: Vec::new(),
             relay: Vec::new(),
             upstream_status: None,
+            guardrail: None,
         }
     }
 
