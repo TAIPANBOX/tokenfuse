@@ -771,9 +771,7 @@ guardrail on the gateway.
 
 The prices are compiled in, as read from the vendor's page on the day
 `price_book.guardrail.as_of` names; a price change is a new release.
-
-A stream that stops being readable ends with a `modelStreamErrorException`
-frame. The FOCUS export names its service
+ The FOCUS export names its service
 `Amazon Bedrock Guardrails`.
 
 The trace holds unmasked values. It is removed from the answer unless the caller

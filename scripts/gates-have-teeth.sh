@@ -4013,11 +4013,6 @@ run_case "guardrail: a second trace replaces the first" fail \
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "held.saturating_add(cost)", "held.min(0).saturating_add(cost)")')" \
 	"a_second_trace_in_a_stream_is_added_to_the_first ... FAILED"
 
-run_case "guardrail: a broken stream is cut short without a word" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_stream_that_stops_being_readable_ends_with_an_exception" \
-	"$(py 'edit("crates/gateway/src/guardrail.rs", "if decoded.error.is_some() && !seen.broken {", "if false && decoded.error.is_some() && !seen.broken {")')" \
-	"a_stream_that_stops_being_readable_ends_with_an_exception ... FAILED"
-
 run_case "guardrail: a setting that is not text reads as unset" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_guardrail_setting_that_is_not_text_refuses_to_start" \
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(Err(_)) => Err(format!(\"{name} is not UTF-8 text\")),", "Some(Err(_)) => Ok::<_, String>(None),")')" \

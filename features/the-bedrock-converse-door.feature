@@ -275,11 +275,11 @@ Feature: The Bedrock Converse door, a third front on one gateway
   # @test:a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type
   # @test:a_metadata_frame_that_cannot_be_read_is_not_relayed
   # @test:a_second_trace_in_a_stream_is_added_to_the_first
-  # @test:a_stream_that_stops_being_readable_ends_with_an_exception
+  # @test:a_damaged_stream_with_a_guardrail_on_ends_as_a_broken_connection
   Scenario: A stream is relayed only as far as it can be read
     Given a stream with a guardrail on
     When a frame carries a trace, repeats it, or cannot be read
-    Then no trace is relayed, every trace is charged, and a broken stream says so
+    Then no trace is relayed, every trace is charged, and a damaged stream ends as a broken connection
 
   # @test:a_guardrail_setting_that_is_not_text_refuses_to_start
   # @test:the_guardrail_prices_say_the_day_they_were_read

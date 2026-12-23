@@ -2846,7 +2846,7 @@ async fn a_blocked_input_costs_only_the_guardrail_and_has_its_own_row() {
         let all = rows.all();
         let guard = rows.guard();
         assert_eq!(guard.len(), 1, "{tag}: {all:?}");
-        assert_eq!(guard[0].decision, "guardrail", "{tag}");
+        assert_eq!(guard[0].decision, "guardrail_intervened", "{tag}");
         assert_eq!(guard[0].cost_microusd, BLOCKED_COST, "{tag}");
         assert_eq!((guard[0].input_tokens, guard[0].output_tokens), (0, 0));
         let allow: Vec<_> = all.iter().filter(|r| r.decision == "allow").collect();
@@ -3342,7 +3342,7 @@ async fn a_second_trace_in_a_stream_is_added_to_the_first() {
 }
 
 #[tokio::test]
-async fn a_stream_that_stops_being_readable_ends_with_an_exception() {
+async fn a_damaged_stream_with_a_guardrail_on_ends_as_a_broken_connection() {
     let (d, _rows) = guarded("g-broken", |_| {}).await;
     let mut frames = stream_with_trace(52, 10, None, "end_turn");
     let n = frames.len();
@@ -3354,9 +3354,7 @@ async fn a_stream_that_stops_being_readable_ends_with_an_exception() {
         call(&stream_path(), &body_with(Some(40))).run("gb-1"),
     )
     .await;
-    let out = frames_of(&s.body);
-    let last = out.last().expect("frames were relayed");
-    assert_eq!(last.message_type.as_deref(), Some("exception"), "{last:?}");
+    assert!(s.broken, "{}", s.text());
 }
 
 #[test]

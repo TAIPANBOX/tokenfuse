@@ -10,7 +10,7 @@
 //! caller asked for it.
 
 use crate::converse::ConverseError;
-use crate::eventstream::{encode_event, encode_exception, FrameDecoder};
+use crate::eventstream::{encode_event, FrameDecoder};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::Microusd;
@@ -431,8 +431,6 @@ struct Seen {
     intervened: bool,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
-    /// The stream stopped being readable and the caller was told.
-    broken: bool,
 }
 
 /// One call's guardrail: what was reserved, and what the answer said. It is
@@ -622,6 +620,8 @@ impl Meter {
     /// cannot be read to withhold it is not relayed.
     pub fn read_frames(&self, chunk: &[u8]) -> Vec<u8> {
         let mut seen = self.seen.lock().unwrap();
+        // Only whole, verified frames arrive here (`ConverseTap` ends the body at
+        // a damaged one), so this decoder cannot fail.
         let decoded = seen.decoder.push(chunk);
         let mut out = Vec::with_capacity(chunk.len());
         for frame in decoded.frames {
@@ -643,15 +643,6 @@ impl Meter {
             } else {
                 out.extend_from_slice(&frame.raw);
             }
-        }
-        // Nothing after an unreadable frame can be read: say so, once, rather
-        // than end a 200 short.
-        if decoded.error.is_some() && !seen.broken {
-            seen.broken = true;
-            out.extend(encode_exception(
-                "modelStreamErrorException",
-                "the gateway could not read the rest of the stream from Bedrock",
-            ));
         }
         out
     }

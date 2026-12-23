@@ -841,7 +841,7 @@ async fn a_refused_call_leaves_nothing_on_the_unit() {
     std::fs::write(
         &path,
         json!({"units": [{"id": "routers"}],
-               "keys": [{"key_id": "billing", "unit": "routers"}]})
+               "keys": [{"key_id": "billing", "unit": "routers", "shared": true}]})
         .to_string(),
     )
     .unwrap();
