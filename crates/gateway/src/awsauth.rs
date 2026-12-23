@@ -275,6 +275,68 @@ pub fn valid_session_name(s: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Session identity
+// ---------------------------------------------------------------------------
+
+/// Whose identity a call carries to AWS.
+pub const SESSION_IDENTITY_VAR: &str = "TOKENFUSE_CONVERSE_SESSION_IDENTITY";
+/// `on` makes the gateway write `requestMetadata` itself.
+pub const REQUEST_METADATA_VAR: &str = "TOKENFUSE_CONVERSE_REQUEST_METADATA";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionIdentity {
+    Shared,
+    Agent,
+    Run,
+}
+
+impl SessionIdentity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionIdentity::Shared => "shared",
+            SessionIdentity::Agent => "agent",
+            SessionIdentity::Run => "run",
+        }
+    }
+}
+
+/// The mode in effect, from the setting and from whether the door signs per
+/// agent (`TOKENFUSE_CONVERSE_AUTH`).
+pub fn session_identity_from(
+    _value: Option<&str>,
+    _wire_is_converse: bool,
+    _signs_per_agent: bool,
+) -> Result<SessionIdentity, String> {
+    Ok(SessionIdentity::Shared)
+}
+
+/// Whether the gateway writes `requestMetadata`.
+pub fn request_metadata_from(
+    _value: Option<&str>,
+    _wire_is_converse: bool,
+) -> Result<bool, String> {
+    Ok(false)
+}
+
+/// `RoleSessionName` and `SourceIdentity` of a run's session, or why one does
+/// not fit.
+pub fn run_identity(agent_id: &str, run_id: &str) -> Result<(String, String), &'static str> {
+    Ok((run_id.to_string(), agent_id.to_string()))
+}
+
+/// The body with `requestMetadata` written by the gateway alone, and the number
+/// of values left out because Bedrock would not take them.
+pub fn gateway_request_metadata(
+    body: &[u8],
+    _agent_id: &str,
+    _run_id: &str,
+    _step: u32,
+    _team: &str,
+) -> Result<(Vec<u8>, u64), String> {
+    Ok((body.to_vec(), 0))
+}
+
+// ---------------------------------------------------------------------------
 // requestMetadata
 // ---------------------------------------------------------------------------
 
@@ -701,6 +763,15 @@ impl RolePerAgent {
             held: std::sync::Mutex::new(HashMap::new()),
             now: Arc::new(wall_clock),
         }
+    }
+
+    /// Sessions are one per agent and run, named for the run.
+    pub fn with_run_sessions(self) -> RolePerAgent {
+        self
+    }
+
+    pub fn signs_per_run(&self) -> bool {
+        false
     }
 
     /// The clock, in Unix seconds, for tests.

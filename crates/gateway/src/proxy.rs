@@ -2931,7 +2931,7 @@ async fn handle_call(
             let path = crate::converse::upstream_path(call.route.operation, &parsed.model);
             if per_agent {
                 st.provider
-                    .send_at_as(&path, &agent_id, headers, body)
+                    .send_at_as(&path, &agent_id, &run_id, headers, body)
                     .await
             } else {
                 st.provider.send_at(&path, headers, body).await

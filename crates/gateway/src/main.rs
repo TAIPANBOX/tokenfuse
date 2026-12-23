@@ -1247,6 +1247,7 @@ async fn serve() {
             default_max_tokens,
             upstream_region: tokenfuse_gateway::converse::region_of_origin(origin.trim()),
             guardrail: guardrail.map(std::sync::Arc::new),
+            request_metadata: false,
         }
     } else {
         if guardrail.is_some() {

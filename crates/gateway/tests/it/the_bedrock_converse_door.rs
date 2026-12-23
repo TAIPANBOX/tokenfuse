@@ -355,6 +355,7 @@ async fn door_with(tag: &str, tune: impl FnOnce(AppState) -> AppState) -> Door {
         default_max_tokens: 4096,
         upstream_region: Some("eu-central-1".to_string()),
         guardrail: None,
+        request_metadata: false,
     });
     Door {
         st: tune(st),
@@ -2633,6 +2634,7 @@ async fn guarded(tag: &str, tune: impl FnOnce(&mut Guardrail)) -> (Door, Rows) {
             default_max_tokens: 4096,
             upstream_region: Some("eu-central-1".to_string()),
             guardrail: Some(Arc::new(g)),
+            request_metadata: false,
         })
     })
     .await;

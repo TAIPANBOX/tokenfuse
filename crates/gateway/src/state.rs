@@ -44,6 +44,8 @@ pub struct ConverseSettings {
     pub upstream_region: Option<String>,
     /// The operator's Amazon Bedrock guardrail, if one is set.
     pub guardrail: Option<Arc<crate::guardrail::Guardrail>>,
+    /// The gateway writes `requestMetadata` itself, and a caller's is dropped.
+    pub request_metadata: bool,
 }
 
 impl Default for ConverseSettings {
@@ -52,6 +54,7 @@ impl Default for ConverseSettings {
             default_max_tokens: 4096,
             upstream_region: None,
             guardrail: None,
+            request_metadata: false,
         }
     }
 }

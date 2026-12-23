@@ -149,16 +149,22 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether this provider signs each call under a session of the run that made it.
+    fn signs_per_run(&self) -> bool {
+        false
+    }
+
     /// [`Provider::send_at`] on behalf of `agent_id`. The default ignores the agent; a
     /// provider that [`signs_per_agent`](Provider::signs_per_agent) signs under its role session.
     async fn send_at_as(
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
-        let _ = agent_id;
+        let _ = (agent_id, run_id);
         self.send_at(path, headers, body).await
     }
 }
@@ -1344,6 +1350,7 @@ impl Provider for HttpProvider {
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
@@ -1362,6 +1369,7 @@ impl Provider for HttpProvider {
                     .to_string(),
             ));
         }
+        let _ = run_id;
         let session = crate::awsauth::session_name(agent_id);
         let creds = role
             .credentials_for(&session)

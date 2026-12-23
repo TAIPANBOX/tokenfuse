@@ -150,6 +150,11 @@ impl KeyStats {
         inner.truncated_settlements.last_millis = Some(now_millis());
     }
 
+    /// `requestMetadata` values the gateway left out since it started.
+    pub fn omitted_metadata(&self) -> u64 {
+        0
+    }
+
     /// A read-only snapshot of every counter, for `crate::keysreport`.
     #[must_use]
     pub fn snapshot(&self) -> KeyStatsSnapshot {

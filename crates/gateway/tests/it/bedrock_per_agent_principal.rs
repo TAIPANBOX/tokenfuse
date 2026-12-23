@@ -61,6 +61,8 @@ struct Signed {
 struct Aws {
     sts: Arc<Mutex<Vec<Signed>>>,
     bedrock: Arc<Mutex<Vec<Signed>>>,
+    /// The role's trust policy refuses a session that names a source identity.
+    refuse_source_identity: Arc<Mutex<bool>>,
     /// Session name to the credential this STS issued for it.
     issued: Arc<Mutex<HashMap<String, Credentials>>>,
     refuse_sts: Arc<Mutex<bool>>,
@@ -144,7 +146,9 @@ async fn fake_sts(State(aws): State<Aws>, uri: Uri, headers: HeaderMap, body: By
         form: form.clone(),
         body: body.to_vec(),
     });
-    if *aws.refuse_sts.lock().unwrap() {
+    if *aws.refuse_sts.lock().unwrap()
+        || (*aws.refuse_source_identity.lock().unwrap() && form.contains_key("SourceIdentity"))
+    {
         return Response::builder()
             .status(403)
             .body(Body::from(
@@ -252,6 +256,11 @@ struct Door {
 /// The door; `bound` gives each agent a client key the identity map binds to
 /// it under strict enforce, otherwise one key and no map.
 async fn door(tag: &str, bound: bool) -> Door {
+    door_with(tag, bound, false, false).await
+}
+
+/// [`door`] with a session per run, and the gateway's own `requestMetadata`.
+async fn door_with(tag: &str, bound: bool, per_run: bool, metadata: bool) -> Door {
     let aws = Aws::default();
     let (sts, bedrock) = spawn(&aws).await;
     let role = RolePerAgent::new(
@@ -265,6 +274,11 @@ async fn door(tag: &str, bound: bool) -> Door {
         &tokenfuse_gateway::tls::Roots::Public,
     )
     .with_clock(Arc::new(|| NOW));
+    let role = if per_run {
+        role.with_run_sessions()
+    } else {
+        role
+    };
     let provider = HttpProvider::new(bedrock).with_role_per_agent(Arc::new(role));
     let st = AppState::new(
         Arc::new(Ledger::new()),
@@ -284,6 +298,7 @@ async fn door(tag: &str, bound: bool) -> Door {
         default_max_tokens: 64,
         upstream_region: Some(REGION.to_string()),
         guardrail: None,
+        request_metadata: metadata,
     });
     let st = if bound {
         let path = base_credentials_file(tag).with_file_name("identity.json");
@@ -641,4 +656,144 @@ fn the_binary_starts_signing_per_agent_only_on_a_whole_configuration() {
     assert_eq!(code, None, "a whole per-agent configuration starts: {out}");
     assert!(out.contains("tokenfuse-bedrock-agents"), "{out}");
     assert!(!out.contains(BASE_SECRET));
+}
+
+// ---------------------------------------------------------------------------
+// TOKENFUSE_CONVERSE_SESSION_IDENTITY=run, and the gateway's requestMetadata
+// ---------------------------------------------------------------------------
+
+fn form(d: &Door, field: &str) -> Vec<String> {
+    d.aws
+        .sts
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.form.get(field).cloned().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn each_run_has_its_own_session_named_for_the_run_and_its_source_identity() {
+    let d = door_with("per-run", true, true, false).await;
+    for run in ["task-7", "task-8", "task-7"] {
+        let (s, _, body) = converse(&d.st, KEY_A, Some(AGENT_A), run).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+    // Two runs, two sessions; the second call of the first run used its own.
+    assert_eq!(form(&d, "RoleSessionName"), ["task-7", "task-8"]);
+    assert_eq!(form(&d, "SourceIdentity"), ["flint", "flint"]);
+    let calls = d.aws.bedrock.lock().unwrap().clone();
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|c| c.signature_ok));
+    assert_ne!(calls[0].access_key_id, calls[1].access_key_id);
+    assert_eq!(calls[0].access_key_id, calls[2].access_key_id);
+}
+
+#[tokio::test]
+async fn a_name_sts_would_not_take_is_refused_and_never_cut() {
+    let d = door_with("bad-name", true, true, false).await;
+    let long = "r".repeat(65);
+    for (i, run) in [long.as_str(), "r", "task:7"].iter().enumerate() {
+        let (s, h, body) = converse(&d.st, KEY_A, Some(AGENT_A), run).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{i}: {body}");
+        assert_eq!(
+            header(&h, "x-amzn-errortype").as_deref(),
+            Some("AccessDeniedException")
+        );
+        let m = body["message"].as_str().unwrap_or_default();
+        assert!(m.contains("run id"), "{m}");
+        assert_eq!(
+            reserved_and_spent(&d.st, run).await,
+            (Microusd::ZERO, Microusd::ZERO)
+        );
+    }
+    assert!(d.aws.sts.lock().unwrap().is_empty(), "STS was not asked");
+    assert!(d.aws.bedrock.lock().unwrap().is_empty());
+    let long_agent = format!("agent://acme.example/routers/{}", "a".repeat(65));
+    for bad in [
+        long_agent.as_str(),
+        "agent://acme.example/routers/x",
+        "agent://acme.example",
+        "routers/flint",
+    ] {
+        let e = awsauth::run_identity(bad, "task-7").expect_err(bad);
+        assert!(e.contains("agent"), "{e}");
+    }
+    assert_eq!(
+        awsauth::run_identity("agent://h.example/observe/pico-router", "task-7"),
+        Ok(("task-7".to_string(), "pico-router".to_string()))
+    );
+}
+
+#[tokio::test]
+async fn a_run_session_sts_refuses_never_falls_back_to_a_shared_one() {
+    let d = door_with("no-fallback", true, true, false).await;
+    *d.aws.refuse_source_identity.lock().unwrap() = true;
+    let (status, _, body) = converse(&d.st, KEY_A, Some(AGENT_A), "task-7").await;
+    assert!(status.is_server_error(), "{status} {body}");
+    assert!(
+        d.aws.bedrock.lock().unwrap().is_empty(),
+        "nothing went to Bedrock under any credential"
+    );
+    assert_eq!(
+        reserved_and_spent(&d.st, "task-7").await,
+        (Microusd::ZERO, Microusd::ZERO)
+    );
+}
+
+#[test]
+fn the_session_identity_setting_refuses_what_it_cannot_honour() {
+    use awsauth::SessionIdentity::{Agent, Run, Shared};
+    let from = awsauth::session_identity_from;
+    assert_eq!(from(None, true, false), Ok(Shared));
+    assert_eq!(from(None, true, true), Ok(Agent));
+    assert_eq!(from(Some("shared"), true, false), Ok(Shared));
+    assert_eq!(from(Some("agent"), true, true), Ok(Agent));
+    assert_eq!(from(Some("run"), true, true), Ok(Run));
+    for (v, signs) in [
+        ("", true),
+        ("Run", true),
+        ("per-run", true),
+        ("shared", true),
+        ("agent", false),
+        ("run", false),
+    ] {
+        assert!(from(Some(v), true, signs).is_err(), "{v:?} {signs}");
+    }
+    assert!(from(Some("shared"), false, false).is_err(), "another wire");
+    let meta = awsauth::request_metadata_from;
+    assert_eq!(meta(None, true), Ok(false));
+    assert_eq!(meta(Some("off"), true), Ok(false));
+    assert_eq!(meta(Some("on"), true), Ok(true));
+    assert!(meta(Some("yes"), true).is_err());
+    assert!(meta(Some("on"), false).is_err());
+}
+
+#[tokio::test]
+async fn the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped() {
+    let d = door_with("metadata", true, false, true).await;
+    let (s, _, body) = converse(&d.st, KEY_A, Some(AGENT_A), "task-7").await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let calls = d.aws.bedrock.lock().unwrap().clone();
+    let sent: Value = serde_json::from_slice(&calls[0].body).unwrap();
+    // The caller wrote `agent: forged` and `ticket: T-1`.
+    assert_eq!(
+        sent["requestMetadata"],
+        json!({"agent": AGENT_A, "run": "task-7", "step": "1", "team": "routers"})
+    );
+    assert!(calls[0].signature_ok);
+}
+
+#[test]
+fn a_metadata_value_bedrock_would_not_take_is_left_out_and_counted() {
+    let body = br#"{"messages":[],"requestMetadata":{"agent":"forged","note":"n"}}"#;
+    let (out, omitted) =
+        awsauth::gateway_request_metadata(body, "agent://a/b", "run(1)", 3, &"t".repeat(257))
+            .unwrap();
+    let out: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(
+        out["requestMetadata"],
+        json!({"agent": "agent://a/b", "step": "3"})
+    );
+    assert_eq!(omitted, 2);
 }
