@@ -334,9 +334,23 @@ impl Profile {
     }
 }
 
-/// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` under a profile.
-pub fn require_secret_scopes_under(_profile: Profile, value: Option<&str>) -> Result<bool, String> {
+/// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`: unset, the governed profile requires
+/// every configured secret to carry a scope and `observe` does not.
+pub fn require_secret_scopes_under(profile: Profile, value: Option<&str>) -> Result<bool, String> {
+    if is_unset(value) {
+        return Ok(profile.is_governed());
+    }
     required_switch_from("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES", value)
+}
+
+/// [`require_secret_scopes_under`] against the process environment, exiting 2.
+pub fn require_secret_scopes_under_env(profile: Profile) -> bool {
+    exit_on_refusal(require_secret_scopes_under(
+        profile,
+        std::env::var("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES")
+            .ok()
+            .as_deref(),
+    ))
 }
 
 /// Whether a variable's value counts as unset: absent, empty, or only spaces.

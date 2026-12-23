@@ -238,11 +238,15 @@ call" signals; they measure different things and neither replaces the other.
 Until this, `{{secret:NAME}}` resolved against the whole vault for ANY
 authenticated caller, as any agent, calling any tool: the vault's own lookup
 took only a name (CLAUDE.md invariant 23). A secret can now optionally carry
-a rule naming which agent ids and/or which tool names may resolve it. The
-handle syntax is unchanged; a caller still only ever holds `{{secret:NAME}}`.
+a rule naming which agent ids and/or which tool names may resolve it, and at
+which arguments it may stand. The handle syntax is unchanged; a caller still
+only ever holds `{{secret:NAME}}`.
+
+A handle is substituted only inside `params.arguments`. One in `params.name`,
+`_meta` or anywhere else is forwarded as the text it is.
 
 ```
-TOKENFUSE_MCP_SECRET_SCOPES="github_token=agents:ci-bot|release-bot;tools:create_issue,stripe_key=agents:billing-agent"
+TOKENFUSE_MCP_SECRET_SCOPES="github_token=agents:ci-bot|release-bot;tools:create_issue;args:arguments.headers.Authorization,stripe_key=agents:billing-agent"
 ```
 
 Each comma-separated entry binds one secret name to an optional `agents:`
@@ -250,10 +254,14 @@ clause and/or an optional `tools:` clause (`;`-separated when both are
 present), each a `|`-joined set. A clause that is absent leaves that
 dimension unconstrained: `agents:ci-bot` with no `tools:` clause lets
 `ci-bot` use the secret with any tool. A secret named in NO entry at all is
-**unscoped**: resolvable by any agent, any tool, exactly as
-`TOKENFUSE_MCP_SECRETS` alone has always behaved. That is the back-compat
-guarantee: a deployment that never sets `TOKENFUSE_MCP_SECRET_SCOPES` sees no
-behaviour change.
+**unscoped**: resolvable by any agent, any tool, anywhere in the arguments.
+
+**`args:` names argument paths**, each `arguments.NAME`, deeper with more dots,
+an array item by its number. A secret with that clause stands only at one of
+them, and only as the whole value or after `Bearer `: a tool that sends one of
+its arguments somewhere else cannot be handed the value inside a URL or a
+message body. Anywhere else, or inside a longer string, the call is refused.
+Paths are compared member by member, so a key that contains a dot is not two.
 
 Unlike a malformed `TOKENFUSE_MCP_UPSTREAMS`/`TOKENFUSE_MCP_SECRETS` entry
 (skipped with a warning, the rest of the spec still usable), **one malformed
@@ -277,12 +285,12 @@ the calling agent, and the tool; it never names or logs the secret's value.
 **Visibility is not optional even though scoping is.** An unscoped secret is
 resolvable by any agent, any tool, which is a real risk that must never be
 silent: the broker logs, at startup, how many configured secrets carry no
-rule. An operator who wants that turned into a hard precondition sets
-`TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1` (parsed like
-`TOKENFUSE_MCP_ALLOW_OPEN_BIND`: only `1`/`true` count): the broker then
-refuses to start while any configured secret has no
-`TOKENFUSE_MCP_SECRET_SCOPES` rule, naming the secrets and how to fix it.
-Off by default, so an existing deployment is unaffected until it opts in.
+rule. **Under the governed profile, which is the default, the broker refuses to
+start while any configured secret has no `TOKENFUSE_MCP_SECRET_SCOPES` rule**,
+naming the secrets and how to fix it. `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`
+(`1`/`true`/`0`/`false`) overrides the profile either way; under
+`TOKENFUSE_PROFILE=observe` it is off unless set. A rule with `agents:` or
+`tools:` alone satisfies it.
 
 This is a separate axis from the door (`TOKENFUSE_MCP_KEYS`,
 `refuse_open_bind`, section "The broker's own door" in docs/12): the door
@@ -325,7 +333,7 @@ is not detected.
   case with `400 identity_required` instead, matching the LLM path.
 - `-32008` a `{{secret:NAME}}` handle names a secret that HAS a
   `TOKENFUSE_MCP_SECRET_SCOPES` rule, and this call's (agent, tool) does not
-  satisfy it. Distinct from `-32004`: this is the vault's own decision and
+  satisfy it, or the handle does not stand where the rule lets it. Distinct from `-32004`: this is the vault's own decision and
   fires whether or not Wardryx is configured at all. Distinct from `-32007`:
   this call DID present an identity, just not one the rule admits.
 

@@ -31,7 +31,7 @@ It's a JSON-RPC proxy the agent points its MCP client at (`TOKENFUSE_MCP_ADDR`,
 default `127.0.0.1:4200`), forwarding to `TOKENFUSE_MCP_UPSTREAM`:
 
 - **`tools/call`** → `secretbroker::inject_secrets` replaces every
-  `{{secret:NAME}}` handle in the params with the vault's value just before
+  `{{secret:NAME}}` handle in `params.arguments` with the vault's value just before
   forwarding. Unknown handles are left verbatim and logged (never silently
   emptied). Secret *values* are never logged — only counts.
 - **`tools/list`** → the existing scanner (`tokenfuse_core::mcp`) checks a

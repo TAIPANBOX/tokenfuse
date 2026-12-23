@@ -122,6 +122,15 @@ impl std::fmt::Display for InvalidScopeSpec {
 
 impl std::error::Error for InvalidScopeSpec {}
 
+/// Whether `p` names something inside a call's arguments.
+fn is_argument_path(p: &str) -> bool {
+    let mut parts = p.split('.');
+    parts.next() == Some(ARGUMENTS) && {
+        let rest: Vec<&str> = parts.collect();
+        !rest.is_empty() && rest.iter().all(|s| !s.is_empty())
+    }
+}
+
 /// Parse `TOKENFUSE_MCP_SECRET_SCOPES`:
 /// `name=agents:a1|a2;tools:t1|t2,name2=agents:a3`.
 ///
@@ -209,7 +218,20 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
                     saw_tools = true;
                     rule.tools = Some(values);
                 }
-                "args" => rule.args = Some(values),
+                "args" if rule.args.is_none() => {
+                    if let Some(bad) = values.iter().find(|p| !is_argument_path(p)) {
+                        return Err(InvalidScopeSpec(format!(
+                            "secret {name:?} names {bad:?}, which is not an argument path \
+                             (expected arguments.NAME, deeper with more dots)"
+                        )));
+                    }
+                    rule.args = Some(values);
+                }
+                "args" => {
+                    return Err(InvalidScopeSpec(format!(
+                        "secret {name:?} repeats the {label:?} clause"
+                    )));
+                }
                 "agents" | "tools" => {
                     return Err(InvalidScopeSpec(format!(
                         "secret {name:?} repeats the {label:?} clause"
@@ -217,7 +239,7 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
                 }
                 _ => {
                     return Err(InvalidScopeSpec(format!(
-                        "secret {name:?} clause {clause:?} is neither 'agents' nor 'tools'"
+                        "secret {name:?} clause {clause:?} is none of 'agents', 'tools' and 'args'"
                     )));
                 }
             }
@@ -305,6 +327,18 @@ impl SecretVault {
         }
     }
 
+    /// Whether `name`'s handle may stand at `path` as `value` holds it. A
+    /// secret with no argument paths may stand anywhere in the arguments. The
+    /// path is compared member by member, so a key with a dot in it is not two.
+    fn may_stand(&self, name: &str, path: &[String], value: &str) -> bool {
+        let Some(paths) = self.scopes.get(name).and_then(|r| r.args.as_ref()) else {
+            return true;
+        };
+        let whole = value.strip_prefix(BEARER).unwrap_or(value);
+        whole.strip_prefix(OPEN).and_then(|w| w.strip_suffix(CLOSE)) == Some(name)
+            && paths.iter().any(|p| p.split('.').eq(path.iter()))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.secrets.is_empty()
     }
@@ -350,28 +384,36 @@ pub struct Injection {
 }
 
 const OPEN: &str = "{{secret:";
+/// The one member of a call's params a handle is substituted in.
+const ARGUMENTS: &str = "arguments";
+/// The one prefix a path-scoped secret may follow.
+const BEARER: &str = "Bearer ";
 const CLOSE: &str = "}}";
 
-/// Replace every `{{secret:NAME}}` handle inside all string values of `v`
-/// with the vault's secret, for this specific `agent_id` (`None` if the call
-/// carried no identity) and `tool` (empty if unknown). A handle whose secret
-/// is unscoped resolves regardless of `agent_id`/`tool`, unchanged from
-/// before scoping existed. Unknown and scope-denied handles are both left
-/// untouched (see [`Injection`]) and reported separately. Recurses through
-/// objects and arrays.
+/// Replace every `{{secret:NAME}}` handle inside the string values of a call's
+/// `params.arguments` with the vault's secret, for this specific `agent_id`
+/// (`None` if the call carried no identity) and `tool` (empty if unknown).
+/// Nothing else in `params` is read: not `name`, not `_meta`. A secret whose
+/// [`ScopeRule`] names argument paths stands only at one of them, and only as
+/// the whole value or after `Bearer `. Unknown and scope-denied handles are
+/// left untouched (see [`Injection`]) and reported separately.
 pub fn inject_secrets(
-    v: &mut Value,
+    params: &mut Value,
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
 ) -> Injection {
     let mut inj = Injection::default();
-    walk(v, vault, agent_id, tool, &mut inj);
+    if let Some(arguments) = params.get_mut(ARGUMENTS) {
+        let mut path = vec![ARGUMENTS.to_string()];
+        walk(arguments, &mut path, vault, agent_id, tool, &mut inj);
+    }
     inj
 }
 
 fn walk(
     v: &mut Value,
+    path: &mut Vec<String>,
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
@@ -380,17 +422,21 @@ fn walk(
     match v {
         Value::String(s) => {
             if s.contains(OPEN) {
-                *s = replace_handles(s, vault, agent_id, tool, inj);
+                *s = replace_handles(s, path, vault, agent_id, tool, inj);
             }
         }
         Value::Array(items) => {
-            for it in items {
-                walk(it, vault, agent_id, tool, inj);
+            for (i, it) in items.iter_mut().enumerate() {
+                path.push(i.to_string());
+                walk(it, path, vault, agent_id, tool, inj);
+                path.pop();
             }
         }
         Value::Object(map) => {
-            for (_, val) in map.iter_mut() {
-                walk(val, vault, agent_id, tool, inj);
+            for (key, val) in map.iter_mut() {
+                path.push(key.clone());
+                walk(val, path, vault, agent_id, tool, inj);
+                path.pop();
             }
         }
         _ => {}
@@ -400,6 +446,7 @@ fn walk(
 /// Replace all `{{secret:NAME}}` occurrences in a single string.
 fn replace_handles(
     s: &str,
+    path: &[String],
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
@@ -413,7 +460,13 @@ fn replace_handles(
         match after.find(CLOSE) {
             Some(end) => {
                 let name = &after[..end];
-                match vault.resolve(name, agent_id, tool) {
+                let resolved = match vault.resolve(name, agent_id, tool) {
+                    Resolved::Allowed(_) if !vault.may_stand(name, path, s) => {
+                        Resolved::ScopeDenied
+                    }
+                    other => other,
+                };
+                match resolved {
                     Resolved::Allowed(secret) => {
                         out.push_str(secret);
                         inj.replaced += 1;

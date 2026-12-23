@@ -37,7 +37,7 @@
 //! `_SECRET_SCOPES` (which agent ids and/or tool names may resolve which
 //! secret, off unless set, see [`BrokerState::vault`] and
 //! `docs/23-mcp-broker-v2.md` section 4), `_REQUIRE_SECRET_SCOPES` (refuse to
-//! start if any configured secret has no scope rule, off unless set),
+//! start if any configured secret has no scope rule, on under the governed profile),
 //! `_CLIENT_IDS` + `_PROOF_URL` + `_REQUIRE_PROOF` (the proof door, off unless
 //! set, see [`crate::mcpdoor`] and `docs/24-mcp-proof-door.md`), plus the
 //! shared `TOKENFUSE_WARDRYX_*` for the policy gate.
@@ -770,9 +770,10 @@ pub fn refuse_unscoped_secrets(vault: &SecretVault, require_scopes: bool) -> Opt
         return None;
     }
     Some(format!(
-        "refusing to start: TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1 and {} of {} configured \
+        "refusing to start: every secret must be scoped (TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES, \
+         on by default under the governed profile) and {} of {} configured \
          secret(s) carry no TOKENFUSE_MCP_SECRET_SCOPES rule: {}. Add a rule for each (or \
-         drop it from TOKENFUSE_MCP_SECRETS), or unset TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES to \
+         drop it from TOKENFUSE_MCP_SECRETS), or set TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=0 to \
          run with unscoped secrets allowed.",
         unscoped.len(),
         vault.len(),
@@ -2748,7 +2749,8 @@ async fn process_into(
                     &id,
                     SECRET_SCOPE_RPC_CODE,
                     &format!(
-                        "blocked: secret(s) {:?} are not scoped to agent {:?} and tool {:?}",
+                        "blocked: secret(s) {:?} are not scoped to agent {:?} and tool {:?} at this \
+                         argument",
                         inj.refused,
                         agent_id.unwrap_or("<none>"),
                         tool

@@ -1236,7 +1236,13 @@ build)`, `cloud apns (feature build)`.
    `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1` (parsed like
    `TOKENFUSE_MCP_ALLOW_OPEN_BIND`) turns that into a refusal to start
    (`mcpbroker::refuse_unscoped_secrets`), naming the unscoped secrets and how
-   to fix it. Off by default, so nothing changes until an operator asks.
+   to fix it. Under the governed profile it is on unless set to `0`.
+   A handle is substituted only in `params.arguments`. A rule may name argument
+   paths (`args:arguments.headers.Authorization`): that secret stands only at
+   one of them, whole or after `Bearer `, compared member by member. Under the
+   governed profile the broker refuses to start with a secret that has no rule.
+   (gate: the `secret:` cases of `scripts/gates-have-teeth.sh`)
+
    *(test: sixteen in `core::secretbroker` covering `ScopeRule::allows`,
    `SecretVault::resolve` and `parse_scope_spec`, including
    `an_unscoped_secret_resolves_for_any_agent_any_tool` (the back-compat

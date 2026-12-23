@@ -480,9 +480,8 @@ async fn mcp_broker() {
     // rather than merely warn. Same parsing this file already uses for
     // Read as 1|true (on) or 0|false (off); any other value is refused before
     // the listener binds, rather than read as off (invariant 98).
-    let require_secret_scopes = tokenfuse_gateway::defaults::required_switch_from_env(
-        "TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES",
-    );
+    let require_secret_scopes =
+        tokenfuse_gateway::defaults::require_secret_scopes_under_env(profile);
     if let Some(refusal) =
         tokenfuse_gateway::mcpbroker::refuse_unscoped_secrets(&vault, require_secret_scopes)
     {
