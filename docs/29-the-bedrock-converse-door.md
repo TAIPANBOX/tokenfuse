@@ -802,3 +802,17 @@ out, counted and warned about, never rewritten. The gateway records no task,
 arm or state of a run, so it writes none. `agent` is the agent id every trace row carries; only the
 per-agent and per-run modes require it to be bound to the credential. Off, the door behaves as before:
 in a per-agent mode it sets `agent` and `team` over a caller's own.
+
+### The trace, and what a guardrail does not read
+
+Bedrock's trace carries the model output and every matched value from before
+masking. It is removed from every answer and event stream, whatever the caller
+asked for, after the units are read from it, and Bedrock is asked for `enabled`
+only. `TOKENFUSE_CONVERSE_GUARDRAIL_TRACE=allow` gives it to a caller who asks;
+the start log says which. Nothing of it is written to a log, an event or the
+Parquet. A trace member this build does not know, a unit kind it cannot price,
+or reasoning units with no policy count settles at the reservation as
+`guardrail_estimated`. `additionalModelResponseFieldPaths` is refused with a
+guardrail on. Bedrock does not evaluate tool results, tool inputs or tool
+definitions, and does not document evaluating a system prompt outside
+`guardContent`: a guardrail on every call is not a guardrail on every byte.

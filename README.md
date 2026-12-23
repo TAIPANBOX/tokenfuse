@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.34.0-brightgreen)
-![tests](https://img.shields.io/badge/tests-3232-brightgreen)
+![tests](https://img.shields.io/badge/tests-3234-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -417,7 +417,7 @@ export AWS_REGION=eu-central-1
 - **An HTTPS front is needed.** The AWS SDKs send a bearer token only over HTTPS, so the gateway sits behind a TLS terminator (a reverse proxy or an ingress); an SDK pointed at plain `http://` does not send the key.
 - **The run id rides in the endpoint prefix.** The endpoint setting is the one thing every SDK call shares, so `/run/<run-id>` before the model path names the run; an `x-fuse-run-id` header beside it must agree, and a call with no run id is refused `400`. The budget header is `x-fuse-budget-usd`, as on the other doors.
 - **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, `ApplyGuardrail` and async invocations are refused by name.
-- **Guardrails.** A guardrail the operator sets (`TOKENFUSE_CONVERSE_GUARDRAIL=<id>:<version>`) goes on every call. Its text units are reserved before the call and settled from the trace as a cost row of their own, in the same run budget and unit cap, also when the input is stopped and no token is billed. A caller cannot change it, and the trace reaches only a caller who asked for it. Without the variable a `guardrailConfig` is refused as before.
+- **Guardrails.** A guardrail the operator sets (`TOKENFUSE_CONVERSE_GUARDRAIL=<id>:<version>`) goes on every call. Its text units are reserved before the call and settled from the trace as a cost row of their own, in the same run budget and unit cap, also when the input is stopped and no token is billed. A caller cannot change it, and the trace, which Bedrock fills with the values from before masking, is taken out of every answer unless the operator sets `TOKENFUSE_CONVERSE_GUARDRAIL_TRACE=allow`. Without the variable a `guardrailConfig` is refused as before.
 - **`maxTokens`.** A request that names none is given `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (default `4096`), and the reservation covers it; the response says so in `x-fuse-max-tokens-added`. A caller's own `maxTokens` is never changed. Nova 2 at `maxReasoningEffort: high` is the exception: the service wants `maxTokens` unset there and may write up to 128,000 tokens, so none is added and 128,000 is reserved.
 - **Prices.** The `eu.` and `us.` profiles of Nova 2 Lite, Micro, Lite and Pro have their own rows; an id nobody priced (`apac.`, `jp.`) is charged the fallback and says `x-fuse-price: fallback`. `serviceTier: flex` is priced at the standard rate, which is above AWS's flex price.
 - **Release.** Added in v1.33.0.
@@ -871,6 +871,7 @@ Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v
 | `TOKENFUSE_CONVERSE_GUARDRAIL` | unset | `<guardrail id or ARN>:<version>` of an Amazon Bedrock guardrail the Converse door writes into every `Converse` and `ConverseStream` call, trace on. The version is a published number; `DRAFT`, anything malformed, or the variable on another wire refuses to start. Its charge is reserved before the call and settled from the trace, as its own cost row in the same run budget and unit cap. |
 | `TOKENFUSE_CONVERSE_GUARD_CONTENT` | unset | With a guardrail on, a request holding `guardContent` is refused, because it narrows what the guardrail reads; `allow` accepts it. |
 | `TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE` | `sync` | `streamProcessingMode` on `converse-stream`: `sync` or `async`. |
+| `TOKENFUSE_CONVERSE_GUARDRAIL_TRACE` | off | The guardrail trace carries the model output and the matched values from before masking, so it is removed from every answer and stream. `allow` gives it to a caller whose `guardrailConfig` asks for it. |
 | `TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES` | all five | The policies the guardrail runs, to size the reservation: `content`, `topic`, `sensitive_information`, `contextual_grounding`, `automated_reasoning`. The settlement reads what the trace reports, whatever this says. |
 | `TOKENFUSE_CONVERSE_AUTH` | `key` | Which AWS principal the Converse door bills as: `key` sends `TOKENFUSE_UPSTREAM_KEY_FILE` for every agent; `assume-role-per-agent` signs each call with SigV4 under the calling agent's own session of `TOKENFUSE_CONVERSE_ROLE_ARN` (invariant 167), and refuses to start beside a key file. Any other word exits 2. |
 | `TOKENFUSE_CONVERSE_ROLE_ARN` | unset | The IAM role every agent's session assumes; required in `assume-role-per-agent`, refused in `key`. |

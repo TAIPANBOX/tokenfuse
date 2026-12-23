@@ -151,13 +151,18 @@ impl Guardrail {
         guard_content: Option<&str>,
         stream_mode: Option<&str>,
         policies: Option<&str>,
-        _caller_trace: Option<&str>,
+        caller_trace: Option<&str>,
     ) -> Result<Option<Self>, String> {
         let Some(spec) = spec else {
-            if guard_content.is_some() || stream_mode.is_some() || policies.is_some() {
+            if guard_content.is_some()
+                || stream_mode.is_some()
+                || policies.is_some()
+                || caller_trace.is_some()
+            {
                 return Err(
-                    "TOKENFUSE_CONVERSE_GUARD_CONTENT, TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE \
-                     and TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES need TOKENFUSE_CONVERSE_GUARDRAIL"
+                    "TOKENFUSE_CONVERSE_GUARD_CONTENT, TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE, \
+                     TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES and TOKENFUSE_CONVERSE_GUARDRAIL_TRACE \
+                     need TOKENFUSE_CONVERSE_GUARDRAIL"
                         .to_string(),
                 );
             }
@@ -181,6 +186,15 @@ impl Guardrail {
             Some(v) => {
                 return Err(format!(
                     "TOKENFUSE_CONVERSE_GUARD_CONTENT={v:?} is not \"allow\""
+                ))
+            }
+        };
+        g.allow_trace = match caller_trace.map(str::trim) {
+            None => false,
+            Some("allow") => true,
+            Some(v) => {
+                return Err(format!(
+                    "TOKENFUSE_CONVERSE_GUARDRAIL_TRACE={v:?} is not \"allow\""
                 ))
             }
         };
@@ -271,7 +285,9 @@ impl Guardrail {
         let mut c = json!({
             "guardrailIdentifier": self.identifier,
             "guardrailVersion": self.version,
-            "trace": trace.unwrap_or("enabled"),
+            // A caller's level goes on only when the caller may have the trace:
+            // otherwise Bedrock is asked for no more than the bill needs.
+            "trace": trace.filter(|_| self.allow_trace).unwrap_or("enabled"),
         });
         if stream {
             c["streamProcessingMode"] = json!(self.stream_mode());
@@ -434,6 +450,10 @@ fn price_assessment(a: &Value) -> (i64, bool) {
     let reasoning = optional("automatedReasoningPolicyUnits");
     let policies = optional("automatedReasoningPolicies");
     let images = optional("contentPolicyImageUnits");
+    // Reasoning units with no policy count: the price is per policy.
+    if reasoning > 0 && policies == 0 {
+        whole = false;
+    }
     const KNOWN: [&str; 9] = [
         "contentPolicyUnits",
         "topicPolicyUnits",
@@ -482,12 +502,22 @@ impl Seen {
         let Some(guard) = v.get("trace").and_then(|t| t.get("guardrail")) else {
             return;
         };
+        // A member this build does not know may hold assessments it would not price.
+        const MEMBERS: [&str; 4] = [
+            "actionReason",
+            "inputAssessment",
+            "modelOutput",
+            "outputAssessments",
+        ];
+        let known = guard
+            .as_object()
+            .is_some_and(|m| m.keys().all(|k| MEMBERS.contains(&k.as_str())));
         let inputs: Vec<&Value> = guard
             .get("inputAssessment")
             .and_then(Value::as_object)
             .map(|m| m.values().collect())
             .unwrap_or_default();
-        let mut whole = !inputs.is_empty();
+        let mut whole = known && !inputs.is_empty();
         let mut outputs: Vec<&Value> = Vec::new();
         match guard.get("outputAssessments") {
             None => {}

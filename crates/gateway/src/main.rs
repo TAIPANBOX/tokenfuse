@@ -1247,6 +1247,16 @@ async fn serve() {
         Ok(g) => g,
         Err(e) => refuse_start(&e),
     };
+    if let Some(g) = guardrail.as_ref() {
+        tracing::info!(
+            "TOKENFUSE_CONVERSE_GUARDRAIL_TRACE={}",
+            if g.allow_trace {
+                "allow: a caller who asks for the trace has it, with the values from before masking"
+            } else {
+                "off: the guardrail trace is taken out of every answer"
+            }
+        );
+    }
     let converse_settings = if wire == Wire::Converse {
         let Some(origin) = upstream_url.as_deref() else {
             refuse_start(

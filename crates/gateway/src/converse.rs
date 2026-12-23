@@ -731,8 +731,14 @@ pub fn check_request_guarded(
             "additionalModelRequestFields" => check_additional(v)?,
             "additionalModelResponseFieldPaths" => {
                 let p = "additionalModelResponseFieldPaths";
-                for (i, e) in need_array(v, p)?.iter().enumerate() {
+                let pointers = need_array(v, p)?;
+                for (i, e) in pointers.iter().enumerate() {
                     need_str(e, &index(p, i))?;
+                }
+                // They return the model's own response fields; whether an output
+                // guardrail covers those is not documented.
+                if guardrail.is_some() && !pointers.is_empty() {
+                    return Err(bad(p, "is refused with a guardrail on"));
                 }
             }
             "requestMetadata" => check_request_metadata(v)?,
@@ -753,7 +759,7 @@ pub fn check_request_guarded(
     let mut caller_trace = None;
     if let Some(g) = guardrail {
         if let Some(own) = obj.get("guardrailConfig") {
-            caller_trace = g.check_caller(own, stream)?;
+            caller_trace = g.check_caller(own, stream)?.filter(|_| g.allow_trace);
         }
         if !g.allow_guard_content {
             refuse_guard_content(obj)?;

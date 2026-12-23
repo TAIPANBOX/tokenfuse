@@ -3931,6 +3931,26 @@ run_case "guardrail: the output ceiling is counted in tokens, not characters" fa
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "let output = max_tokens.saturating_mul(crate::estimate::CHARS_PER_TOKEN);", "let output = max_tokens;")')" \
 	"the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters ... FAILED"
 
+run_case "guardrail: a caller who asks is given the trace without the operator" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "g.check_caller(own, stream)?.filter(|_| g.allow_trace);", "g.check_caller(own, stream)?;")')" \
+	"a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows ... FAILED"
+
+run_case "guardrail: a trace member nobody priced is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "let mut whole = known && !inputs.is_empty();", "let mut whole = known || !inputs.is_empty();")')" \
+	"a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation ... FAILED"
+
+run_case "guardrail: reasoning units with no policy count are priced as one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "if reasoning > 0 && policies == 0 {", "if reasoning > 0 && policies == u64::MAX as i64 {")')" \
+	"a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation ... FAILED"
+
+run_case "guardrail: raw response fields pass with a guardrail on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "if guardrail.is_some() && !pointers.is_empty() {", "if guardrail.is_none() && !pointers.is_empty() {")')" \
+	"raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on ... FAILED"
+
 # --- invariant 170: session identity and requestMetadata, named mutants (T3) ---
 run_case "identity: a run session is held under the agent alone" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::each_run_has_its_own_session_named_for_the_run_and_its_source_identity" \

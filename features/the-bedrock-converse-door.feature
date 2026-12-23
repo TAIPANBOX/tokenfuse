@@ -229,10 +229,12 @@ Feature: The Bedrock Converse door, a third front on one gateway
     Then the reservation is charged and the row says it is estimated
 
   # @test:the_trace_reaches_only_a_caller_who_asked_for_it
+  # @test:a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows
+  # @test:raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on
   # @test:an_answer_whose_trace_cannot_be_removed_is_not_relayed
   Scenario: The trace stays with the gateway
     Given a trace that carries matched values and model output
-    When a caller did not ask for the trace
+    When the operator has not allowed callers the trace, or the caller did not ask
     Then it is removed from the answer, and an answer it cannot be removed from is not relayed
 
   # @test:each_run_has_its_own_session_named_for_the_run_and_its_source_identity
