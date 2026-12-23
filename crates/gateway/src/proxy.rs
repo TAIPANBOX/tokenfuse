@@ -2531,6 +2531,15 @@ async fn handle_call(
                 refusal,
             ));
         }
+        // A session per run is named for the run and the agent. A name STS would
+        // not take is refused here, before anything is reserved.
+        if st.provider.signs_per_run() {
+            if let Err(reason) = crate::awsauth::run_identity(&agent_id, &run_id) {
+                return converse_error_response(&crate::converse::ConverseError::access_denied(
+                    reason,
+                ));
+            }
+        }
     }
 
     // Invariant 50: one guard owns this call's reservations from here (the
@@ -2915,8 +2924,34 @@ async fn handle_call(
     // agent and its unit in `requestMetadata`, which Bedrock writes to its
     // invocation log. The gateway's word replaces a caller's for these two keys.
     let per_agent = conv.is_some() && st.provider.signs_per_agent();
-    if per_agent {
-        match crate::awsauth::with_request_metadata(&body, &agent_id, &unit) {
+    let session_run = guard.run_id().to_string();
+    // With the gateway's own requestMetadata on, it is the whole of it, on
+    // every Converse call, however the call is signed.
+    let own_metadata = conv.is_some() && st.converse.request_metadata;
+    if per_agent || own_metadata {
+        let tagged = if own_metadata {
+            crate::awsauth::gateway_request_metadata(
+                &body,
+                &agent_id,
+                &session_run,
+                guard.step(),
+                &unit,
+            )
+            .map(|(tagged, omitted)| {
+                if omitted > 0 {
+                    let total = st.keystats.record_omitted_metadata(omitted);
+                    tracing::warn!(
+                        omitted,
+                        total,
+                        "requestMetadata values left out: Bedrock would not take them"
+                    );
+                }
+                tagged
+            })
+        } else {
+            crate::awsauth::with_request_metadata(&body, &agent_id, &unit)
+        };
+        match tagged {
             Ok(tagged) => body = Bytes::from(tagged),
             Err(e) => {
                 // `guard` drops on this return: NotDispatched releases both halves.
@@ -2931,7 +2966,7 @@ async fn handle_call(
             let path = crate::converse::upstream_path(call.route.operation, &parsed.model);
             if per_agent {
                 st.provider
-                    .send_at_as(&path, &agent_id, &run_id, headers, body)
+                    .send_at_as(&path, &agent_id, &session_run, headers, body)
                     .await
             } else {
                 st.provider.send_at(&path, headers, body).await

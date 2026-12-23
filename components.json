@@ -129,6 +129,12 @@
           "TOKENFUSE_CONVERSE_AWS_CREDENTIALS_FILE": {
             "required": false
           },
+          "TOKENFUSE_CONVERSE_REQUEST_METADATA": {
+            "required": false
+          },
+          "TOKENFUSE_CONVERSE_SESSION_IDENTITY": {
+            "required": false
+          },
           "TOKENFUSE_CONVERSE_GUARDRAIL": {
             "required": false
           },

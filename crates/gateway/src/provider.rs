@@ -1305,6 +1305,12 @@ impl Provider for HttpProvider {
         self.role_per_agent.is_some()
     }
 
+    fn signs_per_run(&self) -> bool {
+        self.role_per_agent
+            .as_ref()
+            .is_some_and(|r| r.signs_per_run())
+    }
+
     async fn send(
         &self,
         headers: HeaderMap,
@@ -1369,11 +1375,17 @@ impl Provider for HttpProvider {
                     .to_string(),
             ));
         }
-        let _ = run_id;
-        let session = crate::awsauth::session_name(agent_id);
-        let creds = role
-            .credentials_for(&session)
-            .await
+        // One way or the other, never one after the other: a run session STS
+        // will not give is not replaced by a shared one.
+        let (session, creds) = if role.signs_per_run() {
+            let creds = role.credentials_for_run(agent_id, run_id).await;
+            (run_id.to_string(), creds)
+        } else {
+            let session = crate::awsauth::session_name(agent_id);
+            let creds = role.credentials_for(&session).await;
+            (session, creds)
+        };
+        let creds = creds
             .map_err(|e| ProviderError::NotSent(format!("no role session for {session}: {e}")))?;
         let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
         self.dispatch(&url, headers, body, true, Some((role.as_ref(), &creds)))

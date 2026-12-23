@@ -797,3 +797,26 @@ fn a_metadata_value_bedrock_would_not_take_is_left_out_and_counted() {
     );
     assert_eq!(omitted, 2);
 }
+
+#[tokio::test]
+async fn a_run_session_is_never_served_to_another_agent() {
+    let aws = Aws::default();
+    let (sts, _) = spawn(&aws).await;
+    let role = RolePerAgent::new(
+        RoleConfig {
+            role_arn: ROLE.to_string(),
+            credentials_file: base_credentials_file("two-agents-one-run"),
+            sts_endpoint: sts,
+            region: REGION.to_string(),
+            session_seconds: 900,
+        },
+        &tokenfuse_gateway::tls::Roots::Public,
+    )
+    .with_clock(Arc::new(|| NOW))
+    .with_run_sessions();
+    role.credentials_for_run(AGENT_A, "task-7").await.unwrap();
+    role.credentials_for_run(AGENT_B, "task-7").await.unwrap();
+    role.credentials_for_run(AGENT_A, "task-7").await.unwrap();
+    assert_eq!(aws.sts.lock().unwrap().len(), 2);
+    assert_eq!(role.held_sessions(), 2);
+}

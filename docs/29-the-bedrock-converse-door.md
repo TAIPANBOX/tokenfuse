@@ -768,3 +768,36 @@ Out of scope here: a guardrail per team or per policy (there is one per
 gateway), account and organisation enforced guardrails (their usage appears in
 the same trace and is priced, but is not reserved for), and an operator price
 file override for these rows.
+
+## 18. Session identity and requestMetadata (invariant 170)
+
+`TOKENFUSE_CONVERSE_SESSION_IDENTITY` says whose identity a call carries to AWS:
+
+| value | needs | what AWS sees |
+|---|---|---|
+| unset | - | what `TOKENFUSE_CONVERSE_AUTH` already does |
+| `shared` | `AUTH` unset or `key` | the one principal behind the gateway's key |
+| `agent` | `AUTH=assume-role-per-agent` | a session of the role per agent (section 16) |
+| `run` | `AUTH=assume-role-per-agent` | a session per agent and run: `RoleSessionName` is the run id, `SourceIdentity` the last part of the agent id |
+
+An unknown value, or one the auth setting cannot honour, exits 2. The start
+log carries `TOKENFUSE_CONVERSE_SESSION_IDENTITY=<mode>`.
+
+In `run` mode the run id and the last part of the agent id are both 2 to 64 of
+`A-Z a-z 0-9 + = , . @ _ -`, or the call is a 403 before anything is reserved:
+a name is never cut, because two runs would then share it. The agent is bound
+to the credential as in `agent` mode, and the run to the principal that opened
+it (invariant 120). Sessions are held under the run and the agent together, in
+the same bounded cache. When STS refuses, the call is refused; no other
+credential is tried. The role's trust policy must allow `sts:AssumeRole` and
+`sts:SetSourceIdentity`. STS is asked once per run and again as a session nears
+its end, so many short runs mean many `AssumeRole` calls.
+
+`TOKENFUSE_CONVERSE_REQUEST_METADATA=on` makes `requestMetadata` the gateway's
+alone: `agent`, `run`, `step` and `team`. Whatever the caller sent is dropped,
+not merged, so that nothing of a caller's own, content or a person's name among
+it, reaches the invocation log. Bedrock takes up to 256 characters of letters,
+digits, white space and `:_@$#=/+,-.` in a value; one that does not fit is left
+out, counted and warned about, never rewritten. The gateway records no task,
+arm or state of a run, so it writes none. Off, the door behaves as before:
+in a per-agent mode it sets `agent` and `team` over a caller's own.

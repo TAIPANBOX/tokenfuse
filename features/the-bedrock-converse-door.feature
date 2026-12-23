@@ -234,3 +234,25 @@ Feature: The Bedrock Converse door, a third front on one gateway
     Given a trace that carries matched values and model output
     When a caller did not ask for the trace
     Then it is removed from the answer, and an answer it cannot be removed from is not relayed
+
+  # @test:each_run_has_its_own_session_named_for_the_run_and_its_source_identity
+  # @test:a_run_session_is_never_served_to_another_agent
+  Scenario: A session of the run's own, when the operator asks for one
+    Given TOKENFUSE_CONVERSE_SESSION_IDENTITY=run
+    When two runs of an agent call the door
+    Then each is signed under a session named for its run, carrying the agent as source identity
+
+  # @test:a_name_sts_would_not_take_is_refused_and_never_cut
+  # @test:a_run_session_sts_refuses_never_falls_back_to_a_shared_one
+  # @test:the_session_identity_setting_refuses_what_it_cannot_honour
+  Scenario: An identity that cannot be given is refused
+    Given a name STS would not take, a role STS refuses, or a setting that does not fit
+    When the call arrives or the gateway starts
+    Then it is refused with the reason, and no other identity is used in its place
+
+  # @test:the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped
+  # @test:a_metadata_value_bedrock_would_not_take_is_left_out_and_counted
+  Scenario: The gateway writes requestMetadata itself
+    Given TOKENFUSE_CONVERSE_REQUEST_METADATA=on
+    When a caller sends requestMetadata of its own
+    Then AWS receives only the gateway's keys, and a value that does not fit is left out and counted

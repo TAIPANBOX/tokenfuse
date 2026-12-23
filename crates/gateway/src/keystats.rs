@@ -75,6 +75,7 @@ pub struct KeyStatsSnapshot {
 struct Inner {
     per_key: HashMap<String, KeyCounters>,
     unauthorized: UnauthorizedCounters,
+    omitted_metadata: u64,
     truncated_settlements: TruncatedSettlementCounters,
 }
 
@@ -150,9 +151,12 @@ impl KeyStats {
         inner.truncated_settlements.last_millis = Some(now_millis());
     }
 
-    /// `requestMetadata` values the gateway left out since it started.
-    pub fn omitted_metadata(&self) -> u64 {
-        0
+    /// Count `requestMetadata` values left out of a call, and return how many
+    /// have been since the gateway started.
+    pub fn record_omitted_metadata(&self, values: u64) -> u64 {
+        let mut inner = self.inner.lock().unwrap();
+        inner.omitted_metadata += values;
+        inner.omitted_metadata
     }
 
     /// A read-only snapshot of every counter, for `crate::keysreport`.

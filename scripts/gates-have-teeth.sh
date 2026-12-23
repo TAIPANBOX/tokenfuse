@@ -3931,6 +3931,32 @@ run_case "guardrail: the output ceiling is counted in tokens, not characters" fa
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "let output = max_tokens.saturating_mul(crate::estimate::CHARS_PER_TOKEN);", "let output = max_tokens;")')" \
 	"the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters ... FAILED"
 
+# --- invariant 170: session identity and requestMetadata, named mutants (T3) ---
+run_case "identity: a run session is held under the agent alone" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::each_run_has_its_own_session_named_for_the_run_and_its_source_identity" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "let key = format!(\"{run_id}\\n{agent_id}\");", "let key = agent_id.to_string();")')" \
+	"each_run_has_its_own_session_named_for_the_run_and_its_source_identity ... FAILED"
+
+run_case "identity: a run session is served to another agent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_run_session_is_never_served_to_another_agent" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "let key = format!(\"{run_id}\\n{agent_id}\");", "let key = run_id.to_string();")')" \
+	"a_run_session_is_never_served_to_another_agent ... FAILED"
+
+run_case "identity: a refused run session falls back to the shared one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_run_session_sts_refuses_never_falls_back_to_a_shared_one" \
+	"$(py 'edit("crates/gateway/src/provider.rs", "let creds = role.credentials_for_run(agent_id, run_id).await;", "let creds = match role.credentials_for_run(agent_id, run_id).await { Err(_) => role.credentials_for(&crate::awsauth::session_name(agent_id)).await, ok => ok };")')" \
+	"a_run_session_sts_refuses_never_falls_back_to_a_shared_one ... FAILED"
+
+run_case "identity: a name too long is cut instead of refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_name_sts_would_not_take_is_refused_and_never_cut" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "    if !valid_session_name(run_id) {\n", "    let cut: String = run_id.chars().take(64).collect();\n    let run_id: &str = &cut;\n    if !valid_session_name(run_id) {\n")')" \
+	"a_name_sts_would_not_take_is_refused_and_never_cut ... FAILED"
+
+run_case "identity: the caller overrides our key" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "    let mut meta = serde_json::Map::new();\n    let mut omitted = 0;", "    let mut meta = obj.get(\"requestMetadata\").and_then(|m| m.as_object()).cloned().unwrap_or_default();\n    let mut omitted = 0;"); edit("crates/gateway/src/awsauth.rs", "            meta.insert(key.to_string(), value.into());", "            meta.entry(key.to_string()).or_insert(value.into());")')" \
+	"the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped ... FAILED"
+
 # --- invariant 167: a role session per agent on the Converse door, named mutants (T3) ---
 
 run_case "per-agent: every agent signs under one shared session" fail \

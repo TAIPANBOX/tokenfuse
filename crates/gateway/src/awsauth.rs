@@ -301,39 +301,127 @@ impl SessionIdentity {
 }
 
 /// The mode in effect, from the setting and from whether the door signs per
-/// agent (`TOKENFUSE_CONVERSE_AUTH`).
+/// agent (`TOKENFUSE_CONVERSE_AUTH`). Unset keeps what that setting does; a
+/// value that setting cannot honour, or an unknown one, is refused.
 pub fn session_identity_from(
-    _value: Option<&str>,
-    _wire_is_converse: bool,
-    _signs_per_agent: bool,
+    value: Option<&str>,
+    wire_is_converse: bool,
+    signs_per_agent: bool,
 ) -> Result<SessionIdentity, String> {
-    Ok(SessionIdentity::Shared)
+    let by_auth = if signs_per_agent {
+        SessionIdentity::Agent
+    } else {
+        SessionIdentity::Shared
+    };
+    let Some(value) = value else {
+        return Ok(by_auth);
+    };
+    if !wire_is_converse {
+        return Err(format!(
+            "{SESSION_IDENTITY_VAR} is read only with TOKENFUSE_WIRE=converse"
+        ));
+    }
+    let asked = match value {
+        "shared" => SessionIdentity::Shared,
+        "agent" => SessionIdentity::Agent,
+        "run" => SessionIdentity::Run,
+        other => {
+            return Err(format!(
+                "{SESSION_IDENTITY_VAR}={other:?} is not shared, agent or run"
+            ))
+        }
+    };
+    if (asked == SessionIdentity::Shared) == signs_per_agent {
+        return Err(format!(
+            "{SESSION_IDENTITY_VAR}={value} does not fit {AUTH_VAR}: shared needs a door \
+             that does not sign per agent, agent and run need {AUTH_VAR}=assume-role-per-agent"
+        ));
+    }
+    Ok(asked)
 }
 
-/// Whether the gateway writes `requestMetadata`.
-pub fn request_metadata_from(
-    _value: Option<&str>,
-    _wire_is_converse: bool,
-) -> Result<bool, String> {
-    Ok(false)
+/// Whether the gateway writes `requestMetadata`: `on`, `off` or unset.
+pub fn request_metadata_from(value: Option<&str>, wire_is_converse: bool) -> Result<bool, String> {
+    match value {
+        None | Some("off") => Ok(false),
+        Some("on") if wire_is_converse => Ok(true),
+        Some("on") => Err(format!(
+            "{REQUEST_METADATA_VAR} is read only with TOKENFUSE_WIRE=converse"
+        )),
+        Some(other) => Err(format!("{REQUEST_METADATA_VAR}={other:?} is not on or off")),
+    }
 }
 
-/// `RoleSessionName` and `SourceIdentity` of a run's session, or why one does
-/// not fit.
+/// `RoleSessionName` (the run id) and `SourceIdentity` (the last part of the
+/// agent id) of a run's session. A name STS would not take is refused with
+/// the reason, never cut or rewritten: two runs must not share a name.
 pub fn run_identity(agent_id: &str, run_id: &str) -> Result<(String, String), &'static str> {
-    Ok((run_id.to_string(), agent_id.to_string()))
+    if !valid_session_name(run_id) {
+        return Err(
+            "this door names the AWS role session for the run, and the run id is not a name \
+             STS accepts: 2 to 64 of A-Z a-z 0-9 and + = , . @ _ -",
+        );
+    }
+    let source = agent_id
+        .strip_prefix("agent://")
+        .and_then(|rest| rest.rsplit_once('/'))
+        .map(|(_, last)| last)
+        .filter(|last| valid_session_name(last))
+        .ok_or(
+            "this door sends the last part of the agent id as the AWS source identity, and \
+             the agent id has none STS accepts: 2 to 64 of A-Z a-z 0-9 and + = , . @ _ -",
+        )?;
+    Ok((run_id.to_string(), source.to_string()))
 }
 
-/// The body with `requestMetadata` written by the gateway alone, and the number
-/// of values left out because Bedrock would not take them.
+/// Whether Bedrock takes `v` as a `requestMetadata` value.
+fn metadata_fits(v: &str) -> bool {
+    v.len() <= 256
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" \t\n\r:_@$#=/+,-.".contains(&b))
+}
+
+/// The body with `requestMetadata` written by the gateway alone: whatever the
+/// caller put there is dropped, so nothing of its own reaches AWS's invocation
+/// log. A value Bedrock would not take is left out, never cut or rewritten; the
+/// count of those is returned. An empty value is one the gateway does not know.
 pub fn gateway_request_metadata(
     body: &[u8],
-    _agent_id: &str,
-    _run_id: &str,
-    _step: u32,
-    _team: &str,
+    agent_id: &str,
+    run_id: &str,
+    step: u32,
+    team: &str,
 ) -> Result<(Vec<u8>, u64), String> {
-    Ok((body.to_vec(), 0))
+    let mut v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| "the body is not a JSON object".to_string())?;
+    let step = step.to_string();
+    let mut meta = serde_json::Map::new();
+    let mut omitted = 0;
+    for (key, value) in [
+        ("agent", agent_id),
+        ("run", run_id),
+        ("step", step.as_str()),
+        ("team", team),
+    ] {
+        if value.is_empty() {
+            continue;
+        }
+        if metadata_fits(value) {
+            meta.insert(key.to_string(), value.into());
+        } else {
+            omitted += 1;
+        }
+    }
+    if meta.is_empty() {
+        obj.remove("requestMetadata");
+    } else {
+        obj.insert("requestMetadata".to_string(), meta.into());
+    }
+    let out = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    Ok((out, omitted))
 }
 
 // ---------------------------------------------------------------------------
@@ -735,6 +823,7 @@ pub struct RolePerAgent {
     cfg: RoleConfig,
     client: reqwest::Client,
     held: std::sync::Mutex<HashMap<String, Held>>,
+    per_run: bool,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -761,17 +850,20 @@ impl RolePerAgent {
             cfg,
             client,
             held: std::sync::Mutex::new(HashMap::new()),
+            per_run: false,
             now: Arc::new(wall_clock),
         }
     }
 
     /// Sessions are one per agent and run, named for the run.
-    pub fn with_run_sessions(self) -> RolePerAgent {
+    pub fn with_run_sessions(mut self) -> RolePerAgent {
+        self.per_run = true;
         self
     }
 
+    /// Whether sessions are one per agent and run.
     pub fn signs_per_run(&self) -> bool {
-        false
+        self.per_run
     }
 
     /// The clock, in Unix seconds, for tests.
@@ -800,11 +892,35 @@ impl RolePerAgent {
     /// The credentials of `session`'s role session: held until a minute before
     /// it ends, asked of STS otherwise. An error names no credential.
     pub async fn credentials_for(&self, session: &str) -> Result<Credentials, String> {
+        self.assume(session, session, None).await
+    }
+
+    /// The credentials of the session of `agent_id`'s run `run_id`, carrying the
+    /// agent's source identity. Held under the run AND the agent, so it is
+    /// served to no other run and no other agent.
+    pub async fn credentials_for_run(
+        &self,
+        agent_id: &str,
+        run_id: &str,
+    ) -> Result<Credentials, String> {
+        let (session, source) = run_identity(agent_id, run_id)?;
+        // A valid session name has no newline: the key splits one way only, and
+        // is never an agent session's.
+        let key = format!("{run_id}\n{agent_id}");
+        self.assume(&key, &session, Some(&source)).await
+    }
+
+    async fn assume(
+        &self,
+        key: &str,
+        session: &str,
+        source: Option<&str>,
+    ) -> Result<Credentials, String> {
         if !valid_session_name(session) {
             return Err("the session name is not one STS accepts".to_string());
         }
         let now = self.now();
-        if let Some(h) = self.held.lock().expect("not poisoned").get(session) {
+        if let Some(h) = self.held.lock().expect("not poisoned").get(key) {
             if h.until > now.saturating_add(REFRESH_MARGIN_SECS) {
                 return Ok(h.creds.clone());
             }
@@ -817,6 +933,10 @@ impl RolePerAgent {
             uri_encode(&self.cfg.role_arn, false),
             uri_encode(session, false),
         );
+        let form = match source {
+            Some(source) => format!("{form}&SourceIdentity={}", uri_encode(source, false)),
+            None => form,
+        };
         let url = reqwest::Url::parse(&format!("{}/", self.cfg.sts_endpoint))
             .map_err(|e| format!("the STS endpoint is not a URL: {e}"))?;
         let content_type = "application/x-www-form-urlencoded; charset=utf-8";
@@ -865,7 +985,7 @@ impl RolePerAgent {
         }
         let creds = parse_assume_role_response(&text)?;
         let mut held = self.held.lock().expect("not poisoned");
-        if held.len() >= CACHE_CAP && !held.contains_key(session) {
+        if held.len() >= CACHE_CAP && !held.contains_key(key) {
             held.retain(|_, h| h.until > now);
             if held.len() >= CACHE_CAP {
                 if let Some(first) = held
@@ -878,7 +998,7 @@ impl RolePerAgent {
             }
         }
         held.insert(
-            session.to_string(),
+            key.to_string(),
             Held {
                 creds: creds.clone(),
                 until: now.saturating_add(self.cfg.session_seconds),
