@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::agent_event::{call_retained_data, ChainOnRecord, DelegationProof, EventType};
-use tokenfuse_core::outcomes::{GUARDRAIL, GUARDRAIL_ESTIMATED};
+use tokenfuse_core::outcomes::{GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED};
 use tokenfuse_core::{Microusd, PriceBook, Reservation, Usage};
 
 /// The basis a settlement's charged amount rests on. Not a Parquet column
@@ -920,6 +920,8 @@ impl SettleGuard {
         );
         row.decision = if g.estimated {
             GUARDRAIL_ESTIMATED.into()
+        } else if g.intervened {
+            GUARDRAIL_INTERVENED.into()
         } else {
             GUARDRAIL.into()
         };

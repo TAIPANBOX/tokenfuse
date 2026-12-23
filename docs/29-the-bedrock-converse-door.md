@@ -739,12 +739,12 @@ refused.
 per image; word filters and regular expressions free. Published in
 `contracts/tokenfuse-constants.json` as `price_book.guardrail`.
 
-**Reservation**: the text the guardrail reads (messages and system prompt;
-tool results, tool inputs and tool definitions are not evaluated) plus
-`maxTokens` times four characters as the answer's ceiling, in whole units,
-at every listed policy (Automated Reasoning at two policies), reserved with the
-tokens. The reference does not say plainly whether a system prompt is read when
-`guardContent` is absent, so it is counted.
+**Reservation**: the characters of `system` and of the messages, plus
+`maxTokens` times four characters for the answer, in whole units, at every
+listed policy (Automated Reasoning at two policies), held with the tokens. It is
+an estimate: a token can stand for more than four characters, and an answer
+whose trace is whole is charged what the trace reports. `system` is counted
+although Bedrock reads it only inside `guardContent`, so the hold errs upward.
 
 **Settlement**: the units in `invocationMetrics.usage` of every input and output
 assessment of the trace, Automated Reasoning units times the number of policies
@@ -752,17 +752,34 @@ the trace names (an upper figure). A missing trace, a missing input assessment, 
 output with no output assessment, a count that is not a number, a unit kind with
 no price here, or a stream that ends before its metadata: the larger of the
 reservation and what was read, on a row whose decision is
-`guardrail_estimated`. Otherwise the decision is `guardrail`. A refusal by
+`guardrail_estimated`. Otherwise the decision is `guardrail_intervened` when the
+answer stopped on the guardrail (a block or a mask), so that interventions can
+be counted from the trace, and `guardrail` when it did not. An answer of tool
+use alone with billed output and no output assessment (Bedrock does not evaluate
+the arguments the model writes) settles at the reservation. A refusal by
 Bedrock charges nothing. When the guardrail stops the input and the usage says
 zero tokens, the tokens cost zero and the guardrail row is the whole charge.
 
 The row is spend and not a call: outcomes, backtest, the key report and the
-Cloud count the call once. The FOCUS export names its service
+Cloud's run, unit, day and series rollups count the call once. The Cloud adds
+its charge to the run's model. A reader of the trace's `decision` column of its
+own must treat the three words the same way.
+
+**Upgrade order.** A control plane older than 1.35.0 reads these words as a
+refusal and leaves their cost out. Upgrade the control plane first, then set the
+guardrail on the gateway.
+
+The prices are compiled in, as read from the vendor's page on the day
+`price_book.guardrail.as_of` names; a price change is a new release.
+
+A stream that stops being readable ends with a `modelStreamErrorException`
+frame. The FOCUS export names its service
 `Amazon Bedrock Guardrails`.
 
 The trace holds unmasked values. It is removed from the answer unless the caller
-asked for it, nothing of it is logged, and an answer it cannot be removed from
-is not relayed.
+asked for it and the operator set `TOKENFUSE_CONVERSE_GUARDRAIL_TRACE=allow`,
+nothing of it is logged, and an answer it cannot be removed from is not
+relayed.
 
 Out of scope here: a guardrail per team or per policy (there is one per
 gateway), account and organisation enforced guardrails (their usage appears in
@@ -784,14 +801,22 @@ An unknown value, or one the auth setting cannot honour, exits 2. The start
 log carries `TOKENFUSE_CONVERSE_SESSION_IDENTITY=<mode>`.
 
 In `run` mode the run id and the last part of the agent id are both 2 to 64 of
-`A-Z a-z 0-9 + = , . @ _ -`, or the call is a 403 before anything is reserved:
+`A-Z a-z 0-9 + = , . @ _ -`, or the call is a 403 before anything is reserved,
+on the run or on the unit:
 a name is never cut, because two runs would then share it. The agent is bound
 to the credential as in `agent` mode, and the run to the principal that opened
 it (invariant 120). Sessions are held under the run and the agent together, in
 the same bounded cache. When STS refuses, the call is refused; no other
 credential is tried. The role's trust policy must allow `sts:AssumeRole` and
 `sts:SetSourceIdentity`. STS is asked once per run and again as a session nears
-its end, so many short runs mean many `AssumeRole` calls.
+its end, so many short runs mean many `AssumeRole` calls. Calls of one session
+made together ask STS once, and a refusal by STS is answered from memory for
+five seconds.
+
+`SourceIdentity` is the last part of the agent id alone, so two agents whose ids
+end in the same part (`agent://acme/routers/flint` and
+`agent://lab/routers/flint`) carry the same one. Give agents that share a role
+distinct last parts, or tell them apart by the run.
 
 `TOKENFUSE_CONVERSE_REQUEST_METADATA=on` makes `requestMetadata` the gateway's
 alone: `agent`, `run`, `step` and `team`. Whatever the caller sent is dropped,
@@ -813,6 +838,17 @@ the start log says which. Nothing of it is written to a log, an event or the
 Parquet. A trace member this build does not know, a unit kind it cannot price,
 or reasoning units with no policy count settles at the reservation as
 `guardrail_estimated`. `additionalModelResponseFieldPaths` is refused with a
-guardrail on. Bedrock does not evaluate tool results, tool inputs or tool
-definitions, and does not document evaluating a system prompt outside
-`guardContent`: a guardrail on every call is not a guardrail on every byte.
+guardrail on.
+
+**What the guardrail does not read.** Bedrock does not read `system` unless its
+text is inside a `guardContent` block, and it reads neither tool results, tool
+definitions nor the arguments a model writes for a tool
+([AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-use-converse-api.html)).
+A guardrail on every call is not a guardrail on every byte.
+
+The gateway wraps nothing itself. With
+`TOKENFUSE_CONVERSE_GUARD_CONTENT=allow` a caller may wrap its `system` text in
+`guardContent`, and Bedrock then reads it. A `guardContent` block in a
+**message** does the opposite for messages: Bedrock then reads only the wrapped
+parts, and the setting cannot tell one use from the other, so it is off unless
+the operator trusts every caller.

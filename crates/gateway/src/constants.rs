@@ -323,6 +323,7 @@ fn guardrail_prices() -> serde_json::Value {
     use crate::guardrail as g;
     json!({
         "units": "microusd_per_1000_text_units",
+        "as_of": g::PRICES_AS_OF,
         "chars_per_text_unit": g::CHARS_PER_TEXT_UNIT,
         "content_filters": g::CONTENT_FILTERS_PER_1000,
         "denied_topics": g::DENIED_TOPICS_PER_1000,
@@ -334,6 +335,7 @@ fn guardrail_prices() -> serde_json::Value {
         // The trace rows that carry it: spend, not calls.
         "decisions": [
             tokenfuse_core::outcomes::GUARDRAIL,
+            tokenfuse_core::outcomes::GUARDRAIL_INTERVENED,
             tokenfuse_core::outcomes::GUARDRAIL_ESTIMATED,
         ],
     })

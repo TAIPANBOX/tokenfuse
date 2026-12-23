@@ -2444,6 +2444,37 @@ async fn handle_call(
         });
     }
 
+    // Invariant 167: a door that signs each call under the calling agent's role
+    // session bills AWS as that agent, so the agent must be one the credential
+    // vouches for: an agent token's subject, or an agent a client key's own
+    // identity-map entry names under strict enforce. An agent id that is only
+    // a header, or a call that names none, is refused here, before anything
+    // is reserved, the team's month included: the unit reserve below has no guard
+    // to give it back until the `SettleGuard` further down owns it.
+    if conv.is_some() && st.provider.signs_per_agent() {
+        if let Some(refusal) = per_agent_refusal(
+            &agent_id,
+            caller.agent.is_some(),
+            identity_strict,
+            st.identity
+                .key_binding(&key_id)
+                .is_some_and(|b| !b.agents.is_empty()),
+        ) {
+            return converse_error_response(&crate::converse::ConverseError::access_denied(
+                refusal,
+            ));
+        }
+        // A session per run is named for the run and the agent. A name STS would
+        // not take is refused here, before anything is reserved.
+        if st.provider.signs_per_run() {
+            if let Err(reason) = crate::awsauth::run_identity(&agent_id, &run_id) {
+                return converse_error_response(&crate::converse::ConverseError::access_denied(
+                    reason,
+                ));
+            }
+        }
+    }
+
     // Unit budget gate (docs/20): the resolved unit's monthly cap, checked
     // BEFORE the run-level reserve so a unit-capped call never holds a run
     // reservation it is about to lose. Enforce blocks (402 with the UNIT's
@@ -2511,36 +2542,6 @@ async fn handle_call(
             Mode::Shadow | Mode::Warn => st.units.reserve_unchecked(&unit, estimate, now_millis()),
         }
     };
-
-    // Invariant 167: a door that signs each call under the calling agent's role
-    // session bills AWS as that agent, so the agent must be one the credential
-    // vouches for: an agent token's subject, or an agent a client key's own
-    // identity-map entry names under strict enforce. An agent id that is only
-    // a header, or a call that names none, is refused here, before anything
-    // is reserved.
-    if conv.is_some() && st.provider.signs_per_agent() {
-        if let Some(refusal) = per_agent_refusal(
-            &agent_id,
-            caller.agent.is_some(),
-            identity_strict,
-            st.identity
-                .key_binding(&key_id)
-                .is_some_and(|b| !b.agents.is_empty()),
-        ) {
-            return converse_error_response(&crate::converse::ConverseError::access_denied(
-                refusal,
-            ));
-        }
-        // A session per run is named for the run and the agent. A name STS would
-        // not take is refused here, before anything is reserved.
-        if st.provider.signs_per_run() {
-            if let Err(reason) = crate::awsauth::run_identity(&agent_id, &run_id) {
-                return converse_error_response(&crate::converse::ConverseError::access_denied(
-                    reason,
-                ));
-            }
-        }
-    }
 
     // Invariant 50: one guard owns this call's reservations from here (the
     // unit half is held, or would have been) to its terminal transition, and

@@ -238,7 +238,7 @@ async fn history_fold(
     let batches = sqlq::query(
         "select coalesce(key_id, '') as key_id, ts_millis, decision from calls \
          where coalesce(key_id, '') <> '' \
-         and decision not in ('guardrail', 'guardrail_estimated')",
+         and decision not in ('guardrail', 'guardrail_intervened', 'guardrail_estimated')",
         dir,
     )
     .await?;
@@ -625,6 +625,10 @@ mod tests {
             sink.record(call_record("k1", 200, "identity_mismatch"));
             sink.record(call_record("k1", 50, "allow"));
             sink.record(call_record("k2", 500, "allow"));
+            // A guardrail's charge is a second row of a call, never a call.
+            sink.record(call_record("k1", 101, "guardrail"));
+            sink.record(call_record("k1", 102, "guardrail_intervened"));
+            sink.record(call_record("k1", 103, "guardrail_estimated"));
         }
 
         let fold = history_fold(dir.to_str().unwrap())

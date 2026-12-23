@@ -77,13 +77,19 @@ const BLOCKED_DECISIONS: [BreakerReason; 9] = [
 /// The trace's decision for a guardrail's charge on a call, priced from the
 /// usage the service reported.
 pub const GUARDRAIL: &str = "guardrail";
+/// The same charge on a call the guardrail stopped, so that interventions can
+/// be counted from the trace.
+pub const GUARDRAIL_INTERVENED: &str = "guardrail_intervened";
 /// The same charge when the report could not be read: the reservation.
 pub const GUARDRAIL_ESTIMATED: &str = "guardrail_estimated";
 
 /// Whether a row carries a second charge for a call another row already
 /// counts: its cost is spend, and it is not a call or a step.
 pub fn is_cost_only_decision(decision: &str) -> bool {
-    matches!(decision, GUARDRAIL | GUARDRAIL_ESTIMATED)
+    matches!(
+        decision,
+        GUARDRAIL | GUARDRAIL_INTERVENED | GUARDRAIL_ESTIMATED
+    )
 }
 
 /// Whether a decision string is one of the Breaker block reasons (vs.

@@ -3376,4 +3376,8 @@ fn the_guardrail_prices_say_the_day_they_were_read() {
     ))
     .unwrap();
     assert_eq!(contract["price_book"]["guardrail"]["as_of"], "2026-12-23");
+    assert_eq!(
+        contract["price_book"]["guardrail"]["as_of"],
+        tokenfuse_gateway::guardrail::PRICES_AS_OF
+    );
 }

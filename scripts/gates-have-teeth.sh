@@ -2207,7 +2207,7 @@ run_case "warn-identity: the Cloud shows a reason outside the vocabulary" fail \
 # a refusal, whose figure is an avoided estimate and not a charge.
 run_case "visible: a late record replaces a later call's decision" fail \
 	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::the_latest_decision_is_the_latest_call_not_the_last_pushed" \
-	"$(py 'edit("crates/cloud/src/store.rs", "if r.ts_millis >= agg.last_decision_millis {", "if true || r.ts_millis >= agg.last_decision_millis {")')" \
+	"$(py 'edit("crates/cloud/src/store.rs", "&& r.ts_millis >= agg.last_decision_millis", "&& (true || r.ts_millis >= agg.last_decision_millis)")')" \
 	"the_latest_decision_is_the_latest_call_not_the_last_pushed ... FAILED"
 
 run_case "visible: a refused call counted as a fallback charge" fail \
@@ -3977,6 +3977,117 @@ run_case "identity: the caller overrides our key" fail \
 	"$(py 'edit("crates/gateway/src/awsauth.rs", "    let mut meta = serde_json::Map::new();\n    let mut omitted = 0;", "    let mut meta = obj.get(\"requestMetadata\").and_then(|m| m.as_object()).cloned().unwrap_or_default();\n    let mut omitted = 0;"); edit("crates/gateway/src/awsauth.rs", "            meta.insert(key.to_string(), value.into());", "            meta.entry(key.to_string()).or_insert(value.into());")')" \
 	"the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped ... FAILED"
 
+# --- invariants 169 and 170: the review of the guardrail door, named mutants (T3) ---
+run_case "refusal: a refused call leaves its estimate on the team" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_refused_call_leaves_nothing_on_the_unit" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if conv.is_some() && st.provider.signs_per_agent() {\n", "    let _ = st.units.reserve_unchecked(&unit, estimate, now_millis());\n    if conv.is_some() && st.provider.signs_per_agent() {\n")')" \
+	"a_refused_call_leaves_nothing_on_the_unit ... FAILED"
+
+run_case "guardrail: an answer stopped on the way out is free of tokens" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_stopped_on_the_way_out_is_charged_for_its_tokens" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "seen.intervened && seen.input_tokens == Some(0) && seen.output_tokens == Some(0);", "seen.intervened && seen.input_tokens != Some(u64::MAX);")')" \
+	"an_answer_stopped_on_the_way_out_is_charged_for_its_tokens ... FAILED"
+
+run_case "guardrail: zero usage with no intervention is free" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::zero_token_usage_without_an_intervention_is_not_free" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "seen.intervened && seen.input_tokens == Some(0)", "seen.input_tokens == Some(0)")')" \
+	"zero_token_usage_without_an_intervention_is_not_free ... FAILED"
+
+run_case "guardrail: a stream frame keeps its trace" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "if self.strip && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n                let kind", "if false && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n                let kind")')" \
+	"a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type ... FAILED"
+
+run_case "guardrail: a stripped frame loses its type" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "let kind = kind.unwrap_or(\"metadata\");", "let kind = \"metadata\";")')" \
+	"a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type ... FAILED"
+
+run_case "guardrail: an unreadable metadata frame is relayed" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_metadata_frame_that_cannot_be_read_is_not_relayed" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "if !(self.strip && kind == Some(\"metadata\")) {", "if true {")')" \
+	"a_metadata_frame_that_cannot_be_read_is_not_relayed ... FAILED"
+
+run_case "guardrail: a second trace replaces the first" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_second_trace_in_a_stream_is_added_to_the_first" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "held.saturating_add(cost)", "held.min(0).saturating_add(cost)")')" \
+	"a_second_trace_in_a_stream_is_added_to_the_first ... FAILED"
+
+run_case "guardrail: a broken stream is cut short without a word" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_stream_that_stops_being_readable_ends_with_an_exception" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "if decoded.error.is_some() && !seen.broken {", "if false && decoded.error.is_some() && !seen.broken {")')" \
+	"a_stream_that_stops_being_readable_ends_with_an_exception ... FAILED"
+
+run_case "guardrail: a setting that is not text reads as unset" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_guardrail_setting_that_is_not_text_refuses_to_start" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(Err(_)) => Err(format!(\"{name} is not UTF-8 text\")),", "Some(Err(_)) => Ok::<_, String>(None),")')" \
+	"a_guardrail_setting_that_is_not_text_refuses_to_start ... FAILED"
+
+run_case "identity: a setting that is not text reads as unset" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_guardrail_setting_that_is_not_text_refuses_to_start" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "v.map(|v| v.to_string_lossy().into_owned())", "v.and_then(|v| v.into_string().ok())")')" \
+	"a_guardrail_setting_that_is_not_text_refuses_to_start ... FAILED"
+
+run_case "guardrail: its prices carry another day" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_guardrail_prices_say_the_day_they_were_read" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "pub const PRICES_AS_OF: &str = \"2026-12-23\";", "pub const PRICES_AS_OF: &str = \"2026-01-01\";")')" \
+	"the_guardrail_prices_say_the_day_they_were_read ... FAILED"
+
+run_case "guardrail: an intervention cannot be told in the trace" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_stopped_on_the_way_out_is_charged_for_its_tokens" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "} else if g.intervened {", "} else if false && g.intervened {")')" \
+	"an_answer_stopped_on_the_way_out_is_charged_for_its_tokens ... FAILED"
+
+run_case "guardrail: the export calls a stopped call estimated" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_guardrail_row_is_settled_unless_its_figure_is_the_reservation" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "GUARDRAIL | GUARDRAIL_INTERVENED => false,", "GUARDRAIL => false,\n        GUARDRAIL_INTERVENED => true,")')" \
+	"a_guardrail_row_is_settled_unless_its_figure_is_the_reservation ... FAILED"
+
+run_case "guardrail: the key history counts a stopped call twice" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact keysreport::tests::history_fold_computes_counts_and_first_last_seen_per_key" \
+	"$(py 'edit("crates/gateway/src/keysreport.rs", "\x27guardrail_intervened\x27, ", "")')" \
+	"history_fold_computes_counts_and_first_last_seen_per_key ... FAILED"
+
+run_case "cloud: the team month counts a guardrail row as a call" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "acc.calls += counts;", "acc.calls += 1;")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "cloud: the day counts a guardrail row as a call" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "d.calls += counts;", "d.calls += 1;")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "cloud: the series counts a guardrail row as a call" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "b.calls += u64::from(s.call);", "b.calls += u64::from(s.call || true);")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "cloud: a guardrail row is the runs last decision" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "if !is_cost_only_decision(&r.decision)\n                            && r.ts_millis", "if true\n                            && r.ts_millis")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "cloud: the model loses the guardrails charge" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "if is_cost_only_decision(&r.decision) && !r.model.is_empty() {", "if false && is_cost_only_decision(&r.decision) && !r.model.is_empty() {")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "cloud: the model counts a guardrail row as a call" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "r.cost_microusd.max(0), 0);", "r.cost_microusd.max(0), 1);")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
+run_case "identity: first calls of a run each ask sts" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::first_calls_of_one_run_made_together_ask_sts_once" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "let _turn = flight.lock().await;", "let _turn = flight;")')" \
+	"first_calls_of_one_run_made_together_ask_sts_once ... FAILED"
+
+run_case "identity: a refusal by sts is asked again at once" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::a_refusal_by_sts_is_held_for_a_few_seconds" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", "if now < *until {", "if false && now < *until {")')" \
+	"a_refusal_by_sts_is_held_for_a_few_seconds ... FAILED"
+
 # --- invariant 167: a role session per agent on the Converse door, named mutants (T3) ---
 
 run_case "per-agent: every agent signs under one shared session" fail \
@@ -4006,7 +4117,7 @@ run_case "per-agent: the caller's requestMetadata agent is kept" fail \
 
 run_case "per-agent: an agent's session is asked of STS on every call" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact bedrock_per_agent_principal::an_agents_session_is_held_and_not_asked_for_again" \
-	"$(py 'edit("crates/gateway/src/awsauth.rs", "if h.until > now.saturating_add(REFRESH_MARGIN_SECS) {", "if false && h.until > now.saturating_add(REFRESH_MARGIN_SECS) {")')" \
+	"$(py 'edit("crates/gateway/src/awsauth.rs", ".filter(|h| h.until > now.saturating_add(REFRESH_MARGIN_SECS))", ".filter(|h| false && h.until > now.saturating_add(REFRESH_MARGIN_SECS))")')" \
 	"an_agents_session_is_held_and_not_asked_for_again ... FAILED"
 
 run_case "per-agent: a key file is accepted beside the per-agent role" fail \

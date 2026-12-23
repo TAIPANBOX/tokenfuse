@@ -258,3 +258,46 @@ Feature: The Bedrock Converse door, a third front on one gateway
     Given TOKENFUSE_CONVERSE_REQUEST_METADATA=on
     When a caller sends requestMetadata of its own
     Then AWS receives only the gateway's keys, and a value that does not fit is left out and counted
+
+  # @test:a_refused_call_leaves_nothing_on_the_unit
+  Scenario: A call refused for its identity holds none of the team's budget
+    Given a unit with a monthly budget
+    When a call is refused because no identity can be given to it
+    Then nothing of it is reserved on the unit
+
+  # @test:an_answer_stopped_on_the_way_out_is_charged_for_its_tokens
+  # @test:zero_token_usage_without_an_intervention_is_not_free
+  Scenario: Only a stopped input is free of tokens
+    Given an answer the guardrail stopped after the model wrote it, or one that reports no tokens with no intervention
+    When the call settles
+    Then the tokens are charged, and a stopped answer is told apart in the trace
+
+  # @test:a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type
+  # @test:a_metadata_frame_that_cannot_be_read_is_not_relayed
+  # @test:a_second_trace_in_a_stream_is_added_to_the_first
+  # @test:a_stream_that_stops_being_readable_ends_with_an_exception
+  Scenario: A stream is relayed only as far as it can be read
+    Given a stream with a guardrail on
+    When a frame carries a trace, repeats it, or cannot be read
+    Then no trace is relayed, every trace is charged, and a broken stream says so
+
+  # @test:a_guardrail_setting_that_is_not_text_refuses_to_start
+  # @test:the_guardrail_prices_say_the_day_they_were_read
+  Scenario: A guardrail setting nobody can read switches nothing off
+    Given a guardrail setting that is not UTF-8
+    When the gateway starts
+    Then it refuses to start
+
+  # @test:a_guardrail_row_counts_no_call_in_any_rollup
+  # @test:a_guardrail_row_is_settled_unless_its_figure_is_the_reservation
+  Scenario: A guardrail's charge is spend and never a second call
+    Given a call with its guardrail rows in the control plane and the export
+    When the rollups and the export are read
+    Then the call counts once and the charge is in the spend
+
+  # @test:first_calls_of_one_run_made_together_ask_sts_once
+  # @test:a_refusal_by_sts_is_held_for_a_few_seconds
+  Scenario: STS is not asked more than it must be
+    Given a role that STS grants or refuses
+    When calls of one run arrive together, or again right after a refusal
+    Then STS is asked once

@@ -6215,6 +6215,7 @@
       "output_per_mtok_microusd": 75000000
     },
     "guardrail": {
+      "as_of": "2026-12-23",
       "automated_reasoning_per_policy": 170000,
       "chars_per_text_unit": 1000,
       "content_filter_per_image_microusd": 750,
@@ -6222,6 +6223,7 @@
       "contextual_grounding": 100000,
       "decisions": [
         "guardrail",
+        "guardrail_intervened",
         "guardrail_estimated"
       ],
       "denied_topics": 150000,

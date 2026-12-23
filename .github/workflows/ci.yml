@@ -91,7 +91,7 @@ jobs:
         # THIS run instead of running the whole suite a second time to count it.
         run: |
           set -o pipefail
-          cargo test --all --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/cargo-test-all.txt"
+          cargo test --all 2>&1 | tee "$RUNNER_TEMP/cargo-test-all.txt"
       - name: Test (cluster feature, raft-backed ledger)
         run: cargo test -p tokenfuse-gateway --features cluster --test cluster_backend
       - name: tokenfuse-core stays dependency-minimal

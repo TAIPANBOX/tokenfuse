@@ -43,6 +43,9 @@ const ROLE_ONLY_VARS: &[&str] = &[
     SESSION_SECONDS_VAR,
 ];
 
+/// How long a refusal by STS is answered from memory: a misconfigured role
+/// must not turn every call into an STS call.
+const REFUSAL_HOLD_SECS: u64 = 5;
 /// The most role sessions held at once; past it the one that ends soonest goes.
 pub const CACHE_CAP: usize = 4096;
 /// A held session is not used in its last minute.
@@ -280,7 +283,7 @@ pub fn valid_session_name(s: &str) -> bool {
 
 /// An environment value as text; a value that is not UTF-8 is still a value.
 pub fn env_text(v: Option<std::ffi::OsString>) -> Option<String> {
-    v.and_then(|v| v.into_string().ok())
+    v.map(|v| v.to_string_lossy().into_owned())
 }
 
 /// Whose identity a call carries to AWS.
@@ -828,6 +831,10 @@ pub struct RolePerAgent {
     cfg: RoleConfig,
     client: reqwest::Client,
     held: std::sync::Mutex<HashMap<String, Held>>,
+    /// One AssumeRole per session at a time.
+    flights: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// STS's refusals, held for [`REFUSAL_HOLD_SECS`]: until when, and why.
+    refused: std::sync::Mutex<HashMap<String, (u64, String)>>,
     per_run: bool,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -855,6 +862,8 @@ impl RolePerAgent {
             cfg,
             client,
             held: std::sync::Mutex::new(HashMap::new()),
+            flights: std::sync::Mutex::new(HashMap::new()),
+            refused: std::sync::Mutex::new(HashMap::new()),
             per_run: false,
             now: Arc::new(wall_clock),
         }
@@ -894,6 +903,17 @@ impl RolePerAgent {
         self.held.lock().expect("not poisoned").len()
     }
 
+    /// The session held for `key`, if it has more than the margin left.
+    fn cached(&self, key: &str) -> Option<Credentials> {
+        let now = self.now();
+        self.held
+            .lock()
+            .expect("not poisoned")
+            .get(key)
+            .filter(|h| h.until > now.saturating_add(REFRESH_MARGIN_SECS))
+            .map(|h| h.creds.clone())
+    }
+
     /// The credentials of `session`'s role session: held until a minute before
     /// it ends, asked of STS otherwise. An error names no credential.
     pub async fn credentials_for(&self, session: &str) -> Result<Credentials, String> {
@@ -924,10 +944,25 @@ impl RolePerAgent {
         if !valid_session_name(session) {
             return Err("the session name is not one STS accepts".to_string());
         }
+        if let Some(creds) = self.cached(key) {
+            return Ok(creds);
+        }
+        let flight = {
+            let mut flights = self.flights.lock().expect("not poisoned");
+            if flights.len() >= CACHE_CAP {
+                flights.retain(|_, f| Arc::strong_count(f) > 1);
+            }
+            flights.entry(key.to_string()).or_default().clone()
+        };
+        let _turn = flight.lock().await;
+        // Whoever had the turn before may have answered this call too.
+        if let Some(creds) = self.cached(key) {
+            return Ok(creds);
+        }
         let now = self.now();
-        if let Some(h) = self.held.lock().expect("not poisoned").get(key) {
-            if h.until > now.saturating_add(REFRESH_MARGIN_SECS) {
-                return Ok(h.creds.clone());
+        if let Some((until, why)) = self.refused.lock().expect("not poisoned").get(key) {
+            if now < *until {
+                return Err(why.clone());
             }
         }
         let base = read_credentials_file(&self.cfg.credentials_file)
@@ -983,10 +1018,22 @@ impl RolePerAgent {
         }
         let text = String::from_utf8_lossy(&body);
         if status != 200 {
-            return Err(format!(
+            let why = format!(
                 "STS refused AssumeRole with {status} ({})",
                 sts_error_code(&text)
-            ));
+            );
+            let mut refused = self.refused.lock().expect("not poisoned");
+            if refused.len() >= CACHE_CAP {
+                refused.retain(|_, (until, _)| now < *until);
+                if refused.len() >= CACHE_CAP {
+                    refused.clear();
+                }
+            }
+            refused.insert(
+                key.to_string(),
+                (now.saturating_add(REFUSAL_HOLD_SECS), why.clone()),
+            );
+            return Err(why);
         }
         let creds = parse_assume_role_response(&text)?;
         let mut held = self.held.lock().expect("not poisoned");
@@ -1002,6 +1049,8 @@ impl RolePerAgent {
                 }
             }
         }
+        // STS grants exactly the `DurationSeconds` asked or refuses, so the
+        // setting is when these credentials end.
         held.insert(
             key.to_string(),
             Held {

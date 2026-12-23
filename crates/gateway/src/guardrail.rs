@@ -6,10 +6,11 @@
 //! settles it from the usage the trace reports, as its own cost row.
 //!
 //! The trace carries matched values and blocked model output. Nothing here logs
-//! any of it, and it reaches a caller only when the caller asked for it.
+//! any of it, and it reaches a caller only when the operator allows it and the
+//! caller asked for it.
 
 use crate::converse::ConverseError;
-use crate::eventstream::{encode_event, FrameDecoder};
+use crate::eventstream::{encode_event, encode_exception, FrameDecoder};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::Microusd;
@@ -25,6 +26,9 @@ pub const AUTOMATED_REASONING_PER_1000_PER_POLICY: i64 = 170_000;
 pub const CONTENT_FILTER_PER_IMAGE: i64 = 750;
 /// Characters in one text unit.
 pub const CHARS_PER_TEXT_UNIT: u64 = 1_000;
+/// The day the prices above were read from the vendor's page. They are compiled
+/// in: a price change is a new release.
+pub const PRICES_AS_OF: &str = "2026-12-23";
 /// The Automated Reasoning policies the reservation assumes: one guardrail
 /// holds at most this many.
 const RESERVED_REASONING_POLICIES: i64 = 2;
@@ -234,13 +238,19 @@ impl Guardrail {
     pub fn from_env(
         get: impl Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Result<Option<Self>, String> {
-        let v = |name: &str| get(name).and_then(|v| v.into_string().ok());
+        // A value that is not UTF-8 is a setting nobody can read, never an
+        // unset one: it would switch the guardrail off without a word.
+        let v = |name: &str| match get(name).map(std::ffi::OsString::into_string) {
+            None => Ok(None),
+            Some(Ok(v)) => Ok(Some(v)),
+            Some(Err(_)) => Err(format!("{name} is not UTF-8 text")),
+        };
         Self::from_env_values(
-            v("TOKENFUSE_CONVERSE_GUARDRAIL").as_deref(),
-            v("TOKENFUSE_CONVERSE_GUARD_CONTENT").as_deref(),
-            v("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE").as_deref(),
-            v("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES").as_deref(),
-            v("TOKENFUSE_CONVERSE_GUARDRAIL_TRACE").as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL")?.as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARD_CONTENT")?.as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE")?.as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES")?.as_deref(),
+            v("TOKENFUSE_CONVERSE_GUARDRAIL_TRACE")?.as_deref(),
         )
     }
 
@@ -309,10 +319,12 @@ impl Guardrail {
         c
     }
 
-    /// The most the guardrail can charge for this request: every character it
-    /// reads on the way in, and the output ceiling on the way out (`maxTokens`
-    /// times the characters a token stands for), in whole text units, at every
-    /// policy it may run.
+    /// What is held for the guardrail before the call: every character it reads
+    /// on the way in, and the output ceiling on the way out (`maxTokens` times
+    /// the characters a token is taken to stand for), in whole text units, at
+    /// every policy it may run. An estimate, not an upper bound: a token can
+    /// stand for more characters, and an answer whose trace is whole is charged
+    /// what the trace reports, above the hold too.
     pub fn reservation(&self, request: &Value, max_tokens: u64) -> Microusd {
         let mut read = Read::default();
         if let Some(system) = request.get("system").and_then(Value::as_array) {
@@ -406,6 +418,8 @@ pub struct Settled {
     pub estimated: bool,
     /// The guardrail stopped the input: Bedrock billed no tokens.
     pub input_blocked: bool,
+    /// The guardrail acted: the answer stopped with `guardrail_intervened`.
+    pub intervened: bool,
 }
 
 #[derive(Default)]
@@ -417,6 +431,8 @@ struct Seen {
     intervened: bool,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    /// The stream stopped being readable and the caller was told.
+    broken: bool,
 }
 
 /// One call's guardrail: what was reserved, and what the answer said. It is
@@ -545,14 +561,16 @@ impl Seen {
             }
             Some(_) => whole = false,
         }
-        self.has_output_side = !outputs.is_empty();
+        self.has_output_side |= !outputs.is_empty();
         let mut cost = 0i64;
         for a in inputs.into_iter().chain(outputs) {
             let (c, ok) = price_assessment(a);
             cost = cost.saturating_add(c);
             whole &= ok;
         }
-        self.trace = Some((cost, whole));
+        // A second trace in one answer is added to the first, never put in its place.
+        let (held, held_whole) = self.trace.unwrap_or((0, true));
+        self.trace = Some((held.saturating_add(cost), held_whole && whole));
     }
 }
 
@@ -620,10 +638,20 @@ impl Meter {
             };
             seen.absorb(&v);
             if self.strip && v.as_object_mut().is_some_and(remove_guardrail_trace) {
-                out.extend(encode_event("metadata", v.to_string().as_bytes()));
+                let kind = kind.unwrap_or("metadata");
+                out.extend(encode_event(kind, v.to_string().as_bytes()));
             } else {
                 out.extend_from_slice(&frame.raw);
             }
+        }
+        // Nothing after an unreadable frame can be read: say so, once, rather
+        // than end a 200 short.
+        if decoded.error.is_some() && !seen.broken {
+            seen.broken = true;
+            out.extend(encode_exception(
+                "modelStreamErrorException",
+                "the gateway could not read the rest of the stream from Bedrock",
+            ));
         }
         out
     }
@@ -639,11 +667,13 @@ impl Meter {
                 cost: Microusd(cost),
                 estimated: false,
                 input_blocked,
+                intervened: seen.intervened,
             },
             partial => Settled {
                 cost: Microusd(self.reserve.0.max(partial.map_or(0, |(c, _)| c))),
                 estimated: true,
                 input_blocked,
+                intervened: seen.intervened,
             },
         }
     }

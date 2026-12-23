@@ -1021,10 +1021,9 @@ async fn serve() {
         Ok(cfg) => cfg,
         Err(e) => refuse_start(&e),
     };
-    // Invariant 171: whose identity a Converse call carries to AWS, and whether
+    // Invariant 170: whose identity a Converse call carries to AWS, and whether
     // the gateway writes its requestMetadata. An unknown value refuses to start.
-    let converse_env =
-        |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+    let converse_env = |name: &str| tokenfuse_gateway::awsauth::env_text(std::env::var_os(name));
     let session_identity = match tokenfuse_gateway::awsauth::session_identity_from(
         converse_env(tokenfuse_gateway::awsauth::SESSION_IDENTITY_VAR).as_deref(),
         wire == Wire::Converse,
@@ -1236,17 +1235,11 @@ async fn serve() {
     // over https (plain http only to a loopback stand-in), or with a default
     // `maxTokens` it cannot read. Nothing here has a stub to fall back to: the stub's
     // answer is not a Converse answer.
-    let env = |name: &str| std::env::var(name).ok();
-    let guardrail = match tokenfuse_gateway::guardrail::Guardrail::from_env_values(
-        env("TOKENFUSE_CONVERSE_GUARDRAIL").as_deref(),
-        env("TOKENFUSE_CONVERSE_GUARD_CONTENT").as_deref(),
-        env("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE").as_deref(),
-        env("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES").as_deref(),
-        env("TOKENFUSE_CONVERSE_GUARDRAIL_TRACE").as_deref(),
-    ) {
-        Ok(g) => g,
-        Err(e) => refuse_start(&e),
-    };
+    let guardrail =
+        match tokenfuse_gateway::guardrail::Guardrail::from_env(|name| std::env::var_os(name)) {
+            Ok(g) => g,
+            Err(e) => refuse_start(&e),
+        };
     if let Some(g) = guardrail.as_ref() {
         tracing::info!(
             "TOKENFUSE_CONVERSE_GUARDRAIL_TRACE={}",

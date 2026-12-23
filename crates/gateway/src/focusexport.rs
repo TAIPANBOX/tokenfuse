@@ -135,7 +135,9 @@
 
 use crate::sqlq::{query, str_at};
 use datafusion::arrow::array::{Array, Int64Array};
-use tokenfuse_core::outcomes::{is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED};
+use tokenfuse_core::outcomes::{
+    is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED,
+};
 use tokenfuse_core::timefmt::{days_from_civil, ts_millis_to_rfc3339};
 use tokenfuse_core::{BreakerReason, Microusd};
 
@@ -620,7 +622,7 @@ fn cost_and_basis(rec: &FocusRecord, blocked: bool) -> (i64, &'static str) {
         return (0, "blocked");
     }
     let unmeasured = match rec.decision.as_str() {
-        GUARDRAIL => false,
+        GUARDRAIL | GUARDRAIL_INTERVENED => false,
         GUARDRAIL_ESTIMATED => true,
         _ => rec.input_tokens == 0 && rec.output_tokens == 0 && rec.cost_microusd != 0,
     };
@@ -1983,6 +1985,20 @@ mod tests {
             reasoning_basis: String::new(),
             provider_name: String::new(),
             invoice_issuer_name: String::new(),
+        }
+    }
+
+    /// A stopped call's guardrail row has no tokens and a settled figure.
+    #[test]
+    fn a_guardrail_row_is_settled_unless_its_figure_is_the_reservation() {
+        for (decision, basis) in [
+            ("guardrail", "settled"),
+            ("guardrail_intervened", "settled"),
+            ("guardrail_estimated", "estimated"),
+        ] {
+            let mut row = focus_record("amazon.nova-micro-v1:0", decision);
+            row.cost_microusd = 300;
+            assert_eq!(cost_and_basis(&row, false), (300, basis), "{decision}");
         }
     }
 
