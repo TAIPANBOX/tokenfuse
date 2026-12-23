@@ -129,6 +129,20 @@
           "TOKENFUSE_CONVERSE_AWS_CREDENTIALS_FILE": {
             "required": false
           },
+          "TOKENFUSE_CONVERSE_GUARDRAIL": {
+            "required": false
+          },
+          "TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES": {
+            "required": false,
+            "default": "content,topic,sensitive_information,contextual_grounding,automated_reasoning"
+          },
+          "TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE": {
+            "required": false,
+            "default": "sync"
+          },
+          "TOKENFUSE_CONVERSE_GUARD_CONTENT": {
+            "required": false
+          },
           "TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS": {
             "required": false,
             "default": "4096"

@@ -6214,6 +6214,21 @@
       "input_per_mtok_microusd": 15000000,
       "output_per_mtok_microusd": 75000000
     },
+    "guardrail": {
+      "automated_reasoning_per_policy": 170000,
+      "chars_per_text_unit": 1000,
+      "content_filter_per_image_microusd": 750,
+      "content_filters": 150000,
+      "contextual_grounding": 100000,
+      "decisions": [
+        "guardrail",
+        "guardrail_estimated"
+      ],
+      "denied_topics": 150000,
+      "sensitive_information": 100000,
+      "units": "microusd_per_1000_text_units",
+      "word_filters": 0
+    },
     "lifecycle": [
       {
         "after": null,

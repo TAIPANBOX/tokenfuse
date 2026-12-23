@@ -1202,6 +1202,16 @@ async fn serve() {
     // over https (plain http only to a loopback stand-in), or with a default
     // `maxTokens` it cannot read. Nothing here has a stub to fall back to: the stub's
     // answer is not a Converse answer.
+    let env = |name: &str| std::env::var(name).ok();
+    let guardrail = match tokenfuse_gateway::guardrail::Guardrail::from_env_values(
+        env("TOKENFUSE_CONVERSE_GUARDRAIL").as_deref(),
+        env("TOKENFUSE_CONVERSE_GUARD_CONTENT").as_deref(),
+        env("TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE").as_deref(),
+        env("TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES").as_deref(),
+    ) {
+        Ok(g) => g,
+        Err(e) => refuse_start(&e),
+    };
     let converse_settings = if wire == Wire::Converse {
         let Some(origin) = upstream_url.as_deref() else {
             refuse_start(
@@ -1236,11 +1246,22 @@ async fn serve() {
         tokenfuse_gateway::state::ConverseSettings {
             default_max_tokens,
             upstream_region: tokenfuse_gateway::converse::region_of_origin(origin.trim()),
-            guardrail: None,
+            guardrail: guardrail.map(std::sync::Arc::new),
         }
     } else {
+        if guardrail.is_some() {
+            refuse_start("TOKENFUSE_CONVERSE_GUARDRAIL needs TOKENFUSE_WIRE=converse");
+        }
         tokenfuse_gateway::state::ConverseSettings::default()
     };
+    if let Some(g) = &converse_settings.guardrail {
+        tracing::info!(
+            guardrail = %g.identifier,
+            version = %g.version,
+            "every Converse call carries the operator's guardrail; its cost is reserved and \
+             settled beside the tokens"
+        );
+    }
 
     tracing::info!(?wire, path = %wire.route_path(), "serving one door");
 

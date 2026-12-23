@@ -74,6 +74,18 @@ const BLOCKED_DECISIONS: [BreakerReason; 9] = [
     BreakerReason::IdentityMismatch,
 ];
 
+/// The trace's decision for a guardrail's charge on a call, priced from the
+/// usage the service reported.
+pub const GUARDRAIL: &str = "guardrail";
+/// The same charge when the report could not be read: the reservation.
+pub const GUARDRAIL_ESTIMATED: &str = "guardrail_estimated";
+
+/// Whether a row carries a second charge for a call another row already
+/// counts: its cost is spend, and it is not a call or a step.
+pub fn is_cost_only_decision(decision: &str) -> bool {
+    matches!(decision, GUARDRAIL | GUARDRAIL_ESTIMATED)
+}
+
 /// Whether a decision string is one of the Breaker block reasons (vs.
 /// an allow or a cache hit). A blocked row's `cost_microusd` holds the
 /// avoided estimate, never a real settled charge (see `proxy.rs`), so
@@ -153,7 +165,9 @@ pub fn compute_outcomes(calls: &[Call]) -> Vec<OutcomeRow> {
         let tag = winner.get(c.run_id.as_str()).map(|s| s.to_string());
         let acc = buckets.entry(tag).or_default();
         acc.runs.insert(c.run_id.clone());
-        acc.calls += 1;
+        if !is_cost_only_decision(&c.decision) {
+            acc.calls += 1;
+        }
         if is_blocked_decision(&c.decision) {
             acc.blocked_calls += 1;
         } else {
@@ -325,6 +339,19 @@ mod tests {
             blocked_calls: 0,
         };
         assert_eq!(row.mean_cost_microusd(), 0);
+    }
+
+    #[test]
+    fn a_guardrail_row_is_spend_and_not_a_call() {
+        let row = |decision: &str, cost: i64, step: u32| Call {
+            run_id: "r".into(),
+            decision: decision.into(),
+            cost_microusd: cost,
+            outcome: String::new(),
+            step,
+        };
+        let out = compute_outcomes(&[row("allow", 100, 1), row("guardrail", 30, 1)]);
+        assert_eq!((out[0].calls, out[0].total_cost_microusd), (1, 130));
     }
 
     #[test]

@@ -20,6 +20,7 @@
 //! until somebody reconciles it (D7, `@decided 2026-09-18`).
 
 use crate::events::EventExporter;
+use crate::guardrail::Meter;
 use crate::keystats::KeyStats;
 use crate::ledger_backend::LedgerBackend;
 use crate::provider::{ParsedUsage, UsageSlot};
@@ -30,6 +31,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::agent_event::{call_retained_data, ChainOnRecord, DelegationProof, EventType};
+use tokenfuse_core::outcomes::{GUARDRAIL, GUARDRAIL_ESTIMATED};
 use tokenfuse_core::{Microusd, PriceBook, Reservation, Usage};
 
 /// The basis a settlement's charged amount rests on. Not a Parquet column
@@ -540,6 +542,9 @@ pub struct SettleGuard {
     usage: Option<UsageSlot>,
     /// Where a retention is reported (D10). `None` reports nothing.
     report: Option<RetainedReport>,
+    /// The operator's guardrail on this call: its reservation is part of
+    /// `estimate`, and it settles beside the tokens as its own row.
+    guardrail: Option<Arc<Meter>>,
 }
 
 impl SettleGuard {
@@ -576,7 +581,19 @@ impl SettleGuard {
             unit_reservation,
             usage: None,
             report: None,
+            guardrail: None,
         }
+    }
+
+    /// `proxy::handle` calls it once, beside `new`, with the guardrail's
+    /// meter; the estimate already holds its reservation.
+    pub fn metered(mut self, meter: Option<Arc<Meter>>) -> Self {
+        self.guardrail = meter;
+        self
+    }
+
+    pub fn meter(&self) -> Option<Arc<Meter>> {
+        self.guardrail.clone()
     }
 
     /// Report this call on the agent-event bus as one `call_retained` if it is retained (D10,
@@ -809,12 +826,19 @@ impl SettleGuard {
             .usage
             .as_ref()
             .and_then(|slot| slot.lock().unwrap().take());
+        let guard_reserve = self
+            .guardrail
+            .as_ref()
+            .map_or(Microusd::ZERO, |m| m.reserve());
         let (unmeasured, unmeasured_output) = if unmeasured_is_estimate {
-            (self.estimate, self.output_cap_tokens)
+            (
+                self.estimate.saturating_sub(guard_reserve),
+                self.output_cap_tokens,
+            )
         } else {
             (Microusd::ZERO, 0)
         };
-        let (actual, usage, basis) = settle_amount_at(
+        let (mut actual, mut usage, mut basis) = settle_amount_at(
             &self.prices,
             &self.attribution.model,
             Instants {
@@ -827,6 +851,20 @@ impl SettleGuard {
             unmeasured,
             unmeasured_output,
         );
+        // A status that is not a success charged nothing above, and charges
+        // no guardrail either.
+        let guard = self
+            .guardrail
+            .as_ref()
+            .filter(|_| unmeasured_is_estimate)
+            .map(|m| m.settle());
+        // Bedrock bills no tokens when its guardrail stops the input, and says
+        // so with two zero counts: not the silence a zero usage otherwise is.
+        if guard.is_some_and(|g| g.input_blocked) {
+            actual = Microusd::ZERO;
+            usage = Usage::default();
+            basis = CostBasis::Parsed;
+        }
         if basis == CostBasis::EstimateTruncated {
             // Verbatim the existing warn (settle.rs:228-235 at e25835c) and counter.
             tracing::warn!(
@@ -848,20 +886,49 @@ impl SettleGuard {
                  settled as reported and the output side at the request's cap"
             );
         }
+        let total = actual.saturating_add(guard.map_or(Microusd::ZERO, |g| g.cost));
         if let Some(r) = run {
-            self.ledger.settle(r, actual);
+            self.ledger.settle(r, total);
         }
         if let Some(u) = unit {
-            self.units.settle(u, actual, now);
+            self.units.settle(u, total, now);
         }
         if let Some(r) = run {
             self.record_row(r, actual, &usage);
+            if let Some(g) = guard {
+                self.record_guardrail_row(r, g);
+            }
         }
         Terminal::Settled {
-            actual,
+            actual: total,
             usage,
             basis,
         }
+    }
+
+    /// The guardrail's own cost row, beside the call's: zero tokens, the same
+    /// run, step and attribution, and `guardrail_estimated` when the trace did
+    /// not give the figure.
+    fn record_guardrail_row(&self, run: &Reservation, g: crate::guardrail::Settled) {
+        let mut row = allow_record(
+            run,
+            &self.attribution,
+            g.cost,
+            &Usage::default(),
+            Microusd::ZERO,
+            now_millis(),
+        );
+        row.decision = if g.estimated {
+            GUARDRAIL_ESTIMATED.into()
+        } else {
+            GUARDRAIL.into()
+        };
+        row.tools_offered = None;
+        row.tools_would_prune = None;
+        row.pruned_schema_tokens_est = None;
+        row.pii_findings = None;
+        row.price_basis = None;
+        self.sink.record(row);
     }
 
     /// The `allow` row, ONE site for both paths (S5). `saved_microusd` is the router's

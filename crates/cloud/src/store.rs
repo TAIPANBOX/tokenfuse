@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokenfuse_core::agent_event::{EventType, Exporter as EventExporter};
 use tokenfuse_core::audit::{self, AuditEntry};
+use tokenfuse_core::outcomes::is_cost_only_decision;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
 
@@ -39,7 +40,7 @@ const MAX_SERIES_BUCKETS: usize = 10_000;
 /// counted, but their `cost_microusd` — an avoided-spend estimate, or 0 for
 /// security blocks — must never be summed into real spend (see `ingest`).
 fn is_blocked(decision: &str) -> bool {
-    !matches!(decision, "allow" | "cache_hit")
+    !matches!(decision, "allow" | "cache_hit") && !is_cost_only_decision(decision)
 }
 
 /// True for wire `decision` values ingest evidence is trusted for: the two
@@ -84,7 +85,7 @@ fn is_blocked(decision: &str) -> bool {
 /// the first will happily raise it for a run that never had a budget.
 const BUDGET_BLOCK_DECISION: &str = "budget_exceeded";
 
-const KNOWN_DECISIONS: [&str; 11] = [
+const KNOWN_DECISIONS: [&str; 13] = [
     "allow",
     "cache_hit",
     "budget_exceeded",
@@ -96,6 +97,8 @@ const KNOWN_DECISIONS: [&str; 11] = [
     "dlp_blocked",
     "unit_budget_exceeded",
     "identity_mismatch",
+    "guardrail",
+    "guardrail_estimated",
 ];
 
 fn is_known_decision(decision: &str) -> bool {
@@ -2029,7 +2032,7 @@ impl Store {
                     // reads this per-org tally; an unrecognized decision is
                     // untrusted input (the plane cannot tell the real gateway
                     // from any other admin-key holder) and must not land here.
-                    if is_known_decision(&r.decision) {
+                    if is_known_decision(&r.decision) && !is_cost_only_decision(&r.decision) {
                         *dc.entry(r.decision.clone()).or_insert(0) += 1;
                     }
                     // Blocked calls are stored and counted, but their
@@ -2058,9 +2061,12 @@ impl Store {
                         gacc.spent_microusd = gacc.spent_microusd.saturating_add(cost);
                         gacc.tool_calls = gacc.tool_calls.saturating_add(tool_calls);
                     }
-                    agg.calls += 1;
-                    totals.calls += 1;
-                    gacc.calls += 1;
+                    // A guardrail row is a second charge for a call the
+                    // `allow` row beside it already counts.
+                    let counts = u64::from(!is_cost_only_decision(&r.decision));
+                    agg.calls += counts;
+                    totals.calls += counts;
+                    gacc.calls += counts;
                     if r.ts_millis > gacc.last_record_millis {
                         gacc.last_record_millis = r.ts_millis;
                     }
@@ -6678,7 +6684,7 @@ mod tests {
         let extra: Vec<&str> = KNOWN_DECISIONS
             .iter()
             .copied()
-            .filter(|d| !matches!(*d, "allow" | "cache_hit"))
+            .filter(|d| !matches!(*d, "allow" | "cache_hit") && !is_cost_only_decision(d))
             .filter(|d| !published.iter().any(|p| p == d))
             .collect();
         assert!(

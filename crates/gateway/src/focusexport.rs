@@ -135,6 +135,7 @@
 
 use crate::sqlq::{query, str_at};
 use datafusion::arrow::array::{Array, Int64Array};
+use tokenfuse_core::outcomes::{is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED};
 use tokenfuse_core::timefmt::{days_from_civil, ts_millis_to_rfc3339};
 use tokenfuse_core::{BreakerReason, Microusd};
 
@@ -612,6 +613,37 @@ fn count_field(n: Option<u64>) -> String {
     n.map(|n| n.to_string()).unwrap_or_default()
 }
 
+/// The billed figure of a row and the word for how it was reached. A guardrail
+/// row has no tokens: its decision says whether the trace gave the figure.
+fn cost_and_basis(rec: &FocusRecord, blocked: bool) -> (i64, &'static str) {
+    if blocked {
+        return (0, "blocked");
+    }
+    let unmeasured = match rec.decision.as_str() {
+        GUARDRAIL => false,
+        GUARDRAIL_ESTIMATED => true,
+        _ => rec.input_tokens == 0 && rec.output_tokens == 0 && rec.cost_microusd != 0,
+    };
+    let basis = if unmeasured { "estimated" } else { "settled" };
+    (rec.cost_microusd, basis)
+}
+
+fn description_of(rec: &FocusRecord) -> String {
+    if is_cost_only_decision(&rec.decision) {
+        format!("Bedrock guardrail on model={}", rec.model)
+    } else {
+        format!("LLM call model={}", rec.model)
+    }
+}
+
+fn service_of(rec: &FocusRecord) -> &'static str {
+    if is_cost_only_decision(&rec.decision) {
+        "Amazon Bedrock Guardrails"
+    } else {
+        "LLM inference"
+    }
+}
+
 /// Project one trace row into the 36 FOCUS column values, in [`HEADER`] order.
 fn to_row(rec: &FocusRecord) -> [String; 36] {
     let blocked = is_blocked_decision(&rec.decision);
@@ -623,13 +655,7 @@ fn to_row(rec: &FocusRecord) -> [String; 36] {
         String::new()
     };
     let (resource, agent) = filed_under(rec);
-    let (cost_microusd, cost_basis) = if blocked {
-        (0i64, "blocked")
-    } else if rec.input_tokens == 0 && rec.output_tokens == 0 && rec.cost_microusd != 0 {
-        (rec.cost_microusd, "estimated")
-    } else {
-        (rec.cost_microusd, "settled")
-    };
+    let (cost_microusd, cost_basis) = cost_and_basis(rec, blocked);
     let billed = usd_string(cost_microusd);
     let ts = ts_millis_to_rfc3339(rec.ts_millis);
     let (provider, publisher, issuer) = parties(rec);
@@ -640,11 +666,11 @@ fn to_row(rec: &FocusRecord) -> [String; 36] {
         "USD".to_string(),                                         // BillingCurrency
         ts.clone(),                                                // ChargePeriodStart
         ts,                                                        // ChargePeriodEnd
-        format!("LLM call model={}", rec.model),                   // ChargeDescription
+        description_of(rec),                                       // ChargeDescription
         provider,                                                  // ProviderName
         publisher,                                                 // PublisherName
         issuer,                                                    // InvoiceIssuerName
-        "LLM inference".to_string(),                               // ServiceName
+        service_of(rec).to_string(),                               // ServiceName
         "AI and Machine Learning".to_string(),                     // ServiceCategory
         resource.clone(),                                          // ResourceId
         resource,                                                  // ResourceName
@@ -1007,18 +1033,13 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
         String::new()
     };
     let (resource, agent) = filed_under(rec);
-    let (cost_microusd, cost_basis) = if blocked {
-        (0i64, "blocked")
-    } else if rec.input_tokens == 0 && rec.output_tokens == 0 && rec.cost_microusd != 0 {
-        (rec.cost_microusd, "estimated")
-    } else {
-        (rec.cost_microusd, "settled")
-    };
+    let (cost_microusd, cost_basis) = cost_and_basis(rec, blocked);
     let ts = ts_millis_to_rfc3339(rec.ts_millis);
     let (provider, publisher, issuer) = parties(rec);
     let requester = requester_details(&agent, &rec.key_id, &rec.unit);
 
-    let kinds = if blocked {
+    // A guardrail row bills text units, not tokens.
+    let kinds = if blocked || is_cost_only_decision(&rec.decision) {
         Vec::new()
     } else {
         token_kinds(rec)
@@ -1041,7 +1062,7 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
             let on_output = single || kind == Some(TokenKind::Output);
             let description = match kind {
                 Some(k) => format!("LLM call model={} {}", rec.model, k.label()),
-                None => format!("LLM call model={}", rec.model),
+                None => description_of(rec),
             };
             [
                 billed.clone(),                                            // BilledCost
@@ -1054,7 +1075,7 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
                 provider.clone(),                                          // ServiceProviderName
                 provider.clone(),                                          // HostProviderName
                 issuer.clone(),                                            // InvoiceIssuerName
-                "LLM inference".to_string(),                               // ServiceName
+                service_of(rec).to_string(),                               // ServiceName
                 "AI and Machine Learning".to_string(),                     // ServiceCategory
                 resource.clone(),                                          // ResourceId
                 resource.clone(),                                          // ResourceName

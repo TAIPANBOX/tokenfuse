@@ -692,6 +692,20 @@ fn decode_text(b64: &str) -> Option<String> {
 /// name is refused, and the refusal names it. When the caller names no
 /// `maxTokens` the gateway's is written in.
 pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError> {
+    check_request_guarded(raw, rules, None, false).map(|(checked, _)| checked)
+}
+
+/// [`check_request`] with the operator's guardrail, when one is set: a
+/// caller's own `guardrailConfig` must name it, `guardContent` is refused
+/// unless the operator allows it, and the gateway's `guardrailConfig` is what
+/// is forwarded. The second value is true when the caller asked for the trace.
+/// `stream` is true on `converse-stream`.
+pub fn check_request_guarded(
+    raw: &[u8],
+    rules: &Rules,
+    guardrail: Option<&crate::guardrail::Guardrail>,
+    stream: bool,
+) -> Result<(Checked, bool), ConverseError> {
     let StrictValue(mut request) = serde_json::from_slice::<StrictValue>(raw).map_err(|e| {
         let text = clip(&e.to_string(), 160);
         ConverseError::validation(format!(
@@ -725,6 +739,8 @@ pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError
             "serviceTier" => check_service_tier(v)?,
             "performanceConfig" => check_performance_config(v)?,
             "outputConfig" => check_output_config(v)?,
+            // Judged below, against the operator's own.
+            "guardrailConfig" if guardrail.is_some() => {}
             "guardrailConfig" | "projectIdentifier" | "promptVariables" => {
                 return Err(bad(
                     &shown(k),
@@ -733,6 +749,19 @@ pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError
             }
             _ => return Err(not_served(&shown(k))),
         }
+    }
+    let mut caller_trace = None;
+    if let Some(g) = guardrail {
+        if let Some(own) = obj.get("guardrailConfig") {
+            caller_trace = g.check_caller(own, stream)?;
+        }
+        if !g.allow_guard_content {
+            refuse_guard_content(obj)?;
+        }
+        obj.insert(
+            "guardrailConfig".to_string(),
+            g.config_value(caller_trace, stream),
+        );
     }
     let default = rules.default_max_tokens.max(1);
     let (max_tokens, added) = match caller_max {
@@ -752,13 +781,34 @@ pub fn check_request(raw: &[u8], rules: &Rules) -> Result<Checked, ConverseError
     };
     let body = serde_json::to_vec(&request)
         .map_err(|_| ConverseError::validation("the request could not be re-serialised"))?;
-    Ok(Checked {
+    let checked = Checked {
         body,
         request,
         max_tokens,
         max_tokens_added: added,
         extra_scan_text: ctx.texts,
-    })
+    };
+    Ok((checked, caller_trace.is_some()))
+}
+
+/// `guardContent` narrows what a guardrail reads to what it wraps, so a caller
+/// could put the rest of a request out of its sight.
+fn refuse_guard_content(request: &Map<String, Value>) -> Check {
+    let blocks = |v: Option<&Value>| {
+        v.and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|b| b.get("guardContent").is_some()))
+    };
+    let in_messages = request
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|m| m.iter().any(|m| blocks(m.get("content"))));
+    if in_messages || blocks(request.get("system")) {
+        return Err(bad(
+            "guardContent",
+            "is refused with the operator's guardrail on: it narrows what the guardrail reads",
+        ));
+    }
+    Ok(())
 }
 
 /// The most a Nova 2 call at `maxReasoningEffort: "high"` can write, as

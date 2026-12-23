@@ -717,3 +717,54 @@ call `sts:AssumeRole`, and whose policy allows `bedrock:InvokeModel` and
 `bedrock:InvokeModelWithResponseStream` on the models the door serves (the
 Converse operations are authorised by those two actions).
 
+
+## 17. Amazon Bedrock Guardrails (invariant 169)
+
+Sources, read 2026-12-23: the API reference for `Converse`, `ConverseStream`,
+`GuardrailConfiguration`, `GuardrailAssessment` and `GuardrailUsage`, and
+aws.amazon.com/bedrock/pricing.
+
+The operator sets one guardrail, `TOKENFUSE_CONVERSE_GUARDRAIL=<id or ARN>:<version>`.
+The door writes `guardrailConfig` with that pair and `trace` on into every call.
+This changes section 4 only when the variable is set: a caller's own
+`guardrailConfig` is then accepted when it names the same pair and, on a stream,
+the same processing mode; unset, the member is refused as before. `DRAFT` is not
+a version here. `guardContent` is refused unless
+`TOKENFUSE_CONVERSE_GUARD_CONTENT=allow`. The `ApplyGuardrail` paths stay
+refused.
+
+**Price**, per 1,000 text units of up to 1,000 characters: content filters
+0.15 USD, denied topics 0.15, sensitive information 0.10, contextual grounding
+0.10, Automated Reasoning 0.17 per policy; content filters on an image 0.00075
+per image; word filters and regular expressions free. Published in
+`contracts/tokenfuse-constants.json` as `price_book.guardrail`.
+
+**Reservation**: the text the guardrail reads (messages and system prompt;
+tool results, tool inputs and tool definitions are not evaluated) plus
+`maxTokens` times four characters as the answer's ceiling, in whole units,
+at every listed policy (Automated Reasoning at two policies), reserved with the
+tokens. The reference does not say plainly whether a system prompt is read when
+`guardContent` is absent, so it is counted.
+
+**Settlement**: the units in `invocationMetrics.usage` of every input and output
+assessment of the trace, Automated Reasoning units times the number of policies
+the trace names (an upper figure). A missing trace, a missing input assessment, billed
+output with no output assessment, a count that is not a number, a unit kind with
+no price here, or a stream that ends before its metadata: the larger of the
+reservation and what was read, on a row whose decision is
+`guardrail_estimated`. Otherwise the decision is `guardrail`. A refusal by
+Bedrock charges nothing. When the guardrail stops the input and the usage says
+zero tokens, the tokens cost zero and the guardrail row is the whole charge.
+
+The row is spend and not a call: outcomes, backtest, the key report and the
+Cloud count the call once. The FOCUS export names its service
+`Amazon Bedrock Guardrails`.
+
+The trace holds unmasked values. It is removed from the answer unless the caller
+asked for it, nothing of it is logged, and an answer it cannot be removed from
+is not relayed.
+
+Out of scope here: a guardrail per team or per policy (there is one per
+gateway), account and organisation enforced guardrails (their usage appears in
+the same trace and is priced, but is not reserved for), and an operator price
+file override for these rows.

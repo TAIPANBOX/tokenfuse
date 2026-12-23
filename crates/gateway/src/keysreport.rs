@@ -237,7 +237,8 @@ async fn history_fold(
 ) -> Result<HashMap<String, HistoryFold>, Box<dyn std::error::Error>> {
     let batches = sqlq::query(
         "select coalesce(key_id, '') as key_id, ts_millis, decision from calls \
-         where coalesce(key_id, '') <> ''",
+         where coalesce(key_id, '') <> '' \
+         and decision not in ('guardrail', 'guardrail_estimated')",
         dir,
     )
     .await?;

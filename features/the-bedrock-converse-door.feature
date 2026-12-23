@@ -191,3 +191,46 @@ Feature: The Bedrock Converse door, a third front on one gateway
   Scenario: An unsafe Converse configuration does not start
     Given TOKENFUSE_WIRE=converse with no upstream, no key file, an upstream that is not an origin or not https, or an unreadable default maxTokens
     Then the gateway exits with status 2 before it listens, and a configuration that names everything starts
+
+  # @test:the_operator_guardrail_is_written_into_every_converse_and_stream_call
+  # @test:the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version
+  Scenario: The operator's guardrail is on every call
+    Given a guardrail set by id and published version
+    When agents call Converse and ConverseStream
+    Then each forwarded request names that guardrail with its trace on, and a setting that is not an id and a number does not start
+
+  # @test:a_callers_own_guardrail_pair_must_match_the_operators
+  # @test:guard_content_is_refused_with_a_guardrail_on_unless_the_operator_allows_it
+  Scenario: A caller cannot change or narrow the guardrail
+    Given the operator's guardrail
+    When a caller names another pair, or wraps part of its request in guardContent without the operator's leave
+    Then the call is refused and nothing reaches Bedrock
+
+  # @test:the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit
+  # @test:the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters
+  Scenario: The guardrail is paid for in advance
+    Given a budget the tokens fit and the guardrail does not
+    When the agent calls
+    Then it is stopped before Bedrock, because the guardrail's text units are reserved too
+
+  # @test:an_answered_call_settles_tokens_and_guardrail_units_from_the_trace
+  # @test:a_blocked_input_costs_only_the_guardrail_and_has_its_own_row
+  # @test:a_bedrock_refusal_charges_no_guardrail
+  Scenario: The guardrail has its own cost row
+    Given a call the guardrail judged
+    When the answer comes back, or the input is stopped and no token is billed
+    Then the units the trace reports are charged in the same budget as a row of their own
+
+  # @test:a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation
+  # @test:a_stream_the_caller_never_finishes_reading_charges_the_guardrail_reservation
+  Scenario: A report that cannot be read is never free
+    Given an answer with no trace, a damaged one, or a stream that ends early
+    When the call settles
+    Then the reservation is charged and the row says it is estimated
+
+  # @test:the_trace_reaches_only_a_caller_who_asked_for_it
+  # @test:an_answer_whose_trace_cannot_be_removed_is_not_relayed
+  Scenario: The trace stays with the gateway
+    Given a trace that carries matched values and model output
+    When a caller did not ask for the trace
+    Then it is removed from the answer, and an answer it cannot be removed from is not relayed

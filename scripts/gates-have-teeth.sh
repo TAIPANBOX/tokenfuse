@@ -3880,6 +3880,57 @@ run_case "loops: the binary ships growth with no floor" fail \
 # names the test that must fail, so a fault that breaks something else is WRONG REASON and
 # not a pass. The first nineteen follow the order of docs/29 section 11; docs/29 section 14
 # names the faults of section 11 that have no case and why.
+# --- invariant 169: Bedrock Guardrails on the Converse door, named mutants (T3) ---
+run_case "guardrail: its charge is not reserved before the call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    let estimate = estimate.saturating_add(meter.as_ref().map_or(Microusd::ZERO, |m| m.reserve()));\n", "    let estimate = estimate;\n")')" \
+	"the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit ... FAILED"
+
+run_case "guardrail: the settlement leaves it out of the budget" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answered_call_settles_tokens_and_guardrail_units_from_the_trace" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "let total = actual.saturating_add(guard.map_or(Microusd::ZERO, |g| g.cost));", "let total = actual;")')" \
+	"an_answered_call_settles_tokens_and_guardrail_units_from_the_trace ... FAILED"
+
+run_case "guardrail: a refused call is charged for it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_bedrock_refusal_charges_no_guardrail" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "            .filter(|_| unmeasured_is_estimate)\n", "            .filter(|_| true)\n")')" \
+	"a_bedrock_refusal_charges_no_guardrail ... FAILED"
+
+run_case "guardrail: a blocked input is charged the token estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_blocked_input_costs_only_the_guardrail_and_has_its_own_row" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "if guard.is_some_and(|g| g.input_blocked) {", "if false && guard.is_some_and(|g| g.input_blocked) {")')" \
+	"a_blocked_input_costs_only_the_guardrail_and_has_its_own_row ... FAILED"
+
+run_case "guardrail: an unreadable trace settles at what was read, down to zero" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "cost: Microusd(self.reserve.0.max(partial.map_or(0, |(c, _)| c))),", "cost: Microusd(partial.map_or(0, |(c, _)| c)),")')" \
+	"a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation ... FAILED"
+
+run_case "guardrail: the trace reaches a caller who did not ask for it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_trace_reaches_only_a_caller_who_asked_for_it" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "if self.strip && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n            return", "if false && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n            return")')" \
+	"the_trace_reaches_only_a_caller_who_asked_for_it ... FAILED"
+
+run_case "guardrail: a callers other version is accepted" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_callers_own_guardrail_pair_must_match_the_operators" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "|| text(\"guardrailVersion\") != Some(self.version.as_str())", "|| false")')" \
+	"a_callers_own_guardrail_pair_must_match_the_operators ... FAILED"
+
+run_case "guardrail: guardContent narrows what it reads" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::guard_content_is_refused_with_a_guardrail_on_unless_the_operator_allows_it" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "if !g.allow_guard_content {", "if false && !g.allow_guard_content {")')" \
+	"guard_content_is_refused_with_a_guardrail_on_unless_the_operator_allows_it ... FAILED"
+
+run_case "guardrail: DRAFT is accepted as a version" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", ".filter(|(id, v)| is_identifier(id) && is_numeric_version(v));", ".filter(|(id, v)| is_identifier(id) && !v.is_empty());")')" \
+	"the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version ... FAILED"
+
+run_case "guardrail: the output ceiling is counted in tokens, not characters" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "let output = max_tokens.saturating_mul(crate::estimate::CHARS_PER_TOKEN);", "let output = max_tokens;")')" \
+	"the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters ... FAILED"
+
 # --- invariant 167: a role session per agent on the Converse door, named mutants (T3) ---
 
 run_case "per-agent: every agent signs under one shared session" fail \

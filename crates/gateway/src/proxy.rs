@@ -609,6 +609,8 @@ pub(crate) struct ConverseCall {
     relay: Vec<(String, String)>,
     /// The status Bedrock answered with, when it was reached.
     upstream_status: Option<u16>,
+    /// The operator's guardrail on this call, when one is set.
+    guardrail: Option<std::sync::Arc<crate::guardrail::Meter>>,
 }
 
 /// The two refusals axum makes before the door runs (a method the route does
@@ -699,7 +701,17 @@ fn converse_admit(
             || st.firewall.mode != FirewallMode::Off,
         default_max_tokens: st.converse.default_max_tokens,
     };
-    let checked = crate::converse::check_request(body, &rules)?;
+    let guardrail = st.converse.guardrail.as_deref();
+    let (checked, wants_trace) = crate::converse::check_request_guarded(
+        body,
+        &rules,
+        guardrail,
+        call.route.operation == crate::converse::Operation::ConverseStream,
+    )?;
+    call.guardrail = guardrail.map(|g| {
+        let reserve = g.reservation(&checked.request, checked.max_tokens);
+        crate::guardrail::Meter::new(reserve, !wants_trace)
+    });
     *body = Bytes::from(checked.body);
     call.max_tokens_added = checked.max_tokens_added;
     if let Some(n) = checked.max_tokens_added {
@@ -1961,6 +1973,10 @@ async fn handle_call(
         admitted_at,
     )
     .unwrap_or(Microusd::ZERO);
+    // The guardrail's charge is reserved with the tokens, in the same budget
+    // and the same unit cap, before anything is sent.
+    let meter = conv.as_ref().and_then(|c| c.guardrail.clone());
+    let estimate = estimate.saturating_add(meter.as_ref().map_or(Microusd::ZERO, |m| m.reserve()));
     report_price_fallback(
         &st,
         wire,
@@ -2562,6 +2578,7 @@ async fn handle_call(
         admitted_at,
         crate::estimate::estimate_usage(body.len(), parsed.max_tokens, parsed.completions),
     )
+    .metered(meter)
     .reporting_retained_to(&st.events, &on_behalf_of_chain, delegation_proof.as_ref());
 
     // Budget gate: enforce uses the atomic checked reserve; shadow/warn record
@@ -3340,6 +3357,8 @@ fn stream_managed(
     // stream below.
     let run_id = guard.run_id().to_string();
     let step = guard.step();
+    // Only an answer carries a guardrail trace; a refusal's body is relayed as it is.
+    let meter = guard.meter().filter(|_| status.is_success());
     // And what an event needs, for the same reason and one line further: the
     // stream that may fail outlives this function entirely.
     let ev_events = std::sync::Arc::clone(&st.events);
@@ -3408,6 +3427,13 @@ fn stream_managed(
                     Err(e)?
                 }
             };
+            let chunk = match &meter {
+                Some(m) => Bytes::from(m.read_frames(&chunk)),
+                None => chunk,
+            };
+            if chunk.is_empty() {
+                continue;
+            }
             match hold.as_mut() {
                 Some(h) => {
                     let now = h.push(&chunk);
@@ -3615,6 +3641,20 @@ async fn buffered_managed(
         }
     };
 
+    // The guardrail's trace is read before the settlement that prices it, and
+    // is not relayed to a caller who did not ask for it.
+    let mut unreadable_trace = false;
+    let bytes = match guard.meter().filter(|_| status.is_success()) {
+        Some(m) => match m.read_answer(&bytes) {
+            Some(relayed) => Bytes::from(relayed),
+            None => {
+                unreadable_trace = true;
+                Bytes::new()
+            }
+        },
+        None => bytes,
+    };
+
     // One settle site for both paths (invariant 38, invariant 50): the guard
     // prices the slot through `settle_amount` with the estimate as the
     // fallback on a 2xx and zero on a refusal, settles the run and the
@@ -3651,6 +3691,15 @@ async fn buffered_managed(
         .await
         .map(|s| s.spent)
         .unwrap_or(actual);
+
+    if unreadable_trace {
+        let answer = upstream_error(ProviderError::Upstream(
+            "the upstream's answer is not one JSON object, so its guardrail trace cannot be \
+             withheld"
+                .to_string(),
+        ));
+        return with_price(answer, actual, spent, price_basis(st, model));
+    }
 
     // Agent firewall: judge the model's requested tool calls against the run's
     // accumulated taint. Enforce → 403; shadow/warn → header note. The same
