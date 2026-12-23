@@ -1236,6 +1236,7 @@ async fn serve() {
         tokenfuse_gateway::state::ConverseSettings {
             default_max_tokens,
             upstream_region: tokenfuse_gateway::converse::region_of_origin(origin.trim()),
+            guardrail: None,
         }
     } else {
         tokenfuse_gateway::state::ConverseSettings::default()

@@ -283,6 +283,7 @@ async fn door(tag: &str, bound: bool) -> Door {
     .with_converse(ConverseSettings {
         default_max_tokens: 64,
         upstream_region: Some(REGION.to_string()),
+        guardrail: None,
     });
     let st = if bound {
         let path = base_credentials_file(tag).with_file_name("identity.json");

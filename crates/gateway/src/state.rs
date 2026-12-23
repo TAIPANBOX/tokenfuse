@@ -42,6 +42,8 @@ pub struct ConverseSettings {
     /// The region the upstream origin names, when it names one: an ARN naming
     /// another region is refused.
     pub upstream_region: Option<String>,
+    /// The operator's Amazon Bedrock guardrail, if one is set.
+    pub guardrail: Option<Arc<crate::guardrail::Guardrail>>,
 }
 
 impl Default for ConverseSettings {
@@ -49,6 +51,7 @@ impl Default for ConverseSettings {
         ConverseSettings {
             default_max_tokens: 4096,
             upstream_region: None,
+            guardrail: None,
         }
     }
 }
