@@ -79,9 +79,9 @@ A `deny` returns `403` with `x-fuse-wardryx: deny`. A `hold` returns `403` with 
 | Env var | Default | Meaning |
 |---|---|---|
 | `TOKENFUSE_CLOUD_URL` | unset ⇒ no Cloud sink | The base URL of the control plane. |
-| `TOKENFUSE_CLOUD_KEY` | unset ⇒ no Cloud sink | The site's ingest key, `secret:org:ingest:site-name` (see the Hosted Cloud bullet under [What's inside](../README.md#-whats-inside)). |
+| `TOKENFUSE_CLOUD_KEY` | unset ⇒ no Cloud sink | The site's ingest key, `secret:org:ingest:site-name` (see the Hosted Cloud bullet under [What's inside](features.md)). |
 
-Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v1/compliance/evidence`: EU AI Act / SR 11-7 / SOC 2 sections, each control graded from this org's live decision + incident data, not the replay file itself). Full picture, including the hash-chained audit trail and the free CLI: [What's inside](../README.md#-whats-inside).
+Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v1/compliance/evidence`: EU AI Act / SR 11-7 / SOC 2 sections, each control graded from this org's live decision + incident data, not the replay file itself). Full picture, including the hash-chained audit trail and the free CLI: [What's inside](features.md).
 
 **Trace + unit-economics** (already present, documented here for completeness): set `TOKENFUSE_DATA_DIR` to write Parquet trace segments (read back by `focus-export` / `outcomes` / `sql`). A segment reaches disk at 256 buffered calls, on a two-second flush tick, or on shutdown (SIGINT or SIGTERM), whichever comes first, so it is safe to look in the directory a few seconds after any call. Request header `x-fuse-outcome` tags a call's result with an **opaque** string, captured verbatim and never validated against a fixed vocabulary; the illustrative values TokenFuse and [Verdryx](https://github.com/TAIPANBOX/verdryx) both use are `case_resolved`, `escalated`, `abandoned`.
 

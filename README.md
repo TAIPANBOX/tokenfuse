@@ -52,66 +52,7 @@ TokenFuse is a **drop-in proxy** between your AI agents and their LLM providers.
 
 TokenFuse is the **spend plane and the hot-path spine** of the TAIPANBOX agent-governance stack: every agent LLM call passes through it, where it meters cost, routes to the cheapest model that meets the task tier, asks Wardryx for a per-request policy decision, and enforces the budget Breaker. The other services read the events it emits.
 
-```mermaid
-flowchart TB
-  Agent["AI agent (any framework)"] -->|"LLM call (base-URL swap)"| TF["TokenFuse proxy: spend + enforcement"]
-  TF -->|"POST /v1/decide (PEP)"| WX["Wardryx: policy PDP"]
-  WX -.->|"allow / deny / hold"| TF
-  TF -->|"cheapest model, budget OK"| LLM[("LLM provider")]
-  TF -->|"CallRecords"| CL["TokenFuse Cloud: control plane, incidents, replay, evidence, kill-switch"]
-  VCX["Vouchryx: delegation proved, and endable"] -->|"short-lived token: act + cnf"| TF
-  TF -.->|"polls /v1/revocations"| VCX
-  VCX ==>|"delegation_issued / denied / revoked"| BUS
-  TF ==>|"agent-event NDJSON"| BUS{{"agent-event bus + Agent Passport"}}
-  WX ==> BUS
-  Agent -->|"web fetch: MCP tools/call"| BRK["TokenFuse MCP broker: the scopyx key from its vault, the run labelled from the act"]
-  BRK -->|"last hop"| SCX["Scopyx: governed web egress"]
-  BRK -->|"observed act"| TF
-  Agent -.->|"or direct, key in a header"| SCX
-  SCX -->|"POST /v1/decide"| WX
-  SCX ==>|"web_fetch / web_blocked"| BUS
-  ENG["Engram: memory"] -->|"reflect via base_url"| TF
-  ENG ==> BUS
-  BUS ==> IDX["Idryx: identity graph, detectors, Agent-BOM"]
-  IDX ==>|"identity_finding"| BUS
-  BUS ==> QX["Qryx: crypto / PQC, passport + hash-chain scan"]
-  QX ==>|"crypto events"| BUS
-  BUS ==> VX["Verdryx: quality / drift"]
-  VX ==>|"quality events"| BUS
-  VX ==>|"slo_burn: a policy can hold the agent"| WX
-  TF -->|"outcome-tagged traces"| VX
-  MX["Mockryx: pre-prod safety rehearsal"] -->|"hostile scenarios"| TF
-  MX ==>|"sim events"| BUS
-  BILL[("cloud, SaaS and model bills")] --> CC["CostCrew: the bill, worked by a crew of agents"]
-  CC ==>|"spend_spike / budget_threshold / crew moves"| BUS
-  BUS ==> TRX["Trailryx: the record plane, sealed and packed"]
-  BUS ==> HX["reads the log, mails you (heraldyx)"]
-  HX -->|"one mail, a view and never an action"| OPS["your mailbox"]
-  HX ==>|"alert_sent"| HJ[("heraldyx's own hash-chained journal, not this bus")]
-  YOU(["you, in a browser over your own tunnel"]) --> GX[["Genaryx: the console over all of it"]]
-  GX -->|"commands: the kill, an approval, a policy"| CL
-  GX -->|"signed commands"| WX
-  GX ==>|"console_command"| BUS
-  GX -.->|"reads it"| IDX
-  GX -.->|"reads it"| QX
-  GX -.->|"reads it"| VX
-  GX -.->|"reads it"| MX
-  GX -.->|"reads it"| ENG
-  GX -.->|"reads it"| SCX
-  GX -.->|"reads it"| CC
-  TFP["terraform-provider-taipan"] -->|"budgets + passports as code"| CL
-  ASG[["agent-stack-go: shared Go contract"]] -.->|imported by| IDX
-  ASG -.->|imported by| WX
-  ASG -.->|imported by| MX
-  ASG -.->|imported by| TFP
-  ASG -.->|imported by| HX
-  ASG -.->|imported by| QX
-  SPEC[["agent-passport: the spec"]] -.->|governs| BUS
-```
-
-- **Consumes**: agent LLM calls (one base-URL swap); Wardryx decisions (TokenFuse is the enforcement point, the PEP).
-- **Produces**: priced and enforced upstream calls, agent-event NDJSON, CallRecords to its Cloud control plane, and outcome-tagged Parquet traces.
-- **Talks to**: **Wardryx** (per-request policy), its own **Cloud** control plane, and every downstream consumer (**Idryx**, **Qryx**, **Verdryx**) via the event bus. Configured by **terraform-provider-taipan**; rehearsed against by **Mockryx**.
+The diagram of what it consumes, produces and talks to: [docs/stack.md](docs/stack.md).
 
 The full stack is TokenFuse (spend), Wardryx (policy), Vouchryx (delegation), Engram (memory), Idryx (access), Qryx (crypto), Verdryx (quality), Mockryx (pre-prod), scopyx (governed web egress), CostCrew (the bill), Trailryx (the record) and heraldyx (the mail out), on the shared Agent Passport + agent-event contract (agent-stack-go / agent-passport), configured via terraform-provider-taipan and driven from Genaryx, the console over all of it.
 
@@ -123,23 +64,11 @@ Before any public launch, TokenFuse was run on real Linux infrastructure with a 
 4-node raft cluster across two datacenters (no double-spend, no split-brain), real enforcement under a
 34-agent concurrent burst, and a matched-protocol cost-accounting run on Hetzner, AWS, and GCP.
 
-![TokenFuse enforcement dashboard: fleet summary, live breaker circuit-open, incidents, savings breakdown](assets/05-tokenfuse.png)
-
-![Hetzner vs AWS vs GCP head-to-head: cost per allowed call, latency, and the apples-to-apples caveat](assets/20-cloud-headtohead.png)
-
 The breaker fired **12 of 12 deliberate budget overruns on every one of the three clouds**, which is the
 portability claim: what changes between them is the price of the machine, not the behaviour of the
 control.
 
-Then the whole stack ran as a five-node Kubernetes cluster on each of those clouds (six clusters, 25 to
-27 July 2026) to price the governance itself. Three findings, all counter-intuitive: **the clouds differ
-by 108x on the shared RWX volume and by under 15% on compute**; **the newest CPU generation is 16%
-cheaper per unit of work despite costing 37% more per hour**, so "take a smaller instance" quietly raises
-unit cost; and metering is cheap in CPU and expensive in gigabytes, at **426 bytes of audit per governed
-decision, every decision, which is 614 MB a day at a thousand calls a minute**.
-
-Full write-up, all numbers, the cluster-scale costs, and the real bugs live testing found (and fixed):
-[`VALIDATION.md`](VALIDATION.md).
+The charts and the Kubernetes runs: [docs/live-validation.md](docs/live-validation.md). Full write-up: [`VALIDATION.md`](VALIDATION.md).
 
 ---
 
@@ -153,11 +82,12 @@ Full write-up, all numbers, the cluster-scale costs, and the real bugs live test
 - [**🚀 Get started**](#-get-started) ← install & first run
 - [**Safe by default**](#-safe-by-default) ← what is on without configuration, and what it costs on upgrade
 - [Scan your MCP servers & gate CI](#-scan-your-mcp-servers--gate-ci) ← free scanner + GitHub Action
+- [Verify what you downloaded](#verify-what-you-downloaded)
 - [Architecture](#-architecture)
 - [Project status](#-project-status)
 - [The bigger picture](#-the-bigger-picture-a-runtime-firewall)
 - [Who is this for?](#-who-is-this-for)
-- [Glossary](#-glossary-for-newcomers) · [FAQ](#-faq) · [Docs](#-documentation)
+- [Glossary](docs/glossary.md) · [FAQ](#-faq) · [Configuration](#%EF%B8%8F-configuration) · [Docs](#-documentation)
 
 ---
 
@@ -211,7 +141,7 @@ A budget only means something if two gateways racing each other can't both spend
 
 ### 3. Drop-in, fail-open, and fast
 
-Point `TOKENFUSE_UPSTREAM` at Anthropic, or at an OpenAI-compatible endpoint - the gateway serves both `/v1/messages` and `/v1/chat/completions` from the same binary, and `TOKENFUSE_WIRE` (`anthropic` or `openai`; a third value, `converse`, serves Amazon Bedrock's Converse API and is never inferred, see [below](#amazon-bedrock-through-the-aws-sdk-the-converse-door)) names which one a given process forwards to, inferred from the upstream URL when it isn't set, see [docs/02](docs/02-architecture.md) - and TokenFuse prices and enforces against all of it, with a fallback price for models it doesn't recognize rather than silently letting spend go untracked. It's a one-line base-URL swap, **shadow mode first** for the budget so it's risk-free to drop in, **fail-open** so it's never a single point of failure, runs offline against a built-in fake provider (`TOKENFUSE_ALLOW_STUB=1`, which exists so that nobody mistakes invented numbers for measured ones), and it's Rust: the enforcement decision itself adds well under a microsecond in-process (~0.4 µs p99 - see [BENCHMARKS.md](BENCHMARKS.md)).
+Point `TOKENFUSE_UPSTREAM` at Anthropic, or at an OpenAI-compatible endpoint - the gateway serves both `/v1/messages` and `/v1/chat/completions` from the same binary, and `TOKENFUSE_WIRE` (`anthropic` or `openai`; a third value, `converse`, serves Amazon Bedrock's Converse API and is never inferred, see [below](docs/get-started.md#amazon-bedrock-through-the-aws-sdk-the-converse-door)) names which one a given process forwards to, inferred from the upstream URL when it isn't set, see [docs/02](docs/02-architecture.md) - and TokenFuse prices and enforces against all of it, with a fallback price for models it doesn't recognize rather than silently letting spend go untracked. It's a one-line base-URL swap, **shadow mode first** for the budget so it's risk-free to drop in, **fail-open** so it's never a single point of failure, runs offline against a built-in fake provider (`TOKENFUSE_ALLOW_STUB=1`, which exists so that nobody mistakes invented numbers for measured ones), and it's Rust: the enforcement decision itself adds well under a microsecond in-process (~0.4 µs p99 - see [BENCHMARKS.md](BENCHMARKS.md)).
 
 ### 4. Catch a poisoned MCP tool for free, and gate CI on it
 
@@ -267,13 +197,7 @@ One case is neither settled nor released: a call the gateway has already handed 
 
 ## 🧩 What's inside
 
-<div align="center">
-<img src="docs/assets/capability-packs.png" alt="TokenFuse capability packs: FinOps, Cache, Security, and Data, all on one shared Rust core, plus the optional Cloud and HA raft cluster" width="900">
-
-<sub>One shared core, enabled as config-gated capability packs.</sub>
-</div>
-
-Everything below is **implemented and tested in CI**, and is in the tagged **v1.35.0** release (see [Project status](#-project-status) for the current release, and [docs/releases](docs/releases/README.md) for the ones before it).
+One shared core, enabled as config-gated capability packs. Every item in full: [docs/features.md](docs/features.md).
 
 <div align="center">
 
@@ -283,35 +207,20 @@ Everything below is **implemented and tested in CI**, and is in the tagged **v1.
 
 </div>
 
-**Cost & control**
-- 💰 **Per-run budgets**: a hard cap for a whole task, with hierarchical roll-up so a sub-agent's spend counts against its parent.
-- 🔁 **Loop / runaway detection**: identical-call, no-new-call, ping-pong, and context-growth detectors. The same call with the same result is stopped at the third time in ten calls; six calls in a row that were all made before are stopped whatever they returned; an agent that checks its work after each change is left alone. Growth counts from a context of 8,000 tokens by the gateway's estimate (invariant 165).
-- 🛑 **Breaker**: hard-stop a run (kill-switch) from the API (`POST /v1/runs/{id}/kill`), the `tokenfuse top` TUI, or the Cloud dashboard. There is no chat integration in this repository: anything that can call that endpoint can drive it, and nothing here calls Slack.
-- 🧩 **Policies as code (WASM)**: custom rules in any language, sandboxed.
-- 🕰️ **Backtesting**: replay a candidate budget/step policy over past (Parquet) traffic to see what it would have blocked and saved, before enforcing it.
-- ⚡ **Semantic cache**: repeated questions served for **$0**.
-- 🧾 **FOCUS export**: `tokenfuse focus-export --traces <dir> --out focus.csv` turns the Parquet trace into a FOCUS 1.2-style CSV with agent and run columns ([FOCUS](https://focus.finops.org/) is the FinOps Foundation's cost and usage format; this export follows its column names and adds `x_` columns, and is not a certified FOCUS dataset), one row per call - blocked calls stay in as `BilledCost=0` / `x_blocked=true` rows rather than being dropped, so the enforcement savings show up in the same FinOps tooling a bank already points at its cloud spend. Every row carries `x_key_id`, the client credential the call was made with, and a blocked row names its Breaker reason in `x_block_reason`; a call refused for identity (`identity_mismatch`) is filed under `key:<key_id>`, never under the agent id it claimed, so an impersonation's refusals never land on its victim. The Cloud files the same refusals the same way, in `/v1/agents`, `/v1/spend` and `/v1/owners`, and never names the victim on an incident for them. A call the identity check would refuse but `TOKENFUSE_IDENTITY_STRICT=warn` forwarded stays an ordinary spent row under the id it claimed, and says so: its `x_identity_reason` names the check that failed (also set on a refusal for identity), the Cloud counts it on the run and the fleet, and the dashboard marks the run `identity · warn`. The column list is published in `contracts/tokenfuse-constants.json` (`focus_export.columns`).
-- 🧮 **Cache and reasoning tokens on every priced row**: the trace carries four nullable columns, `cache_read_tokens`, `cache_write_tokens`, `cache_write_1h_tokens` and `reasoning_tokens`: the counts the price book actually priced on an admitted call (Anthropic's `cache_read_input_tokens` and `cache_creation_input_tokens` with its 1-hour split, OpenAI's `prompt_tokens_details.cached_tokens`, and `completion_tokens_details.reasoning_tokens` from OpenAI and Vertex AI's OpenAI-compatible endpoint). `reasoning_tokens` is informational: `output_tokens` keeps its meaning and already holds every reasoning token billed. The default FOCUS export appends them as `x_cache_read_tokens`, `x_cache_write_tokens`, `x_cache_write_1h_tokens` and `x_reasoning_tokens`, blank where the trace holds none; older trace files read on, with the columns empty, in `tokenfuse sql`, `backtest` and `focus-export`.
-- 🧾 **The cloud that invoices a call, and the reasoning a provider does not count**: on a Bedrock upstream the FOCUS export names AWS as `ProviderName` and `InvoiceIssuerName` and the model's vendor (OpenAI for gpt-oss, Amazon for Nova) as `PublisherName`; before, all three named the vendor. The seller is decided once at startup from the upstream's host (Amazon Bedrock under `amazonaws.com`, `amazonaws.com.cn`, `amazonaws.eu` or `api.aws`, Vertex AI as Google Cloud, Azure as Microsoft, the vendors' own APIs), or from `TOKENFUSE_UPSTREAM_PROVIDER`, which a custom domain, proxy or IP address in front of a cloud requires (the gateway warns at startup when the host names no seller), and `TOKENFUSE_UPSTREAM_INVOICE_ISSUER` names the invoice issuer apart when it is a legal entity; an upstream it does not recognize names the vendor, as before. Bedrock's gpt-oss returns its reasoning as text (inside `<reasoning>`; `<think>` is read the same way) and bills it inside the output without counting it, so the gateway splits the billed output by the share of text that was reasoning and marks the count `estimated` in the new `x_reasoning_basis` column (`reported` when the provider gave one). On R0's measured answer that is 96 of 97 output tokens; the cost is unchanged, because the output already holds the reasoning.
-- 🏷️ **FOCUS 1.5 names**: `tokenfuse focus-export --spec 1.5` writes one row per token kind of a call (input uncached, input cache read, input cache write, output) with `ConsumedQuantity` in `ConsumedUnit` `Token`, `SkuPriceDetails` JSON carrying `ModelId` (plus `ModelDeveloper`, `ModelFamily` and `ModelVersion` when the id says them), `TokenDirection` and `TokenCacheAction`, `PrincipalId` from the agent id, `CredentialId` from the key id (never a secret) and a `RequesterDetails` JSON array. Each call's recorded cost is split across its rows at the price book's rate for each kind, and the parts sum to the recorded cost to the microdollar. The names are FOCUS 1.5's (the specification repository's `v1.5` tag, read 2026-12-10): the parties of a call are `ServiceProviderName`, `HostProviderName` and `InvoiceIssuerName`, because FOCUS 1.3 deprecated `ProviderName` and `PublisherName` and 1.5 has neither, and the model's vendor stays on each row in `x_model_publisher`; the default export is unchanged. Its columns are published as `focus_export.spec_1_5.columns`.
-- 🛠️ **Tool-run metric**: counts the tool calls (`tool_use` blocks / `tool_calls` arrays) the model emits per LLM call, for both Anthropic and OpenAI shapes, streaming and non-streaming alike. Rides the trace as a new nullable `tool_calls` column (schema-evolution safe, like every prior addition), as `x_tool_calls` in FOCUS export, and rolls up into the Cloud dashboard's Runs table and summary tile. Observed only in this release: no budget, no enforcement, just a count (see [docs/21](docs/21-tool-runs.md)).
-
-**Also hardens your agents**
-- 🔒 **Agent firewall (taint)**: block risky actions after an agent touches untrusted data. A tool the policy names nowhere is one of those risky actions: after untrusted input the starter policy refuses it as capability `unclassified` rather than presuming it harmless. A tool call the model asks for is judged whether the answer is buffered or streamed: a streamed answer's text flows as it arrives, its tool calls are held to the end of the stream and judged, and a denied one is replaced by an error event the client library raises on (see [docs/26](docs/26-the-openai-door.md) section 8). A label does not have to take the agent's word: `TOKENFUSE_MCP_UPSTREAM_LABELS` classifies an upstream, so a read through the MCP broker labels the run before the agent has the page, whatever the tool was called, and a search the provider ran labels the run from the provider's own answer (see [docs/07](docs/07-taint-model.md)).
-- 🕵️ **DLP**: catches a recognisable secret pasted into a prompt and refuses the call before it leaves (`TOKENFUSE_DLP`, `block` by default). It reads contiguous text and matches patterns, so it catches carelessness, not intent: a secret with no distinctive prefix, or one split across the text, goes through. See [Safe by default](#-safe-by-default) for the measured cases.
-- 🔑 **MCP credential-broker** + a free tool-poisoning / rug-pull scanner, CI-gated - see [Scan your MCP servers & gate CI](#-scan-your-mcp-servers--gate-ci).
-- 📡 **eBPF Radar**: discover shadow agents on a host, zero config (Linux).
-
-**Ops & platform**
-- 🧬 **HA raft cluster**: replicated budgets, durable storage, runtime membership, token auth + TLS.
-- ☁️ **Hosted Cloud**: Rust control plane + Next.js dashboard: fleet-wide spend, kill-switch, and central budgets across many gateways. Binds to **loopback by default**; a wider bind is an explicit opt-in (`TOKENFUSE_CLOUD_HOST`) meant to sit behind your own TLS or tunnel, never on a raw public IP. Browsers may call it only from the origins in `TOKENFUSE_CLOUD_CORS_ORIGINS` (loopback when unset; invariant 131), the dashboard takes its org key from the URL fragment (`#key=`), which no server sees, and org keys and device credentials are held as digests, so a copy of the state file names no live credential (invariants 132 and 133). Each site gets its own ingest key, `secret:org:ingest:site-name` (the `ingest` role can push telemetry and read like a viewer, nothing more), and the Cloud names the site from that key on `GET /v1/gateways` - never from anything a gateway's own request could claim. A gateway with nothing to report still pushes an empty heartbeat every 30 s by default, so a quiet but healthy site is not indistinguishable from a dead one; set `TOKENFUSE_CLOUD_HEARTBEAT_SECONDS=0` to turn it off. A run whose latest call was refused reads `refused` with the Breaker reason on the dashboard's Runs table, with its refused calls counted and drawn under the burn-rate line; each gateway names the basis it charged every admitted call at (`known` or `fallback`, the same word as `x-fuse-price`), and the dashboard marks a model charged at the fallback and counts those calls across the fleet, alongside the calls from gateways older than v1.8.0 that name no basis.
-- 📋 **Compliance evidence pack + audit trail**: `tokenfuse compliance` (CLI, free) and the Cloud `/v1/compliance` / `/v1/compliance/evidence` endpoints project real decision, incident, and MCP-scan evidence onto EU AI Act, US Fed SR 11-7, and SOC 2 controls, each graded `enforced` / `partial` / `documented` rather than over-claimed (a green catalog is not a certification). Every control-plane mutation (kill, budget change, incident ack) lands in a hash-chained, ES256-signed audit trail (`/v1/audit`, `/v1/audit/verify`, `/v1/audit/manifest`). The manifest is signed by a key in the control plane's environment, or with `TOKENFUSE_CLOUD_AUDIT_SIGNER=keyryx` by a key keyryx custody holds, whose `kid` must be that key's RFC 7638 thumbprint; when keyryx cannot sign, or answers with anything else, the manifest route answers `503` and serves nothing unsigned.
-- 🗄️ **Zero-DB analytics**: telemetry in open **Parquet**, queried with `tokenfuse sql "..."`; OTel export (`TOKENFUSE_OTLP_ENDPOINT`, unset by default); a separate opt-in NDJSON event stream sits alongside it (next bullet).
-- 📨 **Agent-event NDJSON export** *(opt-in)*: set `TOKENFUSE_EVENTS_PATH=<file>` and every breaker trip, DLP/taint block, DLP finding let through in shadow or mask (kinds and counts, never the text), MCP rug-pull, call retained with its outcome unknown, and closure of one is appended as one NDJSON line in the shared [Agent Passport](https://github.com/TAIPANBOX/agent-passport) event envelope (`taipanbox.dev/agent-event/v0.2`). Unset by default: zero hot-path cost, no file handle opened. A path that cannot be opened at startup (a missing directory, a directory the process may not write to) costs one line at warn naming the path and the error and saying the export is off; the process keeps running, in both the gateway and the control plane. Writes are fail-open (a write error is logged, never a request failure), an event with no identity is never fabricated: a refusal, a shadow verdict or a failure for a call that names no agent is filed under the reserved subject `agent://unidentified.invalid/caller`, at most 60 a minute per process with the rest counted (a `taint_raised` and a refused key keep their own limits), and anything else is skipped and counted, and a chain a delegation token PROVED carries the token that proved it (SPEC 5.2 `delegation_proof`) and names the agent the record is filed under when no `x-fuse-agent-id` header was sent. Every line carries the spec's §6.5 `prev_hash` integrity chain (one file = one chain, resumed across restarts); verify a stream with `agent-conform -chain <file>`. Tamper-evidence, not tamper-proof: a partial edit or truncation no longer passes silently.
-- 🔏 **Signed checkpoints of the event stream** *(opt-in)*: set `TOKENFUSE_CHECKPOINTS_DIR` (with the keyryx variables in the table under Other gateway settings) and the gateway and the MCP broker each write `<stream>.ckpt.ndjson` beside their stream, in a directory of its own, in agent-passport SPEC 6.5.1 format v1: every 64 lines or 10 seconds, on a clean close (SIGTERM), and on reopening a stream whose tail cannot be chained from. Each record binds the line count, the SPEC 6.5 chain hash of the last line, and the SHA-256 of every byte through it, and chains to the record before it, so a witness that kept an earlier record (keyryx) detects any later change to the bytes it covers, a change to a line's `prev_hash` alone included. Records are signed ES256 by a key the process generates and keeps in memory only, certified by keyryx's custody for a delegated key name and renewed at half its life. When no certified key is valid at a record's time (keyryx unreachable at start, a renewal that failed) the record is still written, unsigned (`unsigned_reason: key_expired`, format v1's one word for it), and a witness reports it as unsigned: the events are never held up or dropped for it. What it does not do: a record proves consistency only against records a verifier kept where this process cannot write, `at` is this process's clock and proves no time, and a producer holding its key can sign whatever it likes. Off by default; set and unusable, the process refuses to start (invariant 128).
-- 🐍 **Python SDK**, sub-µs decision path, four public container images, and SDK packages for npm, PyPI and crates.io, each released by a manual publish workflow in this repository.
-
-**Agent Passport.** TokenFuse's `x-fuse-agent-id` / `x-fuse-run-id` / `x-fuse-parent-run-id` headers, the new `x-fuse-on-behalf-of` delegation-chain header (a comma-separated, ordered, root-first list of `agent://` / `user://` URIs, captured to the trace verbatim and never truncated when forwarded; two caps, and they bound different things: a raw header over 4 KiB is ignored as if absent, warned and counted, and a chain of more than 32 entries, the spec's maximum depth, is refused with `400` and one `identity_mismatch` event whether or not a delegation issuer is configured, since the shared event envelope refuses a longer chain; the run-ancestry walk over `x-fuse-parent-run-id` has its own, separate cap of 64 ancestors across requests, refused rather than truncated, which bounds which runs a call rolls up into, not whom it acts for), `parent_run_id` (now its own persisted Parquet trace column, not just an in-memory budget-hierarchy key), and the agent-event envelope above all follow one shared spec - [Agent Passport](https://github.com/TAIPANBOX/agent-passport) - used across the TAIPANBOX agent-governance stack (TokenFuse for spend, Wardryx for policy, Engram for memory, Idryx for access, Qryx for crypto, Verdryx for quality, Mockryx for pre-prod, heraldyx for the mail), so the same agent identifier and delegation chain read the same way in every product's traces and events. Idryx, specifically, ingests TokenFuse's agent-events as a behavioral source for identity-graph correlation.
+| Capability | What it does |
+|---|---|
+| Per-run budgets | A hard cap for a whole task, with hierarchical roll-up so a sub-agent's spend counts against its parent |
+| Loop / runaway detection | Identical-call, no-new-call, ping-pong, and context-growth detectors |
+| Breaker | Hard-stop a run from the API, the `tokenfuse top` TUI, or the Cloud dashboard |
+| Policies and backtesting | WASM rules in any language, sandboxed; replay a candidate policy over past traffic before enforcing it |
+| Semantic cache | Repeated questions served for **$0** |
+| FOCUS export and analytics | Parquet traces, `tokenfuse sql`, and a FOCUS 1.2-style CSV with agent and run columns |
+| Agent firewall (taint) | Block risky actions after an agent touches untrusted data |
+| DLP | Refuses a call carrying a recognisable secret before it leaves; it catches carelessness, not intent |
+| MCP broker and scanner | Secrets swapped in at the last hop, plus a free tool-poisoning / rug-pull scanner |
+| HA raft cluster | Replicated budgets, durable storage, runtime membership, token auth + TLS |
+| Hosted Cloud | Control plane and dashboard: fleet-wide spend, kill-switch, central budgets |
+| Evidence and audit | Compliance evidence pack, hash-chained audit trail, agent-event NDJSON export |
 
 ---
 
@@ -357,78 +266,24 @@ Or skip the build: grab a prebuilt binary from the [Releases page](https://githu
 
 ### Step 2. Point it at your real LLM provider
 
-Tell TokenFuse where the provider is with `TOKENFUSE_UPSTREAM`, then send your agent's traffic to `localhost:4100`. Put the provider key in a file and point `TOKENFUSE_UPSTREAM_KEY_FILE` at it: TokenFuse then sends the key upstream itself, and your agents need only a TokenFuse key, never the provider's. Without that file the caller's own key is passed straight through, as before, and the gateway says so at startup (CLAUDE.md invariant 122).
+Tell TokenFuse where the provider is with `TOKENFUSE_UPSTREAM`, then change **one line** in your app, the base URL:
 
 ```bash
 docker run -p 4100:4100 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
   ghcr.io/taipanbox/tokenfuse:v1.35.0
+
+export ANTHROPIC_BASE_URL=http://localhost:4100   # Anthropic SDK
 ```
 
 `TOKENFUSE_PROFILE=observe` in that command is the choice to run **without client
 authentication** on this interface. Anyone who can reach port 4100 can spend
-through your provider key. For anything beyond your own machine, drop it and set
-`TOKENFUSE_CLIENT_KEYS` instead (see [Safe by default](#-safe-by-default)).
-
-Then change **one line** in your app, the base URL:
-
-```bash
-export ANTHROPIC_BASE_URL=http://localhost:4100   # Anthropic SDK
-```
-
-The same one line in nine frameworks, each with the place its per-run headers
-go and a script that runs until the 402: [`examples/recipes/`](examples/recipes/README.md)
-(LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, AutoGen, Semantic Kernel,
-LiteLLM, Haystack, Claude Code).
-
-Your agent runs exactly as before, with one thing to know before you point
-production traffic at it: **a call that carries no `x-fuse-run-id` is refused**
-(`400 metering_required`), because a call this gateway cannot account for is one
-it does not make. Add the header (step 3), or set
-`TOKENFUSE_REQUIRE_RUN_ID=0` to restore the unmetered pass-through while you
-wire the header up. See [Safe by default](#-safe-by-default) for both.
-
-> The gateway serves two front doors from the same binary, through the same enforcement pipeline: the **Anthropic Messages API** (`/v1/messages`) and an OpenAI-compatible `/v1/chat/completions` ([docs/02](docs/02-architecture.md)), so OpenAI-style SDKs (and Ollama / vLLM clients) can point at it too. One gateway process forwards to one upstream, and `TOKENFUSE_WIRE` says which shape it speaks; unset, it's inferred from `TOKENFUSE_UPSTREAM`'s path, and a caller at the door this process doesn't serve is refused before anything is reserved. On a streamed `/v1/chat/completions` call, the gateway adds `stream_options: {"include_usage": true}` when the request didn't set it itself, so the caller's stream ends with one extra chunk after the model's own content: `choices` is empty on it and `usage` carries the token totals for the whole request. Setting `stream_options.include_usage` yourself, including to `false`, is left exactly as you wrote it, and this chunk is not added; a stream that then reports no usage is charged the pre-flight estimate, not measured and not free (invariant 43).
-
-#### Amazon Bedrock through the AWS SDK (the Converse door)
-
-A third door serves `Converse` and `ConverseStream` as the AWS SDKs send them, so an agent on a Nova model keeps its own request and answer format and gets the same budget stop, secret scan, tool-call judgement and loop stop as on the other two doors ([docs/29](docs/29-the-bedrock-converse-door.md)). It is on only when the operator declares it, `TOKENFUSE_WIRE=converse` (never inferred from the upstream), and it refuses to start unless `TOKENFUSE_UPSTREAM` is the origin of the `bedrock-runtime` endpoint (scheme and host, no path) over HTTPS (plain HTTP only to loopback) and the gateway holds the Bedrock API key in `TOKENFUSE_UPSTREAM_KEY_FILE`:
-
-```bash
-docker run -p 4100:4100 \
-  -e TOKENFUSE_WIRE=converse \
-  -e TOKENFUSE_UPSTREAM=https://bedrock-runtime.eu-central-1.amazonaws.com \
-  -e TOKENFUSE_UPSTREAM_KEY_FILE=/run/secrets/bedrock-key \
-  -v "$PWD/bedrock-key:/run/secrets/bedrock-key:ro" \
-  -e TOKENFUSE_CLIENT_KEYS=sk-gateway-example:billing \
-  ghcr.io/taipanbox/tokenfuse:v1.35.0
-```
-
-Point the SDK at it with three variables: the endpoint, the gateway's key as the bearer, and a region:
-
-```bash
-export AWS_ENDPOINT_URL_BEDROCK_RUNTIME=https://gateway.example.com/run/r-123
-export AWS_BEARER_TOKEN_BEDROCK=sk-gateway-example
-export AWS_REGION=eu-central-1
-```
-
-- **No AWS credentials on the machine.** boto3 then looks for them at the instance metadata address on every new client, even though it uses the bearer key, which added about 2 s per client in our run. `AWS_EC2_METADATA_DISABLED=true` removes it.
-- **An HTTPS front is needed.** The AWS SDKs send a bearer token only over HTTPS, so the gateway sits behind a TLS terminator (a reverse proxy or an ingress); an SDK pointed at plain `http://` does not send the key.
-- **The run id rides in the endpoint prefix.** The endpoint setting is the one thing every SDK call shares, so `/run/<run-id>` before the model path names the run; an `x-fuse-run-id` header beside it must agree, and a call with no run id is refused `400`. The budget header is `x-fuse-budget-usd`, as on the other doors.
-- **SigV4 is refused.** A caller that signs with AWS credentials is told to use `AWS_BEARER_TOKEN_BEDROCK` instead; the gateway never forwards a signature. `InvokeModel`, `CountTokens`, `ApplyGuardrail` and async invocations are refused by name.
-- **Guardrails.** Bedrock reads `system` only inside `guardContent`, and no tool results or tool definitions, so this is not a check on every byte (docs/29, section 17). A guardrail the operator sets (`TOKENFUSE_CONVERSE_GUARDRAIL=<id>:<version>`) goes on every call. Its text units are reserved before the call and settled from the trace as a cost row of their own, in the same run budget and unit cap, also when the input is stopped and no token is billed. A caller cannot change it, and the trace, which Bedrock fills with the values from before masking, is taken out of every answer unless the operator sets `TOKENFUSE_CONVERSE_GUARDRAIL_TRACE=allow`. Without the variable a `guardrailConfig` is refused as before.
-- **`maxTokens`.** A request that names none is given `TOKENFUSE_CONVERSE_DEFAULT_MAX_TOKENS` (default `4096`), and the reservation covers it; the response says so in `x-fuse-max-tokens-added`. A caller's own `maxTokens` is never changed. Nova 2 at `maxReasoningEffort: high` is the exception: the service wants `maxTokens` unset there and may write up to 128,000 tokens, so none is added and 128,000 is reserved.
-- **Prices.** The `eu.` and `us.` profiles of Nova 2 Lite, Micro, Lite and Pro have their own rows; an id nobody priced (`apac.`, `jp.`) is charged the fallback and says `x-fuse-price: fallback`. `serviceTier: flex` is priced at the standard rate, which is above AWS's flex price.
-- **Release.** Added in v1.33.0.
-- **Refusals are typed errors.** Every refusal carries `x-amzn-errortype` and a top-level `message`, so the SDK raises the exception that names it; a denied tool call inside a stream ends it with one `validationException` frame.
-- **No semantic cache on this wire.** A cached answer is never served here.
-- **Who AWS bills: one key, or a role session per agent.** By default the door sends one Bedrock API key (`TOKENFUSE_UPSTREAM_KEY_FILE`), so every agent behind it bills as the one principal behind that key. With `TOKENFUSE_CONVERSE_AUTH=assume-role-per-agent` the gateway holds base AWS credentials instead, asks STS for a session of one role per agent, and signs each call with SigV4 under it. The session name comes from the agent id the door resolved (`agent://acme.example/routers/flint` becomes `acme.example+routers+flint`), so CUR 2.0's `line_item_iam_principal` reads `assumed-role/<role>/<session>` per agent, and the call's `requestMetadata` carries `agent` and `team` (the unit) for the invocation log. The agent must be bound to the credential (an agent token, or a client key the identity map binds to its agents under `TOKENFUSE_IDENTITY_STRICT=enforce`); a call that names no agent, or names one only by a header, is refused `403`. New in v1.35.0 (tokenfuse#593). With `TOKENFUSE_CONVERSE_SESSION_IDENTITY=run` the session is one per agent AND run: `RoleSessionName` is the run id and `SourceIdentity` is the last part of the agent id, so CloudTrail names the task and the agent. Two agents whose ids end in the same part carry the same `SourceIdentity`. Both must be names STS takes (2 to 64 of `A-Z a-z 0-9 + = , . @ _ -`); one that does not fit is refused `403`, never cut. The role's trust policy must then also allow `sts:SetSourceIdentity`.
-- **Gateway-written `requestMetadata`.** With `TOKENFUSE_CONVERSE_REQUEST_METADATA=on` the gateway writes `agent`, `run`, `step` and `team` into every Converse call, for the Bedrock invocation log, and drops whatever the caller put there. A value Bedrock would not take is left out and counted in a warning.
+through your provider key.
 
 ### Step 3. Give a run a budget
 
-Add two headers: a **run id** (a name for the whole task) and a **budget**. TokenFuse tallies the real cost live and returns **HTTP 402** the moment the task would blow past its cap.
+Add two headers: a **run id** (a name for the whole task) and a **budget**. TokenFuse tallies the real cost live and returns **HTTP 402** the moment the task would blow past its cap. A call that carries no `x-fuse-run-id` is refused (`400 metering_required`).
 
 ```bash
 curl http://localhost:4100/v1/messages \
@@ -438,218 +293,40 @@ curl http://localhost:4100/v1/messages \
   -d '{"model":"claude-sonnet","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}'
 ```
 
-- **No `x-fuse-run-id`?** The call is refused with `400 metering_required`, and `TOKENFUSE_REQUIRE_RUN_ID=0` brings back the old unmetered pass-through.
-- **Live view:** `docker exec <container> tokenfuse top` shows every run and its $/min.
-
-**The budget is enforced by default.** Under the governed profile (the default since v1.19.0) a call that would take its run past its cap is refused with `402`. To watch first, set `TOKENFUSE_MODE=shadow`: the gateway then records what it *would* block (an `x-fuse-would-block` response header on the call, and, with `TOKENFUSE_EVENTS_PATH` set and an agent id on the request, a `breaker_shadow` event on the bus) and changes nothing, so a cap you are still tuning cannot stop a run. Flip back to `enforce` when you trust it:
-
-```bash
-docker run -p 4100:4100 -e TOKENFUSE_MODE=shadow \
-  -e TOKENFUSE_PROFILE=observe \
-  -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.35.0
-```
-
-`TOKENFUSE_MODE` = `enforce` (default under the governed profile) · `shadow` (default under `observe`) · `warn`.
-
-**Cap what an agent may declare.** The budget in `x-fuse-budget-usd` is whatever the calling agent sends. It sets the run's budget when the run opens, and a later call on that run can lower it but never raise it (invariant 135). With no client keys configured, that header is the only per-run ceiling there is. Set `TOKENFUSE_MAX_RUN_BUDGET_USD` to a positive decimal number of dollars (at most six decimals, for example `25` or `2.50`) and the gateway clamps every budget the caller declared, and the built-in USD 5 default used when it declared none, to that figure before the run is opened:
-
-```bash
-docker run -p 4100:4100 -e TOKENFUSE_MODE=enforce -e TOKENFUSE_MAX_RUN_BUDGET_USD=25 \
-  -e TOKENFUSE_PROFILE=observe \
-  -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.35.0
-```
-
-A clamped call's response carries `x-fuse-budget-clamped: <ceiling>` (absent when nothing was clamped) and the first clamp of each run is logged once. A caller may still ask for less than the ceiling. An open run never moves up on a caller's declaration, so a later call cannot widen it, to the ceiling or otherwise (invariant 135); the answer to a call whose raise was refused carries `x-fuse-budget: raise-refused; kept=<usd>`, naming the budget the run kept, on both doors and on a stream too. A budget an operator set in the Cloud is the operator's own word and is not clamped, and it moves the run either way. Unset (the default) changes nothing. A value the gateway cannot read (`0`, `-1`, `1e9`, `abc`) exits 2 at startup rather than starting with no ceiling. It is one figure per run, not a per-agent limit: tying a budget to an agent identity needs client keys.
-
-**Which price a call is charged at.** Every metered answer, streamed or not, carries `x-fuse-price`: `known` when the price book (built-in rows plus any `TOKENFUSE_PRICE_BOOK` rows) has a row for the model id, `fallback` when it did not and the call was priced at the conservative fallback of USD 15 / 75 per million tokens. That is the safe direction for a cap: it is at or above the input and output base rate of every row in the book (the dearest there is o1, at 15 / 60), and about 150 times the list price of Claude Haiku 5.5 (0.10 / 0.50). The first fallback-priced call of each model id is also logged at warn. `x-fuse-cost-usd` is this call's settled cost and `x-fuse-spent-usd` the run's running total, so a reader recording per-call charges wants the first.
-
-The book has a row for every Claude model id Anthropic lists, under the Claude API, Amazon Bedrock, Google Cloud and OpenRouter, each rate read from the vendor's page on a date named beside it in [`pricebook.rs`](crates/gateway/src/pricebook.rs), plus OpenAI's current models, DeepSeek's (at its peak-hours rate, the dearer of its two), Moonshot's Kimi K3 and Z.ai's GLM-5.3 and GLM-5.1, read on 2026-10-13. Bedrock and Google Cloud bill a regional endpoint 10 percent above a global one, and the model id does not always say which endpoint served the call: an id that may be regional (a bare Bedrock `anthropic.*` id, a `us.`/`eu.`/`jp.`/`apac.` profile, a Google `@`-dated id) is priced with the premium, which over-charges a global call by 10 percent, and a Google Cloud dateless id is the Claude API's id and is priced at list, which under-charges a regional Google call by 10 percent. Rates move; a row is right on the date it was read.
-
-Gemini on Vertex AI's OpenAI-compatible endpoint has a row for each current text model under the id that endpoint takes (`google/gemini-2.5-flash`, `google/gemini-3.5-flash`, ...), read from Google's Vertex AI pricing page on 2026-10-08, and the Gemini 3.1 Pro Preview and Gemini 2.5 Pro rows on 2026-10-13. The output rate is the one Google bills for the response and the reasoning together. Each row errs toward over-charging where the page leaves a choice: the Gemini 3 family at the non-global rate (the id does not say which endpoint served the call), and Gemini 3.6, 3.7 and 3.8 Flash at the standard rate rather than the introductory one Google pays back as a credit until the end of 2026. Rows price text input; an audio prompt on a model that lists a higher audio rate is under-charged, which `TOKENFUSE_PRICE_BOOK` corrects.
-
-**A long prompt is priced at its long rate.** Some models are sold at two rates by prompt length: Claude Haiku 5.5 above 100,000 prompt tokens, OpenAI's tiered models above 272,000, Gemini 2.5 Pro and 3.1 Pro Preview above 200,000. The book holds both. A call whose prompt (input, cache reads and cache writes together) is above the threshold is priced at the long rate for every token, output included, as the vendors bill it; a shorter call pays the base rate. The published book lists the long rates under `price_book.long_context`, and `GET /v1/price-book` lists the ones in effect. An OpenAI cache write (GPT-5.6 and later bill it at 1.25 times input) is read from the usage and priced as a write, not as plain input.
-
-For anything the book does not know, or a rate that differs for you (a regional endpoint, a negotiated discount, a local model that costs nothing), set `TOKENFUSE_PRICE_BOOK` to a JSON file of rows in the published book's own shape ([`contracts/tokenfuse-constants.json`](contracts/tokenfuse-constants.json), `price_book.models`), read once at startup. A row replaces the built-in row of the same id, long-prompt rate included (the file's row is the whole price for that id at every prompt length), or adds a new one; the fallback cannot be changed:
-
-```json
-{"models": [{"model": "claude-sonnet-5",
-             "input_per_mtok_microusd": 2200000, "output_per_mtok_microusd": 11000000,
-             "cache_read_per_mtok_microusd": 220000, "cache_write_per_mtok_microusd": 2750000,
-             "cache_write_1h_per_mtok_microusd": 4400000}]}
-```
-
-Rates are whole micro-USD per million tokens, every field is required and no other key is accepted. A file that is missing, not JSON, misspells a key, carries a negative, fractional or absurd rate (over USD 1,000 per million tokens), repeats a model id, has no rows, or is over 1 MiB or 4,096 rows makes the gateway exit 2 naming the variable, rather than start on the built-in book while you believe your rates are live.
-
-`GET /v1/price-book` (behind the admin keys below) says which book the running gateway prices with: the rows in all and in the built-in book, whether a `TOKENFUSE_PRICE_BOOK` file is in effect and which model ids it replaced and added, the fallback rates, and the model ids callers have sent that the book has no row for and that were therefore charged at the fallback since the process started (at most 100 listed, each cut at 256 bytes, with the total beside them):
-
-```bash
-curl -s localhost:4100/v1/price-book
-# {"rows":..,"built_in_rows":..,"operator_file":true,"overridden":1,"added":1,
-#  "overridden_models":["claude-sonnet-5"],"added_models":["my-local-model"],
-#  "fallback":{"input_per_mtok_microusd":15000000,"output_per_mtok_microusd":75000000,...},
-#  "fallback_models_seen":["claude-sonnet-6"],"fallback_models_seen_total":1,"detail":"..."}
-```
-
----
+The provider key file, client keys, the OpenAI door, Amazon Bedrock Converse, shadow mode and prices: [docs/get-started.md](docs/get-started.md).
 
 ### Verify what you downloaded
 
-Every release from v0.5.0 on is signed keyless with Sigstore and carries a build-provenance attestation and an SBOM. The image tag is pinned on purpose: there is no `:latest`, so what you run is what a release page describes. With `cosign` and `gh` installed:
-
-```bash
-tag=v1.35.0
-cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/${tag}" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-sha256sum -c SHA256SUMS
-gh attestation verify tokenfuse-x86_64-unknown-linux-musl -R TAIPANBOX/tokenfuse
-```
-
-The image:
-
-```bash
-cosign verify ghcr.io/taipanbox/tokenfuse:v1.35.0 \
-  --certificate-identity-regexp '^https://github.com/TAIPANBOX/tokenfuse/\.github/workflows/release\.yml@refs/tags/v' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/taipanbox/tokenfuse:v1.35.0 -R TAIPANBOX/tokenfuse
-```
-
-The v1.35.0 gateway image's digest is `sha256:5860a6c7e6482c672242f1c506c46dc9866b103cb58ba85b05ad5eafcb60537f`. `cosign verify` on the tag checks that digest. Pin `ghcr.io/taipanbox/tokenfuse@sha256:5860a6c7e6482c672242f1c506c46dc9866b103cb58ba85b05ad5eafcb60537f` if you want the bytes fixed rather than the tag.
-
-Releases before v0.5.0 carry checksums only. Verified on 2026-09-13 from a machine that built nothing: `sha256sum -c` OK on a downloaded binary, and `gh attestation verify` on the binary and on the image both returned a SLSA provenance v1 statement signed by this workflow at `refs/tags/v0.5.0`. The release assets are plain binaries, not archives: `tokenfuse-<target>` and `tokenfuse-cloud-<target>`.
+Every release from v0.5.0 on is signed keyless with Sigstore and carries a build-provenance attestation and an SBOM. The image tag is pinned on purpose: there is no `:latest`, so what you run is what a release page describes. The commands and the image digest: [docs/verify.md](docs/verify.md).
 
 ---
 
 ## 🔒 Safe by default
 
-A cloud range on 2026-08-04 ran this stack against a real provider and found
-that its guarantees were all opt-in: secret scanning was off unless you set a
-variable, a call with no run id reached the provider and was recorded nowhere,
-and the check for "is the policy plane on the data path" read environment
-variables rather than asking whether a decision had ever come back. Separately
-each is defensible. Together they mean a deployment can pass every check it has
-and be **governed on paper**. Three things changed, and the old behaviour is one
-explicit variable away in each case.
+- `TOKENFUSE_PROFILE` is **`governed`**: budgets and the firewall enforce, and a listener beyond loopback refuses to start until `TOKENFUSE_CLIENT_KEYS` or `TOKENFUSE_AGENT_TOKENS` authenticates its callers. `TOKENFUSE_PROFILE=observe` is the old behaviour.
+- `TOKENFUSE_DLP` is **`block`**: a call carrying a recognised secret is refused with `403 dlp_blocked`. A pattern scanner cannot stop somebody who intends to leak a secret, only somebody who did not mean to.
+- `TOKENFUSE_REQUIRE_RUN_ID` is **on**: a call with no `x-fuse-run-id` is refused with `400 metering_required`.
+- `GET /v1/policy-plane` reports what the policy PDP has actually answered.
 
-| Setting | Default | The old behaviour |
-|---|---|---|
-| `TOKENFUSE_DLP` | **`block`**: prompts are scanned and a call carrying a recognised secret is refused with `403 dlp_blocked` | `TOKENFUSE_DLP=off` |
-| `TOKENFUSE_REQUIRE_RUN_ID` | **on**: a call with no `x-fuse-run-id` is refused with `400 metering_required` rather than reaching the provider unmetered | `TOKENFUSE_REQUIRE_RUN_ID=0` |
-| `GET /v1/policy-plane` | new read-only report: what the policy PDP has actually answered | n/a, there was no such fact |
-| `TOKENFUSE_PROFILE` | **`governed`**: budgets and the firewall enforce, the policy hook enforces with a closed failmode once `TOKENFUSE_WARDRYX_URL` is set, declassification needs its key, the admin routes need `TOKENFUSE_ADMIN_KEYS` even on loopback, and a listener beyond loopback refuses to start until `TOKENFUSE_CLIENT_KEYS` or `TOKENFUSE_AGENT_TOKENS` authenticates its callers | `TOKENFUSE_PROFILE=observe`, which reproduces v1.18.0's defaults and prints one startup line saying it enforces nothing that is not set explicitly |
-
-Every variable you set still wins over the profile, so a deployment that chose `TOKENFUSE_MODE=shadow` keeps it. At startup one line lists the profile and each governed setting with where its value came from (`profile` or `env`), and `GET /healthz?detail=1` carries the profile.
-
-**Upgrading to v1.19.0 from v1.18.0.** An unconfigured gateway now enforces, and a
-gateway that listens beyond loopback with nothing authenticating its callers refuses
-to start. To keep v1.18.0's behaviour set `TOKENFUSE_PROFILE=observe`. Every other
-setting is unchanged, and the admin routes and the declassify endpoint now refuse
-what they used to answer on loopback until their keys are set.
-
-Two more changes follow from the profile. The MCP credential broker reads the same
-profile, so its policy hook enforces with a closed failmode once `TOKENFUSE_WARDRYX_URL`
-is set. A firewall policy file that names no `mode` now runs in enforce under `governed`,
-where it ran off before; name a mode in the file, or set `TOKENFUSE_PROFILE=observe`.
-
-**What this costs you on upgrade.** Both are behaviour changes on a live path.
-If your prompts legitimately carry things that match a secret pattern, those
-calls now get a `403` where they used to succeed; `TOKENFUSE_DLP=mask` redacts
-instead of refusing, and `off` is unchanged from before. If any of your traffic
-reaches the gateway without a run id, it now gets a `400`; add the header or set
-`TOKENFUSE_REQUIRE_RUN_ID=0`. Neither default changes what `TOKENFUSE_MODE`
-governs: the budget is enforced by default under the governed profile (see the table above).
-
-**What the secret scanner does, stated plainly.** It reads contiguous text and
-matches patterns, so it **catches carelessness**: an agent that pasted a config
-file, a key, or a `.env` into a prompt. Measured against a real provider on
-2026-08-04, a whole `AKIAIOSFODNN7EXAMPLE` was refused before it left. Two
-things went through, and both are inherent rather than bugs: the 40-character
-AWS **secret** key on its own, which has no distinctive prefix to match, and the
-same access key **split across the text**. A pattern scanner cannot stop
-somebody who intends to leak a secret, only somebody who did not mean to, and
-nothing here should be read as though it did. Keeping the secret out of the
-model's context entirely is a different control, and that one is the
-[MCP credential-broker](docs/12-mcp-credential-broker.md).
-
-**Whether the policy plane is really there.** `GET /v1/policy-plane` reports
-what the [Wardryx](https://github.com/TAIPANBOX/wardryx) PDP has ANSWERED, not
-what is configured: counts of real `allow` / `deny` / `hold` verdicts, the
-fallbacks this gateway synthesized when the PDP could not be reached (which are
-deliberately not counted as verdicts, since fail-open turns an outage into an
-allow), and two facts a deployment check can act on.
-
-```bash
-curl -s localhost:4100/v1/policy-plane?window_ms=3600000
-```
-
-`on_data_path` is true when a real verdict came back inside the window;
-`allow_and_deny_seen` is true only when a real allow **and** a real deny both
-did. The second is deliberately hard: it stays false until a deployment drill
-sends one call the policy must refuse, which is the point, because a check that
-cannot fail reports zero forever. The endpoint carries no prompt content. It sits behind the admin keys described below: on a loopback bind it needs nothing, and on a wide bind it is refused with `403 admin_keys_required` until `TOKENFUSE_ADMIN_KEYS` is set, so set that before you publish the port.
-
-**An agent's own token.** With `TOKENFUSE_AGENT_TOKENS=accept`, an agent can present the five-minute token [vouchryx](https://github.com/TAIPANBOX/vouchryx) mints it (`Authorization: DPoP`, with a proof of possession that names the token) instead of a static `x-fuse-key`, at both doors, the MCP broker and the tool-call check. The agent, its unit and its run's owner then come from the token, never from `x-fuse-agent-id`, and the policy plane is told the agent was proven. Static keys keep working beside it. Under `require` a static key is refused unless `TOKENFUSE_AGENT_TOKENS_STATIC_KEYS` (or, at the MCP broker, `TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS`) lists its key id, for a client that cannot sign a proof. The policy plane is given the token as presented, never the proof. It needs the delegation door's issuer, key set, origin and audience and a revocation list that fails closed, or the process refuses to start. [docs/25](docs/25-the-delegation-door.md) section 7 has the rules; CLAUDE.md invariants 123, 124, 138, 139 and 140 hold them.
-
-**The protected resource document.** With the agent-token door on, the broker publishes RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource`, and at the path-suffixed twin of its resource's own path, as the MCP authorization specification requires. A refused agent token is answered with a DPoP challenge that names that document. Two configurations refuse to start: an agent audience that is not an absolute https URL, and XAA naming a resource other than the audience. CLAUDE.md invariant 126 holds the rules.
-
-**Post-quantum TLS to your providers.** The gateway's leg to a model provider carries every prompt, completion and provider key, so it is where a recording made today is worth the most to whoever can open it later. Every outbound client offers the hybrid post-quantum group X25519MLKEM768 first, then X25519, then secp256r1, on aws-lc-rs, with the list written out so a dependency bump cannot move it; a provider that supports the hybrid group agrees it, and one that does not is still reached on X25519 or secp256r1. The HA cluster's node server and peer client pin the same three. A provider that offers only secp384r1 is not reached. [docs/28](docs/28-post-quantum-tls.md) has what was measured, including the CNSA 2.0 facts (no SecP384r1MLKEM1024 in this rustls; ML-DSA-65 and ML-DSA-87 certificates verify); CLAUDE.md invariant 151 holds it.
+The full table, what an upgrade changes, agent tokens and post-quantum TLS: [docs/safe-defaults.md](docs/safe-defaults.md).
 
 ---
 
 ## 🔍 Scan your MCP servers & gate CI
 
-MCP servers are a new, live attack surface: a client typically re-fetches `tools/list` on every connection and trusts whatever comes back, so a tool a human already approved can silently change behavior later, without anyone re-reviewing it. `tokenfuse mcp-scan` is a **free**, standalone CLI - no TokenFuse account, gateway, or Cloud connection required.
-
-The scan is deterministic and offline: it reads the *shape* of every description (a credential, an order to chain another tool, a path to a local secret file, text addressed to the model, hidden characters), not its meaning. A description that tells the model in calm plain prose to make something up passes, and so does a chain of tools whose names are single ordinary words. Treat a clean scan as "none of these shapes", not as "safe".
-
-**Pin the tool set you trust, then diff every later scan against it:**
+`tokenfuse mcp-scan` is a **free**, standalone CLI. Treat a clean scan as "none of these shapes", not as "safe".
 
 ```bash
 # First run: pin the approved tool set (writes a fingerprint lockfile)
 tokenfuse mcp-scan --url https://mcp.example.com/rpc \
   --lock .mcp-scan.lock.json --write-lock
 
-# Every later run: diff against the pin, flag poisoning + rug-pulls,
-# write a machine-readable report, and set an exit code CI can act on
+# Every later run: diff against the pin and set an exit code CI can act on
 tokenfuse mcp-scan --url https://mcp.example.com/rpc \
-  --lock .mcp-scan.lock.json \
-  --json-out scan.json \
-  --fail-on high      # critical | high | medium | low | none
+  --lock .mcp-scan.lock.json --fail-on high
 ```
 
-It runs over **Streamable HTTP or SSE**, scans tool descriptions for injection phrases and hidden Unicode, and (against a server you own, via `--attempt-call`) can also check for unauthenticated exposure, plaintext transport, wildcard CORS, and SSRF-capable tools.
-
-**Gate it in CI** with the repo's own composite GitHub Action - no self-hosted scanning infra:
-
-```yaml
-- uses: TAIPANBOX/tokenfuse@main   # pin to a tag/SHA in production
-  with:
-    url: https://mcp.example.com/rpc
-    fail-on: high                  # critical|high|medium|low|none
-    # lock-path: .mcp-scan.lock.json   # rug-pull baseline, if you keep one
-```
-
-It uploads the full `ScanReport` JSON as a build artifact on every run, pass or fail, so a finding is easy to inspect straight from the PR check. A full copy-pasteable `workflow_dispatch` template lives at `.github/workflows/mcp-scan-example.yml`.
-
-**See it catch a live rug pull in under a minute** - no external server, safe to run anywhere including CI:
-
-```bash
-cargo run --example rugpull_demo -p tokenfuse-gateway
-```
-
-It pins a benign tool, mutates the tool's own description to look poisoned, rescans, and prints `⛔ RUG PULL: tool 'weather' description/schema changed` at `Critical` severity. Full walkthrough: [docs/17 · Rug-pull demo](docs/17-rugpull-demo.md).
-
-Scanning catches a poisoned tool before it's approved. The runtime **[MCP credential-broker](docs/12-mcp-credential-broker.md)** (`tokenfuse mcp-broker`) is the complementary live control: point your agent's MCP client at it, and it swaps `{{secret:name}}` handles for real values only at the last hop, so even a tool that slips past review can't exfiltrate a credential it was never given.
-
-Since 2026-08-06, a non-loopback bind with nothing configured on the broker's door refuses to start rather than only warn, because anything that reaches an open, unauthenticated port could have `{{secret:name}}` handles resolved against the whole vault. **Upgrade consequence, stated plainly:** a deployment that binds the broker to a non-loopback address with no credential configured will not start after this change. Fix it by configuring `TOKENFUSE_MCP_KEYS="secret:key_id,..."`, by keeping the default loopback bind, or, if the open bind is deliberate, by setting `TOKENFUSE_MCP_ALLOW_OPEN_BIND=1` (full detail, including what still only warns: [docs/12](docs/12-mcp-credential-broker.md)).
-
-There are two ways to put something on that door, and the second is newer and stronger. `TOKENFUSE_MCP_KEYS` is a shared secret in a header: whoever captures it holds it. `TOKENFUSE_MCP_CLIENT_IDS` instead names client metadata documents in the shape [CIMD](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) defines, each published by a client at its own https `client_id` URL and naming that client's public keys; a caller then proves possession of one of those keys per request with an [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) DPoP proof, single-use. Nothing an operator holds is worth stealing, and a captured header is worth nothing after a minute. Both doors can be configured at once while clients move across, and `TOKENFUSE_MCP_REQUIRE_PROOF=1` is how that ends: [docs/24](docs/24-mcp-proof-door.md).
-
-The proof door takes one public origin in `TOKENFUSE_MCP_PROOF_URL`, or a comma-separated list in `TOKENFUSE_MCP_PROOF_ORIGINS` when the broker is reached at more than one address, for example a public name and an internal one. The delegation door takes the same pair, `TOKENFUSE_DELEGATION_URL` and `TOKENFUSE_DELEGATION_ORIGINS`. Each entry is an origin written `scheme://host[:port]` with nothing after the port, and a proof is accepted when its `htu` is one of them at the route's path (CLAUDE.md invariant 141). The `Host` header is never read, and an entry that is not an origin stops the process at startup.
-
-A third, experimental since 2026-09-24: an access token that [vouchryx](https://github.com/TAIPANBOX/vouchryx) issued through Cross App Access, where an enterprise identity provider's assertion about a person (an ID-JAG, `draft-ietf-oauth-identity-assertion-authz-grant-04`) is redeemed for a five-minute token scoped to this broker, presented as `Authorization: Bearer`. Set `TOKENFUSE_MCP_ACCEPT_XAA=on` and `TOKENFUSE_MCP_RESOURCE` (this broker's own resource URL, https, which the token's audience must equal exactly), with `TOKENFUSE_DELEGATION_ISSUER` and `TOKENFUSE_DELEGATION_JWKS` naming vouchryx and `TOKENFUSE_DELEGATION_URL` the broker's public origin (the delegation door in the same process requires it). The broker then publishes [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata at `/.well-known/oauth-protected-resource`, every refusal points at it in `WWW-Authenticate`, a call is attributed to the agent the token names with the person as the root of its chain, and a token for another resource, a token bound to a key, a delegation token presented as bearer, or a token naming a revoked person or agent is refused. With XAA on, a caller presenting no credential is refused even when no other door is configured. The grant is an IETF draft, so both settings are experimental in `compat/1.0.json`; CLAUDE.md invariant 62 holds the rules.
+What it reads, the GitHub Action, the rug-pull demo and the runtime MCP credential-broker: [docs/mcp-scan.md](docs/mcp-scan.md).
 
 ---
 
@@ -728,25 +405,6 @@ flowchart LR
 
 ---
 
-## 📖 Glossary for newcomers
-
-| Term | Plain-English meaning |
-|---|---|
-| **LLM** | The AI model behind the scenes (Claude, GPT…). You pay per "token" it reads and writes. |
-| **Token** | A chunk of text (~¾ of a word). Billing is per token. |
-| **Agent** | An AI that works in a loop: think → act → observe → repeat. Powerful, but can spiral. |
-| **Run** | One complete agent task, start to finish, possibly hundreds of LLM calls. |
-| **Runaway** | An agent stuck looping or exploding in cost; the thing TokenFuse stops. |
-| **Breaker** | The mechanism that trips and stops a run when it crosses a budget, loop, taint, DLP, or policy limit - exposed as a kill-switch across the API, the TUI, and the Cloud dashboard. |
-| **Proxy** | A middleman in the request path. You point your agent at it instead of the provider. |
-| **MCP** | A standard for agents to call external tools/servers; powerful, and a new security surface. |
-| **Rug pull** | A previously approved MCP tool that silently changes its description or schema on a later fetch. |
-| **Prompt injection** | A hidden instruction smuggled into data the agent reads, hijacking its behavior. |
-| **FOCUS** | The FinOps Open Cost & Usage Specification - a standard CSV shape for cloud/service spend; `tokenfuse focus-export` writes a FOCUS 1.2-style CSV with agent and run columns from the LLM trace. |
-| **Agent Passport** | A shared spec (identifier format + delegation chain + event envelope) that TokenFuse and the rest of the TAIPANBOX stack use so an agent's identity reads the same way everywhere. |
-
----
-
 ## ❓ FAQ
 
 **Will it slow my agent down?** Negligibly. ~0.8 ms p50 added on the wire, and responses stream straight through (no buffering). See [BENCHMARKS.md](BENCHMARKS.md).
@@ -788,6 +446,14 @@ carries and how to consume it: [docs/contracts.md](docs/contracts.md).
 | [PROGRESS.md](PROGRESS.md) | Component-by-component build status & tests, dated |
 | [Configuration](docs/configuration.md) | Every environment variable: router, policy hook, incidents, gateway settings, client and admin keys, identity map |
 | [Contracts](docs/contracts.md) | The constants other repositories read, and how to consume them |
+| [What's inside](docs/features.md) | Every capability in full, and the Agent Passport headers |
+| [Get started](docs/get-started.md) | A real provider, the OpenAI and Bedrock Converse doors, budgets, prices |
+| [Safe by default](docs/safe-defaults.md) | What is on without configuration and what it costs on upgrade |
+| [MCP scan](docs/mcp-scan.md) | The scanner, the CI Action and the credential-broker's door |
+| [Verify downloads](docs/verify.md) | Signature, checksum and attestation commands, and the image digest |
+| [Live validation](docs/live-validation.md) | The real-infrastructure and Kubernetes runs |
+| [Stack](docs/stack.md) | Where TokenFuse sits among the other services |
+| [Glossary](docs/glossary.md) | Plain-English meanings of the terms used here |
 | [BENCHMARKS.md](BENCHMARKS.md) | Latency methodology + numbers |
 | [01 · Research](docs/01-research.md) | The pain points and hard numbers behind the idea |
 | [02 · Architecture](docs/02-architecture.md) | Rust core, ADRs, data model, policy language |
@@ -798,7 +464,7 @@ carries and how to consume it: [docs/contracts.md](docs/contracts.md).
 | [13 · Security model & hardening](docs/13-security-hardening.md) | Trust boundaries, implemented controls, `cargo audit` gate |
 | [16 · Design system](docs/16-design-system.md) | The "fuse" visual identity: tokens, components, and how the dashboard is put together |
 | [17 · Rug-pull demo](docs/17-rugpull-demo.md) | `cargo run --example rugpull_demo` - a self-contained, lab-only demo of the live rug-pull scanner catching a tool that mutates post-approval |
-| [19 · Wave-2 governance](docs/19-wave2-governance.md) | Model router, the Wardryx policy hook (PEP/PDP split), Cloud replay + the regulator evidence pack, and per-instance Parquet trace segments: the design notes behind the "Wave-2 configuration" section above |
+| [19 · Wave-2 governance](docs/19-wave2-governance.md) | Model router, the Wardryx policy hook (PEP/PDP split), Cloud replay + the regulator evidence pack, and per-instance Parquet trace segments: the design notes behind [docs/configuration.md](docs/configuration.md) |
 | [20 · Identity map](docs/20-identity-map.md) | Key ↔ agent ↔ business-unit binding, strict mode, and monthly unit budgets: the design + build plan behind the "Identity map" section of [docs/configuration.md](docs/configuration.md) |
 | [21 · Tool runs](docs/21-tool-runs.md) | What counts as a tool run (Anthropic/OpenAI, streaming/non-streaming), the nullable `tool_calls` trace column, and why v1 is observed-only with no budgets |
 | [22 · Key lifecycle](docs/22-key-lifecycle.md) | `GET /v1/keys`: a read-only report on the shape a gateway's client keys are in |
