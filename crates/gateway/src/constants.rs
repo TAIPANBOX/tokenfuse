@@ -683,7 +683,7 @@ mod tests {
             "one set of answers per priced id"
         );
         let row = |id: &str| rows.iter().find(|r| r["model"] == id).cloned().unwrap();
-        let page = |url: &str| serde_json::json!({"url": url, "read": "2026-12-10"});
+        let page = |url: &str| serde_json::json!({"url": url, "read": "2026-12-24"});
         assert_eq!(
             row("gpt-4o"),
             serde_json::json!({"model": "gpt-4o", "platform": "openai",

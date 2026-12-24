@@ -158,6 +158,7 @@ pub struct Instants {
 ///
 /// Every one of those prices carries the call's mode (invariant 171): what
 /// the answer states it was billed at, else what the request asked for.
+#[allow(clippy::too_many_arguments)]
 pub fn settle_amount_at(
     prices: &PriceBook,
     model: &str,

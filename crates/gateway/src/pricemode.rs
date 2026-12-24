@@ -315,7 +315,7 @@ mod tests {
                 ("gpt-4.1", 490_000),            // 3.50 / 14
                 ("gpt-4.1-mini", 98_000),        // 0.70 / 2.80
                 ("gpt-4o", 595_000),             // 4.25 / 17
-                ("openai.gpt-oss-120b", 36_750), // 0.2625 / 1.05
+                ("openai.gpt-oss-120b", 48_825), // 0.35 / 1.3825, Frankfurt
             ] {
                 assert_eq!(cost(fast, model, NOW), want, "{word} {model}");
             }
