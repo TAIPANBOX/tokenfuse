@@ -1689,7 +1689,7 @@ run_case "price-mode: the settlement ignores the mode" fail \
 
 run_case "price-mode: the reservation ignores the mode" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact a_call_is_priced_in_its_mode::a_fast_call_the_budget_cannot_cover_is_refused_before_it_is_sent" \
-	"$(py 'edit("crates/gateway/src/estimate.rs", "mode.over(prices).cost_at(", "prices.cost_at(")')" \
+	"$(py 'edit("crates/gateway/src/estimate.rs", "mode.over(prices).cost_at(", "PriceMode { speed: Default::default(), ..mode }.over(prices).cost_at(")')" \
 	"a_fast_call_the_budget_cannot_cover_is_refused_before_it_is_sent ... FAILED"
 
 run_case "router: a default candidate its vendor refuses" fail \
