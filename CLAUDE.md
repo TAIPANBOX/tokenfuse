@@ -16,7 +16,7 @@ privileged mutations can additionally require a hardware-backed ES256
 signature from a separately paired device.
 
 Positioning is FinOps-first: **"enforcement, not observability."** This was a
-deliberate pivot (`docs/09-product-strategy.md`, decided 2026-07-02; reframed
+deliberate pivot (decided 2026-07-02; reframed
 2026-07-07 - see the P0 Breaker-reframe commits). Never market tokenfuse as an
 MCP security scanner - the MCP scanner/broker is one capability pack inside a
 single core, not the product.
@@ -2350,8 +2350,8 @@ it, because later is where the drift lives.
   clones. Add executables with `git update-index --chmod=+x <path>`. This
   bit `scripts/core-deps.sh` on the commit that introduced it.
 - **Docs are numbered 01-20** (`docs/`); new design docs continue the
-  sequence (next is 21). `docs/09-product-strategy.md` is the one to read
-  before touching product framing or positioning.
+  sequence (next is 21). The product
+  strategy lives outside this repository; ask before touching product framing.
 - **`cargo audit` at the repo root is a false green.** There are TWO
   lockfiles, the workspace root and `crates/cluster`, and CI names it in the
   step it fails on: "Audit both lockfiles". A bare `cargo audit` scans one and
