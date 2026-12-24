@@ -673,6 +673,17 @@ run_case "runnable-quickstart: a compose image back on latest" fail \
 	"$(py 'edit("cloud/docker-compose.yml", "image: ghcr.io/taipanbox/tokenfuse-dashboard:v", "image: ghcr.io/taipanbox/tokenfuse-dashboard:latest-was-v")')" \
 	"no release publishes"
 
+# The commands that moved out of the README carry the release too.
+run_case "runnable-quickstart: a docs page left on an older image" fail \
+	"./scripts/runnable-quickstart.sh" \
+	"$(py 'edit("docs/get-started.md", "ghcr.io/taipanbox/tokenfuse:v", "ghcr.io/taipanbox/tokenfuse:v0.0.1-was-v")')" \
+	"and the README badge says"
+
+run_case "runnable-quickstart: a docs page that names no image" fail \
+	"./scripts/runnable-quickstart.sh" \
+	"$(py 'edit_all("docs/verify.md", "ghcr.io/taipanbox/tokenfuse:", "ghcr.io/taipanbox/tokenfuse at ")')" \
+	"names no tagged image"
+
 # --- the published stack constants match the Rust --------------------------
 #
 # The odd one out among the gates: it BUILDS instead of parsing text, so this

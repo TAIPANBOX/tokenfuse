@@ -339,6 +339,20 @@ for image, tag in pins:
             f"as the current one; the README badge says {badge.group(1)}, so pin `{image}:{badge.group(1)}`."
         )
 
+# The pages the README's commands moved to name the same release. They are the
+# current instructions, so a tag left behind there sends a reader to an old
+# image. Release notes and dated design notes are history and are not listed.
+CURRENT_PAGES = ["README.md", "docs/get-started.md", "docs/verify.md"]
+TAGGED = re.compile(r"ghcr\.io/taipanbox/tokenfuse(?:-control-plane|-dashboard)?:([A-Za-z0-9._-]+)")
+for page in CURRENT_PAGES:
+    path = Path(page)
+    tags = TAGGED.findall(path.read_text()) if path.exists() else []
+    if not tags:
+        measured_nothing(f"{page} names no tagged image, so its release was not compared with the badge.")
+    for tag in tags:
+        if tag != badge.group(1):
+            note(f"{page}: names the image tag `{tag}` and the README badge says {badge.group(1)}.")
+
 if checked == 0:
     measured_nothing(
         "no gateway invocation was found in any tracked file, which means the "
