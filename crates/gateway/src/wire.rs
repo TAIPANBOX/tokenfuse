@@ -35,6 +35,9 @@ pub struct ParsedRequest {
     /// arithmetic, since a plain `*` wraps silently in a release build and a
     /// wrapped reservation under-charges.
     pub completions: u64,
+    /// The dearer mode the call asks for, if any: a price its model id does
+    /// not show (invariant 171).
+    pub mode: crate::pricemode::PriceMode,
 }
 
 impl Wire {
@@ -142,6 +145,7 @@ impl Wire {
             max_tokens,
             stream,
             completions,
+            mode: crate::pricemode::PriceMode::of_request(self, value),
         }
     }
 

@@ -7369,7 +7369,9 @@ is public, so a literal publishes somebody's username to everyone who reads it.
        Google `@`-dated id, every Gemini id on Vertex) the row is the dearer endpoint (ADR-8). A
        first-party API whose default endpoint is global (Claude API, OpenAI, DeepSeek, Moonshot,
        Z.ai) is priced at that default, and its opt-in regional uplift (Claude `inference_geo`,
-       OpenAI data residency, both 1.1x) is the operator file's job. Reason: the id is the only
+       OpenAI data residency, both 1.1x) is the operator file's job. (`@claude` 2026-12-24: for
+       `inference_geo` this is superseded by invariant 171, because the request and the answer both
+       name it; OpenAI's is chosen by host name, which neither shows, and stays the file's.) Reason: the id is the only
        evidence of the endpoint the book sees. Gemini 3.1 Pro Preview lists a Global rate only, so
        that is its row.
     2. Dated prices. The book has no effective date (docs/02 section 8). Where a vendor publishes
@@ -7393,11 +7395,18 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     6. The fallback stays 15 / 75 / 1.50 / 18.75 / 30. gpt-6-astra's long tier (input 20, cache
        read 2.00, write 25) is above it and is named as an exception beside o1's cache read, because
        raising the fallback moves the price of every unknown model; the test covers the tiers too,
-       so no new row or tier joins them silently.
+       so no new row or tier joins them silently. `@claude` 2026-12-24: the list grew by the long
+       tiers of gpt-6.2-astra and gpt-6.3-astra and by the models of decision 8's note.
     7. OpenAI cache writes are parsed and priced as writes (above). Reason: without it the new
        write column means nothing and a GPT-5.6+ write is priced 20 percent under.
     8. No row for Claude Mythos 5 and 5.1 (limited availability), gpt-5.x-pro, gpt-5.6-cyber,
-       glm-5.2 or kimi-k2.x. Not asked for; they keep the fallback.
+       glm-5.2 or kimi-k2.x. Not asked for; they keep the fallback. `@claude` 2026-12-24:
+       superseded for the models dearer than the fallback, which were charged less than their bill:
+       gpt-5.2-pro, gpt-5.4-pro, gpt-5.5-pro and the three cyber models have rows, and so have
+       OpenAI's models on Bedrock (`openai.`, `us.openai.`, `global.openai.`, `in.`, `us-gov.`).
+       Decision 5 stands for Kimi and GLM. The rest of this list is below the fallback and is
+       over-charged by it, the safe side. The same reading gave gpt-6.2-astra, gpt-6.3-astra and
+       gpt-6.2-sol the > 272K tier the page did not state when their rows were added.
 
     **Where it says nothing.** A rate in this table is true on its date and on no other. From the
     machine that wrote it, only Anthropic's pricing and models pages could be re-read on 2026-10-13;
@@ -8668,6 +8677,13 @@ is public, so a literal publishes somebody's username to everyone who reads it.
 
     **Where it says nothing.** Kani proves the arithmetic, not the map, the lock or the chain walk; those are the model's, which samples. Concurrency is held by the threaded tests of invariant 49. Negative amounts are outside both: every caller clamps or refuses them first (`pricing`, `closure`, `seed_spend`, `restore_outstanding`), and `reserve` and `settle` do not check again. Totals past `i64::MAX` saturate and are outside the model's stated domain. The raft backend is a different state machine.
     *(gate: the `ledger` job in `ci.yml`, which plants four faults and requires the proof that names each to fail. tests: `ledger_model::the_ledger_agrees_with_its_model_on_every_sequence`, `ledger::tests::a_record_numbered_at_the_end_of_a_counter_is_refused`, `ledger::tests::a_step_count_at_its_ceiling_stays_there`, the three red on the first commit of the pull request, in the debug and the release profile; `retainedjournal::tests::a_record_numbered_out_of_range_is_named_and_its_line_is_kept`, held by a mutant; nine product mutants as `ledger:` cases in `scripts/gates-have-teeth.sh`. Scenarios: `features/the-ledger-agrees-with-its-model.feature`)*
+
+171. **A call is reserved and settled in the mode it asks for and is served in: a price its model id does not show.** `@decided 2026-12-24`, paraphrased: the charge that came out lower than the provider's bill is to be fixed. `crate::pricemode` reads Anthropic's `speed` and `inference_geo` and OpenAI's `service_tier` from the request (the estimate, the reservation) and from the answer (the settlement), and raises every dated price of `estimate_cost_at` and `settle_amount_at` by the vendor's multiple: fast 2x (OpenAI's exceptions by model), ultrafast 6x or 3x by date, US residency 1.1x on top. The answer's word wins in both directions; where it is silent, the request's stands.
+
+    `@claude 2026-12-24`, open to reversal: an unknown speed or tier word in a request is reserved as fast; `flex` and `batch` stay at the row, so a discount is over-charged and never assumed; an operator's row is raised by speed and not by residency, which decision 1 of invariant 99 told operators to put in it. The router keeps the model of a request that names any of these fields, since another model may refuse them, and its built-in rules name only models the book knows no refusal for: Haiku 4.5, Sonnet 5.6, Opus 5.6.
+
+    **Where it says nothing.** A workspace or project whose default is the dearer mode is seen only in the answer, so its reservation is made at the row and its settlement is right. OpenAI's regional hosts (+10 percent) are named by neither. Anthropic's committed-capacity `service_tier` is not a price per call and is not read.
+    *(test: `pricemode::tests`, seven; `a_call_is_priced_in_its_mode`, four, through `app()`; `router::tests::{the_default_rules_name_no_model_its_vendor_refuses,a_request_that_names_a_speed_or_a_geography_keeps_its_model}`; `pricebook::tests::every_id_dearer_than_the_fallback_has_its_own_row`; gate: the price-mode cases of `scripts/gates-have-teeth.sh`)*
 
 ## Coverage floor
 

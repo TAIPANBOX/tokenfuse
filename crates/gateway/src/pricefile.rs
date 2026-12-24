@@ -257,7 +257,7 @@ impl PriceFile {
                 applied.added += 1;
                 applied.added_models.push(model.clone());
             }
-            book.insert(model.clone(), *price);
+            book.insert_operator_row(model.clone(), *price);
         }
         applied.overridden_models.sort();
         applied.added_models.sort();

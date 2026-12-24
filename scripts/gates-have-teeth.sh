@@ -1669,6 +1669,18 @@ run_case "dated: an operator's row still follows the schedule" fail \
 	"$(py 'edit("crates/core/src/pricing.rs", "        self.schedule.remove(&model);\n", "")')" \
 	"a_scheduled_price_takes_effect_on_its_date ... FAILED"
 
+# Invariant 171: a settlement at the row whatever the call was served in, and
+# a built-in route to a model its vendor refuses.
+run_case "price-mode: the settlement ignores the mode" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_call_is_priced_in_its_mode::a_fast_or_us_only_claude_call_settles_at_what_anthropic_bills" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "mode.settled(stated).over(prices)", "PriceMode { speed: Default::default(), ..mode.settled(stated) }.over(prices)")')" \
+	"a_fast_or_us_only_claude_call_settles_at_what_anthropic_bills ... FAILED"
+
+run_case "router: a default candidate its vendor refuses" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact router::tests::the_default_rules_name_no_model_its_vendor_refuses" \
+	"$(py 'edit("crates/gateway/src/router.rs", "                model: \x22claude-sonnet-5-6\x22.to_string(),\n                tier: Tier::Sonnet,\n            },\n            Candidate {\n                model: \x22claude-opus-5-6\x22.to_string(),", "                model: \x22claude-sonnet-4-5\x22.to_string(),\n                tier: Tier::Sonnet,\n            },\n            Candidate {\n                model: \x22claude-opus-5-6\x22.to_string(),")')" \
+	"the_default_rules_name_no_model_its_vendor_refuses ... FAILED"
+
 run_case "dated: a step's long-prompt tier ignored" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact pricing::tests::steps_are_ordered_carry_their_tier_and_reach_a_rerouted_id" \
 	"$(py 'edit("crates/core/src/pricing.rs", "            Some(t) if t.applies(usage) => t.price.cost(usage),", "            Some(t) if t.applies(usage) => self.price.cost(usage),")')" \

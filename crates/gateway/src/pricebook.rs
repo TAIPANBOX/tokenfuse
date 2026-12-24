@@ -668,8 +668,8 @@ type Rates = (i64, i64, i64, i64, i64);
 /// 4 / 20 of 2026-10-13 beside a promotional note naming no rate; the page read
 /// that day lists 5.00 / 30.00, cached 0.50, 30m write 6.25, and 10 / 45 / 1.00
 /// / 12.50 above 272K, so the row is that (it had been under-charging by a
-/// fifth on input and a third on output). Every other OpenAI rate below was
-/// re-confirmed on 2026-12-09.
+/// fifth on input and a third on output). Every OpenAI rate below was
+/// re-confirmed on 2026-12-24.
 const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
     (
         "gpt-6-astra",
@@ -690,28 +690,26 @@ const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
         (1_000_000, 5_000_000, 50_000, 1_250_000, 1_250_000),
         Some((2_000_000, 7_500_000, 100_000, 2_500_000, 2_500_000)),
     ),
-    // Read 2026-12-13, Standard tier: gpt-6.3-astra 8 / 40, cached 0.40, 30m
-    // write 10, the same rates as gpt-6.2-astra. The flagship table states no
-    // prompt-length tier for it, so it carries none (the "12h write" column is
-    // not the 1-hour column here, as above).
+    // Standard tier, read 2026-12-24: gpt-6.3-astra and gpt-6.2-astra 8 / 40,
+    // cached 0.40, 30m write 10; gpt-6.2-sol 2 / 10, cached 0.10, 30m write
+    // 2.50. Over 272K twice the input side and 1.5 times the output: 16 / 60 /
+    // 0.80 / 20 and 4 / 15 / 0.20 / 5. When the rows were added (2026-11-22,
+    // 2026-12-13) the page stated no prompt-length tier for them, so until
+    // 2026-12-24 a longer prompt was charged at half its input rate.
     (
         "gpt-6.3-astra",
         (8_000_000, 40_000_000, 400_000, 10_000_000, 10_000_000),
-        None,
+        Some((16_000_000, 60_000_000, 800_000, 20_000_000, 20_000_000)),
     ),
-    // Read 2026-11-22, Standard tier: gpt-6.2-astra 8 / 40, cached 0.40, 30m
-    // write 10; gpt-6.2-sol 2 / 10, cached 0.10, 30m write 2.50. The page
-    // states no prompt-length tier for either, so neither carries one (the
-    // "12h write" column is not the 1-hour column here, as above).
     (
         "gpt-6.2-astra",
         (8_000_000, 40_000_000, 400_000, 10_000_000, 10_000_000),
-        None,
+        Some((16_000_000, 60_000_000, 800_000, 20_000_000, 20_000_000)),
     ),
     (
         "gpt-6.2-sol",
         (2_000_000, 10_000_000, 100_000, 2_500_000, 2_500_000),
-        None,
+        Some((4_000_000, 15_000_000, 200_000, 5_000_000, 5_000_000)),
     ),
     (
         "gpt-6-sol",
@@ -791,7 +789,132 @@ const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
         (15_000_000, 60_000_000, 7_500_000, 15_000_000, 15_000_000),
         None,
     ),
+    // The models dearer than the book's fallback, read 2026-12-24: with no row
+    // each was charged less than its bill. The pro models show no cached rate,
+    // so a cache read is charged as input.
+    (
+        "gpt-5.5-pro",
+        (30_000_000, 180_000_000, 30_000_000, 30_000_000, 30_000_000),
+        Some((60_000_000, 270_000_000, 60_000_000, 60_000_000, 60_000_000)),
+    ),
+    (
+        "gpt-5.4-pro",
+        (30_000_000, 180_000_000, 30_000_000, 30_000_000, 30_000_000),
+        Some((60_000_000, 270_000_000, 60_000_000, 60_000_000, 60_000_000)),
+    ),
+    (
+        "gpt-5.2-pro",
+        (21_000_000, 168_000_000, 21_000_000, 21_000_000, 21_000_000),
+        None,
+    ),
+    (
+        "gpt-6.2-cyber",
+        (40_000_000, 200_000_000, 2_000_000, 50_000_000, 50_000_000),
+        Some((80_000_000, 300_000_000, 4_000_000, 100_000_000, 100_000_000)),
+    ),
+    (
+        "gpt-6-cyber",
+        (20_000_000, 100_000_000, 2_000_000, 25_000_000, 25_000_000),
+        Some((40_000_000, 150_000_000, 4_000_000, 50_000_000, 50_000_000)),
+    ),
+    // OpenAI shows no long rate for it; OpenRouter does, 25 / 112.50, and the
+    // row holds that for both names.
+    (
+        "gpt-5.6-cyber",
+        (12_500_000, 75_000_000, 1_250_000, 15_625_000, 15_625_000),
+        Some((25_000_000, 112_500_000, 2_500_000, 31_250_000, 31_250_000)),
+    ),
 ];
+
+/// Ids OpenAI, OpenRouter or Bedrock sells at another [`OPENAI`] row's rates,
+/// both prompt lengths, read 2026-12-24: `(id, the row)`. Here because their
+/// long rate is above the fallback, or (the Daybreak Blue ones) because
+/// Bedrock lists them beside models that are.
+const OPENAI_ALIASES: &[(&str, &str)] = &[
+    ("gpt-6-rosalind", "gpt-6-astra"),
+    ("gpt-6-astra-law", "gpt-6-astra"),
+    ("gpt-6-astra-healthcare", "gpt-6-astra"),
+    ("gpt-6.2-astra-law", "gpt-6.2-astra"),
+    ("gpt-6.2-astra-healthcare", "gpt-6.2-astra"),
+    ("gpt-6.3-astra-law", "gpt-6.3-astra"),
+    ("gpt-6.3-astra-healthcare", "gpt-6.3-astra"),
+    ("openai/gpt-6-astra-pro", "gpt-6-astra"),
+    ("openai/gpt-6.2-astra-pro", "gpt-6.2-astra"),
+];
+
+/// OpenAI's models on Bedrock: `(the name after "openai.", the [`OPENAI`] row
+/// it is sold at, the geographies beside `us.` and `global.`)`.
+///
+/// Ids: each model's card in the Bedrock user guide. Rates: the
+/// `AmazonBedrockFoundationModels` price files, read 2026-12-24. The `global.`
+/// profile is OpenAI's own list; every other commercial id is list plus 10
+/// percent, and GovCloud (`us-gov.`) list plus 35. A bare id is one region's
+/// endpoint, so it is priced as the regional one. GPT-5.4 and GPT-5.5 have a
+/// `global.` profile and no global price in the files, so theirs is the
+/// regional one, the dearer.
+const BEDROCK_OPENAI: &[(&str, &str, &[&str])] = &[
+    ("gpt-6.3-astra", "gpt-6.3-astra", &[]),
+    ("gpt-6.2-astra", "gpt-6.2-astra", &[]),
+    ("gpt-6.2-sol", "gpt-6.2-sol", &[]),
+    ("gpt-6.2-cyber", "gpt-6.2-cyber", &[]),
+    ("gpt-6.1-sol", "gpt-6.1-sol", &[]),
+    ("gpt-6.1-terra", "gpt-6.1-terra", &[]),
+    ("gpt-6-astra", "gpt-6-astra", &[]),
+    ("gpt-6-sol", "gpt-6-sol", &[]),
+    ("gpt-6-luna", "gpt-6-luna", &[]),
+    ("gpt-6-cyber", "gpt-6-cyber", &[]),
+    ("gpt-daybreak-blue-6-sol", "gpt-6-sol", &[]),
+    ("gpt-daybreak-blue-6-luna", "gpt-6-luna", &[]),
+    ("gpt-daybreak-blue-5.6-sol", "gpt-5.6-sol", &[]),
+    ("gpt-5.6-sol", "gpt-5.6-sol", &[]),
+    ("gpt-5.6-terra", "gpt-5.6-terra", &["in.", "us-gov."]),
+    ("gpt-5.6-luna", "gpt-5.6-luna", &["in.", "us-gov."]),
+    ("gpt-5.6-cyber", "gpt-5.6-cyber", &["us-gov."]),
+    ("gpt-5.5", "gpt-5.5", &[]),
+    ("gpt-5.4", "gpt-5.4", &["us-gov."]),
+];
+
+/// The names in [`BEDROCK_OPENAI`] with no global price in Bedrock's files.
+const BEDROCK_OPENAI_NO_GLOBAL: &[&str] = &["gpt-5.5", "gpt-5.4"];
+
+/// The names in [`BEDROCK_OPENAI`] whose minimum cacheable prompt Bedrock's
+/// prompt-caching page gives, 1,024 tokens for each (read 2026-12-24).
+const BEDROCK_OPENAI_FLOOR_1024: &[&str] = &[
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+];
+
+/// Every id [`BEDROCK_OPENAI`] prices, as `(id, its name, the row, percent of
+/// the row's rates)`.
+fn bedrock_openai_ids() -> Vec<(String, &'static str, &'static str, i64)> {
+    let mut ids = Vec::new();
+    for (name, row, more) in BEDROCK_OPENAI {
+        let global = if BEDROCK_OPENAI_NO_GLOBAL.contains(name) {
+            110
+        } else {
+            100
+        };
+        ids.push((format!("openai.{name}"), *name, *row, 110));
+        ids.push((format!("us.openai.{name}"), *name, *row, 110));
+        ids.push((format!("global.openai.{name}"), *name, *row, global));
+        for geo in *more {
+            let percent = if *geo == "us-gov." { 135 } else { 110 };
+            ids.push((format!("{geo}openai.{name}"), *name, *row, percent));
+        }
+    }
+    ids
+}
+
+/// `r` at `percent` of itself, rounded up.
+fn scaled(r: Rates, percent: i64) -> Rates {
+    let s = |v: i64| (v * percent + 99) / 100;
+    (s(r.0), s(r.1), s(r.2), s(r.3), s(r.4))
+}
 
 /// OpenAI's prompt-length threshold, "long context (>272K input tokens)", K
 /// read as 1000.
@@ -1031,6 +1154,9 @@ const OPENAI_CACHE_FLOOR_1024: &[&str] = &[
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
+    "gpt-6.2-cyber",
+    "gpt-6-cyber",
+    "gpt-5.6-cyber",
 ];
 
 /// A Claude id's cache floor on the platform the id reaches. Anthropic's
@@ -1189,6 +1315,30 @@ pub fn default_price_book() -> PriceBook {
                     },
                 );
             }
+        }
+    }
+    // The ids sold at another OpenAI row's rates (see `OPENAI_ALIASES`), and
+    // OpenAI's models on Bedrock (see `BEDROCK_OPENAI`).
+    let aliases = OPENAI_ALIASES
+        .iter()
+        .map(|(id, row)| (id.to_string(), *row, 100));
+    let bedrock = bedrock_openai_ids()
+        .into_iter()
+        .map(|(id, _, row, percent)| (id, row, percent));
+    for (id, row, percent) in aliases.chain(bedrock) {
+        let (_, base, long) = OPENAI
+            .iter()
+            .find(|(o, _, _)| *o == row)
+            .expect("an alias names an OPENAI row");
+        book.insert(id.as_str(), rates(scaled(*base, percent)));
+        if let Some(l) = long {
+            book.insert_long_context(
+                id.as_str(),
+                LongContext {
+                    above_prompt_tokens: OPENAI_LONG_ABOVE,
+                    price: rates(scaled(*l, percent)),
+                },
+            );
         }
     }
     // DeepSeek, Moonshot, Z.ai (see `FIRST_PARTY`).
@@ -1582,6 +1732,18 @@ fn insert_cache_floors(book: &mut PriceBook) {
         book.insert_cache_floor(id, floor);
         book.insert_cache_floor(&format!("{OPENROUTER_OPENAI}{id}"), floor);
     }
+    for (id, _) in OPENAI_ALIASES {
+        // Each is a GPT-6 model.
+        book.insert_cache_floor(id, CacheFloor::Tokens(1_024));
+    }
+    for (id, name, _, _) in bedrock_openai_ids() {
+        let floor = if BEDROCK_OPENAI_FLOOR_1024.contains(&name) {
+            CacheFloor::Tokens(1_024)
+        } else {
+            CacheFloor::NotStated
+        };
+        book.insert_cache_floor(&id, floor);
+    }
     for (id, _) in FIRST_PARTY {
         book.insert_cache_floor(id, CacheFloor::NotStated);
     }
@@ -1638,6 +1800,8 @@ const NO_FLOOR_ANTHROPIC: &str =
     "Anthropic's list of minimum cacheable prompt lengths does not name this model";
 const NO_FLOOR_BEDROCK: &str =
     "Bedrock's prompt-caching table does not list this model: Bedrock caches no prompt for it";
+const NO_FLOOR_BEDROCK_OPENAI: &str =
+    "Bedrock's prompt-caching table names no minimum for this OpenAI model";
 const NO_FLOOR_OPENAI: &str =
     "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings";
 
@@ -1717,6 +1881,14 @@ const PLATFORMS: &[Platform] = &[
         no_floor: Some(NO_FLOOR_BEDROCK),
     },
     Platform {
+        name: "bedrock-openai",
+        read: "2026-12-24",
+        prices: "https://aws.amazon.com/bedrock/pricing/",
+        lifecycle: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html",
+        cache: "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
+        no_floor: Some(NO_FLOOR_BEDROCK_OPENAI),
+    },
+    Platform {
         name: "openrouter-anthropic",
         read: "2026-12-24",
         prices: "https://openrouter.ai/api/v1/models",
@@ -1726,7 +1898,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openrouter-openai",
-        read: "2026-12-10",
+        read: "2026-12-24",
         prices: "https://openrouter.ai/api/v1/models",
         lifecycle: "https://openrouter.ai/api/v1/models",
         cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -1734,7 +1906,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openai",
-        read: "2026-12-10",
+        read: "2026-12-24",
         prices: "https://developers.openai.com/api/docs/pricing",
         lifecycle: "https://developers.openai.com/api/docs/deprecations",
         cache: "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -1788,6 +1960,8 @@ fn platform_of(id: &str) -> Option<&'static str> {
         || id.starts_with("openai.gpt-oss")
     {
         "bedrock"
+    } else if id.starts_with("openai.gpt-") || id.contains(".openai.gpt-") {
+        "bedrock-openai"
     } else if id.starts_with("claude-") && id.contains('@') {
         "google-cloud-claude"
     } else if id.starts_with("claude-") {
@@ -1798,7 +1972,9 @@ fn platform_of(id: &str) -> Option<&'static str> {
         "moonshot"
     } else if id.starts_with("glm-") {
         "zai"
-    } else if OPENAI.iter().any(|(o, _, _)| *o == id) {
+    } else if OPENAI.iter().any(|(o, _, _)| *o == id)
+        || OPENAI_ALIASES.iter().any(|(a, _)| *a == id)
+    {
         "openai"
     } else {
         return None;
@@ -2797,10 +2973,10 @@ mod tests {
     ///
     /// Written out by hand from the page's Standard table. 100000 input and
     /// 10000 output: astra at 8 / 40 is 800,000 + 400,000 = 1,200,000
-    /// micro-USD, sol at 2 / 10 is 200,000 + 100,000 = 300,000. The page states
-    /// no prompt-length tier for either, so a 300000-input call is the same
-    /// rate over: astra 2,400,000 + 40,000 = 2,440,000 for 1000 output, sol
-    /// 600,000 + 10,000 = 610,000. The OpenRouter name is the same price.
+    /// micro-USD, sol at 2 / 10 is 200,000 + 100,000 = 300,000. Above 272K the
+    /// page (read 2026-12-24) lists 16 / 60 and 4 / 15, so 300000 input and
+    /// 1000 output is 4,800,000 + 60,000 for astra and 1,200,000 + 15,000 for
+    /// sol. The OpenRouter name is the same price.
     #[test]
     fn gpt_6_2_astra_and_sol_are_priced_at_their_own_rows_not_the_fallback() {
         let book = default_price_book();
@@ -2815,15 +2991,14 @@ mod tests {
             ..Default::default()
         };
         for (model, short_cost, long_cost) in [
-            ("gpt-6.3-astra", 1_200_000, 2_440_000),
-            ("gpt-6.2-astra", 1_200_000, 2_440_000),
-            ("gpt-6.2-sol", 300_000, 610_000),
+            ("gpt-6.3-astra", 1_200_000, 4_860_000),
+            ("gpt-6.2-astra", 1_200_000, 4_860_000),
+            ("gpt-6.2-sol", 300_000, 1_215_000),
         ] {
             for id in [model.to_string(), format!("openai/{model}")] {
                 assert!(book.is_known(&id), "{id}");
                 assert_eq!(book.cost(&id, &short), Some(Microusd(short_cost)), "{id}");
                 assert_eq!(book.cost(&id, &long), Some(Microusd(long_cost)), "{id}");
-                assert!(book.long_context(&id).is_none(), "{id} states no tier");
             }
         }
     }
@@ -2851,31 +3026,33 @@ mod tests {
     }
 
     /// ADR-8 over the whole book, long-prompt tiers included: no row and no
-    /// tier is dearer than the fallback in any column, so an unknown model is
-    /// never priced below a known one.
-    ///
-    /// Named exceptions, each written down rather than fixed by raising the
-    /// fallback, because that moves the price of every unknown model: `o1`'s
-    /// cached input (7.50 against 1.50), which predates this test, and
-    /// gpt-6-astra's long tier (input 20, cache read 2.00, cache write 25
-    /// against 15 / 1.50 / 18.75), added 2026-10-13. Every other cell is
-    /// checked, so no new row or tier can join them silently.
+    /// tier is dearer than the fallback in any column, except the models named
+    /// here. Each is a decision not to raise the fallback, which would move the
+    /// price of every unknown model: `o1`'s cached input, the long tier of the
+    /// three Astra models, and the models whose own list is above 15 / 75.
+    /// Every other cell is checked, so nothing can join them silently, and
+    /// every name must earn its place.
     #[test]
     fn the_fallback_is_at_least_every_row_in_every_column() {
+        const DEARER: &[&str] = &[
+            "gpt-5.2-pro",
+            "gpt-5.4-pro",
+            "gpt-5.4-pro long",
+            "gpt-5.5-pro",
+            "gpt-5.5-pro long",
+            "gpt-5.6-cyber",
+            "gpt-5.6-cyber long",
+            "gpt-6-astra long",
+            "gpt-6-cyber",
+            "gpt-6-cyber long",
+            "gpt-6.2-astra long",
+            "gpt-6.2-cyber",
+            "gpt-6.2-cyber long",
+            "gpt-6.3-astra long",
+            "o1",
+        ];
         let book = default_price_book();
         let f = book.fallback().unwrap();
-        // Invariant 107: an `openai/` row is the OpenAI row it copies, so it
-        // carries the same exceptions.
-        let exception = |id: &str, column: &str| {
-            let id = id.strip_prefix(OPENROUTER_OPENAI).unwrap_or(id);
-            matches!(
-                (id, column),
-                ("o1", "read")
-                    | ("gpt-6-astra long", "input")
-                    | ("gpt-6-astra long", "read")
-                    | ("gpt-6-astra long", "write")
-            )
-        };
         let mut rows: Vec<(String, ModelPrice)> = book
             .entries()
             .into_iter()
@@ -2887,6 +3064,7 @@ mod tests {
                 .map(|(id, t)| (format!("{id} long"), t.price)),
         );
         let mut over = Vec::new();
+        let mut used = std::collections::BTreeSet::new();
         for (id, p) in &rows {
             for (column, got, cap) in [
                 ("input", p.input_per_mtok, f.input_per_mtok),
@@ -2899,16 +3077,200 @@ mod tests {
                     f.cache_write_1h_per_mtok,
                 ),
             ] {
-                if got > cap && !exception(id, column) {
-                    over.push(format!("{id} {column}: {} > {}", got.0, cap.0));
+                if got <= cap {
+                    continue;
+                }
+                // The model under whatever name and seller: `openai/<id>`,
+                // `<geo>.openai.<id>`, and an alias under its row's name.
+                let tail = id.rsplit('/').next().unwrap_or(id);
+                let tail = tail.split_once("openai.").map_or(tail, |(_, t)| t);
+                let (name, long) = match tail.strip_suffix(" long") {
+                    Some(n) => (n, " long"),
+                    None => (tail, ""),
+                };
+                let name = OPENAI_ALIASES
+                    .iter()
+                    .find(|(a, _)| a.rsplit('/').next() == Some(name))
+                    .map_or(name, |(_, row)| *row);
+                let name = format!("{name}{long}");
+                match DEARER.iter().find(|d| **d == name) {
+                    Some(d) if *d != "o1" || column == "read" => {
+                        used.insert(*d);
+                    }
+                    _ => over.push(format!("{id} {column}: {} > {}", got.0, cap.0)),
                 }
             }
         }
         assert!(over.is_empty(), "above the fallback:\n{}", over.join("\n"));
         // The exceptions are real, so a stale entry does not sit here forever.
-        let astra = book.long_context("gpt-6-astra").unwrap().price;
-        assert!(astra.input_per_mtok > f.input_per_mtok);
-        assert!(book.price("o1").unwrap().cache_read_per_mtok > f.cache_read_per_mtok);
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), DEARER);
+    }
+
+    /// Every id a vendor sells above the 15 / 75 fallback is priced at its own
+    /// rate, not at the fallback, which is less than its bill. By hand from
+    /// OpenAI's, OpenRouter's and Bedrock's pages read 2026-12-24, in cents per
+    /// million tokens: input, output, cache read, cache write, and the same
+    /// four above 272K input tokens.
+    #[test]
+    fn every_id_dearer_than_the_fallback_has_its_own_row() {
+        type Four = (i64, i64, i64, i64);
+        let want: Vec<(&str, Four, Option<Four>)> = vec![
+            (
+                "gpt-5.5-pro",
+                (3000, 18000, 3000, 3000),
+                Some((6000, 27000, 6000, 6000)),
+            ),
+            (
+                "openai/gpt-5.5-pro",
+                (3000, 18000, 3000, 3000),
+                Some((6000, 27000, 6000, 6000)),
+            ),
+            (
+                "openai/gpt-5.4-pro",
+                (3000, 18000, 3000, 3000),
+                Some((6000, 27000, 6000, 6000)),
+            ),
+            ("openai/gpt-5.2-pro", (2100, 16800, 2100, 2100), None),
+            (
+                "gpt-6.2-cyber",
+                (4000, 20000, 200, 5000),
+                Some((8000, 30000, 400, 10000)),
+            ),
+            (
+                "openai/gpt-6.2-cyber",
+                (4000, 20000, 200, 5000),
+                Some((8000, 30000, 400, 10000)),
+            ),
+            (
+                "gpt-6-cyber",
+                (2000, 10000, 200, 2500),
+                Some((4000, 15000, 400, 5000)),
+            ),
+            (
+                "global.openai.gpt-6.2-cyber",
+                (4000, 20000, 200, 5000),
+                Some((8000, 30000, 400, 10000)),
+            ),
+            (
+                "us.openai.gpt-6.2-cyber",
+                (4400, 22000, 220, 5500),
+                Some((8800, 33000, 440, 11000)),
+            ),
+            (
+                "openai.gpt-6.2-cyber",
+                (4400, 22000, 220, 5500),
+                Some((8800, 33000, 440, 11000)),
+            ),
+            (
+                "us.openai.gpt-6-cyber",
+                (2200, 11000, 220, 2750),
+                Some((4400, 16500, 440, 5500)),
+            ),
+            (
+                "openai/gpt-6-astra-pro",
+                (1000, 5000, 100, 1250),
+                Some((2000, 7500, 200, 2500)),
+            ),
+            (
+                "gpt-6-rosalind",
+                (1000, 5000, 100, 1250),
+                Some((2000, 7500, 200, 2500)),
+            ),
+            (
+                "gpt-6.3-astra-law",
+                (800, 4000, 40, 1000),
+                Some((1600, 6000, 80, 2000)),
+            ),
+            (
+                "global.openai.gpt-6-astra",
+                (1000, 5000, 100, 1250),
+                Some((2000, 7500, 200, 2500)),
+            ),
+            (
+                "us.openai.gpt-6-astra",
+                (1100, 5500, 110, 1375),
+                Some((2200, 8250, 220, 2750)),
+            ),
+            (
+                "openai.gpt-6.3-astra",
+                (880, 4400, 44, 1100),
+                Some((1760, 6600, 88, 2200)),
+            ),
+            // Below the fallback, listed beside them: each kind of geography.
+            (
+                "us.openai.gpt-5.5",
+                (550, 3300, 55, 550),
+                Some((1100, 4950, 110, 1100)),
+            ),
+            (
+                "global.openai.gpt-5.4",
+                (275, 1650, 0, 275),
+                Some((550, 2475, 55, 550)),
+            ),
+            (
+                "in.openai.gpt-5.6-terra",
+                (220, 1320, 22, 275),
+                Some((440, 1980, 44, 550)),
+            ),
+            (
+                "us-gov.openai.gpt-5.6-terra",
+                (270, 1620, 27, 0),
+                Some((540, 2430, 54, 675)),
+            ),
+            (
+                "us.openai.gpt-daybreak-blue-6-sol",
+                (220, 1100, 22, 275),
+                Some((440, 1650, 44, 550)),
+            ),
+        ];
+        let book = default_price_book();
+        let mut wrong = Vec::new();
+        for (id, base, long) in want {
+            // A zero is a figure that is not a whole number of cents; it is
+            // checked in micro-USD below.
+            let four = |p: ModelPrice, like: Four| {
+                let c = |v: Microusd, w: i64| if w == 0 { 0 } else { v.0 / 10_000 };
+                (
+                    c(p.input_per_mtok, like.0),
+                    c(p.output_per_mtok, like.1),
+                    c(p.cache_read_per_mtok, like.2),
+                    c(p.cache_write_per_mtok, like.3),
+                )
+            };
+            if !book.is_known(id) {
+                wrong.push(format!("{id}: no row, priced at the fallback"));
+                continue;
+            }
+            let got = four(book.price(id).unwrap(), base);
+            if got != base {
+                wrong.push(format!("{id}: got {got:?}, the page says {base:?}"));
+            }
+            let got = book
+                .long_context(id)
+                .map(|t| four(t.price, long.unwrap_or((1, 1, 1, 1))));
+            if got != long {
+                wrong.push(format!("{id} long: got {got:?}, the page says {long:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let row = |id: &str| book.price(id).unwrap();
+        let cyber = row("us-gov.openai.gpt-5.6-cyber");
+        assert_eq!(cyber.input_per_mtok, Microusd(16_875_000));
+        assert_eq!(cyber.output_per_mtok, Microusd(101_250_000));
+        assert_eq!(cyber.cache_read_per_mtok, Microusd(1_687_500));
+        assert_eq!(cyber.cache_write_per_mtok, Microusd(21_093_750));
+        assert_eq!(
+            row("us.openai.gpt-5.6-cyber").output_per_mtok,
+            Microusd(82_500_000)
+        );
+        assert_eq!(
+            row("global.openai.gpt-5.4").cache_read_per_mtok,
+            Microusd(275_000)
+        );
+        assert_eq!(
+            row("us-gov.openai.gpt-5.6-terra").cache_write_per_mtok,
+            Microusd(3_375_000)
+        );
     }
 
     /// Every long-prompt tier in the shipped book, written out by hand from
@@ -2995,6 +3357,46 @@ mod tests {
                 272_000,
                 (2_000_000, 7_500_000, 100_000, 2_500_000, 2_500_000),
             ),
+            (
+                "gpt-6.3-astra",
+                272_000,
+                (16_000_000, 60_000_000, 800_000, 20_000_000, 20_000_000),
+            ),
+            (
+                "gpt-6.2-astra",
+                272_000,
+                (16_000_000, 60_000_000, 800_000, 20_000_000, 20_000_000),
+            ),
+            (
+                "gpt-6.2-sol",
+                272_000,
+                (4_000_000, 15_000_000, 200_000, 5_000_000, 5_000_000),
+            ),
+            (
+                "gpt-5.5-pro",
+                272_000,
+                (60_000_000, 270_000_000, 60_000_000, 60_000_000, 60_000_000),
+            ),
+            (
+                "gpt-5.4-pro",
+                272_000,
+                (60_000_000, 270_000_000, 60_000_000, 60_000_000, 60_000_000),
+            ),
+            (
+                "gpt-6.2-cyber",
+                272_000,
+                (80_000_000, 300_000_000, 4_000_000, 100_000_000, 100_000_000),
+            ),
+            (
+                "gpt-6-cyber",
+                272_000,
+                (40_000_000, 150_000_000, 4_000_000, 50_000_000, 50_000_000),
+            ),
+            (
+                "gpt-5.6-cyber",
+                272_000,
+                (25_000_000, 112_500_000, 2_500_000, 31_250_000, 31_250_000),
+            ),
         ];
         let book = default_price_book();
         let got: Vec<(String, u64, Rates)> = book
@@ -3027,6 +3429,14 @@ mod tests {
             .map(|(id, a, r)| (format!("{OPENROUTER_OPENAI}{id}"), *a, *r))
             .collect();
         want.extend(openrouter);
+        // The ids sold at another row's rates are held by
+        // `every_id_dearer_than_the_fallback_has_its_own_row`.
+        let got: Vec<_> = got
+            .into_iter()
+            .filter(|(id, _, _)| {
+                !id.contains("openai.") && !OPENAI_ALIASES.iter().any(|(a, _)| a == id)
+            })
+            .collect();
         // `long_context_entries` answers in id order.
         want.sort();
         assert_eq!(got, want);
@@ -3231,6 +3641,10 @@ mod tests {
             ("eu.anthropic.claude-sonnet-5-5", "bedrock"),
             ("in.anthropic.claude-sonnet-5-6", "bedrock"),
             ("openai.gpt-oss-120b", "bedrock"),
+            ("us.openai.gpt-6-astra", "bedrock-openai"),
+            ("openai.gpt-5.4", "bedrock-openai"),
+            ("gpt-6-rosalind", "openai"),
+            ("openai/gpt-6-astra-pro", "openrouter-openai"),
             ("anthropic/claude-opus-5.5", "openrouter-anthropic"),
             ("openai/gpt-4o", "openrouter-openai"),
             ("gpt-4o", "openai"),
@@ -3899,6 +4313,12 @@ mod tests {
             ("eu.amazon.nova-2-lite-v1:0", Some(1_000)),
             ("amazon.nova-pro-v1:0", Some(1_000)),
             ("openai.gpt-oss-120b", None),
+            ("us.openai.gpt-6-astra", Some(1_024)),
+            ("openai.gpt-6.3-astra", None),
+            ("us-gov.openai.gpt-5.4", None),
+            ("gpt-6.2-cyber", Some(1_024)),
+            ("gpt-6-rosalind", Some(1_024)),
+            ("gpt-5.5-pro", None),
             ("claude-sonnet", None),
         ];
         let mut wrong = Vec::new();
