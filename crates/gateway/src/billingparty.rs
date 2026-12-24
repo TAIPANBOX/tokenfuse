@@ -411,6 +411,7 @@ mod tests {
             ("openai.gpt-oss-120b-1:0", OPENAI),
             ("amazon.nova-2-lite-v1:0", "Amazon"),
             ("eu.amazon.nova-2-lite-v1:0", "Amazon"),
+            ("in.amazon.nova-2-lite-v1:0", "Amazon"),
             ("global.anthropic.claude-fable-5-2", ANTHROPIC),
             ("anthropic.claude-haiku-5-5", ANTHROPIC),
             ("us.meta.llama4-maverick-17b-instruct-v1:0", "Meta"),

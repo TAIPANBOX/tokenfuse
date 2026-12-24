@@ -455,6 +455,10 @@ mod tests {
                 "anthropic.claude-haiku-4-5",
                 "eu.anthropic.claude-haiku-4-5",
             ),
+            (
+                "anthropic.claude-sonnet-5-6",
+                "in.anthropic.claude-sonnet-5-6",
+            ),
         ] {
             assert!(
                 names_the_same_model(requested, answered),

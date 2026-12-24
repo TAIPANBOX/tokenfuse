@@ -1908,6 +1908,9 @@ mod tests {
     const FABLE_5_2: Rates = (8_000_000, 40_000_000, 200_000, 10_000_000, 16_000_000);
     const FABLE_5_1: Rates = (10_000_000, 50_000_000, 250_000, 12_500_000, 20_000_000);
     const FABLE_5: Rates = (10_000_000, 50_000_000, 1_000_000, 12_500_000, 20_000_000);
+    // Opus 5.6 and Sonnet 5.6, read 2026-12-24 (cache hits 0.05x input).
+    const OPUS_5_6: Rates = (4_000_000, 20_000_000, 200_000, 5_000_000, 8_000_000);
+    const SONNET_5_6: Rates = (2_000_000, 10_000_000, 100_000, 2_500_000, 4_000_000);
     const OPUS_5_5: Rates = (4_000_000, 20_000_000, 200_000, 5_000_000, 8_000_000);
     const OPUS_5: Rates = (5_000_000, 25_000_000, 500_000, 6_250_000, 10_000_000);
     const SONNET_5_5: Rates = (2_000_000, 10_000_000, 100_000, 2_500_000, 4_000_000);
@@ -1920,6 +1923,8 @@ mod tests {
     const FABLE_5_2_R: Rates = (8_800_000, 44_000_000, 220_000, 11_000_000, 17_600_000);
     const FABLE_5_1_R: Rates = (11_000_000, 55_000_000, 275_000, 13_750_000, 22_000_000);
     const FABLE_5_R: Rates = (11_000_000, 55_000_000, 1_100_000, 13_750_000, 22_000_000);
+    const OPUS_5_6_R: Rates = (4_400_000, 22_000_000, 220_000, 5_500_000, 8_800_000);
+    const SONNET_5_6_R: Rates = (2_200_000, 11_000_000, 110_000, 2_750_000, 4_400_000);
     const OPUS_5_5_R: Rates = (4_400_000, 22_000_000, 220_000, 5_500_000, 8_800_000);
     const OPUS_5_R: Rates = (5_500_000, 27_500_000, 550_000, 6_875_000, 11_000_000);
     const SONNET_5_5_R: Rates = (2_200_000, 11_000_000, 110_000, 2_750_000, 4_400_000);
@@ -2051,6 +2056,21 @@ mod tests {
             ("anthropic/claude-opus-4.7", OPUS_5),
             ("anthropic/claude-opus-4.6", OPUS_5),
             ("anthropic/claude-opus-4.5", OPUS_5),
+            // Read 2026-12-24: Opus 5.6 and Sonnet 5.6. Bedrock's model cards
+            // list a global and a us profile for both, and an in (India)
+            // profile for Sonnet 5.6; its price file for ap-south-1 states the
+            // same 2.20 / 11.00 as us-east-1.
+            ("claude-opus-5-6", OPUS_5_6),
+            ("anthropic/claude-opus-5.6", OPUS_5_6),
+            ("global.anthropic.claude-opus-5-6", OPUS_5_6),
+            ("us.anthropic.claude-opus-5-6", OPUS_5_6_R),
+            ("anthropic.claude-opus-5-6", OPUS_5_6_R),
+            ("claude-sonnet-5-6", SONNET_5_6),
+            ("anthropic/claude-sonnet-5.6", SONNET_5_6),
+            ("global.anthropic.claude-sonnet-5-6", SONNET_5_6),
+            ("us.anthropic.claude-sonnet-5-6", SONNET_5_6_R),
+            ("in.anthropic.claude-sonnet-5-6", SONNET_5_6_R),
+            ("anthropic.claude-sonnet-5-6", SONNET_5_6_R),
         ]
     }
 
@@ -3163,6 +3183,7 @@ mod tests {
             ("claude-opus-5-5", "anthropic"),
             ("claude-sonnet-4-5@20250929", "google-cloud-claude"),
             ("eu.anthropic.claude-sonnet-5-5", "bedrock"),
+            ("in.anthropic.claude-sonnet-5-6", "bedrock"),
             ("openai.gpt-oss-120b", "bedrock"),
             ("anthropic/claude-opus-5.5", "openrouter-anthropic"),
             ("openai/gpt-4o", "openrouter-openai"),
@@ -3303,19 +3324,19 @@ mod tests {
                 "claude-opus-4-5",
                 d(2027, 1, 22),
                 None,
-                Some("claude-opus-5-5"),
+                Some("claude-opus-5-6"),
             ),
             (
                 "claude-sonnet-4-5-20250929",
                 d(2026, 11, 30),
                 None,
-                Some("claude-sonnet-5-5"),
+                Some("claude-sonnet-5-6"),
             ),
             (
                 "claude-sonnet-4-5",
                 d(2026, 11, 30),
                 None,
-                Some("claude-sonnet-5-5"),
+                Some("claude-sonnet-5-6"),
             ),
             ("claude-opus-4-5@20251101", d(2027, 1, 22), None, None),
             (
@@ -3790,6 +3811,11 @@ mod tests {
         let book = default_price_book();
         let want: Vec<(&str, Option<u32>)> = vec![
             ("claude-fable-5-2", Some(512)),
+            ("claude-opus-5-6", Some(512)),
+            ("claude-sonnet-5-6", Some(512)),
+            ("us.anthropic.claude-opus-5-6", Some(512)),
+            ("in.anthropic.claude-sonnet-5-6", Some(512)),
+            ("anthropic/claude-opus-5.6", Some(512)),
             ("global.anthropic.claude-sonnet-5-5", Some(512)),
             ("claude-haiku-5-5", Some(512)),
             ("claude-opus-4-8", Some(1_024)),
