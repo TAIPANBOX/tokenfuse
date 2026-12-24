@@ -149,16 +149,22 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether this provider signs each call under a session of the run that made it.
+    fn signs_per_run(&self) -> bool {
+        false
+    }
+
     /// [`Provider::send_at`] on behalf of `agent_id`. The default ignores the agent; a
     /// provider that [`signs_per_agent`](Provider::signs_per_agent) signs under its role session.
     async fn send_at_as(
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
-        let _ = agent_id;
+        let _ = (agent_id, run_id);
         self.send_at(path, headers, body).await
     }
 }
@@ -1299,6 +1305,12 @@ impl Provider for HttpProvider {
         self.role_per_agent.is_some()
     }
 
+    fn signs_per_run(&self) -> bool {
+        self.role_per_agent
+            .as_ref()
+            .is_some_and(|r| r.signs_per_run())
+    }
+
     async fn send(
         &self,
         headers: HeaderMap,
@@ -1344,6 +1356,7 @@ impl Provider for HttpProvider {
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
@@ -1362,10 +1375,17 @@ impl Provider for HttpProvider {
                     .to_string(),
             ));
         }
-        let session = crate::awsauth::session_name(agent_id);
-        let creds = role
-            .credentials_for(&session)
-            .await
+        // One way or the other, never one after the other: a run session STS
+        // will not give is not replaced by a shared one.
+        let (session, creds) = if role.signs_per_run() {
+            let creds = role.credentials_for_run(agent_id, run_id).await;
+            (run_id.to_string(), creds)
+        } else {
+            let session = crate::awsauth::session_name(agent_id);
+            let creds = role.credentials_for(&session).await;
+            (session, creds)
+        };
+        let creds = creds
             .map_err(|e| ProviderError::NotSent(format!("no role session for {session}: {e}")))?;
         let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
         self.dispatch(&url, headers, body, true, Some((role.as_ref(), &creds)))

@@ -43,6 +43,9 @@ const ROLE_ONLY_VARS: &[&str] = &[
     SESSION_SECONDS_VAR,
 ];
 
+/// How long a refusal by STS is answered from memory: a misconfigured role
+/// must not turn every call into an STS call.
+const REFUSAL_HOLD_SECS: u64 = 5;
 /// The most role sessions held at once; past it the one that ends soonest goes.
 pub const CACHE_CAP: usize = 4096;
 /// A held session is not used in its last minute.
@@ -272,6 +275,161 @@ pub fn valid_session_name(s: &str) -> bool {
     (2..=SESSION_NAME_MAX).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_-".contains(&b))
+}
+
+// ---------------------------------------------------------------------------
+// Session identity
+// ---------------------------------------------------------------------------
+
+/// An environment value as text; a value that is not UTF-8 is still a value.
+pub fn env_text(v: Option<std::ffi::OsString>) -> Option<String> {
+    v.map(|v| v.to_string_lossy().into_owned())
+}
+
+/// Whose identity a call carries to AWS.
+pub const SESSION_IDENTITY_VAR: &str = "TOKENFUSE_CONVERSE_SESSION_IDENTITY";
+/// `on` makes the gateway write `requestMetadata` itself.
+pub const REQUEST_METADATA_VAR: &str = "TOKENFUSE_CONVERSE_REQUEST_METADATA";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionIdentity {
+    Shared,
+    Agent,
+    Run,
+}
+
+impl SessionIdentity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionIdentity::Shared => "shared",
+            SessionIdentity::Agent => "agent",
+            SessionIdentity::Run => "run",
+        }
+    }
+}
+
+/// The mode in effect, from the setting and from whether the door signs per
+/// agent (`TOKENFUSE_CONVERSE_AUTH`). Unset keeps what that setting does; a
+/// value that setting cannot honour, or an unknown one, is refused.
+pub fn session_identity_from(
+    value: Option<&str>,
+    wire_is_converse: bool,
+    signs_per_agent: bool,
+) -> Result<SessionIdentity, String> {
+    let by_auth = if signs_per_agent {
+        SessionIdentity::Agent
+    } else {
+        SessionIdentity::Shared
+    };
+    let Some(value) = value else {
+        return Ok(by_auth);
+    };
+    if !wire_is_converse {
+        return Err(format!(
+            "{SESSION_IDENTITY_VAR} is read only with TOKENFUSE_WIRE=converse"
+        ));
+    }
+    let asked = match value {
+        "shared" => SessionIdentity::Shared,
+        "agent" => SessionIdentity::Agent,
+        "run" => SessionIdentity::Run,
+        other => {
+            return Err(format!(
+                "{SESSION_IDENTITY_VAR}={other:?} is not shared, agent or run"
+            ))
+        }
+    };
+    if (asked == SessionIdentity::Shared) == signs_per_agent {
+        return Err(format!(
+            "{SESSION_IDENTITY_VAR}={value} does not fit {AUTH_VAR}: shared needs a door \
+             that does not sign per agent, agent and run need {AUTH_VAR}=assume-role-per-agent"
+        ));
+    }
+    Ok(asked)
+}
+
+/// Whether the gateway writes `requestMetadata`: `on`, `off` or unset.
+pub fn request_metadata_from(value: Option<&str>, wire_is_converse: bool) -> Result<bool, String> {
+    match value {
+        None | Some("off") => Ok(false),
+        Some("on") if wire_is_converse => Ok(true),
+        Some("on") => Err(format!(
+            "{REQUEST_METADATA_VAR} is read only with TOKENFUSE_WIRE=converse"
+        )),
+        Some(other) => Err(format!("{REQUEST_METADATA_VAR}={other:?} is not on or off")),
+    }
+}
+
+/// `RoleSessionName` (the run id) and `SourceIdentity` (the last part of the
+/// agent id) of a run's session. A name STS would not take is refused with
+/// the reason, never cut or rewritten: two runs must not share a name.
+pub fn run_identity(agent_id: &str, run_id: &str) -> Result<(String, String), &'static str> {
+    if !valid_session_name(run_id) {
+        return Err(
+            "this door names the AWS role session for the run, and the run id is not a name \
+             STS accepts: 2 to 64 of A-Z a-z 0-9 and + = , . @ _ -",
+        );
+    }
+    let source = agent_id
+        .strip_prefix("agent://")
+        .and_then(|rest| rest.rsplit_once('/'))
+        .map(|(_, last)| last)
+        .filter(|last| valid_session_name(last))
+        .ok_or(
+            "this door sends the last part of the agent id as the AWS source identity, and \
+             the agent id has none STS accepts: 2 to 64 of A-Z a-z 0-9 and + = , . @ _ -",
+        )?;
+    Ok((run_id.to_string(), source.to_string()))
+}
+
+/// Whether Bedrock takes `v` as a `requestMetadata` value.
+fn metadata_fits(v: &str) -> bool {
+    v.len() <= 256
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" \t\n\r:_@$#=/+,-.".contains(&b))
+}
+
+/// The body with `requestMetadata` written by the gateway alone: whatever the
+/// caller put there is dropped, so nothing of its own reaches AWS's invocation
+/// log. A value Bedrock would not take is left out, never cut or rewritten; the
+/// count of those is returned. An empty value is one the gateway does not know.
+pub fn gateway_request_metadata(
+    body: &[u8],
+    agent_id: &str,
+    run_id: &str,
+    step: u32,
+    team: &str,
+) -> Result<(Vec<u8>, u64), String> {
+    let mut v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| "the body is not a JSON object".to_string())?;
+    let step = step.to_string();
+    let mut meta = serde_json::Map::new();
+    let mut omitted = 0;
+    for (key, value) in [
+        ("agent", agent_id),
+        ("run", run_id),
+        ("step", step.as_str()),
+        ("team", team),
+    ] {
+        if value.is_empty() {
+            continue;
+        }
+        if metadata_fits(value) {
+            meta.insert(key.to_string(), value.into());
+        } else {
+            omitted += 1;
+        }
+    }
+    if meta.is_empty() {
+        obj.remove("requestMetadata");
+    } else {
+        obj.insert("requestMetadata".to_string(), meta.into());
+    }
+    let out = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    Ok((out, omitted))
 }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +831,11 @@ pub struct RolePerAgent {
     cfg: RoleConfig,
     client: reqwest::Client,
     held: std::sync::Mutex<HashMap<String, Held>>,
+    /// One AssumeRole per session at a time.
+    flights: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// STS's refusals, held for [`REFUSAL_HOLD_SECS`]: until when, and why.
+    refused: std::sync::Mutex<HashMap<String, (u64, String)>>,
+    per_run: bool,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -699,8 +862,22 @@ impl RolePerAgent {
             cfg,
             client,
             held: std::sync::Mutex::new(HashMap::new()),
+            flights: std::sync::Mutex::new(HashMap::new()),
+            refused: std::sync::Mutex::new(HashMap::new()),
+            per_run: false,
             now: Arc::new(wall_clock),
         }
+    }
+
+    /// Sessions are one per agent and run, named for the run.
+    pub fn with_run_sessions(mut self) -> RolePerAgent {
+        self.per_run = true;
+        self
+    }
+
+    /// Whether sessions are one per agent and run.
+    pub fn signs_per_run(&self) -> bool {
+        self.per_run
     }
 
     /// The clock, in Unix seconds, for tests.
@@ -726,16 +903,66 @@ impl RolePerAgent {
         self.held.lock().expect("not poisoned").len()
     }
 
+    /// The session held for `key`, if it has more than the margin left.
+    fn cached(&self, key: &str) -> Option<Credentials> {
+        let now = self.now();
+        self.held
+            .lock()
+            .expect("not poisoned")
+            .get(key)
+            .filter(|h| h.until > now.saturating_add(REFRESH_MARGIN_SECS))
+            .map(|h| h.creds.clone())
+    }
+
     /// The credentials of `session`'s role session: held until a minute before
     /// it ends, asked of STS otherwise. An error names no credential.
     pub async fn credentials_for(&self, session: &str) -> Result<Credentials, String> {
+        self.assume(session, session, None).await
+    }
+
+    /// The credentials of the session of `agent_id`'s run `run_id`, carrying the
+    /// agent's source identity. Held under the run AND the agent, so it is
+    /// served to no other run and no other agent.
+    pub async fn credentials_for_run(
+        &self,
+        agent_id: &str,
+        run_id: &str,
+    ) -> Result<Credentials, String> {
+        let (session, source) = run_identity(agent_id, run_id)?;
+        // A valid session name has no newline: the key splits one way only, and
+        // is never an agent session's.
+        let key = format!("{run_id}\n{agent_id}");
+        self.assume(&key, &session, Some(&source)).await
+    }
+
+    async fn assume(
+        &self,
+        key: &str,
+        session: &str,
+        source: Option<&str>,
+    ) -> Result<Credentials, String> {
         if !valid_session_name(session) {
             return Err("the session name is not one STS accepts".to_string());
         }
+        if let Some(creds) = self.cached(key) {
+            return Ok(creds);
+        }
+        let flight = {
+            let mut flights = self.flights.lock().expect("not poisoned");
+            if flights.len() >= CACHE_CAP {
+                flights.retain(|_, f| Arc::strong_count(f) > 1);
+            }
+            flights.entry(key.to_string()).or_default().clone()
+        };
+        let _turn = flight.lock().await;
+        // Whoever had the turn before may have answered this call too.
+        if let Some(creds) = self.cached(key) {
+            return Ok(creds);
+        }
         let now = self.now();
-        if let Some(h) = self.held.lock().expect("not poisoned").get(session) {
-            if h.until > now.saturating_add(REFRESH_MARGIN_SECS) {
-                return Ok(h.creds.clone());
+        if let Some((until, why)) = self.refused.lock().expect("not poisoned").get(key) {
+            if now < *until {
+                return Err(why.clone());
             }
         }
         let base = read_credentials_file(&self.cfg.credentials_file)
@@ -746,6 +973,10 @@ impl RolePerAgent {
             uri_encode(&self.cfg.role_arn, false),
             uri_encode(session, false),
         );
+        let form = match source {
+            Some(source) => format!("{form}&SourceIdentity={}", uri_encode(source, false)),
+            None => form,
+        };
         let url = reqwest::Url::parse(&format!("{}/", self.cfg.sts_endpoint))
             .map_err(|e| format!("the STS endpoint is not a URL: {e}"))?;
         let content_type = "application/x-www-form-urlencoded; charset=utf-8";
@@ -787,14 +1018,26 @@ impl RolePerAgent {
         }
         let text = String::from_utf8_lossy(&body);
         if status != 200 {
-            return Err(format!(
+            let why = format!(
                 "STS refused AssumeRole with {status} ({})",
                 sts_error_code(&text)
-            ));
+            );
+            let mut refused = self.refused.lock().expect("not poisoned");
+            if refused.len() >= CACHE_CAP {
+                refused.retain(|_, (until, _)| now < *until);
+                if refused.len() >= CACHE_CAP {
+                    refused.clear();
+                }
+            }
+            refused.insert(
+                key.to_string(),
+                (now.saturating_add(REFUSAL_HOLD_SECS), why.clone()),
+            );
+            return Err(why);
         }
         let creds = parse_assume_role_response(&text)?;
         let mut held = self.held.lock().expect("not poisoned");
-        if held.len() >= CACHE_CAP && !held.contains_key(session) {
+        if held.len() >= CACHE_CAP && !held.contains_key(key) {
             held.retain(|_, h| h.until > now);
             if held.len() >= CACHE_CAP {
                 if let Some(first) = held
@@ -806,8 +1049,10 @@ impl RolePerAgent {
                 }
             }
         }
+        // STS grants exactly the `DurationSeconds` asked or refuses, so the
+        // setting is when these credentials end.
         held.insert(
-            session.to_string(),
+            key.to_string(),
             Held {
                 creds: creds.clone(),
                 until: now.saturating_add(self.cfg.session_seconds),

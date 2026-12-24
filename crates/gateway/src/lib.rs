@@ -29,6 +29,7 @@ pub mod eventstream;
 pub mod firewall;
 pub mod firewallcli;
 pub mod focusexport;
+pub mod guardrail;
 pub mod identitymap;
 pub mod keysfeed;
 pub mod keysreport;

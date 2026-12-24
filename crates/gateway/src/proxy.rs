@@ -560,6 +560,7 @@ pub async fn converse_door(
         extra_scan_text: Vec::new(),
         relay: Vec::new(),
         upstream_status: None,
+        guardrail: None,
     };
     handle_with(Wire::Converse, st, headers, body, Some(call)).await
 }
@@ -609,6 +610,8 @@ pub(crate) struct ConverseCall {
     relay: Vec<(String, String)>,
     /// The status Bedrock answered with, when it was reached.
     upstream_status: Option<u16>,
+    /// The operator's guardrail on this call, when one is set.
+    guardrail: Option<std::sync::Arc<crate::guardrail::Meter>>,
 }
 
 /// The two refusals axum makes before the door runs (a method the route does
@@ -699,7 +702,17 @@ fn converse_admit(
             || st.firewall.mode != FirewallMode::Off,
         default_max_tokens: st.converse.default_max_tokens,
     };
-    let checked = crate::converse::check_request(body, &rules)?;
+    let guardrail = st.converse.guardrail.as_deref();
+    let (checked, wants_trace) = crate::converse::check_request_guarded(
+        body,
+        &rules,
+        guardrail,
+        call.route.operation == crate::converse::Operation::ConverseStream,
+    )?;
+    call.guardrail = guardrail.map(|g| {
+        let reserve = g.reservation(&checked.request, checked.max_tokens);
+        crate::guardrail::Meter::new(reserve, !wants_trace)
+    });
     *body = Bytes::from(checked.body);
     call.max_tokens_added = checked.max_tokens_added;
     if let Some(n) = checked.max_tokens_added {
@@ -1969,6 +1982,10 @@ async fn handle_call(
         &run_id,
         chain_on_record,
     );
+    // The guardrail's charge is reserved with the tokens, in the same budget
+    // and the same unit cap, before anything is sent.
+    let meter = conv.as_ref().and_then(|c| c.guardrail.clone());
+    let estimate = estimate.saturating_add(meter.as_ref().map_or(Microusd::ZERO, |m| m.reserve()));
 
     // `open_run` above just committed (the in-process ledger applies
     // synchronously; the raft ledger's write returned only after a majority
@@ -2427,6 +2444,37 @@ async fn handle_call(
         });
     }
 
+    // Invariant 167: a door that signs each call under the calling agent's role
+    // session bills AWS as that agent, so the agent must be one the credential
+    // vouches for: an agent token's subject, or an agent a client key's own
+    // identity-map entry names under strict enforce. An agent id that is only
+    // a header, or a call that names none, is refused here, before anything
+    // is reserved, the team's month included: the unit reserve below has no guard
+    // to give it back until the `SettleGuard` further down owns it.
+    if conv.is_some() && st.provider.signs_per_agent() {
+        if let Some(refusal) = per_agent_refusal(
+            &agent_id,
+            caller.agent.is_some(),
+            identity_strict,
+            st.identity
+                .key_binding(&key_id)
+                .is_some_and(|b| !b.agents.is_empty()),
+        ) {
+            return converse_error_response(&crate::converse::ConverseError::access_denied(
+                refusal,
+            ));
+        }
+        // A session per run is named for the run and the agent. A name STS would
+        // not take is refused here, before anything is reserved.
+        if st.provider.signs_per_run() {
+            if let Err(reason) = crate::awsauth::run_identity(&agent_id, &run_id) {
+                return converse_error_response(&crate::converse::ConverseError::access_denied(
+                    reason,
+                ));
+            }
+        }
+    }
+
     // Unit budget gate (docs/20): the resolved unit's monthly cap, checked
     // BEFORE the run-level reserve so a unit-capped call never holds a run
     // reservation it is about to lose. Enforce blocks (402 with the UNIT's
@@ -2495,27 +2543,6 @@ async fn handle_call(
         }
     };
 
-    // Invariant 167: a door that signs each call under the calling agent's role
-    // session bills AWS as that agent, so the agent must be one the credential
-    // vouches for: an agent token's subject, or an agent a client key's own
-    // identity-map entry names under strict enforce. An agent id that is only
-    // a header, or a call that names none, is refused here, before anything
-    // is reserved.
-    if conv.is_some() && st.provider.signs_per_agent() {
-        if let Some(refusal) = per_agent_refusal(
-            &agent_id,
-            caller.agent.is_some(),
-            identity_strict,
-            st.identity
-                .key_binding(&key_id)
-                .is_some_and(|b| !b.agents.is_empty()),
-        ) {
-            return converse_error_response(&crate::converse::ConverseError::access_denied(
-                refusal,
-            ));
-        }
-    }
-
     // Invariant 50: one guard owns this call's reservations from here (the
     // unit half is held, or would have been) to its terminal transition, and
     // decides on `Drop` what each outcome is charged, rather than whoever
@@ -2562,6 +2589,7 @@ async fn handle_call(
         admitted_at,
         crate::estimate::estimate_usage(body.len(), parsed.max_tokens, parsed.completions),
     )
+    .metered(meter)
     .reporting_retained_to(&st.events, &on_behalf_of_chain, delegation_proof.as_ref());
 
     // Budget gate: enforce uses the atomic checked reserve; shadow/warn record
@@ -2897,8 +2925,34 @@ async fn handle_call(
     // agent and its unit in `requestMetadata`, which Bedrock writes to its
     // invocation log. The gateway's word replaces a caller's for these two keys.
     let per_agent = conv.is_some() && st.provider.signs_per_agent();
-    if per_agent {
-        match crate::awsauth::with_request_metadata(&body, &agent_id, &unit) {
+    let session_run = guard.run_id().to_string();
+    // With the gateway's own requestMetadata on, it is the whole of it, on
+    // every Converse call, however the call is signed.
+    let own_metadata = conv.is_some() && st.converse.request_metadata;
+    if per_agent || own_metadata {
+        let tagged = if own_metadata {
+            crate::awsauth::gateway_request_metadata(
+                &body,
+                &agent_id,
+                &session_run,
+                guard.step(),
+                &unit,
+            )
+            .map(|(tagged, omitted)| {
+                if omitted > 0 {
+                    let total = st.keystats.record_omitted_metadata(omitted);
+                    tracing::warn!(
+                        omitted,
+                        total,
+                        "requestMetadata values left out: Bedrock would not take them"
+                    );
+                }
+                tagged
+            })
+        } else {
+            crate::awsauth::with_request_metadata(&body, &agent_id, &unit)
+        };
+        match tagged {
             Ok(tagged) => body = Bytes::from(tagged),
             Err(e) => {
                 // `guard` drops on this return: NotDispatched releases both halves.
@@ -2913,7 +2967,7 @@ async fn handle_call(
             let path = crate::converse::upstream_path(call.route.operation, &parsed.model);
             if per_agent {
                 st.provider
-                    .send_at_as(&path, &agent_id, headers, body)
+                    .send_at_as(&path, &agent_id, &session_run, headers, body)
                     .await
             } else {
                 st.provider.send_at(&path, headers, body).await
@@ -3340,6 +3394,8 @@ fn stream_managed(
     // stream below.
     let run_id = guard.run_id().to_string();
     let step = guard.step();
+    // Only an answer carries a guardrail trace; a refusal's body is relayed as it is.
+    let meter = guard.meter().filter(|_| status.is_success());
     // And what an event needs, for the same reason and one line further: the
     // stream that may fail outlives this function entirely.
     let ev_events = std::sync::Arc::clone(&st.events);
@@ -3408,6 +3464,13 @@ fn stream_managed(
                     Err(e)?
                 }
             };
+            let chunk = match &meter {
+                Some(m) => Bytes::from(m.read_frames(&chunk)),
+                None => chunk,
+            };
+            if chunk.is_empty() {
+                continue;
+            }
             match hold.as_mut() {
                 Some(h) => {
                     let now = h.push(&chunk);
@@ -3615,6 +3678,20 @@ async fn buffered_managed(
         }
     };
 
+    // The guardrail's trace is read before the settlement that prices it, and
+    // is not relayed to a caller who did not ask for it.
+    let mut unreadable_trace = false;
+    let bytes = match guard.meter().filter(|_| status.is_success()) {
+        Some(m) => match m.read_answer(&bytes) {
+            Some(relayed) => relayed,
+            None => {
+                unreadable_trace = true;
+                Vec::new()
+            }
+        },
+        None => bytes,
+    };
+
     // One settle site for both paths (invariant 38, invariant 50): the guard
     // prices the slot through `settle_amount` with the estimate as the
     // fallback on a 2xx and zero on a refusal, settles the run and the
@@ -3651,6 +3728,15 @@ async fn buffered_managed(
         .await
         .map(|s| s.spent)
         .unwrap_or(actual);
+
+    if unreadable_trace {
+        let answer = upstream_error(ProviderError::Upstream(
+            "the upstream's answer is not one JSON object, so its guardrail trace cannot be \
+             withheld"
+                .to_string(),
+        ));
+        return with_price(answer, actual, spent, price_basis(st, model));
+    }
 
     // Agent firewall: judge the model's requested tool calls against the run's
     // accumulated taint. Enforce → 403; shadow/warn → header note. The same
@@ -13176,6 +13262,7 @@ mod converse_finish_tests {
             extra_scan_text: Vec::new(),
             relay: Vec::new(),
             upstream_status: None,
+            guardrail: None,
         }
     }
 

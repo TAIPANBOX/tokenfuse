@@ -191,3 +191,113 @@ Feature: The Bedrock Converse door, a third front on one gateway
   Scenario: An unsafe Converse configuration does not start
     Given TOKENFUSE_WIRE=converse with no upstream, no key file, an upstream that is not an origin or not https, or an unreadable default maxTokens
     Then the gateway exits with status 2 before it listens, and a configuration that names everything starts
+
+  # @test:the_operator_guardrail_is_written_into_every_converse_and_stream_call
+  # @test:the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version
+  Scenario: The operator's guardrail is on every call
+    Given a guardrail set by id and published version
+    When agents call Converse and ConverseStream
+    Then each forwarded request names that guardrail with its trace on, and a setting that is not an id and a number does not start
+
+  # @test:a_callers_own_guardrail_pair_must_match_the_operators
+  # @test:guard_content_is_refused_with_a_guardrail_on_unless_the_operator_allows_it
+  Scenario: A caller cannot change or narrow the guardrail
+    Given the operator's guardrail
+    When a caller names another pair, or wraps part of its request in guardContent without the operator's leave
+    Then the call is refused and nothing reaches Bedrock
+
+  # @test:the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit
+  # @test:the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters
+  Scenario: The guardrail is paid for in advance
+    Given a budget the tokens fit and the guardrail does not
+    When the agent calls
+    Then it is stopped before Bedrock, because the guardrail's text units are reserved too
+
+  # @test:an_answered_call_settles_tokens_and_guardrail_units_from_the_trace
+  # @test:a_blocked_input_costs_only_the_guardrail_and_has_its_own_row
+  # @test:a_bedrock_refusal_charges_no_guardrail
+  Scenario: The guardrail has its own cost row
+    Given a call the guardrail judged
+    When the answer comes back, or the input is stopped and no token is billed
+    Then the units the trace reports are charged in the same budget as a row of their own
+
+  # @test:a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation
+  # @test:a_stream_the_caller_never_finishes_reading_charges_the_guardrail_reservation
+  Scenario: A report that cannot be read is never free
+    Given an answer with no trace, a damaged one, or a stream that ends early
+    When the call settles
+    Then the reservation is charged and the row says it is estimated
+
+  # @test:the_trace_reaches_only_a_caller_who_asked_for_it
+  # @test:a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows
+  # @test:raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on
+  # @test:an_answer_whose_trace_cannot_be_removed_is_not_relayed
+  Scenario: The trace stays with the gateway
+    Given a trace that carries matched values and model output
+    When the operator has not allowed callers the trace, or the caller did not ask
+    Then it is removed from the answer, and an answer it cannot be removed from is not relayed
+
+  # @test:each_run_has_its_own_session_named_for_the_run_and_its_source_identity
+  # @test:a_run_session_is_never_served_to_another_agent
+  Scenario: A session of the run's own, when the operator asks for one
+    Given TOKENFUSE_CONVERSE_SESSION_IDENTITY=run
+    When two runs of an agent call the door
+    Then each is signed under a session named for its run, carrying the agent as source identity
+
+  # @test:a_name_sts_would_not_take_is_refused_and_never_cut
+  # @test:a_run_session_sts_refuses_never_falls_back_to_a_shared_one
+  # @test:the_session_identity_setting_refuses_what_it_cannot_honour
+  Scenario: An identity that cannot be given is refused
+    Given a name STS would not take, a role STS refuses, or a setting that does not fit
+    When the call arrives or the gateway starts
+    Then it is refused with the reason, and no other identity is used in its place
+
+  # @test:the_gateways_request_metadata_is_all_there_is_and_the_callers_is_dropped
+  # @test:a_metadata_value_bedrock_would_not_take_is_left_out_and_counted
+  Scenario: The gateway writes requestMetadata itself
+    Given TOKENFUSE_CONVERSE_REQUEST_METADATA=on
+    When a caller sends requestMetadata of its own
+    Then AWS receives only the gateway's keys, and a value that does not fit is left out and counted
+
+  # @test:a_refused_call_leaves_nothing_on_the_unit
+  Scenario: A call refused for its identity holds none of the team's budget
+    Given a unit with a monthly budget
+    When a call is refused because no identity can be given to it
+    Then nothing of it is reserved on the unit
+
+  # @test:an_answer_stopped_on_the_way_out_is_charged_for_its_tokens
+  # @test:zero_token_usage_without_an_intervention_is_not_free
+  Scenario: Only a stopped input is free of tokens
+    Given an answer the guardrail stopped after the model wrote it, or one that reports no tokens with no intervention
+    When the call settles
+    Then the tokens are charged, and a stopped answer is told apart in the trace
+
+  # @test:a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type
+  # @test:a_metadata_frame_that_cannot_be_read_is_not_relayed
+  # @test:a_second_trace_in_a_stream_is_added_to_the_first
+  # @test:a_damaged_stream_with_a_guardrail_on_ends_as_a_broken_connection
+  Scenario: A stream is relayed only as far as it can be read
+    Given a stream with a guardrail on
+    When a frame carries a trace, repeats it, or cannot be read
+    Then no trace is relayed, every trace is charged, and a damaged stream ends as a broken connection
+
+  # @test:a_guardrail_setting_that_is_not_text_refuses_to_start
+  # @test:the_guardrail_prices_say_the_day_they_were_read
+  Scenario: A guardrail setting nobody can read switches nothing off
+    Given a guardrail setting that is not UTF-8
+    When the gateway starts
+    Then it refuses to start
+
+  # @test:a_guardrail_row_counts_no_call_in_any_rollup
+  # @test:a_guardrail_row_is_settled_unless_its_figure_is_the_reservation
+  Scenario: A guardrail's charge is spend and never a second call
+    Given a call with its guardrail rows in the control plane and the export
+    When the rollups and the export are read
+    Then the call counts once and the charge is in the spend
+
+  # @test:first_calls_of_one_run_made_together_ask_sts_once
+  # @test:a_refusal_by_sts_is_held_for_a_few_seconds
+  Scenario: STS is not asked more than it must be
+    Given a role that STS grants or refuses
+    When calls of one run arrive together, or again right after a refusal
+    Then STS is asked once
