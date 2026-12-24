@@ -1478,6 +1478,31 @@
       },
       {
         "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-fable-5-2-fast",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
           "note": "an illustrative row that names no platform: no vendor page answers for it",
           "source": null
         },
@@ -1583,6 +1608,31 @@
           }
         },
         "model": "claude-haiku-5-5",
+        "platform": "anthropic",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+          }
+        },
+        "model": "claude-mythos-5-2-fast",
         "platform": "anthropic",
         "schedule": {
           "note": null,
@@ -6174,6 +6224,31 @@
             "url": "https://openrouter.ai/api/v1/models"
           }
         },
+        "model": "openai/gpt-5.2-pro:batch",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
         "model": "openai/gpt-5.4",
         "platform": "openrouter-openai",
         "schedule": {
@@ -6249,6 +6324,31 @@
             "url": "https://openrouter.ai/api/v1/models"
           }
         },
+        "model": "openai/gpt-5.4-pro:batch",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
         "model": "openai/gpt-5.5",
         "platform": "openrouter-openai",
         "schedule": {
@@ -6275,6 +6375,31 @@
           }
         },
         "model": "openai/gpt-5.5-pro",
+        "platform": "openrouter-openai",
+        "schedule": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        }
+      },
+      {
+        "cache_floor": {
+          "note": "OpenAI states no number for models before GPT-5.6: the minimum varies by request settings",
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+          }
+        },
+        "lifecycle": {
+          "note": null,
+          "source": {
+            "read": "2026-12-24",
+            "url": "https://openrouter.ai/api/v1/models"
+          }
+        },
+        "model": "openai/gpt-5.5-pro:batch",
         "platform": "openrouter-openai",
         "schedule": {
           "note": null,
@@ -7958,6 +8083,10 @@
         "model": "claude-fable-5-2"
       },
       {
+        "min_prompt_tokens": 512,
+        "model": "claude-fable-5-2-fast"
+      },
+      {
         "min_prompt_tokens": null,
         "model": "claude-haiku"
       },
@@ -7976,6 +8105,10 @@
       {
         "min_prompt_tokens": 512,
         "model": "claude-haiku-5-5"
+      },
+      {
+        "min_prompt_tokens": 512,
+        "model": "claude-mythos-5-2-fast"
       },
       {
         "min_prompt_tokens": 4096,
@@ -8707,6 +8840,10 @@
       },
       {
         "min_prompt_tokens": null,
+        "model": "openai/gpt-5.2-pro:batch"
+      },
+      {
+        "min_prompt_tokens": null,
         "model": "openai/gpt-5.4"
       },
       {
@@ -8719,11 +8856,19 @@
       },
       {
         "min_prompt_tokens": null,
+        "model": "openai/gpt-5.4-pro:batch"
+      },
+      {
+        "min_prompt_tokens": null,
         "model": "openai/gpt-5.5"
       },
       {
         "min_prompt_tokens": null,
         "model": "openai/gpt-5.5-pro"
+      },
+      {
+        "min_prompt_tokens": null,
+        "model": "openai/gpt-5.5-pro:batch"
       },
       {
         "min_prompt_tokens": 1024,
@@ -9381,6 +9526,14 @@
       },
       {
         "after": null,
+        "model": "claude-fable-5-2-fast",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
         "model": "claude-haiku",
         "replacement": null,
         "retires_on": null,
@@ -9414,6 +9567,14 @@
       {
         "after": null,
         "model": "claude-haiku-5-5",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "claude-mythos-5-2-fast",
         "replacement": null,
         "retires_on": null,
         "served_by": null,
@@ -10877,6 +11038,14 @@
       },
       {
         "after": null,
+        "model": "openai/gpt-5.2-pro:batch",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
         "model": "openai/gpt-5.4",
         "replacement": null,
         "retires_on": null,
@@ -10901,6 +11070,14 @@
       },
       {
         "after": null,
+        "model": "openai/gpt-5.4-pro:batch",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
         "model": "openai/gpt-5.5",
         "replacement": null,
         "retires_on": null,
@@ -10910,6 +11087,14 @@
       {
         "after": null,
         "model": "openai/gpt-5.5-pro",
+        "replacement": null,
+        "retires_on": null,
+        "served_by": null,
+        "status": "not_announced"
+      },
+      {
+        "after": null,
+        "model": "openai/gpt-5.5-pro:batch",
         "replacement": null,
         "retires_on": null,
         "served_by": null,
@@ -12084,6 +12269,15 @@
       },
       {
         "above_prompt_tokens": 272000,
+        "cache_read_per_mtok_microusd": 30000000,
+        "cache_write_1h_per_mtok_microusd": 30000000,
+        "cache_write_per_mtok_microusd": 30000000,
+        "input_per_mtok_microusd": 30000000,
+        "model": "openai/gpt-5.4-pro:batch",
+        "output_per_mtok_microusd": 135000000
+      },
+      {
+        "above_prompt_tokens": 272000,
         "cache_read_per_mtok_microusd": 1000000,
         "cache_write_1h_per_mtok_microusd": 10000000,
         "cache_write_per_mtok_microusd": 10000000,
@@ -12099,6 +12293,15 @@
         "input_per_mtok_microusd": 60000000,
         "model": "openai/gpt-5.5-pro",
         "output_per_mtok_microusd": 270000000
+      },
+      {
+        "above_prompt_tokens": 272000,
+        "cache_read_per_mtok_microusd": 30000000,
+        "cache_write_1h_per_mtok_microusd": 30000000,
+        "cache_write_per_mtok_microusd": 30000000,
+        "input_per_mtok_microusd": 30000000,
+        "model": "openai/gpt-5.5-pro:batch",
+        "output_per_mtok_microusd": 135000000
       },
       {
         "above_prompt_tokens": 272000,
@@ -12855,6 +13058,14 @@
         "output_per_mtok_microusd": 40000000
       },
       {
+        "cache_read_per_mtok_microusd": 400000,
+        "cache_write_1h_per_mtok_microusd": 32000000,
+        "cache_write_per_mtok_microusd": 20000000,
+        "input_per_mtok_microusd": 16000000,
+        "model": "claude-fable-5-2-fast",
+        "output_per_mtok_microusd": 80000000
+      },
+      {
         "cache_read_per_mtok_microusd": 80000,
         "cache_write_1h_per_mtok_microusd": 1600000,
         "cache_write_per_mtok_microusd": 1000000,
@@ -12893,6 +13104,14 @@
         "input_per_mtok_microusd": 100000,
         "model": "claude-haiku-5-5",
         "output_per_mtok_microusd": 500000
+      },
+      {
+        "cache_read_per_mtok_microusd": 400000,
+        "cache_write_1h_per_mtok_microusd": 32000000,
+        "cache_write_per_mtok_microusd": 20000000,
+        "input_per_mtok_microusd": 16000000,
+        "model": "claude-mythos-5-2-fast",
+        "output_per_mtok_microusd": 80000000
       },
       {
         "cache_read_per_mtok_microusd": 500000,
@@ -14351,6 +14570,14 @@
         "output_per_mtok_microusd": 168000000
       },
       {
+        "cache_read_per_mtok_microusd": 10500000,
+        "cache_write_1h_per_mtok_microusd": 10500000,
+        "cache_write_per_mtok_microusd": 10500000,
+        "input_per_mtok_microusd": 10500000,
+        "model": "openai/gpt-5.2-pro:batch",
+        "output_per_mtok_microusd": 84000000
+      },
+      {
         "cache_read_per_mtok_microusd": 250000,
         "cache_write_1h_per_mtok_microusd": 2500000,
         "cache_write_per_mtok_microusd": 2500000,
@@ -14375,6 +14602,14 @@
         "output_per_mtok_microusd": 180000000
       },
       {
+        "cache_read_per_mtok_microusd": 15000000,
+        "cache_write_1h_per_mtok_microusd": 15000000,
+        "cache_write_per_mtok_microusd": 15000000,
+        "input_per_mtok_microusd": 15000000,
+        "model": "openai/gpt-5.4-pro:batch",
+        "output_per_mtok_microusd": 90000000
+      },
+      {
         "cache_read_per_mtok_microusd": 500000,
         "cache_write_1h_per_mtok_microusd": 5000000,
         "cache_write_per_mtok_microusd": 5000000,
@@ -14389,6 +14624,14 @@
         "input_per_mtok_microusd": 30000000,
         "model": "openai/gpt-5.5-pro",
         "output_per_mtok_microusd": 180000000
+      },
+      {
+        "cache_read_per_mtok_microusd": 15000000,
+        "cache_write_1h_per_mtok_microusd": 15000000,
+        "cache_write_per_mtok_microusd": 15000000,
+        "input_per_mtok_microusd": 15000000,
+        "model": "openai/gpt-5.5-pro:batch",
+        "output_per_mtok_microusd": 90000000
       },
       {
         "cache_read_per_mtok_microusd": 1250000,
@@ -15208,6 +15451,13 @@
         "via": null
       },
       {
+        "model": "claude-fable-5-2-fast",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
         "model": "claude-haiku",
         "price_ends": null,
         "status": "not_announced",
@@ -15237,6 +15487,13 @@
       },
       {
         "model": "claude-haiku-5-5",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "claude-mythos-5-2-fast",
         "price_ends": null,
         "status": "not_announced",
         "steps": [],
@@ -16667,6 +16924,13 @@
         "via": null
       },
       {
+        "model": "openai/gpt-5.2-pro:batch",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
         "model": "openai/gpt-5.4",
         "price_ends": null,
         "status": "not_announced",
@@ -16688,6 +16952,13 @@
         "via": null
       },
       {
+        "model": "openai/gpt-5.4-pro:batch",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
         "model": "openai/gpt-5.5",
         "price_ends": null,
         "status": "not_announced",
@@ -16696,6 +16967,13 @@
       },
       {
         "model": "openai/gpt-5.5-pro",
+        "price_ends": null,
+        "status": "not_announced",
+        "steps": [],
+        "via": null
+      },
+      {
+        "model": "openai/gpt-5.5-pro:batch",
         "price_ends": null,
         "status": "not_announced",
         "steps": [],
