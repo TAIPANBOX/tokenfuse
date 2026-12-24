@@ -50,6 +50,7 @@ pub mod policyplane;
 pub mod pricebook;
 pub mod pricebookreport;
 pub mod pricefile;
+pub mod pricemode;
 pub mod provider;
 pub mod providerreport;
 pub mod proxy;

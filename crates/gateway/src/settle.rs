@@ -23,6 +23,7 @@ use crate::events::EventExporter;
 use crate::guardrail::Meter;
 use crate::keystats::KeyStats;
 use crate::ledger_backend::LedgerBackend;
+use crate::pricemode::PriceMode;
 use crate::provider::{ParsedUsage, UsageSlot};
 use crate::sink::{now_millis, CallRecord, EventSink};
 use crate::unitledger::{UnitLedger, UnitReservation};
@@ -144,7 +145,7 @@ pub struct Instants {
 /// other than the one asked for (and other than a dated snapshot of it, or
 /// the replacement the book already prices it as), and the book prices that
 /// model, the call is charged the dearer of the two; an answering name the
-/// book does not price is charged at the book's fallback rate, its dearest
+/// book does not price is charged at the book's fallback rate
 /// (ADR-8), when that is dearer, unless it is the id asked for, a dated
 /// snapshot of it or the same id under a provider prefix
 /// ([`crate::modelwatch::raising_models`] decides which); a book with no
@@ -154,9 +155,14 @@ pub struct Instants {
 /// back to the estimate reprices the estimate's usage by the same rules, so
 /// a stream with no usage block cannot step around them. Each of these is said once
 /// per process in the log by [`crate::modelwatch`].
+///
+/// Every one of those prices carries the call's mode (invariant 171): what
+/// the answer states it was billed at, else what the request asked for.
+#[allow(clippy::too_many_arguments)]
 pub fn settle_amount_at(
     prices: &PriceBook,
     model: &str,
+    mode: PriceMode,
     at: Instants,
     estimate_usage: Option<&Usage>,
     parsed: Option<ParsedUsage>,
@@ -168,6 +174,8 @@ pub fn settle_amount_at(
         .map(|p| p.answered_models.clone())
         .unwrap_or_default();
     let raising = crate::modelwatch::raising_models(prices, model, &answered, at);
+    let stated = parsed.as_ref().map(|p| p.stated).unwrap_or_default();
+    let prices = &mode.settled(stated).over(prices);
     let price = |u: &Usage| -> Option<Microusd> {
         let mut book = prices
             .cost_at(model, u, at.admitted)?
@@ -533,6 +541,9 @@ pub struct SettleGuard {
     /// The usage the estimate priced, so a settlement that falls back to the
     /// estimate prices it again at its own instants (invariant 156).
     estimate_usage: Option<Usage>,
+    /// The dearer mode the request asked for (invariant 171), the one the
+    /// estimate was priced in.
+    mode: PriceMode,
     state: CallOutcome,
     /// The leaf's step from the run reservation; 0 until `hold_run`.
     step: u32,
@@ -575,6 +586,7 @@ impl SettleGuard {
             attribution,
             admitted_at: crate::sink::now_millis(),
             estimate_usage: None,
+            mode: PriceMode::default(),
             state: CallOutcome::NotDispatched,
             step: 0,
             run: None,
@@ -601,9 +613,11 @@ impl SettleGuard {
     /// request's other events carry. `proxy::handle` calls it once, beside `new`. A guard never
     /// told, or told with the exporter off, reports nothing.
     /// The instant the call was admitted and the usage its estimate priced
-    /// (invariant 156). `proxy::handle` calls it once, beside `new`, with the
+    /// (invariant 156), and the mode it priced them in (invariant 171).
+    /// `proxy::handle` calls it once, beside `new`, with the
     /// same instant the estimate used.
-    pub fn admitted(mut self, at_millis: i64, estimate_usage: Usage) -> Self {
+    pub fn admitted(mut self, at_millis: i64, estimate_usage: Usage, mode: PriceMode) -> Self {
+        self.mode = mode;
         self.admitted_at = at_millis;
         self.estimate_usage = Some(estimate_usage);
         self
@@ -841,6 +855,7 @@ impl SettleGuard {
         let (mut actual, mut usage, mut basis) = settle_amount_at(
             &self.prices,
             &self.attribution.model,
+            self.mode,
             Instants {
                 admitted: self.admitted_at,
                 settled: now,
@@ -1203,6 +1218,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let mut g = guard(
             &ledger,
@@ -1302,6 +1318,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let mut g = guard(
             &ledger,
@@ -1341,6 +1358,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let units = Arc::new(UnitLedger::new(std::collections::HashMap::from([(
             "treasury".to_string(),
@@ -1387,6 +1405,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let sink = Arc::new(CapturingSink::default());
         let mut g = guard(
@@ -1461,6 +1480,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, usage, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1477,6 +1497,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, usage, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1503,6 +1524,7 @@ mod tests {
             truncated: true,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(1.0);
         let (actual, usage, basis) = settle_amount(&prices, "m", parsed, estimate, 1_000);
@@ -1539,6 +1561,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(1.0);
         let (actual, usage, basis) = settle_amount(&prices, "m", parsed, estimate, 1_000);
@@ -1568,6 +1591,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(0.004);
         // An id no row will ever carry: the test is about an unknown model,
@@ -1593,6 +1617,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, _, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1624,6 +1649,7 @@ mod tests {
             truncated: true,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let sink = Arc::new(CapturingSink::default());
@@ -1699,6 +1725,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: answered.iter().map(|s| s.to_string()).collect(),
+            stated: Default::default(),
         })
     }
 
@@ -1722,6 +1749,7 @@ mod tests {
             let (actual, _, basis) = settle_amount_at(
                 &rerouted_book(old, new),
                 "old",
+                PriceMode::default(),
                 instants(BEFORE_STEP, AFTER_STEP),
                 None,
                 million_in(&[]),
@@ -1734,6 +1762,7 @@ mod tests {
         let (after, _, _) = settle_amount_at(
             &rerouted_book(3.0, 1.0),
             "old",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&[]),
@@ -1752,6 +1781,7 @@ mod tests {
         let (kept, _, _) = settle_amount_at(
             &rerouted_book(3.0, 1.0),
             "old",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&["old"]),
@@ -1763,6 +1793,7 @@ mod tests {
             let (actual, _, _) = settle_amount_at(
                 &rerouted_book(3.0, 1.0),
                 "old",
+                PriceMode::default(),
                 instants(AFTER_STEP, AFTER_STEP),
                 None,
                 million_in(answered),
@@ -1776,8 +1807,8 @@ mod tests {
     /// An answer naming a cheaper model leaves the charge where the book put
     /// it; one naming a dearer model the book prices raises it to that
     /// model's price. A name the book does not price is charged at its
-    /// fallback: this book has none, so the charge stays; the shipped book's
-    /// fallback is its dearest rate, and the charge rises to it.
+    /// fallback: this book has none, so the charge stays; the shipped book has
+    /// one, and the charge rises to it.
     #[test]
     fn an_answering_model_only_raises_the_settlement() {
         let book = rerouted_book(1.0, 1.0);
@@ -1785,6 +1816,7 @@ mod tests {
             settle_amount_at(
                 &book,
                 "new",
+                PriceMode::default(),
                 instants(AFTER_STEP, AFTER_STEP),
                 None,
                 million_in(answered),
@@ -1806,6 +1838,7 @@ mod tests {
         let (raised, _, _) = settle_amount_at(
             &shipped,
             "gpt-6-luna",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&["nobody-priced-this"]),
@@ -1843,6 +1876,7 @@ mod tests {
         let (actual, _, basis) = settle_amount_at(
             &book,
             "gone",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             Some(&eu),
             None,
@@ -1856,12 +1890,21 @@ mod tests {
             answered_2xx: false,
             ..instants(AFTER_STEP, AFTER_STEP)
         };
-        let (zero, _, _) =
-            settle_amount_at(&book, "gone", refused, Some(&eu), None, Microusd::ZERO, 0);
+        let (zero, _, _) = settle_amount_at(
+            &book,
+            "gone",
+            PriceMode::default(),
+            refused,
+            Some(&eu),
+            None,
+            Microusd::ZERO,
+            0,
+        );
         assert_eq!(zero, Microusd::ZERO);
         let (kept, _, _) = settle_amount_at(
             &rerouted_book(1.0, 1.0),
             "new",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             Some(&eu),
             None,
@@ -1890,6 +1933,7 @@ mod tests {
             truncated: false,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         })
     }
 
@@ -2086,6 +2130,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let mut g = guard(
@@ -2122,6 +2167,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let mut g = guard(
@@ -2602,6 +2648,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         g.dispatching();
         g.answered(200, r.slot.clone());
@@ -2679,6 +2726,7 @@ mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },
@@ -2699,6 +2747,7 @@ mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },
@@ -2713,6 +2762,7 @@ mod tests {
                     truncated: true,
                     complete: false,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },

@@ -17,7 +17,7 @@ Feature: Every row of the price book answers three questions from a vendor page
   Scenario: A row added without a page behind one of its answers fails the check
     Given the shipped price book
     When every row is checked for its three answers
-    Then each answer names the vendor page and the day it was read, 2026-12-10
+    Then each answer names the vendor page and the day it was read, 2026-12-10 or later
     And only the three illustrative rows, which name no platform, answer with a note alone
 
   # @test:every_row_answers_all_three_questions_from_a_page
@@ -50,7 +50,7 @@ Feature: Every row of the price book answers three questions from a vendor page
   Scenario: A retired model names the replacement its vendor lists
     Given o1 and gpt-4.1-nano, shut down on 2026-10-23, and Claude Sonnet 4.5, retired on 2026-11-30
     When the book is asked what replaces them
-    Then it names gpt-5.6-sol, gpt-5.6-luna and claude-sonnet-5-5
+    Then it names gpt-5.6-sol, gpt-5.6-luna and claude-sonnet-5-6
 
   # @test:retirements_are_the_vendors_written_out_by_hand
   Scenario: An OpenRouter id follows OpenRouter's catalogue, not the model vendor's

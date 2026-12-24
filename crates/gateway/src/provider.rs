@@ -40,6 +40,8 @@ pub struct ParsedUsage {
     /// `message_start`'s `message.model`. Distinct, in the order first seen,
     /// at most [`MAX_ANSWERED_MODELS`], each cut to [`MAX_MODEL_NAME_BYTES`].
     pub answered_models: Vec<String>,
+    /// The speed and geography the provider says it billed (invariant 171).
+    pub stated: crate::pricemode::StatedMode,
 }
 
 /// The most distinct answering model names one body is read for.
@@ -334,6 +336,7 @@ impl UsageParser {
         let mut closed = false;
         let mut whole_document = false;
         let mut answered_models = Vec::new();
+        let mut stated = crate::pricemode::StatedMode::default();
 
         let sse = split_sse_events(&text);
         if sse.saw_data_field {
@@ -351,6 +354,7 @@ impl UsageParser {
                     tool_calls.observe_streaming(&v);
                     reasoning.observe(&v);
                     note_answered_model(&mut answered_models, &v);
+                    stated.note(&v);
                 }
             }
         } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim()) {
@@ -359,6 +363,7 @@ impl UsageParser {
             tool_calls.observe_non_streaming(&v);
             reasoning.observe(&v);
             note_answered_model(&mut answered_models, &v);
+            stated.note(&v);
             whole_document = true;
         }
 
@@ -383,6 +388,7 @@ impl UsageParser {
                 || report == UsageReport::Final
                 || (closed && report == UsageReport::Running),
             answered_models,
+            stated,
         }
     }
 }
@@ -476,6 +482,7 @@ impl ConverseTap {
                 truncated: false,
                 complete: self.seen_usage,
                 answered_models: Vec::new(),
+                stated: Default::default(),
             };
         }
         let parsed = serde_json::from_slice::<serde_json::Value>(&self.buf)
@@ -486,6 +493,7 @@ impl ConverseTap {
             usage: parsed.unwrap_or_default(),
             truncated: self.truncated,
             answered_models: Vec::new(),
+            stated: Default::default(),
         }
     }
 }
@@ -1690,7 +1698,7 @@ impl Provider for StubProvider {
             } else {
                 (usage, true)
             };
-            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete, answered_models: Vec::new() });
+            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete, answered_models: Vec::new(), stated: parsed.stated });
         };
 
         Ok(ProviderResponse {
@@ -3169,6 +3177,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         };
         let mut seed: u64 = 0x2026_0918;
         for _ in 0..200 {

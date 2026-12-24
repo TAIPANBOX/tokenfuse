@@ -253,3 +253,6 @@
 2	10	run-budget: the in-process ledger applies a caller's raise
 2	3	run-budget: an operator's raise capped at the held budget
 3	22	run-budget: the answer names the declared budget instead of the kept one
+5	30	price-mode: the settlement ignores the mode
+8	30	price-mode: the reservation ignores the mode
+2	30	router: a default candidate its vendor refuses

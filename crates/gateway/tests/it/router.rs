@@ -53,6 +53,7 @@ impl Provider for CapturingProvider {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         })));
         let chunk = Bytes::from_static(br#"{"stub":true}"#);
         let stream = futures::stream::once(async move { Ok(chunk) });
@@ -146,7 +147,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
     let st = state(RouterMode::On, captured.clone(), sink.clone());
     let prices = default_price_book();
 
-    let req = request(&body_with_model("claude-opus-4-5"), "cheap");
+    let req = request(&body_with_model("claude-opus-5-6"), "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -157,7 +158,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-4-5->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
 
     // The exact `x-fuse-cost-usd` figure only matches haiku's rate if the
     // real settle path priced the rewritten model, not the originally
@@ -186,7 +187,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].decision, "allow");
     assert_eq!(records[0].model, "claude-haiku-4-5");
-    let expected_original_cost = prices.cost("claude-opus-4-5", &usage).unwrap();
+    let expected_original_cost = prices.cost("claude-opus-5-6", &usage).unwrap();
     let expected_saved = expected_original_cost.saturating_sub(expected_cost);
     assert_eq!(records[0].saved_microusd, expected_saved.0);
     assert!(records[0].saved_microusd > 0);
@@ -199,7 +200,7 @@ async fn shadow_mode_reports_without_rewriting_body_or_price() {
     let st = state(RouterMode::Shadow, captured.clone(), sink.clone());
     let prices = default_price_book();
 
-    let req = request(&body_with_model("claude-opus-4-5"), "cheap");
+    let req = request(&body_with_model("claude-opus-5-6"), "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -213,16 +214,16 @@ async fn shadow_mode_reports_without_rewriting_body_or_price() {
         .to_string();
     // Shadow observed the cheaper route but did not apply it: the header is
     // prefixed `would-` so it is never mistaken for an applied rewrite.
-    assert_eq!(router_hdr, "would-claude-opus-4-5->claude-haiku-4-5");
+    assert_eq!(router_hdr, "would-claude-opus-5-6->claude-haiku-4-5");
 
     // But the forwarded body and the settled price are untouched.
-    assert_eq!(captured_model(&captured).await, "claude-opus-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-opus-5-6");
     let usage = tokenfuse_core::Usage {
         input_tokens: INPUT_TOKENS,
         output_tokens: OUTPUT_TOKENS,
         ..Default::default()
     };
-    let expected_cost = prices.cost("claude-opus-4-5", &usage).unwrap();
+    let expected_cost = prices.cost("claude-opus-5-6", &usage).unwrap();
     let cost_hdr = resp
         .headers()
         .get("x-fuse-cost-usd")
@@ -245,12 +246,12 @@ async fn off_mode_adds_no_router_header_and_never_rewrites() {
     let sink = RecordingSink::default();
     let st = state(RouterMode::Off, captured.clone(), sink.clone());
 
-    let req = request(&body_with_model("claude-opus-4-5"), "cheap");
+    let req = request(&body_with_model("claude-opus-5-6"), "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
     assert!(resp.headers().get("x-fuse-router").is_none());
-    assert_eq!(captured_model(&captured).await, "claude-opus-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-opus-5-6");
 }
 
 #[tokio::test]
@@ -295,15 +296,15 @@ async fn explicit_higher_tier_requirement_routes_up_end_to_end() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-haiku-4-5->claude-sonnet-4-5");
-    assert_eq!(captured_model(&captured).await, "claude-sonnet-4-5");
+    assert_eq!(router_hdr, "claude-haiku-4-5->claude-sonnet-5-6");
+    assert_eq!(captured_model(&captured).await, "claude-sonnet-5-6");
 
     let usage = tokenfuse_core::Usage {
         input_tokens: INPUT_TOKENS,
         output_tokens: OUTPUT_TOKENS,
         ..Default::default()
     };
-    let expected_cost = prices.cost("claude-sonnet-4-5", &usage).unwrap();
+    let expected_cost = prices.cost("claude-sonnet-5-6", &usage).unwrap();
     let cost_hdr = resp
         .headers()
         .get("x-fuse-cost-usd")
@@ -330,7 +331,7 @@ async fn absent_task_type_falls_back_to_the_default_class() {
     let req = Request::post("/v1/messages")
         .header("x-fuse-run-id", "router-test-run")
         .header("x-fuse-budget-usd", "5.0")
-        .body(Body::from(body_with_model("claude-opus-4-5")))
+        .body(Body::from(body_with_model("claude-opus-5-6")))
         .unwrap();
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -342,7 +343,7 @@ async fn absent_task_type_falls_back_to_the_default_class() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-4-5->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
 }
 
 #[tokio::test]
@@ -359,13 +360,13 @@ async fn unmanaged_passthrough_without_run_id_is_never_routed() {
     let st = state(RouterMode::On, captured.clone(), sink.clone()).with_require_run_id(false);
 
     let req = Request::post("/v1/messages")
-        .body(Body::from(body_with_model("claude-opus-4-5")))
+        .body(Body::from(body_with_model("claude-opus-5-6")))
         .unwrap();
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get("x-fuse").unwrap(), "unmanaged");
     assert!(resp.headers().get("x-fuse-router").is_none());
-    assert_eq!(captured_model(&captured).await, "claude-opus-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-opus-5-6");
 }
 
 #[tokio::test]
@@ -402,7 +403,7 @@ async fn streaming_request_carries_the_router_header_too() {
     let sink = RecordingSink::default();
     let st = state(RouterMode::On, captured.clone(), sink.clone());
 
-    let body = r#"{"model":"claude-opus-4-5","max_tokens":1000,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-opus-5-6","max_tokens":1000,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
     let req = request(body, "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -414,7 +415,7 @@ async fn streaming_request_carries_the_router_header_too() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-4-5->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
 
     // Draining the body is what triggers the streaming settle path; the
     // CapturingProvider used here always responds non-streaming (a single
@@ -448,7 +449,7 @@ async fn model_with_header_illegal_byte_drops_router_header_instead_of_panicking
     let sink = RecordingSink::default();
     let st = state(RouterMode::On, captured.clone(), sink.clone());
 
-    let body = r#"{"model":"claude-opus-4-5\nX-Injected: evil","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-opus-5-6\nX-Injected: evil","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}"#;
     let req = request(body, "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
 
@@ -480,7 +481,7 @@ async fn streaming_model_with_header_illegal_byte_drops_router_header_instead_of
     let sink = RecordingSink::default();
     let st = state(RouterMode::On, captured.clone(), sink.clone());
 
-    let body = r#"{"model":"claude-opus-4-5\nX-Injected: evil","max_tokens":1000,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-opus-5-6\nX-Injected: evil","max_tokens":1000,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
     let req = request(body, "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
 

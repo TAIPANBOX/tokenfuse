@@ -729,6 +729,8 @@ fn converse_admit(
         max_tokens: Some(checked.max_tokens),
         stream: call.route.operation == crate::converse::Operation::ConverseStream,
         completions: 1,
+        // Every tier dearer than the row was refused by the door above.
+        mode: Default::default(),
     };
     Ok((view, parsed))
 }
@@ -1571,6 +1573,7 @@ async fn handle_call(
             body.len(),
             parsed.max_tokens,
             parsed.completions,
+            parsed.mode,
             admitted_at,
         );
         let mut applied = false;
@@ -1621,6 +1624,7 @@ async fn handle_call(
         let estimate = estimate_cost_at(
             &st.prices,
             &parsed.model,
+            parsed.mode,
             body.len(),
             parsed.max_tokens,
             parsed.completions,
@@ -1968,6 +1972,7 @@ async fn handle_call(
     let estimate = estimate_cost_at(
         &st.prices,
         &parsed.model,
+        parsed.mode,
         body.len(),
         parsed.max_tokens,
         parsed.completions,
@@ -2588,6 +2593,7 @@ async fn handle_call(
     .admitted(
         admitted_at,
         crate::estimate::estimate_usage(body.len(), parsed.max_tokens, parsed.completions),
+        parsed.mode,
     )
     .metered(meter)
     .reporting_retained_to(&st.events, &on_behalf_of_chain, delegation_proof.as_ref());
@@ -5558,6 +5564,7 @@ pub(crate) mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }))),
             })
         }
@@ -5855,6 +5862,9 @@ pub(crate) mod tests {
             ("claude-sonnet-5", "0.007000"),
             ("anthropic/claude-sonnet-5", "0.007000"),
             ("claude-opus-5-5", "0.014000"),
+            ("claude-opus-5-6", "0.014000"),
+            ("claude-sonnet-5-6", "0.007000"),
+            ("in.anthropic.claude-sonnet-5-6", "0.007700"),
             ("global.anthropic.claude-sonnet-4-6", "0.010500"),
             ("anthropic.claude-sonnet-5", "0.007700"),
             ("claude-haiku-4-5@20251001", "0.003850"),
@@ -12207,6 +12217,7 @@ pub(crate) mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }))),
             })
         }

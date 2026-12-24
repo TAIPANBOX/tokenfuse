@@ -7,7 +7,7 @@ Wave 2 added three opt-in integrations, each **off by default** and each a true 
 | Env var | Values / default | Meaning |
 |---|---|---|
 | `TOKENFUSE_ROUTER` | `off` (default) · `shadow` · `on` | `shadow` reports the route it would take without rewriting the request; `on` rewrites the model. |
-| `TOKENFUSE_ROUTER_RULES` | path to a JSON rules file (optional) | Task-class → required tier + candidate models. Unset, unreadable, or malformed falls open to the built-in defaults (logged). |
+| `TOKENFUSE_ROUTER_RULES` | path to a JSON rules file (optional) | Task-class → required tier + candidate models. The built-in table uses Claude Haiku 4.5, Sonnet 5.6 and Opus 5.6. Unset, unreadable, or malformed falls open to the built-in defaults (logged). |
 
 Request header `x-fuse-task-type` names the task class (e.g. `cheap`, `hard`). Response header `x-fuse-router` reports the decision: `<model>=kept`, `<from>-><to>` when a route was applied, or `would-<from>-><to>` in shadow mode. Router savings are booked as their own dimension, separate from cache savings.
 

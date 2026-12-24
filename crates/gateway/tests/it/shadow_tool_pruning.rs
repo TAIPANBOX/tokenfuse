@@ -184,6 +184,7 @@ impl Provider for CapturingProvider {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         })));
         let chunk = Bytes::from_static(br#"{"stub":true}"#);
         let stream = futures::stream::once(async move { Ok(chunk) });

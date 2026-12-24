@@ -80,7 +80,9 @@ pub struct RouterRules {
 /// Built-in rules used when `TOKENFUSE_ROUTER_RULES` is unset, empty, or
 /// fails to load: a "cheap"/"default" class pinned to a haiku-tier model, and
 /// a "hard"/"reasoning" class pinned to sonnet-then-opus tier models. Model
-/// names match the exact-priced entries in [`crate::pricebook::default_price_book`].
+/// names match the exact-priced entries in [`crate::pricebook::default_price_book`],
+/// and none is a model that book says its vendor refuses
+/// (`the_default_rules_name_no_model_its_vendor_refuses`).
 pub fn default_rules() -> RouterRules {
     let cheap = ClassRule {
         required_tier: Tier::Haiku,
@@ -93,11 +95,11 @@ pub fn default_rules() -> RouterRules {
         required_tier: Tier::Sonnet,
         candidates: vec![
             Candidate {
-                model: "claude-sonnet-4-5".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 tier: Tier::Sonnet,
             },
             Candidate {
-                model: "claude-opus-4-5".to_string(),
+                model: "claude-opus-5-6".to_string(),
                 tier: Tier::Opus,
             },
         ],
@@ -243,7 +245,9 @@ impl Router {
     }
 
     /// [`Router::route`] with every candidate priced on the date the call is
-    /// admitted (invariant 156). The production path.
+    /// admitted (invariant 156). The production path. A request that names a
+    /// speed or a geography keeps its model (invariant 171): not every model
+    /// accepts those fields, and a cheaper one could refuse the call.
     #[allow(clippy::too_many_arguments)]
     pub fn route_at(
         &self,
@@ -253,12 +257,17 @@ impl Router {
         body_len: usize,
         max_tokens: Option<u64>,
         completions: u64,
+        mode: crate::pricemode::PriceMode,
         at_millis: i64,
     ) -> RouteDecision {
+        if mode.pins_model {
+            return RouteDecision::kept(requested_model);
+        }
         self.route_with(requested_model, task_class, |model: &str| {
             crate::estimate::estimate_cost_at(
                 prices,
                 model,
+                mode,
                 body_len,
                 max_tokens,
                 completions,
@@ -350,11 +359,11 @@ mod tests {
                 ModelPrice::per_mtok_usd(1.00, 5.00, 0.10, 1.25),
             )
             .with(
-                "claude-sonnet-4-5",
+                "claude-sonnet-5-6",
                 ModelPrice::per_mtok_usd(3.00, 15.00, 0.30, 3.75),
             )
             .with(
-                "claude-opus-4-5",
+                "claude-opus-5-6",
                 ModelPrice::per_mtok_usd(5.00, 25.00, 0.50, 6.25),
             )
             .with(
@@ -383,13 +392,13 @@ mod tests {
         let cases = [
             Case {
                 name: "opus requested for a cheap task downgrades to haiku",
-                requested: "claude-opus-4-5",
+                requested: "claude-opus-5-6",
                 task_class: "cheap",
                 expected: "claude-haiku-4-5",
             },
             Case {
                 name: "sonnet requested for the default class downgrades to haiku",
-                requested: "claude-sonnet-4-5",
+                requested: "claude-sonnet-5-6",
                 task_class: "default",
                 expected: "claude-haiku-4-5",
             },
@@ -403,29 +412,29 @@ mod tests {
                 name: "haiku requested for a hard task upgrades to sonnet",
                 requested: "claude-haiku-4-5",
                 task_class: "hard",
-                expected: "claude-sonnet-4-5",
+                expected: "claude-sonnet-5-6",
             },
             Case {
                 name: "opus requested for a reasoning task downgrades to sonnet",
-                requested: "claude-opus-4-5",
+                requested: "claude-opus-5-6",
                 task_class: "reasoning",
-                expected: "claude-sonnet-4-5",
+                expected: "claude-sonnet-5-6",
             },
             Case {
                 name: "sonnet requested for a hard task stays sonnet",
-                requested: "claude-sonnet-4-5",
+                requested: "claude-sonnet-5-6",
                 task_class: "hard",
-                expected: "claude-sonnet-4-5",
+                expected: "claude-sonnet-5-6",
             },
             Case {
                 name: "unrecognized task class falls back to the default class",
-                requested: "claude-opus-4-5",
+                requested: "claude-opus-5-6",
                 task_class: "some-bogus-class",
                 expected: "claude-haiku-4-5",
             },
             Case {
                 name: "absent task class (empty header) falls back to the default class",
-                requested: "claude-opus-4-5",
+                requested: "claude-opus-5-6",
                 task_class: "",
                 expected: "claude-haiku-4-5",
             },
@@ -477,10 +486,10 @@ mod tests {
         // what was requested.
         let decision = r.route("claude-haiku-4-5", "hard", &p, 4000, Some(1000), 1);
         assert!(decision.routed());
-        assert_eq!(decision.chosen_model, "claude-sonnet-4-5");
+        assert_eq!(decision.chosen_model, "claude-sonnet-5-6");
         assert_eq!(
             decision.header_value(),
-            "claude-haiku-4-5->claude-sonnet-4-5"
+            "claude-haiku-4-5->claude-sonnet-5-6"
         );
     }
 
@@ -492,8 +501,8 @@ mod tests {
         // (tier >= Sonnet), and both are declared cheapest-first already, but
         // the router must still pick the actually-cheaper one (sonnet) by
         // price, not just trust declaration order.
-        let decision = r.route("claude-opus-4-5", "hard", &p, 4000, Some(1000), 1);
-        assert_eq!(decision.chosen_model, "claude-sonnet-4-5");
+        let decision = r.route("claude-opus-5-6", "hard", &p, 4000, Some(1000), 1);
+        assert_eq!(decision.chosen_model, "claude-sonnet-5-6");
     }
 
     /// The router runs BEFORE the reservation estimate and used to price every
@@ -579,10 +588,10 @@ mod tests {
     #[test]
     fn routed_decision_header_value_format() {
         let decision = RouteDecision {
-            original_model: "claude-opus-4-5".to_string(),
+            original_model: "claude-opus-5-6".to_string(),
             chosen_model: "claude-haiku-4-5".to_string(),
         };
-        assert_eq!(decision.header_value(), "claude-opus-4-5->claude-haiku-4-5");
+        assert_eq!(decision.header_value(), "claude-opus-5-6->claude-haiku-4-5");
     }
 
     #[test]
@@ -593,7 +602,7 @@ mod tests {
         // part of the routing algorithm.
         let r = Router::new(RouterMode::Off, default_rules());
         let p = prices();
-        let decision = r.route("claude-opus-4-5", "cheap", &p, 4000, Some(1000), 1);
+        let decision = r.route("claude-opus-5-6", "cheap", &p, 4000, Some(1000), 1);
         assert_eq!(decision.chosen_model, "claude-haiku-4-5");
     }
 
@@ -605,7 +614,7 @@ mod tests {
         };
         let r = Router::new(RouterMode::On, rules);
         let p = prices();
-        let decision = r.route("claude-opus-4-5", "anything", &p, 4000, Some(1000), 1);
+        let decision = r.route("claude-opus-5-6", "anything", &p, 4000, Some(1000), 1);
         assert!(!decision.routed());
     }
 
@@ -625,7 +634,7 @@ mod tests {
         };
         let r = Router::new(RouterMode::On, rules);
         let p = prices();
-        let decision = r.route("claude-opus-4-5", "weird", &p, 4000, Some(1000), 1);
+        let decision = r.route("claude-opus-5-6", "weird", &p, 4000, Some(1000), 1);
         assert!(!decision.routed());
     }
 
@@ -641,8 +650,8 @@ mod tests {
                 "hard": {
                     "required_tier": "sonnet",
                     "candidates": [
-                        {"model": "claude-sonnet-4-5", "tier": "sonnet"},
-                        {"model": "claude-opus-4-5", "tier": "opus"}
+                        {"model": "claude-sonnet-5-6", "tier": "sonnet"},
+                        {"model": "claude-opus-5-6", "tier": "opus"}
                     ]
                 }
             }
@@ -651,7 +660,7 @@ mod tests {
         assert_eq!(rules.default_class, "default");
         assert_eq!(rules.classes.len(), 2);
         assert_eq!(rules.classes["hard"].required_tier, Tier::Sonnet);
-        assert_eq!(rules.classes["hard"].candidates[1].model, "claude-opus-4-5");
+        assert_eq!(rules.classes["hard"].candidates[1].model, "claude-opus-5-6");
     }
 
     #[test]
@@ -698,5 +707,53 @@ mod tests {
         assert!(Tier::Haiku < Tier::Sonnet);
         assert!(Tier::Sonnet < Tier::Opus);
         assert!(Tier::Haiku < Tier::Opus);
+    }
+
+    /// The built-in rules send calls only to models their vendor serves: each
+    /// candidate is a current row of the shipped book, with no announced
+    /// refusal at any date. It goes red by itself the day the book learns that
+    /// one of them is being retired. Until 2026-12-24 the hard class sent
+    /// calls to Sonnet 4.5, which the Claude API had refused since 2026-11-30.
+    #[test]
+    fn the_default_rules_name_no_model_its_vendor_refuses() {
+        use tokenfuse_core::{AfterRetirement, Lifecycle};
+        let book = crate::pricebook::default_price_book();
+        let rules = default_rules();
+        let mut seen = 0;
+        for (class, rule) in &rules.classes {
+            for c in &rule.candidates {
+                seen += 1;
+                assert!(book.is_known(&c.model), "{class}: {} has no row", c.model);
+                if let Some(Lifecycle::Retires(r)) = book.lifecycle(&c.model) {
+                    assert!(
+                        r.then != AfterRetirement::Refused,
+                        "{class}: {} is refused from {:?}",
+                        c.model,
+                        r.on
+                    );
+                }
+            }
+        }
+        assert!(seen >= 6, "the rules were read");
+    }
+
+    /// Invariant 171: a request that names a speed or a geography keeps the
+    /// model it asked for; the same request without them is routed.
+    #[test]
+    fn a_request_that_names_a_speed_or_a_geography_keeps_its_model() {
+        use crate::{pricemode::PriceMode, wire::Wire};
+        let p = prices();
+        let route = |body: serde_json::Value| {
+            let mode = PriceMode::of_request(Wire::Anthropic, &body);
+            let d = router().route_at("claude-opus-5-6", "cheap", &p, 4000, Some(1000), 1, mode, 0);
+            d.chosen_model
+        };
+        assert_eq!(route(serde_json::json!({})), "claude-haiku-4-5");
+        for body in [
+            serde_json::json!({"speed": "fast"}),
+            serde_json::json!({"inference_geo": "global"}),
+        ] {
+            assert_eq!(route(body), "claude-opus-5-6");
+        }
     }
 }
