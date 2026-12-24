@@ -2982,6 +2982,26 @@ fn tool_delta() -> (&'static str, Value) {
     )
 }
 
+/// The frames of a stream Bedrock really sent, two tool calls with their padding,
+/// with this usage and trace in its closing frame.
+fn recorded_tool_frames(t: Value) -> Vec<Vec<u8>> {
+    let bytes = include_bytes!("../../testdata/converse/tool-stream.response.bin");
+    let decoded = FrameDecoder::new().push(bytes);
+    assert!(decoded.error.is_none());
+    let mut out: Vec<Vec<u8>> = decoded
+        .frames
+        .into_iter()
+        .filter(|f| f.event_type.as_deref() != Some("metadata"))
+        .map(|f| f.raw)
+        .collect();
+    assert!(out.len() > 6, "the recording holds two tool calls");
+    out.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "metrics": {"latencyMs": 5}, "trace": t}),
+    ));
+    out
+}
+
 /// Bedrock does not judge the arguments a model writes for a tool, so an answer
 /// of tool use alone has no output assessment and nothing more to charge.
 #[tokio::test]
@@ -2999,6 +3019,7 @@ async fn an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names() {
         "tool_use",
         trace(assessment(1, 1), None),
     );
+    let recorded = recorded_tool_frames(trace(assessment(1, 1), None));
     for (tag, path, answer) in [
         ("g-tool", converse_path(), json_answer(200, &[], &body)),
         (
@@ -3007,6 +3028,7 @@ async fn an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names() {
             json_answer(200, &[], &two_calls),
         ),
         ("g-tool-s", stream_path(), eventstream_answer(&frames, 0)),
+        ("g-tool-r", stream_path(), eventstream_answer(&recorded, 0)),
     ] {
         let (d, rows) = guarded(tag, |_| {}).await;
         d.up.push(answer);
@@ -3075,7 +3097,7 @@ async fn an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated
     let streams = [
         (vec![tool_start(), tool_delta(), text], "tool_use"),
         (vec![tool_start(), reasoning], "tool_use"),
-        (vec![tool_start(), image], "tool_use"),
+        (vec![tool_start(), tool_delta(), image], "tool_use"),
         (vec![tool_start(), new_event], "tool_use"),
         (vec![], "tool_use"),
         (vec![tool_start(), tool_delta()], "end_turn"),

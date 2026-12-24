@@ -757,12 +757,16 @@ answer stopped on the guardrail (a block or a mask), so that interventions can
 be counted from the trace, and `guardrail` when it did not. An answer that
 stopped for a tool and holds tool use alone has no output assessment, because
 Bedrock does not evaluate the arguments the model writes: it settles at the
-units of the input assessment. Measured 2026-12-24 in Bedrock's own invocation
-log: all 164 such answers named their input units and no output side, and all
+units of the input assessment. AWS names `toolUse.input` among the parts a
+guardrail does not evaluate
+([AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-use-converse-api.html)).
+Measured 2026-12-24 in Bedrock's own invocation log, Nova 2 Lite on
+`ConverseStream`: all 164 such answers named their input units and no output side, and all
 114 answers with text and billed output named both. Up to 1.36.0 they settled at
 the reservation, several times the charge. Text, reasoning or anything unknown
 beside the tool use, with no output assessment, still settles at the
-reservation. A refusal by
+reservation, and so does a request for which Bedrock names no input assessment.
+For a model that reasons before each tool call the row is therefore an estimate. A refusal by
 Bedrock charges nothing. When the guardrail stops the input and the usage says
 zero tokens, the tokens cost zero and the guardrail row is the whole charge.
 

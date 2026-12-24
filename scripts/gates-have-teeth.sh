@@ -3961,12 +3961,17 @@ run_case "guardrail: a block with more than a tool call counts as tool use" fail
 
 run_case "guardrail: a stream event nobody knows is passed over" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
-	"$(py 'edit("crates/gateway/src/guardrail.rs", "_ => Some(\"\"),", "_ => None,")')" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "_ => seen.wrote_other = true,", "_ => {}")')" \
 	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
 
 run_case "guardrail: a stream delta that is not tool use is passed over" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
-	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(\"contentBlockDelta\") => Some(\"delta\"),", "Some(\"contentBlockDelta\") => None,")')" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(\"contentBlockDelta\") => seen.wrote_in(&frame.payload, \"delta\"),", "Some(\"contentBlockDelta\") => {}")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: a stream block that starts as something else is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(\"contentBlockStart\") => seen.wrote_in(&frame.payload, \"start\"),", "Some(\"contentBlockStart\") => {}")')" \
 	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
 
 run_case "guardrail: the trace reaches a caller who did not ask for it" fail \

@@ -537,6 +537,12 @@ impl Seen {
         }
     }
 
+    /// Note the start or the delta a stream frame carries.
+    fn wrote_in(&mut self, payload: &[u8], part: &str) {
+        let v = serde_json::from_slice::<Value>(payload).ok();
+        self.wrote(v.as_ref().and_then(|v| v.get(part)));
+    }
+
     /// Bedrock does not evaluate the arguments a model writes for a tool, so an
     /// answer of tool use alone has no output assessment and no more to charge.
     fn nothing_to_judge(&self) -> bool {
@@ -549,15 +555,9 @@ impl Seen {
             Some("tool_use") => self.stopped_for_tool = true,
             _ => {}
         }
-        if let Some(output) = v.get("output") {
-            match output
-                .get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(Value::as_array)
-            {
-                Some(blocks) => blocks.iter().for_each(|b| self.wrote(Some(b))),
-                None => self.wrote_other = true,
-            }
+        let blocks = v.pointer("/output/message/content");
+        if let Some(blocks) = blocks.and_then(Value::as_array) {
+            blocks.iter().for_each(|b| self.wrote(Some(b)));
         }
         if let Some(usage) = v.get("usage") {
             self.input_tokens = usage.get("inputTokens").and_then(Value::as_u64);
@@ -663,15 +663,11 @@ impl Meter {
         for frame in decoded.frames {
             let kind = frame.event_type.as_deref();
             if !matches!(kind, Some("metadata" | "messageStop")) {
-                let part = match kind {
-                    Some("messageStart" | "contentBlockStop") => None,
-                    Some("contentBlockStart") => Some("start"),
-                    Some("contentBlockDelta") => Some("delta"),
-                    _ => Some(""),
-                };
-                if let Some(part) = part {
-                    let v = serde_json::from_slice::<Value>(&frame.payload).ok();
-                    seen.wrote(v.as_ref().and_then(|v| v.get(part)));
+                match kind {
+                    Some("messageStart" | "contentBlockStop") => {}
+                    Some("contentBlockStart") => seen.wrote_in(&frame.payload, "start"),
+                    Some("contentBlockDelta") => seen.wrote_in(&frame.payload, "delta"),
+                    _ => seen.wrote_other = true,
                 }
                 out.extend_from_slice(&frame.raw);
                 continue;
