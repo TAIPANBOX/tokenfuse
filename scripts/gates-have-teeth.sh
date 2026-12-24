@@ -3934,6 +3934,41 @@ run_case "guardrail: an unreadable trace settles at what was read, down to zero"
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "cost: Microusd(self.reserve.0.max(partial.map_or(0, |(c, _)| c))),", "cost: Microusd(partial.map_or(0, |(c, _)| c)),")')" \
 	"a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation ... FAILED"
 
+run_case "guardrail: a tool call alone is charged the reservation" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "|| seen.nothing_to_judge();", "|| (false && seen.nothing_to_judge());")')" \
+	"an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names ... FAILED"
+
+run_case "guardrail: text beside a tool call is left out of the estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "self.wrote_tool_use && !self.wrote_other && self.stopped_for_tool", "self.wrote_tool_use && (!self.wrote_other || true) && self.stopped_for_tool")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: an answer of no block at all counts as tool use" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "self.wrote_tool_use && !self.wrote_other && self.stopped_for_tool", "(self.wrote_tool_use || true) && !self.wrote_other && self.stopped_for_tool")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: a tool call that did not end the answer counts as the whole of it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "self.wrote_tool_use && !self.wrote_other && self.stopped_for_tool", "self.wrote_tool_use && !self.wrote_other && (self.stopped_for_tool || true)")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: a block with more than a tool call counts as tool use" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "b.len() == 1 && b.contains_key(\"toolUse\")", "b.contains_key(\"toolUse\")")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: a stream event nobody knows is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "_ => Some(\"\"),", "_ => None,")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
+run_case "guardrail: a stream delta that is not tool use is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated" \
+	"$(py 'edit("crates/gateway/src/guardrail.rs", "Some(\"contentBlockDelta\") => Some(\"delta\"),", "Some(\"contentBlockDelta\") => None,")')" \
+	"an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated ... FAILED"
+
 run_case "guardrail: the trace reaches a caller who did not ask for it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_trace_reaches_only_a_caller_who_asked_for_it" \
 	"$(py 'edit("crates/gateway/src/guardrail.rs", "if self.strip && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n            return", "if false && v.as_object_mut().is_some_and(remove_guardrail_trace) {\n            return")')" \

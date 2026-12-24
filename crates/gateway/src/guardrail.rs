@@ -428,6 +428,11 @@ struct Seen {
     /// The units the trace priced, and whether it was whole.
     trace: Option<(i64, bool)>,
     has_output_side: bool,
+    /// The answer holds a tool call.
+    wrote_tool_use: bool,
+    /// The answer holds something else, or something this build cannot tell.
+    wrote_other: bool,
+    stopped_for_tool: bool,
     intervened: bool,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
@@ -519,9 +524,40 @@ fn price_assessment(a: &Value) -> (i64, bool) {
 }
 
 impl Seen {
+    /// Note one block of the answer, or the start or a delta of one: an object
+    /// whose only member is `toolUse`, or anything else.
+    fn wrote(&mut self, block: Option<&Value>) {
+        let tool = block
+            .and_then(Value::as_object)
+            .is_some_and(|b| b.len() == 1 && b.contains_key("toolUse"));
+        if tool {
+            self.wrote_tool_use = true;
+        } else {
+            self.wrote_other = true;
+        }
+    }
+
+    /// Bedrock does not evaluate the arguments a model writes for a tool, so an
+    /// answer of tool use alone has no output assessment and no more to charge.
+    fn nothing_to_judge(&self) -> bool {
+        self.wrote_tool_use && !self.wrote_other && self.stopped_for_tool
+    }
+
     fn absorb(&mut self, v: &Value) {
-        if v.get("stopReason").and_then(Value::as_str) == Some("guardrail_intervened") {
-            self.intervened = true;
+        match v.get("stopReason").and_then(Value::as_str) {
+            Some("guardrail_intervened") => self.intervened = true,
+            Some("tool_use") => self.stopped_for_tool = true,
+            _ => {}
+        }
+        if let Some(output) = v.get("output") {
+            match output
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(Value::as_array)
+            {
+                Some(blocks) => blocks.iter().for_each(|b| self.wrote(Some(b))),
+                None => self.wrote_other = true,
+            }
         }
         if let Some(usage) = v.get("usage") {
             self.input_tokens = usage.get("inputTokens").and_then(Value::as_u64);
@@ -627,6 +663,16 @@ impl Meter {
         for frame in decoded.frames {
             let kind = frame.event_type.as_deref();
             if !matches!(kind, Some("metadata" | "messageStop")) {
+                let part = match kind {
+                    Some("messageStart" | "contentBlockStop") => None,
+                    Some("contentBlockStart") => Some("start"),
+                    Some("contentBlockDelta") => Some("delta"),
+                    _ => Some(""),
+                };
+                if let Some(part) = part {
+                    let v = serde_json::from_slice::<Value>(&frame.payload).ok();
+                    seen.wrote(v.as_ref().and_then(|v| v.get(part)));
+                }
                 out.extend_from_slice(&frame.raw);
                 continue;
             }
@@ -652,7 +698,8 @@ impl Meter {
         let seen = self.seen.lock().unwrap();
         let input_blocked =
             seen.intervened && seen.input_tokens == Some(0) && seen.output_tokens == Some(0);
-        let output_judged = seen.output_tokens == Some(0) || seen.has_output_side;
+        let output_judged =
+            seen.output_tokens == Some(0) || seen.has_output_side || seen.nothing_to_judge();
         match seen.trace {
             Some((cost, true)) if output_judged => Settled {
                 cost: Microusd(cost),
