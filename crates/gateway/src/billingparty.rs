@@ -187,7 +187,7 @@ fn checked_name(
 /// A Bedrock cross-region inference profile names a geography before the
 /// vendor: `eu.amazon.nova-2-lite-v1:0`, `global.anthropic.claude-...`.
 const GEO_PREFIXES: &[&str] = &[
-    "global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "ca.",
+    "global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "ca.", "in.",
 ];
 
 /// The vendor a model id names before a `.` (Bedrock's `openai.gpt-oss-20b`)

@@ -48,6 +48,7 @@ const PREFIXES: &[&str] = &[
     "jp.",
     "apac.",
     "au.",
+    "in.",
 ];
 
 fn strip_prefixes(mut id: &str) -> &str {

@@ -108,6 +108,18 @@ struct Claude {
 /// its first provider's, and no cache rates, so the cache columns are
 /// Anthropic's list.
 ///
+/// **Read again 2026-12-24**: Opus 5.6 and Sonnet 5.6, the pricing page's
+/// current Opus and Sonnet, under the ids Anthropic's model overview lists. Every
+/// other Claude rate was compared with the page again and none had moved.
+/// Bedrock's ids are read, not derived: AWS's model cards
+/// (<https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html>
+/// and `...-claude-sonnet-5-6.html`) list a `global.` and a `us.` profile for
+/// both and an `in.` (India) profile for Sonnet 5.6, and no `eu.`, `jp.` or
+/// `au.` one, so none of those has a row. AWS's price files (publication
+/// 2026-12-22, us-east-1, us-west-2 and ap-south-1) state list for the global
+/// profile and list plus 10 percent for the others, in all five columns.
+/// OpenRouter's catalogue lists both ids at list.
+///
 /// **OpenRouter.** Rates from each model's page on openrouter.ai
 /// (`https://openrouter.ai/<id>`), read 2026-10-07 through the search index
 /// because the site could not be fetched directly from this machine. Only
@@ -167,6 +179,19 @@ const CLAUDE: &[Claude] = &[
             "jp.anthropic.claude-fable-5",
             "au.anthropic.claude-fable-5",
         ],
+        long: None,
+        floor: (Some(512), Some(512)),
+    },
+    // Claude Opus 5.6: 4 / 20, cache hits 0.20 (0.05x), writes 5 / 8. Read
+    // 2026-12-24. Bedrock serves it through a global and a us profile only.
+    Claude {
+        rate: (4.00, 20.00, 0.20, 5.00),
+        list: &[
+            "claude-opus-5-6",
+            "anthropic/claude-opus-5.6",
+            "global.anthropic.claude-opus-5-6",
+        ],
+        regional: &["anthropic.claude-opus-5-6", "us.anthropic.claude-opus-5-6"],
         long: None,
         floor: (Some(512), Some(512)),
     },
@@ -259,6 +284,24 @@ const CLAUDE: &[Claude] = &[
         ],
         long: None,
         floor: (Some(4096), Some(4096)),
+    },
+    // Claude Sonnet 5.6: 2 / 10, cache hits 0.10 (0.05x), writes 2.50 / 4.
+    // Read 2026-12-24. Bedrock serves it through a global, a us and an in
+    // (India) profile.
+    Claude {
+        rate: (2.00, 10.00, 0.10, 2.50),
+        list: &[
+            "claude-sonnet-5-6",
+            "anthropic/claude-sonnet-5.6",
+            "global.anthropic.claude-sonnet-5-6",
+        ],
+        regional: &[
+            "anthropic.claude-sonnet-5-6",
+            "us.anthropic.claude-sonnet-5-6",
+            "in.anthropic.claude-sonnet-5-6",
+        ],
+        long: None,
+        floor: (Some(512), Some(512)),
     },
     // Claude Sonnet 5.5: 2 / 10, cache hits 0.10 (footnote 2: "Cache hits and
     // refreshes on Claude Opus 5.5 and Claude Sonnet 5.5 are priced at 0.05x
@@ -1206,8 +1249,9 @@ enum Then {
 ///   replacement is OpenAI's.
 /// - **Anthropic** (<https://platform.claude.com/docs/en/about-claude/model-deprecations>):
 ///   a retired model answers 404 on the Claude API. Sonnet 4.5 retired on
-///   2026-11-30 with `claude-sonnet-5-5` the replacement; Opus 4.5 retires on
-///   2027-01-22 with `claude-opus-5-5`. These dates hold on the platforms
+///   2026-11-30 with `claude-sonnet-5-6` the replacement; Opus 4.5 retires on
+///   2027-01-22 with `claude-opus-5-6` (or 5.5, for an account that cannot meet
+///   5.6's data-retention requirement). Read again 2026-12-24. These dates hold on the platforms
 ///   Anthropic operates; Bedrock and Google Cloud set their own.
 /// - **Google Cloud** (Google-managed Claude, the `@`-dated ids,
 ///   <https://docs.cloud.google.com/gemini/platform/models/deprecations/partner-models>):
@@ -1217,8 +1261,8 @@ enum Then {
 ///   after the EOL date requests fail. Sonnet 4.5 reaches EOL on 2027-04-08
 ///   and Opus 4.5 on 2027-05-23 in the commercial regions, eu-central-1
 ///   among them, whose rate the rows carry (us-gov dates are later). Bedrock
-///   names no replacement; each row's is Anthropic's for the model under the
-///   same profile prefix. The page also says that from public extended access
+///   names no replacement; each row's is the 5.5 model under the same profile
+///   prefix, because the 5.6 models have no `eu.` or `jp.` profile. The page also says that from public extended access
 ///   (2027-01-08 for Sonnet 4.5, 2027-02-23 for Opus 4.5) "pricing may
 ///   increase as set by the model provider"; no figure is published, so the
 ///   schedule stays not announced.
@@ -1304,22 +1348,22 @@ const RETIREMENTS: &[(&str, Option<Day>, Then)] = &[
     (
         "claude-opus-4-5",
         Some(Day::new(2027, 1, 22)),
-        Then::Refused(Some("claude-opus-5-5")),
+        Then::Refused(Some("claude-opus-5-6")),
     ),
     (
         "claude-opus-4-5-20251101",
         Some(Day::new(2027, 1, 22)),
-        Then::Refused(Some("claude-opus-5-5")),
+        Then::Refused(Some("claude-opus-5-6")),
     ),
     (
         "claude-sonnet-4-5",
         Some(Day::new(2026, 11, 30)),
-        Then::Refused(Some("claude-sonnet-5-5")),
+        Then::Refused(Some("claude-sonnet-5-6")),
     ),
     (
         "claude-sonnet-4-5-20250929",
         Some(Day::new(2026, 11, 30)),
-        Then::Refused(Some("claude-sonnet-5-5")),
+        Then::Refused(Some("claude-sonnet-5-6")),
     ),
     (
         "claude-opus-4-5@20251101",
@@ -1648,7 +1692,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "anthropic",
-        read: "2026-12-10",
+        read: "2026-12-24",
         prices: "https://platform.claude.com/docs/en/about-claude/pricing",
         lifecycle: "https://platform.claude.com/docs/en/about-claude/model-deprecations",
         cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
@@ -1664,7 +1708,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "bedrock",
-        read: "2026-12-10",
+        read: "2026-12-24",
         prices: "https://aws.amazon.com/bedrock/pricing/",
         lifecycle: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html",
         cache: "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
@@ -1672,7 +1716,7 @@ const PLATFORMS: &[Platform] = &[
     },
     Platform {
         name: "openrouter-anthropic",
-        read: "2026-12-10",
+        read: "2026-12-24",
         prices: "https://openrouter.ai/api/v1/models",
         lifecycle: "https://openrouter.ai/api/v1/models",
         cache: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
