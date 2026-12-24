@@ -550,6 +550,9 @@ mod tests {
             "claude-sonnet-5 has no tier, so only Haiku 5.5's is dropped"
         );
         assert!(book.long_context("claude-haiku-5-5").is_none());
+        // Its price is the operator's own figure (invariant 171), and only its.
+        assert!(book.is_operator_row("claude-haiku-5-5"));
+        assert!(!book.is_operator_row("claude-opus-5-6"));
         // A row for an id with a dated schedule drops the schedule, and says so.
         let flash = r#"{"model": "gemini-3.8-flash",
             "input_per_mtok_microusd": 750000,
