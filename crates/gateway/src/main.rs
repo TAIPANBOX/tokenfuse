@@ -1235,6 +1235,7 @@ async fn serve() {
     // over https (plain http only to a loopback stand-in), or with a default
     // `maxTokens` it cannot read. Nothing here has a stub to fall back to: the stub's
     // answer is not a Converse answer.
+    // process-local: the guardrail goes on Converse calls, and the MCP broker makes none.
     let guardrail =
         match tokenfuse_gateway::guardrail::Guardrail::from_env(|name| std::env::var_os(name)) {
             Ok(g) => g,

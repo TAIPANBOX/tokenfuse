@@ -4043,9 +4043,14 @@ run_case "guardrail: the key history counts a stopped call twice" fail \
 	"$(py 'edit("crates/gateway/src/keysreport.rs", "\x27guardrail_intervened\x27, ", "")')" \
 	"history_fold_computes_counts_and_first_last_seen_per_key ... FAILED"
 
+run_case "cloud: a sites count takes a guardrail row as a call" fail \
+	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
+	"$(py 'edit("crates/cloud/src/store.rs", "gacc.calls += counts;", "gacc.calls += 1;")')" \
+	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
+
 run_case "cloud: the team month counts a guardrail row as a call" fail \
 	"cargo test -p tokenfuse-cloud --lib -- --exact store::tests::a_guardrail_row_counts_no_call_in_any_rollup" \
-	"$(py 'edit("crates/cloud/src/store.rs", "acc.calls += counts;", "acc.calls += 1;")')" \
+	"$(py 'edit("crates/cloud/src/store.rs", " acc.calls += counts;", " acc.calls += 1;")')" \
 	"a_guardrail_row_counts_no_call_in_any_rollup ... FAILED"
 
 run_case "cloud: the day counts a guardrail row as a call" fail \

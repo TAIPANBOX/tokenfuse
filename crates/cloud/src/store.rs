@@ -7568,6 +7568,8 @@ mod tests {
         assert_eq!(buckets.iter().map(|b| b.calls).sum::<u64>(), 1);
         assert_eq!(buckets.iter().map(|b| b.cost_microusd).sum::<i64>(), 160);
         assert_eq!(s.spend_window("o", 1, now).calls, 1);
+        let gateway = s.gateways("o").remove(0);
+        assert_eq!((gateway.calls, gateway.spent_microusd), (1, 160));
     }
 
     fn rec_at(run: &str, cost: i64, ts: i64) -> CallRecord {
