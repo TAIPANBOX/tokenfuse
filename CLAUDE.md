@@ -7369,9 +7369,10 @@ is public, so a literal publishes somebody's username to everyone who reads it.
        Google `@`-dated id, every Gemini id on Vertex) the row is the dearer endpoint (ADR-8). A
        first-party API whose default endpoint is global (Claude API, OpenAI, DeepSeek, Moonshot,
        Z.ai) is priced at that default, and its opt-in regional uplift (Claude `inference_geo`,
-       OpenAI data residency, both 1.1x) is the operator file's job. (`@claude` 2026-12-24: for
-       `inference_geo` this is superseded by invariant 171, because the request and the answer both
-       name it; OpenAI's is chosen by host name, which neither shows, and stays the file's.) Reason: the id is the only
+       OpenAI data residency, both 1.1x) is the operator file's job. (`@claude` 2026-12-24: an
+       `inference_geo` a request or an answer names is priced per call by invariant 171. A file row
+       still holds a workspace default, which that invariant does not raise again, and OpenAI's
+       uplift, chosen by host name, which neither shows.) Reason: the id is the only
        evidence of the endpoint the book sees. Gemini 3.1 Pro Preview lists a Global rate only, so
        that is its row.
     2. Dated prices. The book has no effective date (docs/02 section 8). Where a vendor publishes
@@ -7402,8 +7403,8 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     8. No row for Claude Mythos 5 and 5.1 (limited availability), gpt-5.x-pro, gpt-5.6-cyber,
        glm-5.2 or kimi-k2.x. Not asked for; they keep the fallback. `@claude` 2026-12-24:
        superseded for the models dearer than the fallback, which were charged less than their bill:
-       gpt-5.2-pro, gpt-5.4-pro, gpt-5.5-pro and the three cyber models have rows, and so have
-       OpenAI's models on Bedrock (`openai.`, `us.openai.`, `global.openai.`, `in.`, `us-gov.`).
+       gpt-5.2-pro, gpt-5.4-pro, gpt-5.5-pro and the three cyber models have rows, so have Foundry's fast
+       `claude-fable-5-2-fast` and `claude-mythos-5-2-fast`, and so have OpenAI's models on Bedrock (`openai.`, `us.openai.`, `global.openai.`, `in.`, `us-gov.`).
        Decision 5 stands for Kimi and GLM. The rest of this list is below the fallback and is
        over-charged by it, the safe side. The same reading gave gpt-6.2-astra, gpt-6.3-astra and
        gpt-6.2-sol the > 272K tier the page did not state when their rows were added.
@@ -8680,9 +8681,9 @@ is public, so a literal publishes somebody's username to everyone who reads it.
 
 171. **A call is reserved and settled in the mode it asks for and is served in: a price its model id does not show.** `@decided 2026-12-24`, paraphrased: the charge that came out lower than the provider's bill is to be fixed. `crate::pricemode` reads Anthropic's `speed` and `inference_geo` and OpenAI's `service_tier` from the request (the estimate, the reservation) and from the answer (the settlement), and raises every dated price of `estimate_cost_at` and `settle_amount_at` by the vendor's multiple: fast 2x (OpenAI's exceptions by model), ultrafast 6x or 3x by date, US residency 1.1x on top. The answer's word wins in both directions; where it is silent, the request's stands.
 
-    `@claude 2026-12-24`, open to reversal: an unknown speed or tier word in a request is reserved as fast; `flex` and `batch` stay at the row, so a discount is over-charged and never assumed; an operator's row is raised by speed and not by residency, which decision 1 of invariant 99 told operators to put in it. The router keeps the model of a request that names any of these fields, since another model may refuse them, and its built-in rules name only models the book knows no refusal for: Haiku 4.5, Sonnet 5.6, Opus 5.6.
+    `@claude 2026-12-24`, open to reversal: an unknown speed or tier word in a request is reserved as fast; `flex` and `batch` stay at the row, so a discount is over-charged and never assumed; an operator's row is raised by everything the request asks for, so no caller lowers a charge by asking, and not by a residency only the answer shows, a workspace default that decision 1 of invariant 99 told operators to put in it; a row that already holds a fast rate is raised again, and the README says to take it out on upgrade. The router keeps the model of a request that names any of these fields, since another model may refuse them, and its built-in rules name only models the book knows no refusal for: Haiku 4.5, Sonnet 5.6, Opus 5.6.
 
-    **Where it says nothing.** A workspace or project whose default is the dearer mode is seen only in the answer, so its reservation is made at the row and its settlement is right. OpenAI's regional hosts (+10 percent) are named by neither. Anthropic's committed-capacity `service_tier` is not a price per call and is not read.
+    **Where it says nothing.** A workspace or project whose default is the dearer mode is seen only in the answer, so its reservation is made at the row, so such a call can pass its budget by the difference, and its settlement is right. The multiples are OpenAI's own: another seller on that wire that ignores `service_tier` and does not say so is over-charged, the safe side, as is Google Cloud where its own fast price is lower. OpenAI's regional hosts and FedRAMP endpoints (+10 percent) and Private Inference are named by neither. A ledger row does not say which mode it was charged in. Anthropic's committed-capacity `service_tier` is not a price per call and is not read.
     *(test: `pricemode::tests`, seven; `a_call_is_priced_in_its_mode`, four, through `app()`; `router::tests::{the_default_rules_name_no_model_its_vendor_refuses,a_request_that_names_a_speed_or_a_geography_keeps_its_model}`; `pricebook::tests::every_id_dearer_than_the_fallback_has_its_own_row`; gate: the price-mode cases of `scripts/gates-have-teeth.sh`)*
 
 ## Coverage floor

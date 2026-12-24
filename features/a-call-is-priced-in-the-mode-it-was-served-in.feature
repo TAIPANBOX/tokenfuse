@@ -26,7 +26,7 @@ Feature: A call is reserved and settled at the price of the speed and place it w
     Given a gpt-5.6-sol call of 1000 input and 1000 output tokens
     When it is served on the fast tier
     Then the run is charged 70000 micro-USD, not 35000
-    And on the ultrafast tier 210000
+    And the same gpt-6.1-sol call on the ultrafast tier is charged 72000, not 12000
 
   # @test:what_an_answer_states_is_what_is_billed
   Scenario: The provider's word on what it billed is the last
@@ -49,13 +49,14 @@ Feature: A call is reserved and settled at the price of the speed and place it w
 
   # @test:an_operators_row_is_not_charged_for_residency_twice
   Scenario: An operator's own row already holds the residency uplift
-    Given an operator's price for a model
-    When a call to it is pinned to the US
+    Given an operator's price for a model in a workspace that runs in the US by default
+    When a call that names no geography is answered from the US
     Then the operator's price is charged as it is written
+    And a call that itself asks for the US is charged 1.1 times it
 
   # @test:every_id_dearer_than_the_fallback_has_its_own_row
   Scenario: A model dearer than the fallback is priced at its own rate
-    Given OpenAI's pro and cyber models, and its models on Bedrock
+    Given OpenAI's pro and cyber models, its models on Bedrock, and Foundry's fast Claude models
     When the shipped book prices one of them
     Then it uses the vendor's rate, not the 15 / 75 fallback
 

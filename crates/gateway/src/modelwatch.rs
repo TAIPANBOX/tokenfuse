@@ -16,7 +16,7 @@
 //! two: an upstream that names a cheaper model cannot lower what a call costs,
 //! and one that served a dearer model silently is charged as the provider will
 //! bill it. A name the book does not price is charged at the book's fallback,
-//! the dearest rate it has (ADR-8: an unknown model is never the cheap one),
+//! dearer than all but the rows invariant 99 names (ADR-8: an unknown model is never the cheap one),
 //! and logged. A priced name that is a dated snapshot of the id asked for and
 //! costs the same (Anthropic answers `claude-haiku-4-5` with
 //! `claude-haiku-4-5-20251001`, and the book holds both at one price) is the
@@ -44,6 +44,7 @@ const PREFIXES: &[&str] = &[
     "openai/",
     "global.",
     "us.",
+    "us-gov.",
     "eu.",
     "jp.",
     "apac.",
@@ -566,8 +567,8 @@ mod tests {
             .is_empty());
     }
 
-    /// A name the book does not price is charged at the book's fallback, the
-    /// dearest rate it has (ADR-8): an unknown answering model is never cheap.
+    /// A name the book does not price is charged at the book's fallback
+    /// (ADR-8): an unknown answering model is never cheap.
     #[test]
     fn an_unpriced_answering_name_raises_to_the_fallback() {
         let b = book();

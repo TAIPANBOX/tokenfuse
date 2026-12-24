@@ -148,6 +148,17 @@ const CLAUDE: &[Claude] = &[
         long: None,
         floor: (Some(512), Some(512)),
     },
+    // Microsoft Foundry's fast-mode ids, whose deployment is the fast mode, so
+    // the request names no speed. The fast-mode page (read 2026-12-24): 16 / 80,
+    // the caching multipliers on top. Above the fallback, so they have rows;
+    // `claude-opus-5-5-fast` (8 / 40) is below it.
+    Claude {
+        rate: (16.00, 80.00, 0.40, 20.00),
+        list: &["claude-fable-5-2-fast", "claude-mythos-5-2-fast"],
+        regional: &[],
+        long: None,
+        floor: (Some(512), None),
+    },
     // Claude Fable 5.1: 10 / 50, cache hits 0.25 (0.025x), writes 12.50 / 20.
     Claude {
         rate: (10.00, 50.00, 0.25, 12.50),
@@ -827,19 +838,26 @@ const OPENAI: &[(&str, Rates, Option<Rates>)] = &[
 ];
 
 /// Ids OpenAI, OpenRouter or Bedrock sells at another [`OPENAI`] row's rates,
-/// both prompt lengths, read 2026-12-24: `(id, the row)`. Here because their
-/// long rate is above the fallback, or (the Daybreak Blue ones) because
-/// Bedrock lists them beside models that are.
-const OPENAI_ALIASES: &[(&str, &str)] = &[
-    ("gpt-6-rosalind", "gpt-6-astra"),
-    ("gpt-6-astra-law", "gpt-6-astra"),
-    ("gpt-6-astra-healthcare", "gpt-6-astra"),
-    ("gpt-6.2-astra-law", "gpt-6.2-astra"),
-    ("gpt-6.2-astra-healthcare", "gpt-6.2-astra"),
-    ("gpt-6.3-astra-law", "gpt-6.3-astra"),
-    ("gpt-6.3-astra-healthcare", "gpt-6.3-astra"),
-    ("openai/gpt-6-astra-pro", "gpt-6-astra"),
-    ("openai/gpt-6.2-astra-pro", "gpt-6.2-astra"),
+/// both prompt lengths, read 2026-12-24: `(id, the row, percent of its rates)`.
+/// Here because a rate of theirs is above the fallback. OpenRouter's `:batch`
+/// ids are half the pro models' rates.
+///
+/// The Rosalind, Law and Healthcare rates are promotional, by OpenAI's page
+/// "at least through December 31, 2026" (GPT-6.3 Astra for Law through March 31,
+/// 2027), and the page states no rate after that: read it again then.
+const OPENAI_ALIASES: &[(&str, &str, i64)] = &[
+    ("gpt-6-rosalind", "gpt-6-astra", 100),
+    ("gpt-6-astra-law", "gpt-6-astra", 100),
+    ("gpt-6-astra-healthcare", "gpt-6-astra", 100),
+    ("gpt-6.2-astra-law", "gpt-6.2-astra", 100),
+    ("gpt-6.2-astra-healthcare", "gpt-6.2-astra", 100),
+    ("gpt-6.3-astra-law", "gpt-6.3-astra", 100),
+    ("gpt-6.3-astra-healthcare", "gpt-6.3-astra", 100),
+    ("openai/gpt-6-astra-pro", "gpt-6-astra", 100),
+    ("openai/gpt-6.2-astra-pro", "gpt-6.2-astra", 100),
+    ("openai/gpt-5.5-pro:batch", "gpt-5.5-pro", 50),
+    ("openai/gpt-5.4-pro:batch", "gpt-5.4-pro", 50),
+    ("openai/gpt-5.2-pro:batch", "gpt-5.2-pro", 50),
 ];
 
 /// OpenAI's models on Bedrock: `(the name after "openai.", the [`OPENAI`] row
@@ -1321,7 +1339,7 @@ pub fn default_price_book() -> PriceBook {
     // OpenAI's models on Bedrock (see `BEDROCK_OPENAI`).
     let aliases = OPENAI_ALIASES
         .iter()
-        .map(|(id, row)| (id.to_string(), *row, 100));
+        .map(|(id, row, percent)| (id.to_string(), *row, *percent));
     let bedrock = bedrock_openai_ids()
         .into_iter()
         .map(|(id, _, row, percent)| (id, row, percent));
@@ -1732,9 +1750,13 @@ fn insert_cache_floors(book: &mut PriceBook) {
         book.insert_cache_floor(id, floor);
         book.insert_cache_floor(&format!("{OPENROUTER_OPENAI}{id}"), floor);
     }
-    for (id, _) in OPENAI_ALIASES {
-        // Each is a GPT-6 model.
-        book.insert_cache_floor(id, CacheFloor::Tokens(1_024));
+    for (id, row, _) in OPENAI_ALIASES {
+        let floor = if OPENAI_CACHE_FLOOR_1024.contains(row) {
+            CacheFloor::Tokens(1_024)
+        } else {
+            CacheFloor::NotStated
+        };
+        book.insert_cache_floor(id, floor);
     }
     for (id, name, _, _) in bedrock_openai_ids() {
         let floor = if BEDROCK_OPENAI_FLOOR_1024.contains(&name) {
@@ -1973,7 +1995,7 @@ fn platform_of(id: &str) -> Option<&'static str> {
     } else if id.starts_with("glm-") {
         "zai"
     } else if OPENAI.iter().any(|(o, _, _)| *o == id)
-        || OPENAI_ALIASES.iter().any(|(a, _)| *a == id)
+        || OPENAI_ALIASES.iter().any(|(a, _, _)| *a == id)
     {
         "openai"
     } else {
@@ -2160,6 +2182,15 @@ mod tests {
             // Claude API ids (also the Google Cloud and Foundry id for the
             // dateless models).
             ("claude-fable-5-2", FABLE_5_2),
+            // Foundry's fast-mode ids.
+            (
+                "claude-fable-5-2-fast",
+                (16_000_000, 80_000_000, 400_000, 20_000_000, 32_000_000),
+            ),
+            (
+                "claude-mythos-5-2-fast",
+                (16_000_000, 80_000_000, 400_000, 20_000_000, 32_000_000),
+            ),
             ("claude-fable-5-1", FABLE_5_1),
             ("claude-fable-5", FABLE_5),
             ("claude-opus-5-5", OPUS_5_5),
@@ -3035,6 +3066,8 @@ mod tests {
     #[test]
     fn the_fallback_is_at_least_every_row_in_every_column() {
         const DEARER: &[&str] = &[
+            "claude-fable-5-2-fast",
+            "claude-mythos-5-2-fast",
             "gpt-5.2-pro",
             "gpt-5.4-pro",
             "gpt-5.4-pro long",
@@ -3090,8 +3123,8 @@ mod tests {
                 };
                 let name = OPENAI_ALIASES
                     .iter()
-                    .find(|(a, _)| a.rsplit('/').next() == Some(name))
-                    .map_or(name, |(_, row)| *row);
+                    .find(|(a, _, _)| a.rsplit('/').next() == Some(name))
+                    .map_or(name, |(_, row, _)| *row);
                 let name = format!("{name}{long}");
                 match DEARER.iter().find(|d| **d == name) {
                     Some(d) if *d != "o1" || column == "read" => {
@@ -3115,6 +3148,12 @@ mod tests {
     fn every_id_dearer_than_the_fallback_has_its_own_row() {
         type Four = (i64, i64, i64, i64);
         let want: Vec<(&str, Four, Option<Four>)> = vec![
+            (
+                "openai/gpt-5.5-pro:batch",
+                (1500, 9000, 1500, 1500),
+                Some((3000, 13500, 3000, 3000)),
+            ),
+            ("openai/gpt-5.2-pro:batch", (1050, 8400, 1050, 1050), None),
             (
                 "gpt-5.5-pro",
                 (3000, 18000, 3000, 3000),
@@ -3434,7 +3473,7 @@ mod tests {
         let got: Vec<_> = got
             .into_iter()
             .filter(|(id, _, _)| {
-                !id.contains("openai.") && !OPENAI_ALIASES.iter().any(|(a, _)| a == id)
+                !id.contains("openai.") && !OPENAI_ALIASES.iter().any(|(a, _, _)| a == id)
             })
             .collect();
         // `long_context_entries` answers in id order.

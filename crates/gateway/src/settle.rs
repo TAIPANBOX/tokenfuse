@@ -145,7 +145,7 @@ pub struct Instants {
 /// other than the one asked for (and other than a dated snapshot of it, or
 /// the replacement the book already prices it as), and the book prices that
 /// model, the call is charged the dearer of the two; an answering name the
-/// book does not price is charged at the book's fallback rate, its dearest
+/// book does not price is charged at the book's fallback rate
 /// (ADR-8), when that is dearer, unless it is the id asked for, a dated
 /// snapshot of it or the same id under a provider prefix
 /// ([`crate::modelwatch::raising_models`] decides which); a book with no
@@ -1807,8 +1807,8 @@ mod tests {
     /// An answer naming a cheaper model leaves the charge where the book put
     /// it; one naming a dearer model the book prices raises it to that
     /// model's price. A name the book does not price is charged at its
-    /// fallback: this book has none, so the charge stays; the shipped book's
-    /// fallback is its dearest rate, and the charge rises to it.
+    /// fallback: this book has none, so the charge stays; the shipped book has
+    /// one, and the charge rises to it.
     #[test]
     fn an_answering_model_only_raises_the_settlement() {
         let book = rerouted_book(1.0, 1.0);

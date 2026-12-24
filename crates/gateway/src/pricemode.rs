@@ -41,6 +41,9 @@ pub struct PriceMode {
     pub speed: Speed,
     /// Inference is pinned to one geography, at Anthropic's uplift.
     pub resident: bool,
+    /// The request itself asked for that, rather than a workspace default only
+    /// the answer shows.
+    pub resident_asked: bool,
     /// The request names a field that only some models accept, so the router
     /// leaves its model alone: a cheaper model could refuse the call.
     pub pins_model: bool,
@@ -83,7 +86,7 @@ fn openai_tier(w: &str) -> Option<Speed> {
 }
 
 /// Whether a geography carries the uplift: every one but `global`, and but
-/// `not_available`, which is what a model without the feature answers.
+/// `not_available`, the word the Messages API answers for a model without it.
 fn resident(w: &str) -> bool {
     !matches!(w, "global" | "not_available")
 }
@@ -99,11 +102,13 @@ impl PriceMode {
             Wire::Anthropic => {
                 let speed = word(request.get("speed"));
                 let geo = word(request.get("inference_geo"));
+                let pinned = geo.as_deref().is_some_and(resident);
                 PriceMode {
                     pins_model: speed.is_some() || geo.is_some(),
                     speed: speed
                         .map_or(Speed::List, |w| anthropic_speed(&w).unwrap_or(Speed::Fast)),
-                    resident: geo.is_some_and(|w| resident(&w)),
+                    resident: pinned,
+                    resident_asked: pinned,
                 }
             }
             Wire::OpenAi => {
@@ -114,6 +119,7 @@ impl PriceMode {
                     pins_model: speed > Speed::List,
                     speed,
                     resident: false,
+                    resident_asked: false,
                 }
             }
             Wire::Converse => PriceMode::default(),
@@ -139,12 +145,13 @@ impl PriceMode {
 
     /// Thousandths of the row's price `model` costs in this mode.
     ///
-    /// An operator's row (`TOKENFUSE_PRICE_BOOK`) already holds the residency
-    /// uplift where the operator pays it (invariant 99), so residency does not
-    /// raise it again. Speed does: no row can hold it, being per call.
+    /// An operator's row (`TOKENFUSE_PRICE_BOOK`) is raised by whatever the
+    /// request asks for, or a caller could lower their own charge by asking. It
+    /// is not raised by a residency only the answer shows: that is a workspace
+    /// default, which the operator knew when writing the row (invariant 99).
     fn permille(self, book: &PriceBook, model: &str, at_millis: i64) -> i128 {
         let speed = speed_permille(self.speed, model, at_millis);
-        if self.resident && !book.is_operator_row(model) {
+        if self.resident && (self.resident_asked || !book.is_operator_row(model)) {
             (speed * 11 + 9) / 10
         } else {
             speed
@@ -163,7 +170,7 @@ fn vendor_id(model: &str) -> &str {
 /// and Anthropic's fast-mode page, all columns and both prompt lengths alike.
 ///
 /// Fast is twice the row except where named: gpt-5.5 12.50 / 75 on 5 / 30,
-/// GPT-4.1 3.50 / 14 on 2 / 8, gpt-4o 4.25 / 17 on 2.50 / 10, gpt-4o-mini
+/// GPT-4.1 and 4.1 mini 1.75 times (3.50 / 14 on 2 / 8), gpt-4o 4.25 / 17 on 2.50 / 10, gpt-4o-mini
 /// 0.25 / 1.00 on 0.15 / 0.60, and Bedrock's priority tier for gpt-oss 0.2625 /
 /// 1.05 on 0.15 / 0.60. Ultrafast is six times it, and three times for
 /// gpt-6.2-astra and gpt-6.2-sol through 2027-02-28.
@@ -171,6 +178,9 @@ fn speed_permille(speed: Speed, model: &str, at_millis: i64) -> i128 {
     let id = vendor_id(model);
     match speed {
         Speed::List => 1_000,
+        // Microsoft Foundry sells fast mode as a model id of its own, whose row
+        // is the fast price already.
+        Speed::Fast if id.starts_with("claude-") && id.ends_with("-fast") => 1_000,
         Speed::Fast => match id {
             "gpt-5.5" => 2_500,
             "gpt-4.1" | "gpt-4.1-mini" => 1_750,
@@ -287,6 +297,8 @@ mod tests {
             ("claude-opus-5-5", 1_200_000),
             ("claude-opus-5", 1_500_000),
             ("claude-fable-5-2", 2_400_000),
+            // Foundry's own id for the same thing: the row is the fast price.
+            ("claude-fable-5-2-fast", 2_400_000),
         ] {
             assert_eq!(cost(fast, model, NOW), want, "{model}");
         }
@@ -299,8 +311,8 @@ mod tests {
         assert_eq!(cost(us, "claude-opus-5-6", NOW), 660_000);
     }
 
-    /// OpenAI's Fast table by hand, 100,000 in and 10,000 out; the same rate
-    /// under the ids OpenRouter and Bedrock sell the model by.
+    /// OpenAI's Fast table by hand, 100,000 in and 10,000 out; the same
+    /// multiple is charged under OpenRouter's id and Bedrock's.
     #[test]
     fn a_fast_openai_call_costs_the_vendors_fast_rate() {
         for word in ["fast", "priority"] {
@@ -425,8 +437,9 @@ mod tests {
         assert_eq!(none.resident, Some(false));
     }
 
-    /// An operator's row is their whole price where they run: speed raises it,
-    /// residency does not. A row put back by the book itself is raised by both.
+    /// What the request asks for raises an operator's row, so a caller cannot
+    /// lower the charge by asking; a residency only the answer shows does not,
+    /// being the workspace default the operator priced.
     #[test]
     fn an_operators_row_is_not_charged_for_residency_twice() {
         let price = ModelPrice::per_mtok_usd(10.0, 10.0, 1.0, 1.0);
@@ -442,9 +455,22 @@ mod tests {
         book.insert_operator_row("m", price);
         assert_eq!(
             mode.over(&book).cost_at("m", &u, NOW),
+            Some(Microusd(22_000_000))
+        );
+        let us = StatedMode {
+            speed: Some(Speed::Fast),
+            resident: Some(true),
+        };
+        let default = PriceMode::default().settled(us);
+        assert_eq!(
+            default.over(&book).cost_at("m", &u, NOW),
             Some(Microusd(20_000_000))
         );
         book.insert("m", price);
+        assert_eq!(
+            default.over(&book).cost_at("m", &u, NOW),
+            Some(Microusd(22_000_000))
+        );
         assert_eq!(
             mode.over(&book).cost_at("m", &u, NOW),
             Some(Microusd(22_000_000))

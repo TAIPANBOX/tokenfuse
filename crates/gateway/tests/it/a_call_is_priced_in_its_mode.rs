@@ -168,11 +168,6 @@ async fn a_dearer_openai_tier_settles_at_what_openai_bills() {
         (json!({"service_tier": "fast"}), json!("default"), 35_000),
         // A project whose default tier is Fast: only the answer shows it.
         (json!({}), json!("priority"), 70_000),
-        (
-            json!({"service_tier": "ultrafast"}),
-            json!("ultrafast"),
-            210_000,
-        ),
         (json!({"service_tier": "flex"}), json!("flex"), 35_000),
         (json!({}), Value::Null, 35_000),
     ] {
@@ -180,6 +175,13 @@ async fn a_dearer_openai_tier_settles_at_what_openai_bills() {
         assert_eq!(got.status, StatusCode::OK);
         assert_eq!(got.spent, Microusd(want), "asked {asked}, stated {stated}");
     }
+    // Ultrafast is sold for four models. gpt-6.1-sol is 2 / 10: 12,000 at the
+    // row, six times that.
+    let (kind, body) = completion(json!("ultrafast"));
+    let body = body.replace("gpt-5.6-sol", "gpt-6.1-sol");
+    let ask = json!({"model": "gpt-6.1-sol", "service_tier": "ultrafast"});
+    let got = call(Wire::OpenAi, ask, (kind, body), "1").await;
+    assert_eq!(got.spent, Microusd(72_000));
 }
 
 /// A stream states its mode on its first event and its usage on later ones; a
@@ -218,7 +220,8 @@ async fn a_streamed_fast_call_settles_at_the_fast_rate() {
 /// call at the row and not at the fast rate refuses it before it is sent.
 #[tokio::test]
 async fn a_fast_call_the_budget_cannot_cover_is_refused_before_it_is_sent() {
-    let plain = call(Wire::Anthropic, json!({}), message(json!({})), "0.03").await;
+    let standard = json!({"speed": "standard"});
+    let plain = call(Wire::Anthropic, standard, message(json!({})), "0.03").await;
     assert_eq!((plain.status, plain.calls), (StatusCode::OK, 1));
     let fast = json!({"speed": "fast"});
     let got = call(
