@@ -299,11 +299,16 @@ jobs:
           python-version: "3.15"
       - name: Install
         run: |
-          pip install pytest==9.1.1
+          pip install pytest==9.1.1 build==1.6.1
           pip install httpx==0.28.1 cryptography==46.0.7
       - name: Test
         working-directory: sdk/python
         run: python -m pytest -q
+      # What sdk-publish.yml runs, so that a build tool this Python cannot start
+      # is found here and not at the publish of a release (invariant 174).
+      - name: Build sdist and wheel
+        working-directory: sdk/python
+        run: python -m build
 
   js-sdk:
     name: js sdk

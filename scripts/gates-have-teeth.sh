@@ -1032,7 +1032,17 @@ run_case "sdk-publish: the publish job installs what CI does not" fail \
 
 run_case "sdk-publish: the pins in another order and on one line are the same" pass \
 	"./scripts/sdk-publish-matches-ci.sh" \
-	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install pytest==9.1.1 build==1.3.0\n          pip install httpx==0.28.1 cryptography==46.0.7\n", "          pip install cryptography==46.0.7 httpx==0.28.1 build==1.3.0 pytest==9.1.1\n")')"
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install pytest==9.1.1 build==1.6.1\n          pip install httpx==0.28.1 cryptography==46.0.7\n", "          pip install cryptography==46.0.7 httpx==0.28.1 build==1.6.1 pytest==9.1.1\n")')"
+
+run_case "sdk-publish: the build tool moves in the publish job alone" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "build==1.6.1", "build==1.3.0")')" \
+	"installs build==1.3.0"
+
+run_case "sdk-publish: CI stops building the package" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "        run: python -m build\n", "        run: python --version\n")')" \
+	"does not build the package"
 
 run_case "sdk-publish: the job with the token checks the code out" fail \
 	"./scripts/sdk-publish-matches-ci.sh" \

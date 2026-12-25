@@ -2,10 +2,12 @@
 # Checks two things about .github/workflows/sdk-publish.yml (invariant 174).
 #
 # 1. The job that tests the Python SDK before publishing installs what the
-#    `python-sdk` job of ci.yml installs, at the same versions, plus `build` and
-#    nothing more. On 2026-12-25 ci.yml had gained httpx and cryptography with the
-#    agent helper and the publish workflow had not, so the first publish of
-#    v1.37.0 stopped at its tests, with the fault already frozen into the tag.
+#    `python-sdk` job of ci.yml installs, at the same versions and nothing more,
+#    and both build the package. On 2026-12-25 ci.yml had gained httpx and
+#    cryptography with the agent helper and the publish workflow had not, so the
+#    first publish of v1.37.0 stopped at its tests, with the fault already frozen
+#    into the tag. The second stopped at the build: build 1.3.0 does not start on
+#    Python 3.15, and no job of CI had ever built the package.
 # 2. The job that can mint a PyPI token (`pypi`) checks no code out and installs
 #    nothing, and the job that runs the code (`build`) can mint none.
 #
@@ -54,11 +56,14 @@ def installs(path, name):
 
 problems = []
 tested = installs(CI, "python-sdk")
-published = {p for p in installs(PUBLISH, "build") if not p.startswith("build==")}
+published = installs(PUBLISH, "build")
 for pin in sorted(tested - published):
     problems.append(f"{PUBLISH} does not install {pin}, which the python-sdk job of {CI} tests with")
 for pin in sorted(published - tested):
     problems.append(f"{PUBLISH} installs {pin}, which the python-sdk job of {CI} does not test with")
+for path, name in ((CI, "python-sdk"), (PUBLISH, "build")):
+    if not re.search(r"\bpython3? -m build\b", job(path, name)):
+        problems.append(f"job `{name}` of {path} does not build the package with `python -m build`")
 
 TOKEN = re.compile(r"\bid-token:\s*write\b|\bwrite-all\b")
 publisher = job(PUBLISH, "pypi")
@@ -73,5 +78,5 @@ for problem in problems:
     print(f"FAIL: {problem}")
 if problems:
     sys.exit(1)
-print(f"OK: the publish job tests with the same {len(tested)} pins as CI, and the job with the token runs none of the code")
+print(f"OK: the publish job tests and builds with the same {len(tested)} pins as CI, and the job with the token runs none of the code")
 PY

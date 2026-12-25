@@ -93,6 +93,8 @@
 5	0	sdk-publish: CI moves a version and the publish job stays
 5	0	sdk-publish: the publish job installs what CI does not
 5	0	sdk-publish: the pins in another order and on one line are the same
+5	0	sdk-publish: the build tool moves in the publish job alone
+5	0	sdk-publish: CI stops building the package
 5	0	sdk-publish: the job with the token checks the code out
 5	0	sdk-publish: the job that runs the code can mint a token
 5	0	sdk-publish: the build job renamed, so it measured nothing
