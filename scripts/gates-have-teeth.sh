@@ -845,6 +845,35 @@ run_case "pinned-installs: a pip install loses its ==" fail \
 	"$(py 'edit(".github/workflows/ci.yml", "pip install pytest==9.1.1", "pip install pytest")')" \
 	"pkg==X.Y.Z"
 
+run_case "pinned-installs: a floating package after a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install openapi-spec-validator==0.9.0 requests")')" \
+	"pkg==X.Y.Z"
+
+run_case "pinned-installs: a floating package beside a requirements file" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install -r requirements.txt requests")')" \
+	"pkg==X.Y.Z"
+
+run_case "pinned-installs: a floating npm package beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "npm install -g left@1.0.0 right")')" \
+	"pkg@X.Y.Z"
+
+run_case "pinned-installs: a floating apt package beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "apt-get install -y left=1.0 right")')" \
+	"or an explicit pkg=version"
+
+run_case "pinned-installs: a floating crate beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "cargo install --locked left@1.0.0 right")')" \
+	"a version (--version X.Y.Z)"
+
+run_case "pinned-installs: options with values beside pinned packages" pass \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install --only-binary :all: --index-url https://pypi.org/simple openapi-spec-validator==0.9.0 && true")')"
+
 run_case "pinned-installs: a toolchain channel is not a tool install" pass \
 	"./scripts/pinned-installs.sh" \
 	"$(py 'edit(".github/workflows/ci.yml", "      - run: rustup toolchain install stable", "      - run: rustup toolchain install stable\\n      - run: rustup toolchain install nightly")')"
