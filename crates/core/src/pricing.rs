@@ -433,6 +433,8 @@ pub struct PriceBook {
     /// a fact.
     priced_by_replacement: std::collections::HashSet<String>,
     schedule: HashMap<String, Schedule>,
+    /// The ids whose row is an operator's own figure, not a vendor's list.
+    operator_rows: std::collections::HashSet<String>,
     fallback: Option<ModelPrice>,
 }
 
@@ -451,7 +453,22 @@ impl PriceBook {
         self.long_context.remove(&model);
         self.priced_by_replacement.remove(&model);
         self.schedule.remove(&model);
+        self.operator_rows.remove(&model);
         self.prices.insert(model, price);
+    }
+
+    /// [`PriceBook::insert`] for a row an operator wrote: the whole price for
+    /// the id where they run, any residency uplift included, which
+    /// [`PriceBook::is_operator_row`] then says.
+    pub fn insert_operator_row(&mut self, model: impl Into<String>, price: ModelPrice) {
+        let model = model.into();
+        self.insert(model.clone(), price);
+        self.operator_rows.insert(model);
+    }
+
+    /// Whether the row for `model` is an operator's own.
+    pub fn is_operator_row(&self, model: &str) -> bool {
+        self.operator_rows.contains(model)
     }
 
     /// Give a model in the book a long-prompt tier, replacing any it had.

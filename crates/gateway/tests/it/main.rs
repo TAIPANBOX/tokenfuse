@@ -15,6 +15,7 @@
 
 mod common;
 
+mod a_call_is_priced_in_its_mode;
 mod a_key_speaks_for_one_agent_startup;
 mod admin_gate;
 mod agent_token_is_the_door_credential;

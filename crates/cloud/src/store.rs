@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokenfuse_core::agent_event::{EventType, Exporter as EventExporter};
 use tokenfuse_core::audit::{self, AuditEntry};
+use tokenfuse_core::outcomes::is_cost_only_decision;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
 
@@ -39,7 +40,7 @@ const MAX_SERIES_BUCKETS: usize = 10_000;
 /// counted, but their `cost_microusd` — an avoided-spend estimate, or 0 for
 /// security blocks — must never be summed into real spend (see `ingest`).
 fn is_blocked(decision: &str) -> bool {
-    !matches!(decision, "allow" | "cache_hit")
+    !matches!(decision, "allow" | "cache_hit") && !is_cost_only_decision(decision)
 }
 
 /// True for wire `decision` values ingest evidence is trusted for: the two
@@ -84,7 +85,7 @@ fn is_blocked(decision: &str) -> bool {
 /// the first will happily raise it for a run that never had a budget.
 const BUDGET_BLOCK_DECISION: &str = "budget_exceeded";
 
-const KNOWN_DECISIONS: [&str; 11] = [
+const KNOWN_DECISIONS: [&str; 14] = [
     "allow",
     "cache_hit",
     "budget_exceeded",
@@ -96,6 +97,9 @@ const KNOWN_DECISIONS: [&str; 11] = [
     "dlp_blocked",
     "unit_budget_exceeded",
     "identity_mismatch",
+    "guardrail",
+    "guardrail_intervened",
+    "guardrail_estimated",
 ];
 
 fn is_known_decision(decision: &str) -> bool {
@@ -314,7 +318,7 @@ pub struct RunSpend {
 /// Invariant 111: count one admitted call of `model` on the run, bounded at
 /// [`MAX_RUN_MODELS`] ids plus the [`OTHER_FALLBACK_MODELS`] bucket, sorted
 /// by id with the bucket last.
-fn fold_run_model(agg: &mut RunAgg, model: &str, cost_microusd: i64) {
+fn fold_run_model(agg: &mut RunAgg, model: &str, cost_microusd: i64, calls: u64) {
     let known = agg.models.iter().any(|m| m.model == model);
     let distinct = agg
         .models
@@ -328,13 +332,13 @@ fn fold_run_model(agg: &mut RunAgg, model: &str, cost_microusd: i64) {
     };
     match agg.models.iter_mut().find(|m| m.model == key) {
         Some(m) => {
-            m.calls += 1;
+            m.calls += calls;
             m.spent_microusd = m.spent_microusd.saturating_add(cost_microusd);
         }
         None => {
             agg.models.push(RunModel {
                 model: key.to_string(),
-                calls: 1,
+                calls,
                 spent_microusd: cost_microusd,
             });
             agg.models.sort_by(|a, b| {
@@ -1338,6 +1342,8 @@ struct Sample {
     run_id: String,
     cost_microusd: i64,
     blocked: bool,
+    /// False for a row that is a second charge on a call another row counts.
+    call: bool,
     /// Mirrors `cost_microusd` above: summed into the series UNCONDITIONALLY
     /// (not gated by `is_blocked` the way `RunAgg`/`OrgTotals` gate real
     /// spend) - the burn-rate series is an activity signal, not a trusted
@@ -2029,7 +2035,7 @@ impl Store {
                     // reads this per-org tally; an unrecognized decision is
                     // untrusted input (the plane cannot tell the real gateway
                     // from any other admin-key holder) and must not land here.
-                    if is_known_decision(&r.decision) {
+                    if is_known_decision(&r.decision) && !is_cost_only_decision(&r.decision) {
                         *dc.entry(r.decision.clone()).or_insert(0) += 1;
                     }
                     // Blocked calls are stored and counted, but their
@@ -2058,9 +2064,12 @@ impl Store {
                         gacc.spent_microusd = gacc.spent_microusd.saturating_add(cost);
                         gacc.tool_calls = gacc.tool_calls.saturating_add(tool_calls);
                     }
-                    agg.calls += 1;
-                    totals.calls += 1;
-                    gacc.calls += 1;
+                    // A guardrail row is a second charge for a call the
+                    // `allow` row beside it already counts.
+                    let counts = u64::from(!is_cost_only_decision(&r.decision));
+                    agg.calls += counts;
+                    totals.calls += counts;
+                    gacc.calls += counts;
                     if r.ts_millis > gacc.last_record_millis {
                         gacc.last_record_millis = r.ts_millis;
                     }
@@ -2076,7 +2085,9 @@ impl Store {
                         if is_blocked(&r.decision) {
                             agg.blocked += 1;
                         }
-                        if r.ts_millis >= agg.last_decision_millis {
+                        if !is_cost_only_decision(&r.decision)
+                            && r.ts_millis >= agg.last_decision_millis
+                        {
                             agg.last_decision = r.decision.clone();
                             agg.last_decision_millis = r.ts_millis;
                         }
@@ -2148,7 +2159,7 @@ impl Store {
                         agg.model_millis = r.ts_millis;
                     }
                     if matches!(r.decision.as_str(), "allow" | "cache_hit") && !r.model.is_empty() {
-                        fold_run_model(agg, &r.model, r.cost_microusd.max(0));
+                        fold_run_model(agg, &r.model, r.cost_microusd.max(0), 1);
                         if r.ts_millis >= agg.last_admitted_millis {
                             if !agg.last_admitted_model.is_empty()
                                 && agg.last_admitted_model != r.model
@@ -2158,6 +2169,10 @@ impl Store {
                             agg.last_admitted_model = r.model.clone();
                             agg.last_admitted_millis = r.ts_millis;
                         }
+                    }
+                    // The guardrail's charge is spent on the call's model.
+                    if is_cost_only_decision(&r.decision) && !r.model.is_empty() {
+                        fold_run_model(agg, &r.model, r.cost_microusd.max(0), 0);
                     }
                     if r.decision == "killed" {
                         agg.killed_by_gateway = true;
@@ -2249,7 +2264,7 @@ impl Store {
                             acc.spent_microusd = 0;
                             acc.calls = 0;
                         }
-                        acc.calls += 1;
+                        acc.calls += counts;
                         if !is_blocked(&r.decision) {
                             // C4: same clamped `cost` and saturating fold as
                             // the run/org totals above.
@@ -2275,7 +2290,7 @@ impl Store {
                                 ""
                             };
                         let d = days.entry(akey.to_string()).or_default();
-                        d.calls += 1;
+                        d.calls += counts;
                         if is_blocked(&r.decision) {
                             d.blocked += 1;
                         } else {
@@ -2350,6 +2365,7 @@ impl Store {
                         // detection.
                         cost_microusd: r.cost_microusd.max(0),
                         blocked: is_blocked(&r.decision),
+                        call: !is_cost_only_decision(&r.decision),
                         // I1: unconditional, same as `cost_microusd` above -
                         // see `Sample::tool_calls`'s doc.
                         tool_calls: r.tool_calls.unwrap_or(0) as u64,
@@ -3357,7 +3373,7 @@ impl Store {
                 // `ingest_at`), but a bucket summing many extreme values could
                 // still overflow a plain `+=` in a release build.
                 b.cost_microusd = b.cost_microusd.saturating_add(s.cost_microusd);
-                b.calls += 1;
+                b.calls += u64::from(s.call);
                 if s.blocked {
                     b.blocked += 1;
                 }
@@ -6678,7 +6694,7 @@ mod tests {
         let extra: Vec<&str> = KNOWN_DECISIONS
             .iter()
             .copied()
-            .filter(|d| !matches!(*d, "allow" | "cache_hit"))
+            .filter(|d| !matches!(*d, "allow" | "cache_hit") && !is_cost_only_decision(d))
             .filter(|d| !published.iter().any(|p| p == d))
             .collect();
         assert!(
@@ -7524,6 +7540,36 @@ mod tests {
         s.ingest("acme", &[rec("r1", 1)]);
         assert!(s.take_dirty(), "ingest marks dirty");
         assert!(!s.take_dirty(), "take clears the flag");
+    }
+
+    #[test]
+    fn a_guardrail_row_counts_no_call_in_any_rollup() {
+        let s = Store::new();
+        let now = now_millis();
+        let mut allow = rec_at("r-g", 100, now);
+        allow.unit = "treasury".into();
+        allow.model = "m-1".into();
+        let mut guard = allow.clone();
+        guard.decision = "guardrail".into();
+        guard.cost_microusd = 30;
+        let mut acted = guard.clone();
+        acted.decision = "guardrail_intervened".into();
+        s.ingest("o", &[allow, guard, acted]);
+        let run = s.runs("o").remove(0);
+        assert_eq!((run.calls, run.spent_microusd, run.blocked), (1, 160, 0));
+        assert_eq!(run.last_decision, "allow");
+        assert_eq!(
+            (run.models[0].calls, run.models[0].spent_microusd),
+            (1, 160)
+        );
+        assert_eq!(s.units_at("o", now)[0].month_calls, 1);
+        assert_eq!(s.units_at("o", now)[0].month_spent_microusd, 160);
+        let buckets = s.series("o", None, 60_000, 60_000, now + 1);
+        assert_eq!(buckets.iter().map(|b| b.calls).sum::<u64>(), 1);
+        assert_eq!(buckets.iter().map(|b| b.cost_microusd).sum::<i64>(), 160);
+        assert_eq!(s.spend_window("o", 1, now).calls, 1);
+        let gateway = s.gateways("o").remove(0);
+        assert_eq!((gateway.calls, gateway.spent_microusd), (1, 160));
     }
 
     fn rec_at(run: &str, cost: i64, ts: i64) -> CallRecord {

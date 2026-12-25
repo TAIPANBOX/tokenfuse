@@ -85,4 +85,4 @@ Feature: The price book holds the vendors' current prices, and a long prompt is 
   Scenario: No row or tier exceeds the fallback except the named ones
     Given the fallback that prices a model nobody listed
     When every row and every long tier is compared with it
-    Then only o1's cache read and gpt-6-astra's long input, cache read and cache write exceed it
+    Then only o1's cache read, the Astra models' long rates, and OpenAI's pro and cyber models exceed it

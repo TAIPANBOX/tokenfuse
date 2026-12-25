@@ -4,8 +4,7 @@ Status: v2, shipped as `feat/mcp-broker-v2`. Four additions to the existing
 MCP credential-broker, each additive and off by default so a broker with no
 new config behaves exactly as before.
 
-The framing is unchanged and deliberate (see `docs/09-product-strategy.md`
-and CLAUDE.md): the broker is one capability pack, not a product, and this is
+The framing is unchanged and deliberate (see CLAUDE.md): the broker is one capability pack, not a product, and this is
 not an "MCP security scanner". It is a second Policy Enforcement Point for an
 operator governing their OWN agents' MCP tool use.
 

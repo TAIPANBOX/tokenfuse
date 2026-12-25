@@ -20,8 +20,10 @@
 //! until somebody reconciles it (D7, `@decided 2026-09-18`).
 
 use crate::events::EventExporter;
+use crate::guardrail::Meter;
 use crate::keystats::KeyStats;
 use crate::ledger_backend::LedgerBackend;
+use crate::pricemode::PriceMode;
 use crate::provider::{ParsedUsage, UsageSlot};
 use crate::sink::{now_millis, CallRecord, EventSink};
 use crate::unitledger::{UnitLedger, UnitReservation};
@@ -30,6 +32,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::agent_event::{call_retained_data, ChainOnRecord, DelegationProof, EventType};
+use tokenfuse_core::outcomes::{GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED};
 use tokenfuse_core::{Microusd, PriceBook, Reservation, Usage};
 
 /// The basis a settlement's charged amount rests on. Not a Parquet column
@@ -142,7 +145,7 @@ pub struct Instants {
 /// other than the one asked for (and other than a dated snapshot of it, or
 /// the replacement the book already prices it as), and the book prices that
 /// model, the call is charged the dearer of the two; an answering name the
-/// book does not price is charged at the book's fallback rate, its dearest
+/// book does not price is charged at the book's fallback rate
 /// (ADR-8), when that is dearer, unless it is the id asked for, a dated
 /// snapshot of it or the same id under a provider prefix
 /// ([`crate::modelwatch::raising_models`] decides which); a book with no
@@ -152,9 +155,14 @@ pub struct Instants {
 /// back to the estimate reprices the estimate's usage by the same rules, so
 /// a stream with no usage block cannot step around them. Each of these is said once
 /// per process in the log by [`crate::modelwatch`].
+///
+/// Every one of those prices carries the call's mode (invariant 171): what
+/// the answer states it was billed at, else what the request asked for.
+#[allow(clippy::too_many_arguments)]
 pub fn settle_amount_at(
     prices: &PriceBook,
     model: &str,
+    mode: PriceMode,
     at: Instants,
     estimate_usage: Option<&Usage>,
     parsed: Option<ParsedUsage>,
@@ -166,6 +174,8 @@ pub fn settle_amount_at(
         .map(|p| p.answered_models.clone())
         .unwrap_or_default();
     let raising = crate::modelwatch::raising_models(prices, model, &answered, at);
+    let stated = parsed.as_ref().map(|p| p.stated).unwrap_or_default();
+    let prices = &mode.settled(stated).over(prices);
     let price = |u: &Usage| -> Option<Microusd> {
         let mut book = prices
             .cost_at(model, u, at.admitted)?
@@ -531,6 +541,9 @@ pub struct SettleGuard {
     /// The usage the estimate priced, so a settlement that falls back to the
     /// estimate prices it again at its own instants (invariant 156).
     estimate_usage: Option<Usage>,
+    /// The dearer mode the request asked for (invariant 171), the one the
+    /// estimate was priced in.
+    mode: PriceMode,
     state: CallOutcome,
     /// The leaf's step from the run reservation; 0 until `hold_run`.
     step: u32,
@@ -540,6 +553,9 @@ pub struct SettleGuard {
     usage: Option<UsageSlot>,
     /// Where a retention is reported (D10). `None` reports nothing.
     report: Option<RetainedReport>,
+    /// The operator's guardrail on this call: its reservation is part of
+    /// `estimate`, and it settles beside the tokens as its own row.
+    guardrail: Option<Arc<Meter>>,
 }
 
 impl SettleGuard {
@@ -570,13 +586,26 @@ impl SettleGuard {
             attribution,
             admitted_at: crate::sink::now_millis(),
             estimate_usage: None,
+            mode: PriceMode::default(),
             state: CallOutcome::NotDispatched,
             step: 0,
             run: None,
             unit_reservation,
             usage: None,
             report: None,
+            guardrail: None,
         }
+    }
+
+    /// `proxy::handle` calls it once, beside `new`, with the guardrail's
+    /// meter; the estimate already holds its reservation.
+    pub fn metered(mut self, meter: Option<Arc<Meter>>) -> Self {
+        self.guardrail = meter;
+        self
+    }
+
+    pub fn meter(&self) -> Option<Arc<Meter>> {
+        self.guardrail.clone()
     }
 
     /// Report this call on the agent-event bus as one `call_retained` if it is retained (D10,
@@ -584,9 +613,11 @@ impl SettleGuard {
     /// request's other events carry. `proxy::handle` calls it once, beside `new`. A guard never
     /// told, or told with the exporter off, reports nothing.
     /// The instant the call was admitted and the usage its estimate priced
-    /// (invariant 156). `proxy::handle` calls it once, beside `new`, with the
+    /// (invariant 156), and the mode it priced them in (invariant 171).
+    /// `proxy::handle` calls it once, beside `new`, with the
     /// same instant the estimate used.
-    pub fn admitted(mut self, at_millis: i64, estimate_usage: Usage) -> Self {
+    pub fn admitted(mut self, at_millis: i64, estimate_usage: Usage, mode: PriceMode) -> Self {
+        self.mode = mode;
         self.admitted_at = at_millis;
         self.estimate_usage = Some(estimate_usage);
         self
@@ -809,14 +840,22 @@ impl SettleGuard {
             .usage
             .as_ref()
             .and_then(|slot| slot.lock().unwrap().take());
+        let guard_reserve = self
+            .guardrail
+            .as_ref()
+            .map_or(Microusd::ZERO, |m| m.reserve());
         let (unmeasured, unmeasured_output) = if unmeasured_is_estimate {
-            (self.estimate, self.output_cap_tokens)
+            (
+                self.estimate.saturating_sub(guard_reserve),
+                self.output_cap_tokens,
+            )
         } else {
             (Microusd::ZERO, 0)
         };
-        let (actual, usage, basis) = settle_amount_at(
+        let (mut actual, mut usage, mut basis) = settle_amount_at(
             &self.prices,
             &self.attribution.model,
+            self.mode,
             Instants {
                 admitted: self.admitted_at,
                 settled: now,
@@ -827,6 +866,20 @@ impl SettleGuard {
             unmeasured,
             unmeasured_output,
         );
+        // A status that is not a success charged nothing above, and charges
+        // no guardrail either.
+        let guard = self
+            .guardrail
+            .as_ref()
+            .filter(|_| unmeasured_is_estimate)
+            .map(|m| m.settle());
+        // Bedrock bills no tokens when its guardrail stops the input, and says
+        // so with two zero counts: not the silence a zero usage otherwise is.
+        if guard.is_some_and(|g| g.input_blocked) {
+            actual = Microusd::ZERO;
+            usage = Usage::default();
+            basis = CostBasis::Parsed;
+        }
         if basis == CostBasis::EstimateTruncated {
             // Verbatim the existing warn (settle.rs:228-235 at e25835c) and counter.
             tracing::warn!(
@@ -848,20 +901,51 @@ impl SettleGuard {
                  settled as reported and the output side at the request's cap"
             );
         }
+        let total = actual.saturating_add(guard.map_or(Microusd::ZERO, |g| g.cost));
         if let Some(r) = run {
-            self.ledger.settle(r, actual);
+            self.ledger.settle(r, total);
         }
         if let Some(u) = unit {
-            self.units.settle(u, actual, now);
+            self.units.settle(u, total, now);
         }
         if let Some(r) = run {
             self.record_row(r, actual, &usage);
+            if let Some(g) = guard {
+                self.record_guardrail_row(r, g);
+            }
         }
         Terminal::Settled {
-            actual,
+            actual: total,
             usage,
             basis,
         }
+    }
+
+    /// The guardrail's own cost row, beside the call's: zero tokens, the same
+    /// run, step and attribution, and `guardrail_estimated` when the trace did
+    /// not give the figure.
+    fn record_guardrail_row(&self, run: &Reservation, g: crate::guardrail::Settled) {
+        let mut row = allow_record(
+            run,
+            &self.attribution,
+            g.cost,
+            &Usage::default(),
+            Microusd::ZERO,
+            now_millis(),
+        );
+        row.decision = if g.estimated {
+            GUARDRAIL_ESTIMATED.into()
+        } else if g.intervened {
+            GUARDRAIL_INTERVENED.into()
+        } else {
+            GUARDRAIL.into()
+        };
+        row.tools_offered = None;
+        row.tools_would_prune = None;
+        row.pruned_schema_tokens_est = None;
+        row.pii_findings = None;
+        row.price_basis = None;
+        self.sink.record(row);
     }
 
     /// The `allow` row, ONE site for both paths (S5). `saved_microusd` is the router's
@@ -1134,6 +1218,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let mut g = guard(
             &ledger,
@@ -1233,6 +1318,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let mut g = guard(
             &ledger,
@@ -1272,6 +1358,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let units = Arc::new(UnitLedger::new(std::collections::HashMap::from([(
             "treasury".to_string(),
@@ -1318,6 +1405,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let sink = Arc::new(CapturingSink::default());
         let mut g = guard(
@@ -1392,6 +1480,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, usage, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1408,6 +1497,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, usage, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1434,6 +1524,7 @@ mod tests {
             truncated: true,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(1.0);
         let (actual, usage, basis) = settle_amount(&prices, "m", parsed, estimate, 1_000);
@@ -1470,6 +1561,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(1.0);
         let (actual, usage, basis) = settle_amount(&prices, "m", parsed, estimate, 1_000);
@@ -1499,6 +1591,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let estimate = Microusd::from_usd(0.004);
         // An id no row will ever carry: the test is about an unknown model,
@@ -1524,6 +1617,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let (actual, _, basis) =
             settle_amount(&prices, "m", parsed, Microusd::from_usd(1.0), 1_000);
@@ -1555,6 +1649,7 @@ mod tests {
             truncated: true,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let sink = Arc::new(CapturingSink::default());
@@ -1630,6 +1725,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: answered.iter().map(|s| s.to_string()).collect(),
+            stated: Default::default(),
         })
     }
 
@@ -1653,6 +1749,7 @@ mod tests {
             let (actual, _, basis) = settle_amount_at(
                 &rerouted_book(old, new),
                 "old",
+                PriceMode::default(),
                 instants(BEFORE_STEP, AFTER_STEP),
                 None,
                 million_in(&[]),
@@ -1665,6 +1762,7 @@ mod tests {
         let (after, _, _) = settle_amount_at(
             &rerouted_book(3.0, 1.0),
             "old",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&[]),
@@ -1683,6 +1781,7 @@ mod tests {
         let (kept, _, _) = settle_amount_at(
             &rerouted_book(3.0, 1.0),
             "old",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&["old"]),
@@ -1694,6 +1793,7 @@ mod tests {
             let (actual, _, _) = settle_amount_at(
                 &rerouted_book(3.0, 1.0),
                 "old",
+                PriceMode::default(),
                 instants(AFTER_STEP, AFTER_STEP),
                 None,
                 million_in(answered),
@@ -1707,8 +1807,8 @@ mod tests {
     /// An answer naming a cheaper model leaves the charge where the book put
     /// it; one naming a dearer model the book prices raises it to that
     /// model's price. A name the book does not price is charged at its
-    /// fallback: this book has none, so the charge stays; the shipped book's
-    /// fallback is its dearest rate, and the charge rises to it.
+    /// fallback: this book has none, so the charge stays; the shipped book has
+    /// one, and the charge rises to it.
     #[test]
     fn an_answering_model_only_raises_the_settlement() {
         let book = rerouted_book(1.0, 1.0);
@@ -1716,6 +1816,7 @@ mod tests {
             settle_amount_at(
                 &book,
                 "new",
+                PriceMode::default(),
                 instants(AFTER_STEP, AFTER_STEP),
                 None,
                 million_in(answered),
@@ -1737,6 +1838,7 @@ mod tests {
         let (raised, _, _) = settle_amount_at(
             &shipped,
             "gpt-6-luna",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             None,
             million_in(&["nobody-priced-this"]),
@@ -1774,6 +1876,7 @@ mod tests {
         let (actual, _, basis) = settle_amount_at(
             &book,
             "gone",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             Some(&eu),
             None,
@@ -1787,12 +1890,21 @@ mod tests {
             answered_2xx: false,
             ..instants(AFTER_STEP, AFTER_STEP)
         };
-        let (zero, _, _) =
-            settle_amount_at(&book, "gone", refused, Some(&eu), None, Microusd::ZERO, 0);
+        let (zero, _, _) = settle_amount_at(
+            &book,
+            "gone",
+            PriceMode::default(),
+            refused,
+            Some(&eu),
+            None,
+            Microusd::ZERO,
+            0,
+        );
         assert_eq!(zero, Microusd::ZERO);
         let (kept, _, _) = settle_amount_at(
             &rerouted_book(1.0, 1.0),
             "new",
+            PriceMode::default(),
             instants(AFTER_STEP, AFTER_STEP),
             Some(&eu),
             None,
@@ -1821,6 +1933,7 @@ mod tests {
             truncated: false,
             complete: false,
             answered_models: Vec::new(),
+            stated: Default::default(),
         })
     }
 
@@ -2017,6 +2130,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let mut g = guard(
@@ -2053,6 +2167,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         let keystats = Arc::new(KeyStats::default());
         let mut g = guard(
@@ -2533,6 +2648,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         });
         g.dispatching();
         g.answered(200, r.slot.clone());
@@ -2610,6 +2726,7 @@ mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },
@@ -2630,6 +2747,7 @@ mod tests {
                     truncated: false,
                     complete: true,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },
@@ -2644,6 +2762,7 @@ mod tests {
                     truncated: true,
                     complete: false,
                     answered_models: Vec::new(),
+                    stated: Default::default(),
                 }),
                 not_sent: false,
             },

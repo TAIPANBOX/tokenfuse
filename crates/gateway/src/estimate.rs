@@ -6,6 +6,7 @@
 //! runaway slip through. The real cost is reconciled on settle, so the estimate
 //! only needs to be a safe upper-ish bound, not exact.
 
+use crate::pricemode::PriceMode;
 use tokenfuse_core::{Microusd, PriceBook, Usage};
 
 /// Conservative margin applied to the raw estimate (ADR-6: +15%).
@@ -57,17 +58,19 @@ pub fn estimate_cost(
 
 /// [`estimate_cost`] for a call admitted at `at_millis` (invariant 156): the
 /// book's price on that date, a retired id priced as the model that serves
-/// it. Every production estimate goes through here.
+/// it, raised by the mode the request asks for (invariant 171). Every
+/// production estimate goes through here.
 pub fn estimate_cost_at(
     prices: &PriceBook,
     model: &str,
+    mode: PriceMode,
     body_len: usize,
     max_tokens: Option<u64>,
     completions: u64,
     at_millis: i64,
 ) -> Option<Microusd> {
     estimate_with(
-        |u: &Usage| prices.cost_at(model, u, at_millis),
+        |u: &Usage| mode.over(prices).cost_at(model, u, at_millis),
         body_len,
         max_tokens,
         completions,

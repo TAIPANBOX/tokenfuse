@@ -60,6 +60,7 @@ impl Provider for ScriptedProvider {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         })));
         let chunk = Bytes::from_static(answer);
         Ok(ProviderResponse {

@@ -1020,6 +1020,33 @@ async fn serve() {
         Ok(cfg) => cfg,
         Err(e) => refuse_start(&e),
     };
+    // Invariant 170: whose identity a Converse call carries to AWS, and whether
+    // the gateway writes its requestMetadata. An unknown value refuses to start.
+    let converse_env = |name: &str| tokenfuse_gateway::awsauth::env_text(std::env::var_os(name));
+    let session_identity = match tokenfuse_gateway::awsauth::session_identity_from(
+        converse_env(tokenfuse_gateway::awsauth::SESSION_IDENTITY_VAR).as_deref(),
+        wire == Wire::Converse,
+        role_per_agent.is_some(),
+    ) {
+        Ok(mode) => mode,
+        Err(e) => refuse_start(&e),
+    };
+    let request_metadata = match tokenfuse_gateway::awsauth::request_metadata_from(
+        converse_env(tokenfuse_gateway::awsauth::REQUEST_METADATA_VAR).as_deref(),
+        wire == Wire::Converse,
+    ) {
+        Ok(on) => on,
+        Err(e) => refuse_start(&e),
+    };
+    if wire == Wire::Converse {
+        tracing::info!(
+            "TOKENFUSE_CONVERSE_SESSION_IDENTITY={}",
+            session_identity.as_str()
+        );
+        if request_metadata {
+            tracing::info!("TOKENFUSE_CONVERSE_REQUEST_METADATA=on: the gateway writes requestMetadata, a caller's is dropped");
+        }
+    }
     // Invariant 158: the party that sells and invoices this gateway's upstream,
     // from its configuration (TOKENFUSE_UPSTREAM_PROVIDER, else the upstream's
     // host), later stamped on every trace row so the FOCUS export names AWS,
@@ -1090,6 +1117,12 @@ async fn serve() {
                         cfg,
                         &tokenfuse_gateway::tls::Roots::Public,
                     );
+                    let role =
+                        if session_identity == tokenfuse_gateway::awsauth::SessionIdentity::Run {
+                            role.with_run_sessions()
+                        } else {
+                            role
+                        };
                     Arc::new(HttpProvider::new(url).with_role_per_agent(Arc::new(role)))
                 }
                 (None, Some(key)) => {
@@ -1201,6 +1234,22 @@ async fn serve() {
     // over https (plain http only to a loopback stand-in), or with a default
     // `maxTokens` it cannot read. Nothing here has a stub to fall back to: the stub's
     // answer is not a Converse answer.
+    // process-local: the guardrail goes on Converse calls, and the MCP broker makes none.
+    let guardrail =
+        match tokenfuse_gateway::guardrail::Guardrail::from_env(|name| std::env::var_os(name)) {
+            Ok(g) => g,
+            Err(e) => refuse_start(&e),
+        };
+    if let Some(g) = guardrail.as_ref() {
+        tracing::info!(
+            "TOKENFUSE_CONVERSE_GUARDRAIL_TRACE={}",
+            if g.allow_trace {
+                "allow: a caller who asks for the trace has it, with the values from before masking"
+            } else {
+                "off: the guardrail trace is taken out of every answer"
+            }
+        );
+    }
     let converse_settings = if wire == Wire::Converse {
         let Some(origin) = upstream_url.as_deref() else {
             refuse_start(
@@ -1235,10 +1284,23 @@ async fn serve() {
         tokenfuse_gateway::state::ConverseSettings {
             default_max_tokens,
             upstream_region: tokenfuse_gateway::converse::region_of_origin(origin.trim()),
+            guardrail: guardrail.map(std::sync::Arc::new),
+            request_metadata,
         }
     } else {
+        if guardrail.is_some() {
+            refuse_start("TOKENFUSE_CONVERSE_GUARDRAIL needs TOKENFUSE_WIRE=converse");
+        }
         tokenfuse_gateway::state::ConverseSettings::default()
     };
+    if let Some(g) = &converse_settings.guardrail {
+        tracing::info!(
+            guardrail = %g.identifier,
+            version = %g.version,
+            "every Converse call carries the operator's guardrail; its cost is reserved and \
+             settled beside the tokens"
+        );
+    }
 
     tracing::info!(?wire, path = %wire.route_path(), "serving one door");
 

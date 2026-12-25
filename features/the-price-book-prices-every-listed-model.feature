@@ -13,7 +13,7 @@ Feature: The price book prices every model a vendor lists, and says when it gues
   # @test:a_listed_model_is_priced_known_at_its_list_rate
   Scenario: Every listed id is priced at its vendor's rate
     Given the price book the gateway ships
-    When a call names claude-sonnet-5, anthropic/claude-sonnet-5, claude-opus-5-5 or a Bedrock global profile
+    When a call names claude-sonnet-5, anthropic/claude-sonnet-5, claude-opus-5-6 or a Bedrock global profile
     Then the response says x-fuse-price: known
     And the call costs the vendor's list rate
 

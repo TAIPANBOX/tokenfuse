@@ -40,6 +40,8 @@ pub struct ParsedUsage {
     /// `message_start`'s `message.model`. Distinct, in the order first seen,
     /// at most [`MAX_ANSWERED_MODELS`], each cut to [`MAX_MODEL_NAME_BYTES`].
     pub answered_models: Vec<String>,
+    /// The speed and geography the provider says it billed (invariant 171).
+    pub stated: crate::pricemode::StatedMode,
 }
 
 /// The most distinct answering model names one body is read for.
@@ -149,16 +151,22 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether this provider signs each call under a session of the run that made it.
+    fn signs_per_run(&self) -> bool {
+        false
+    }
+
     /// [`Provider::send_at`] on behalf of `agent_id`. The default ignores the agent; a
     /// provider that [`signs_per_agent`](Provider::signs_per_agent) signs under its role session.
     async fn send_at_as(
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
-        let _ = agent_id;
+        let _ = (agent_id, run_id);
         self.send_at(path, headers, body).await
     }
 }
@@ -328,6 +336,7 @@ impl UsageParser {
         let mut closed = false;
         let mut whole_document = false;
         let mut answered_models = Vec::new();
+        let mut stated = crate::pricemode::StatedMode::default();
 
         let sse = split_sse_events(&text);
         if sse.saw_data_field {
@@ -345,6 +354,7 @@ impl UsageParser {
                     tool_calls.observe_streaming(&v);
                     reasoning.observe(&v);
                     note_answered_model(&mut answered_models, &v);
+                    stated.note(&v);
                 }
             }
         } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim()) {
@@ -353,6 +363,7 @@ impl UsageParser {
             tool_calls.observe_non_streaming(&v);
             reasoning.observe(&v);
             note_answered_model(&mut answered_models, &v);
+            stated.note(&v);
             whole_document = true;
         }
 
@@ -377,6 +388,7 @@ impl UsageParser {
                 || report == UsageReport::Final
                 || (closed && report == UsageReport::Running),
             answered_models,
+            stated,
         }
     }
 }
@@ -470,6 +482,7 @@ impl ConverseTap {
                 truncated: false,
                 complete: self.seen_usage,
                 answered_models: Vec::new(),
+                stated: Default::default(),
             };
         }
         let parsed = serde_json::from_slice::<serde_json::Value>(&self.buf)
@@ -480,6 +493,7 @@ impl ConverseTap {
             usage: parsed.unwrap_or_default(),
             truncated: self.truncated,
             answered_models: Vec::new(),
+            stated: Default::default(),
         }
     }
 }
@@ -1299,6 +1313,12 @@ impl Provider for HttpProvider {
         self.role_per_agent.is_some()
     }
 
+    fn signs_per_run(&self) -> bool {
+        self.role_per_agent
+            .as_ref()
+            .is_some_and(|r| r.signs_per_run())
+    }
+
     async fn send(
         &self,
         headers: HeaderMap,
@@ -1344,6 +1364,7 @@ impl Provider for HttpProvider {
         &self,
         path: &str,
         agent_id: &str,
+        run_id: &str,
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<Relayed, ProviderError> {
@@ -1362,10 +1383,17 @@ impl Provider for HttpProvider {
                     .to_string(),
             ));
         }
-        let session = crate::awsauth::session_name(agent_id);
-        let creds = role
-            .credentials_for(&session)
-            .await
+        // One way or the other, never one after the other: a run session STS
+        // will not give is not replaced by a shared one.
+        let (session, creds) = if role.signs_per_run() {
+            let creds = role.credentials_for_run(agent_id, run_id).await;
+            (run_id.to_string(), creds)
+        } else {
+            let session = crate::awsauth::session_name(agent_id);
+            let creds = role.credentials_for(&session).await;
+            (session, creds)
+        };
+        let creds = creds
             .map_err(|e| ProviderError::NotSent(format!("no role session for {session}: {e}")))?;
         let url = format!("{}{}", self.endpoint.trim_end_matches('/'), path);
         self.dispatch(&url, headers, body, true, Some((role.as_ref(), &creds)))
@@ -1670,7 +1698,7 @@ impl Provider for StubProvider {
             } else {
                 (usage, true)
             };
-            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete, answered_models: Vec::new() });
+            *writer.lock().unwrap() = Some(ParsedUsage { usage, truncated: parsed.truncated, complete, answered_models: Vec::new(), stated: parsed.stated });
         };
 
         Ok(ProviderResponse {
@@ -3149,6 +3177,7 @@ mod tests {
             truncated: false,
             complete: true,
             answered_models: Vec::new(),
+            stated: Default::default(),
         };
         let mut seed: u64 = 0x2026_0918;
         for _ in 0..200 {

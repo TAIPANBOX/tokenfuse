@@ -259,6 +259,8 @@ fn price_book() -> serde_json::Value {
     };
     json!({
         "units": "microusd_per_mtok",
+        // Amazon Bedrock Guardrails, additive: not per million tokens.
+        "guardrail": guardrail_prices(),
         "models": book
             .entries()
             .into_iter()
@@ -312,6 +314,30 @@ fn price_book() -> serde_json::Value {
                 row
             })
             .collect::<Vec<_>>(),
+    })
+}
+
+/// What the Converse door charges for the operator's guardrail, in
+/// microdollars per 1,000 text units of up to 1,000 characters each.
+fn guardrail_prices() -> serde_json::Value {
+    use crate::guardrail as g;
+    json!({
+        "units": "microusd_per_1000_text_units",
+        "as_of": g::PRICES_AS_OF,
+        "chars_per_text_unit": g::CHARS_PER_TEXT_UNIT,
+        "content_filters": g::CONTENT_FILTERS_PER_1000,
+        "denied_topics": g::DENIED_TOPICS_PER_1000,
+        "sensitive_information": g::SENSITIVE_INFORMATION_PER_1000,
+        "contextual_grounding": g::CONTEXTUAL_GROUNDING_PER_1000,
+        "automated_reasoning_per_policy": g::AUTOMATED_REASONING_PER_1000_PER_POLICY,
+        "content_filter_per_image_microusd": g::CONTENT_FILTER_PER_IMAGE,
+        "word_filters": 0,
+        // The trace rows that carry it: spend, not calls.
+        "decisions": [
+            tokenfuse_core::outcomes::GUARDRAIL,
+            tokenfuse_core::outcomes::GUARDRAIL_INTERVENED,
+            tokenfuse_core::outcomes::GUARDRAIL_ESTIMATED,
+        ],
     })
 }
 
@@ -657,7 +683,7 @@ mod tests {
             "one set of answers per priced id"
         );
         let row = |id: &str| rows.iter().find(|r| r["model"] == id).cloned().unwrap();
-        let page = |url: &str| serde_json::json!({"url": url, "read": "2026-12-10"});
+        let page = |url: &str| serde_json::json!({"url": url, "read": "2026-12-24"});
         assert_eq!(
             row("gpt-4o"),
             serde_json::json!({"model": "gpt-4o", "platform": "openai",

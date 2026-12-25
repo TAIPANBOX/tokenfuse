@@ -31,7 +31,9 @@ use tokenfuse_gateway::clientkeys::ClientKeys;
 use tokenfuse_gateway::events::EventExporter;
 use tokenfuse_gateway::eventstream::{encode_event, Frame, FrameDecoder};
 use tokenfuse_gateway::firewall::FirewallConfig;
+use tokenfuse_gateway::guardrail::{Guardrail, Policies};
 use tokenfuse_gateway::provider::{HttpProvider, Provider, UpstreamAuth, UpstreamKey};
+use tokenfuse_gateway::sink::{CallRecord, EventSink};
 use tokenfuse_gateway::state::{AppState, ConverseSettings};
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
@@ -352,6 +354,8 @@ async fn door_with(tag: &str, tune: impl FnOnce(AppState) -> AppState) -> Door {
     .with_converse(ConverseSettings {
         default_max_tokens: 4096,
         upstream_region: Some("eu-central-1".to_string()),
+        guardrail: None,
+        request_metadata: false,
     });
     Door {
         st: tune(st),
@@ -2589,4 +2593,961 @@ fn the_binary_starts_on_a_converse_config_that_names_everything() {
         ]);
         assert_eq!(code, None, "{upstream}: {out}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Amazon Bedrock Guardrails on the Converse door (docs/29)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Rows(Arc<Mutex<Vec<CallRecord>>>);
+
+impl EventSink for Rows {
+    fn record(&self, rec: CallRecord) {
+        self.0.lock().unwrap().push(rec);
+    }
+    fn flush(&self) {}
+}
+
+impl Rows {
+    fn all(&self) -> Vec<CallRecord> {
+        self.0.lock().unwrap().clone()
+    }
+    fn guard(&self) -> Vec<CallRecord> {
+        self.all()
+            .into_iter()
+            .filter(|r| r.decision.starts_with("guardrail"))
+            .collect()
+    }
+}
+
+const GR: &str = "gr12abc34def";
+
+/// A gateway with the operator's guardrail set, and the rows it writes.
+async fn guarded(tag: &str, tune: impl FnOnce(&mut Guardrail)) -> (Door, Rows) {
+    let mut g = Guardrail::new(GR, "3");
+    tune(&mut g);
+    let rows = Rows::default();
+    let sink = Arc::new(rows.clone());
+    let d = door_with(tag, move |st| {
+        st.with_sink(sink).with_converse(ConverseSettings {
+            default_max_tokens: 4096,
+            upstream_region: Some("eu-central-1".to_string()),
+            guardrail: Some(Arc::new(g)),
+            request_metadata: false,
+        })
+    })
+    .await;
+    (d, rows)
+}
+
+/// One assessment with this many content-filter and denied-topic units.
+fn assessment(content: u64, topic: u64) -> Value {
+    json!({
+        "contentPolicy": {"filters": [{"type": "VIOLENCE", "action": "NONE", "confidence": "NONE"}]},
+        "topicPolicy": {"topics": [{"name": "secret-topic", "type": "DENY", "action": "BLOCKED"}]},
+        "sensitiveInformationPolicy": {"piiEntities": [
+            {"type": "EMAIL", "action": "ANONYMIZED", "match": "match-value@example.test"}
+        ], "regexes": []},
+        "invocationMetrics": {
+            "guardrailProcessingLatency": 12,
+            "usage": {
+                "contentPolicyUnits": content,
+                "contextualGroundingPolicyUnits": 0,
+                "sensitiveInformationPolicyFreeUnits": 0,
+                "sensitiveInformationPolicyUnits": 0,
+                "topicPolicyUnits": topic,
+                "wordPolicyUnits": 0
+            }
+        }
+    })
+}
+
+fn trace(input: Value, output: Option<Value>) -> Value {
+    let mut g = json!({
+        "inputAssessment": {GR: input},
+        "modelOutput": ["model-output-value"]
+    });
+    if let Some(o) = output {
+        g["outputAssessments"] = json!({GR: [o]});
+    }
+    json!({"guardrail": g})
+}
+
+fn blocked_body() -> Value {
+    json!({
+        "output": {"message": {"role": "assistant", "content": [{"text": "blocked"}]}},
+        "stopReason": "guardrail_intervened",
+        "usage": usage_json(0, 0),
+        "metrics": {"latencyMs": 5},
+        "trace": trace(assessment(1, 1), None)
+    })
+}
+
+fn answered_body() -> Value {
+    json!({
+        "output": {"message": {"role": "assistant", "content": [{"text": "hi"}]}},
+        "stopReason": "end_turn",
+        "usage": usage_json(52, 10),
+        "metrics": {"latencyMs": 5},
+        "trace": trace(assessment(1, 0), Some(assessment(1, 1)))
+    })
+}
+
+fn stream_with_trace(
+    input: u64,
+    output: u64,
+    trace_value: Option<Value>,
+    stop: &str,
+) -> Vec<Vec<u8>> {
+    let mut frames = text_frames("hi", input, output);
+    let n = frames.len();
+    frames[n - 2] = ev("messageStop", json!({"stopReason": stop}));
+    let mut meta = json!({"usage": usage_json(input, output), "metrics": {"latencyMs": 5}});
+    if let Some(t) = trace_value {
+        meta["trace"] = t;
+    }
+    frames[n - 1] = ev("metadata", meta);
+    frames
+}
+
+fn micro(n: i64) -> Microusd {
+    Microusd(n)
+}
+
+/// Content units and topic units are 150 microdollars each.
+const BLOCKED_COST: i64 = 300;
+const ANSWERED_GUARD_COST: i64 = 450;
+
+#[tokio::test]
+async fn the_operator_guardrail_is_written_into_every_converse_and_stream_call() {
+    let (d, _rows) = guarded("g-written", |_| {}).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    d.up.push(eventstream_answer(
+        &stream_with_trace(52, 10, None, "end_turn"),
+        0,
+    ));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gw-1"),
+    )
+    .await;
+    send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gw-2"),
+    )
+    .await;
+    let seen = d.up.calls();
+    assert_eq!(seen.len(), 2);
+    let one: Value = serde_json::from_slice(&seen[0].body).unwrap();
+    assert_eq!(
+        one["guardrailConfig"],
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": "enabled"})
+    );
+    let two: Value = serde_json::from_slice(&seen[1].body).unwrap();
+    assert_eq!(
+        two["guardrailConfig"],
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": "enabled",
+               "streamProcessingMode": "sync"})
+    );
+}
+
+#[tokio::test]
+async fn a_callers_own_guardrail_pair_must_match_the_operators() {
+    let (d, _rows) = guarded("g-pair", |_| {}).await;
+    let with = |cfg: Value| {
+        json!({"messages": [{"role": "user", "content": [{"text": "hello"}]}], "guardrailConfig": cfg})
+            .to_string()
+    };
+    for (i, cfg) in [
+        json!({"guardrailIdentifier": "other", "guardrailVersion": "3"}),
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "2"}),
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "DRAFT"}),
+        json!({"guardrailVersion": "3"}),
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "3", "streamProcessingMode": "sync"}),
+        json!({"guardrailIdentifier": GR, "guardrailVersion": "3", "somethingElse": 1}),
+        json!("gr"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = send(
+            &d.st,
+            call(&converse_path(), &with(cfg)).run(&format!("gp-{i}")),
+        )
+        .await;
+        typed(&a, 400, "ValidationException");
+        says(&a, "guardrailConfig");
+    }
+    assert!(d.up.untouched(), "nothing reached Bedrock");
+    d.up.push(json_answer(200, &[], &answered_body()));
+    let a = send(
+        &d.st,
+        call(
+            &converse_path(),
+            &with(json!({"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": "disabled"})),
+        )
+        .run("gp-ok"),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    let seen: Value = serde_json::from_slice(&d.up.calls()[0].body).unwrap();
+    assert_eq!(seen["guardrailConfig"]["trace"], "enabled");
+}
+
+#[tokio::test]
+async fn guard_content_is_refused_with_a_guardrail_on_unless_the_operator_allows_it() {
+    let body = json!({"messages": [{"role": "user", "content": [
+        {"text": "hello"}, {"guardContent": {"text": {"text": "judge only this"}}}
+    ]}]})
+    .to_string();
+    let system = json!({
+        "system": [{"guardContent": {"text": {"text": "judge only this"}}}],
+        "messages": [{"role": "user", "content": [{"text": "hello"}]}]
+    })
+    .to_string();
+    let (d, _rows) = guarded("g-content-refused", |_| {}).await;
+    for (i, b) in [body.clone(), system].iter().enumerate() {
+        let a = send(&d.st, call(&converse_path(), b).run(&format!("gc-{i}"))).await;
+        typed(&a, 400, "ValidationException");
+        says(&a, "guardContent");
+    }
+    assert!(d.up.untouched());
+    let (d, _rows) = guarded("g-content-allowed", |g| g.allow_guard_content = true).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    let a = send(&d.st, call(&converse_path(), &body).run("gc-ok")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+}
+
+#[tokio::test]
+async fn a_blocked_input_costs_only_the_guardrail_and_has_its_own_row() {
+    for (tag, path, stream) in [
+        ("g-blocked", converse_path(), false),
+        ("g-blocked-s", stream_path(), true),
+    ] {
+        let (d, rows) = guarded(tag, |_| {}).await;
+        if stream {
+            d.up.push(eventstream_answer(
+                &stream_with_trace(
+                    0,
+                    0,
+                    Some(trace(assessment(1, 1), None)),
+                    "guardrail_intervened",
+                ),
+                0,
+            ));
+        } else {
+            d.up.push(json_answer(200, &[], &blocked_body()));
+        }
+        let a = send(&d.st, call(&path, &body_with(Some(40))).run(tag)).await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+        assert_eq!(spent(&d.st, tag).await, micro(BLOCKED_COST), "{tag}");
+        assert_eq!(reserved(&d.st, tag).await, Microusd::ZERO, "{tag}");
+        let all = rows.all();
+        let guard = rows.guard();
+        assert_eq!(guard.len(), 1, "{tag}: {all:?}");
+        assert_eq!(guard[0].decision, "guardrail_intervened", "{tag}");
+        assert_eq!(guard[0].cost_microusd, BLOCKED_COST, "{tag}");
+        assert_eq!((guard[0].input_tokens, guard[0].output_tokens), (0, 0));
+        let allow: Vec<_> = all.iter().filter(|r| r.decision == "allow").collect();
+        assert_eq!(allow.len(), 1, "{tag}");
+        assert_eq!(allow[0].cost_microusd, 0, "{tag}: no tokens were billed");
+        if !stream {
+            assert_eq!(a.header("x-fuse-cost-usd").as_deref(), Some("0.000300"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answered_call_settles_tokens_and_guardrail_units_from_the_trace() {
+    let (d, rows) = guarded("g-answered", |_| {}).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("ga-1"),
+    )
+    .await;
+    let tokens = cost(MODEL, 52, 10, 0, 0);
+    assert_eq!(
+        spent(&d.st, "ga-1").await,
+        Microusd(tokens.0 + ANSWERED_GUARD_COST)
+    );
+    assert_eq!(rows.guard()[0].cost_microusd, ANSWERED_GUARD_COST);
+    assert_eq!(rows.guard()[0].decision, "guardrail");
+}
+
+#[tokio::test]
+async fn a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation() {
+    let no_trace = {
+        let mut b = answered_body();
+        b.as_object_mut().unwrap().remove("trace");
+        b
+    };
+    let bad_units = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["contentPolicyUnits"] = json!("many");
+        b
+    };
+    let unknown_unit = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["brandNewPolicyUnits"] = json!(4);
+        b
+    };
+    let no_output_side = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]
+            .as_object_mut()
+            .unwrap()
+            .remove("outputAssessments");
+        b
+    };
+    let unknown_member = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["streamAssessments"] = json!([assessment(5, 5)]);
+        b
+    };
+    let reasoning_of_no_policy = {
+        let mut b = answered_body();
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["automatedReasoningPolicyUnits"] = json!(2);
+        b
+    };
+    for (i, b) in [
+        no_trace,
+        bad_units,
+        unknown_unit,
+        no_output_side,
+        unknown_member,
+        reasoning_of_no_policy,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("g-unread-{i}");
+        let (d, rows) = guarded(&tag, |_| {}).await;
+        d.up.push(json_answer(200, &[], &b));
+        send(
+            &d.st,
+            call(&converse_path(), &body_with(Some(40))).run(&tag),
+        )
+        .await;
+        let g = rows.guard();
+        assert_eq!(g.len(), 1, "{tag}");
+        assert_eq!(g[0].decision, "guardrail_estimated", "{tag}");
+        // 1 input unit (5 characters) and 1 output unit (40 tokens), every policy.
+        assert!(
+            g[0].cost_microusd >= 2 * 670,
+            "{tag}: {}",
+            g[0].cost_microusd
+        );
+        assert_eq!(
+            spent(&d.st, &tag).await,
+            Microusd(cost(MODEL, 52, 10, 0, 0).0 + g[0].cost_microusd),
+            "{tag}"
+        );
+    }
+}
+
+/// Frames of a stream that writes these blocks, one start or delta payload
+/// each, stops for `stop` and carries this trace.
+fn block_frames(blocks: &[(&str, Value)], stop: &str, t: Value) -> Vec<Vec<u8>> {
+    let mut out = vec![ev("messageStart", json!({"role": "assistant"}))];
+    out.extend(
+        blocks
+            .iter()
+            .map(|(kind, payload)| ev(kind, payload.clone())),
+    );
+    out.push(ev("contentBlockStop", json!({"contentBlockIndex": 0})));
+    out.push(ev("messageStop", json!({"stopReason": stop})));
+    out.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "metrics": {"latencyMs": 5}, "trace": t}),
+    ));
+    out
+}
+
+fn tool_start() -> (&'static str, Value) {
+    (
+        "contentBlockStart",
+        json!({"contentBlockIndex": 0, "start": {"toolUse": {"toolUseId": "t-1", "name": "read_file"}}}),
+    )
+}
+
+fn tool_delta() -> (&'static str, Value) {
+    (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{}"}}}),
+    )
+}
+
+/// The frames of a stream Bedrock really sent, two tool calls with their padding,
+/// with this usage and trace in its closing frame.
+fn recorded_tool_frames(t: Value) -> Vec<Vec<u8>> {
+    let bytes = include_bytes!("../../testdata/converse/tool-stream.response.bin");
+    let decoded = FrameDecoder::new().push(bytes);
+    assert!(decoded.error.is_none());
+    let mut out: Vec<Vec<u8>> = decoded
+        .frames
+        .into_iter()
+        .filter(|f| f.event_type.as_deref() != Some("metadata"))
+        .map(|f| f.raw)
+        .collect();
+    assert!(out.len() > 6, "the recording holds two tool calls");
+    out.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "metrics": {"latencyMs": 5}, "trace": t}),
+    ));
+    out
+}
+
+/// Bedrock does not judge the arguments a model writes for a tool, so an answer
+/// of tool use alone has no output assessment and nothing more to charge.
+#[tokio::test]
+async fn an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names() {
+    let mut body = tool_answer("read_file", json!({"path": "a"}), 52, 10);
+    body["trace"] = trace(assessment(1, 1), None);
+    let two_calls = {
+        let mut b = body.clone();
+        let one = b["output"]["message"]["content"][0].clone();
+        b["output"]["message"]["content"] = json!([one, one]);
+        b
+    };
+    let frames = block_frames(
+        &[tool_start(), tool_delta()],
+        "tool_use",
+        trace(assessment(1, 1), None),
+    );
+    let recorded = recorded_tool_frames(trace(assessment(1, 1), None));
+    for (tag, path, answer) in [
+        ("g-tool", converse_path(), json_answer(200, &[], &body)),
+        (
+            "g-tool-2",
+            converse_path(),
+            json_answer(200, &[], &two_calls),
+        ),
+        ("g-tool-s", stream_path(), eventstream_answer(&frames, 0)),
+        ("g-tool-r", stream_path(), eventstream_answer(&recorded, 0)),
+    ] {
+        let (d, rows) = guarded(tag, |_| {}).await;
+        d.up.push(answer);
+        send(&d.st, call(&path, &body_with(Some(4096))).run(tag)).await;
+        let g = rows.guard();
+        assert_eq!(g.len(), 1, "{tag}");
+        assert_eq!(
+            (g[0].decision.as_str(), g[0].cost_microusd),
+            ("guardrail", BLOCKED_COST),
+            "{tag}"
+        );
+        assert_eq!(
+            spent(&d.st, tag).await,
+            Microusd(cost(MODEL, 52, 10, 0, 0).0 + BLOCKED_COST),
+            "{tag}"
+        );
+    }
+}
+
+/// Only tool use is known to go unjudged. Anything else in the answer, or an
+/// answer this build cannot tell, settles at the reservation as before.
+#[tokio::test]
+async fn an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated() {
+    let tool = json!({"toolUse": {"toolUseId": "t-1", "name": "read_file", "input": {}}});
+    let body = |content: Value, stop: &str| {
+        json!({
+            "output": {"message": {"role": "assistant", "content": content}},
+            "stopReason": stop,
+            "usage": usage_json(52, 10),
+            "metrics": {"latencyMs": 5},
+            "trace": trace(assessment(1, 1), None)
+        })
+    };
+    let unread_units = {
+        let mut b = body(json!([tool]), "tool_use");
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["contentPolicyUnits"] = json!("many");
+        b
+    };
+    let whole = [
+        body(json!([{"text": "reading"}, tool]), "tool_use"),
+        body(
+            json!([tool, {"reasoningContent": {"reasoningText": {"text": "x"}}}]),
+            "tool_use",
+        ),
+        body(json!([tool, {"text": ""}]), "tool_use"),
+        body(json!([{"toolUse": {}, "text": "both"}]), "tool_use"),
+        body(json!([]), "tool_use"),
+        body(json!("text"), "tool_use"),
+        body(json!([tool]), "end_turn"),
+        unread_units,
+    ];
+    let text = (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 1, "delta": {"text": "x"}}),
+    );
+    let reasoning = (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 1, "delta": {"reasoningContent": {"text": "x"}}}),
+    );
+    let image = (
+        "contentBlockStart",
+        json!({"contentBlockIndex": 1, "start": {"image": {}}}),
+    );
+    let new_event = ("contentBlockNew", json!({"contentBlockIndex": 1}));
+    let streams = [
+        (vec![tool_start(), tool_delta(), text], "tool_use"),
+        (vec![tool_start(), reasoning], "tool_use"),
+        (vec![tool_start(), tool_delta(), image], "tool_use"),
+        (vec![tool_start(), new_event], "tool_use"),
+        (vec![], "tool_use"),
+        (vec![tool_start(), tool_delta()], "end_turn"),
+    ];
+    let answers = whole
+        .iter()
+        .map(|b| (converse_path(), json_answer(200, &[], b)))
+        .chain(streams.iter().map(|(blocks, stop)| {
+            let f = block_frames(blocks, stop, trace(assessment(1, 1), None));
+            (stream_path(), eventstream_answer(&f, 0))
+        }));
+    for (i, (path, answer)) in answers.enumerate() {
+        let tag = format!("g-more-{i}");
+        let (d, rows) = guarded(&tag, |_| {}).await;
+        d.up.push(answer);
+        send(&d.st, call(&path, &body_with(Some(4096))).run(&tag)).await;
+        let g = rows.guard();
+        assert_eq!(g.len(), 1, "{tag}");
+        assert_eq!(g[0].decision, "guardrail_estimated", "{tag}");
+        // 1 input unit and 17 output units (4096 tokens), every policy.
+        assert_eq!(g[0].cost_microusd, 18 * 840, "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn a_stream_the_caller_never_finishes_reading_charges_the_guardrail_reservation() {
+    let (d, rows) = guarded("g-broken", |_| {}).await;
+    let mut frames = text_frames("hi", 5, 5);
+    frames.pop();
+    d.up.push(eventstream_answer(&frames, 0));
+    send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("g-broken"),
+    )
+    .await;
+    let g = rows.guard();
+    assert_eq!(g.len(), 1);
+    assert_eq!(g[0].decision, "guardrail_estimated");
+    assert!(g[0].cost_microusd > 0);
+}
+
+#[tokio::test]
+async fn the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit() {
+    let (d, rows) = guarded("g-402", |_| {}).await;
+    // The token estimate alone fits this budget; the guardrail units do not.
+    let c = call(&converse_path(), &body_with(Some(40)))
+        .run("g-402")
+        .set("x-fuse-budget-usd", "0.0005");
+    let a = send(&d.st, c).await;
+    assert_eq!(a.status.as_u16(), 402, "{}", a.text());
+    assert!(d.up.untouched(), "Bedrock was never called");
+    assert!(rows.guard().is_empty());
+    assert_eq!(reserved(&d.st, "g-402").await, Microusd::ZERO);
+}
+
+#[tokio::test]
+async fn a_bedrock_refusal_charges_no_guardrail() {
+    let (d, rows) = guarded("g-refused", |_| {}).await;
+    d.up.push(json_answer(
+        400,
+        &[("x-amzn-errortype", "ValidationException")],
+        &json!({"message": "no"}),
+    ));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("g-refused"),
+    )
+    .await;
+    assert_eq!(spent(&d.st, "g-refused").await, Microusd::ZERO);
+    assert!(rows.guard().is_empty());
+}
+
+#[tokio::test]
+async fn the_trace_reaches_only_a_caller_who_asked_for_it() {
+    let (d, _rows) = guarded("g-trace", |_| {}).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    d.up.push(eventstream_answer(
+        &stream_with_trace(
+            52,
+            10,
+            Some(trace(assessment(1, 0), Some(assessment(1, 1)))),
+            "end_turn",
+        ),
+        0,
+    ));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gt-1"),
+    )
+    .await;
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gt-2"),
+    )
+    .await;
+    for text in [a.text(), s.text()] {
+        assert!(!text.contains("match-value"), "{text}");
+        assert!(!text.contains("model-output-value"), "{text}");
+        assert!(!text.contains("inputAssessment"), "{text}");
+    }
+    assert_eq!(a.json()["output"]["message"]["content"][0]["text"], "hi");
+    let meta = frames_of(&s.body);
+    let last: Value = serde_json::from_slice(&meta.last().unwrap().payload).unwrap();
+    assert_eq!(last["usage"]["inputTokens"], 52);
+    assert!(last.get("trace").is_none());
+
+    // The operator allowed it: the caller who asks has it, the others do not.
+    let (d, _rows) = guarded("g-trace-allowed", |g| g.allow_trace = true).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    d.up.push(json_answer(200, &[], &answered_body()));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &asking("enabled")).run("gt-3"),
+    )
+    .await;
+    assert!(a.text().contains("inputAssessment"), "{}", a.text());
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gt-4"),
+    )
+    .await;
+    assert!(!a.text().contains("inputAssessment"), "{}", a.text());
+}
+
+fn asking(trace: &str) -> String {
+    json!({
+        "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+        "guardrailConfig": {"guardrailIdentifier": GR, "guardrailVersion": "3", "trace": trace}
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_caller_who_asks_for_the_trace_is_not_given_it_unless_the_operator_allows() {
+    let (d, rows) = guarded("g-trace-asked", |_| {}).await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    d.up.push(eventstream_answer(
+        &stream_with_trace(
+            52,
+            10,
+            Some(trace(assessment(1, 0), Some(assessment(1, 1)))),
+            "end_turn",
+        ),
+        0,
+    ));
+    let a = send(
+        &d.st,
+        call(&converse_path(), &asking("enabled_full")).run("gk-1"),
+    )
+    .await;
+    let s = send(&d.st, call(&stream_path(), &asking("enabled")).run("gk-2")).await;
+    for text in [a.text(), s.text()] {
+        for leaked in ["match-value", "model-output-value", "inputAssessment"] {
+            assert!(!text.contains(leaked), "{text}");
+        }
+    }
+    // Bedrock is asked for no more than the bill needs.
+    for seen in d.up.calls() {
+        let body: Value = serde_json::from_slice(&seen.body).unwrap();
+        assert_eq!(body["guardrailConfig"]["trace"], "enabled");
+    }
+    // The units were read before the trace was taken out, and nothing matched is on a row.
+    assert_eq!(rows.guard()[0].cost_microusd, ANSWERED_GUARD_COST);
+    let written = format!("{:?}", rows.0.lock().unwrap());
+    assert!(!written.contains("match-value"), "{written}");
+}
+
+#[tokio::test]
+async fn an_answer_whose_trace_cannot_be_removed_is_not_relayed() {
+    let (d, _rows) = guarded("g-garbage", |_| {}).await;
+    d.up.push(Scripted {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        pieces: vec![(
+            0,
+            br#"{"trace": {"guardrail": "match-value@example.test""#.to_vec(),
+        )],
+        abort: false,
+    });
+    let a = send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gg-1"),
+    )
+    .await;
+    assert_eq!(a.status.as_u16(), 502, "{}", a.text());
+    assert!(!a.text().contains("match-value"), "{}", a.text());
+}
+
+#[test]
+fn the_guardrail_settings_refuse_to_start_on_anything_but_an_id_and_a_numeric_version() {
+    let ok = |s: &str| Guardrail::from_env_values(Some(s), None, None, None, None);
+    for bad in [
+        "",
+        "gr",
+        "gr:",
+        "gr:DRAFT",
+        "gr:0",
+        "gr:007",
+        "gr:123456789",
+        ":1",
+        "GR:1",
+        "g r:1",
+        "arn:aws:bedrock:eu-central-1:123456789012:other/abc:1",
+    ] {
+        assert!(ok(bad).is_err(), "{bad:?} was accepted");
+    }
+    let g = ok("gr12abc:12").unwrap().unwrap();
+    assert_eq!(
+        (g.identifier.as_str(), g.version.as_str()),
+        ("gr12abc", "12")
+    );
+    assert!(!g.allow_guard_content && !g.stream_async);
+    let arn = "arn:aws:bedrock:eu-central-1:123456789012:guardrail/abc123";
+    let g = ok(&format!("{arn}:1")).unwrap().unwrap();
+    assert_eq!((g.identifier.as_str(), g.version.as_str()), (arn, "1"));
+    assert_eq!(
+        Guardrail::from_env_values(None, None, None, None, None),
+        Ok(None)
+    );
+    let with = |c: Option<&str>, m: Option<&str>, p: Option<&str>| {
+        Guardrail::from_env_values(Some("gr:1"), c, m, p, None)
+    };
+    assert!(
+        with(Some("allow"), Some("async"), Some("content,topic"))
+            .unwrap()
+            .unwrap()
+            .allow_guard_content
+    );
+    assert!(
+        with(None, Some("async"), None)
+            .unwrap()
+            .unwrap()
+            .stream_async
+    );
+    let p = with(None, None, Some("content, topic"))
+        .unwrap()
+        .unwrap()
+        .policies;
+    assert!(p.content && p.topic && !p.sensitive_information && !p.automated_reasoning);
+    assert!(with(Some("yes"), None, None).is_err());
+    assert!(with(None, Some("later"), None).is_err());
+    assert!(with(None, None, Some("contnet")).is_err());
+    assert!(with(None, None, Some("")).is_err());
+    let trace = |v: Option<&str>| Guardrail::from_env_values(Some("gr:1"), None, None, None, v);
+    assert!(!trace(None).unwrap().unwrap().allow_trace);
+    assert!(trace(Some("allow")).unwrap().unwrap().allow_trace);
+    assert!(trace(Some("yes")).is_err());
+    assert!(Guardrail::from_env_values(None, None, None, None, Some("allow")).is_err());
+    // The companion settings without a guardrail are a mistake, not a no-op.
+    assert!(Guardrail::from_env_values(None, Some("allow"), None, None, None).is_err());
+    assert!(Guardrail::from_env_values(None, None, Some("sync"), None, None).is_err());
+}
+
+#[test]
+fn the_reservation_counts_what_the_guardrail_reads_and_the_output_ceiling_in_characters() {
+    let g = Guardrail::new("gr", "1");
+    let per_unit = 150 + 150 + 100 + 100 + 2 * 170;
+    let one = |v: Value, max: u64| g.reservation(&v, max).0;
+    // 1,001 characters are two units; 250 output tokens are 1,000 characters, one unit.
+    let long = "a".repeat(1001);
+    assert_eq!(
+        one(
+            json!({"messages": [{"role": "user", "content": [{"text": long}]}]}),
+            250
+        ),
+        3 * per_unit
+    );
+    // The system prompt counts, a tool result and a tool definition do not.
+    let v = json!({
+        "system": [{"text": "b".repeat(1500)}],
+        "messages": [{"role": "user", "content": [
+            {"toolResult": {"toolUseId": "t", "content": [{"text": "c".repeat(9000)}]}}
+        ]}],
+        "toolConfig": {"tools": [{"toolSpec": {"name": "n", "description": "d".repeat(9000),
+            "inputSchema": {"json": {}}}}]}
+    });
+    assert_eq!(one(v, 250), 3 * per_unit);
+    // 500 tokens are 2,000 characters, two units: the ceiling is not the token count.
+    assert_eq!(one(json!({"messages": []}), 500), 2 * per_unit);
+    // An image is one image unit of the content filter.
+    let img = json!({"messages": [{"role": "user", "content": [
+        {"image": {"format": "png", "source": {"bytes": "AAAA"}}}
+    ]}]});
+    assert_eq!(one(img, 250), per_unit + 750);
+    let mut content_only = Guardrail::new("gr", "1");
+    content_only.policies = Policies {
+        content: true,
+        topic: false,
+        sensitive_information: false,
+        contextual_grounding: false,
+        automated_reasoning: false,
+    };
+    assert_eq!(
+        content_only
+            .reservation(
+                &json!({"messages": [{"role": "user", "content": [{"text": "x"}]}]}),
+                40
+            )
+            .0,
+        2 * 150
+    );
+}
+
+#[tokio::test]
+async fn raw_fields_of_the_models_answer_are_refused_with_a_guardrail_on() {
+    let (d, _rows) = guarded("g-raw-fields", |_| {}).await;
+    let body = json!({
+        "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+        "additionalModelResponseFieldPaths": ["/content"]
+    })
+    .to_string();
+    let a = send(&d.st, call(&converse_path(), &body).run("gp-1")).await;
+    assert_eq!(a.status.as_u16(), 400, "{}", a.text());
+    assert!(d.up.calls().is_empty());
+}
+
+/// An answer the output side of the guardrail stopped, with its tokens billed.
+fn stopped_output() -> Value {
+    let mut b = answered_body();
+    b["stopReason"] = json!("guardrail_intervened");
+    b
+}
+
+#[tokio::test]
+async fn an_answer_stopped_on_the_way_out_is_charged_for_its_tokens() {
+    let (d, rows) = guarded("g-out-stopped", |_| {}).await;
+    d.up.push(json_answer(200, &[], &stopped_output()));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("go-1"),
+    )
+    .await;
+    let tokens = cost(MODEL, 52, 10, 0, 0);
+    assert_eq!(
+        spent(&d.st, "go-1").await,
+        Microusd(tokens.0 + ANSWERED_GUARD_COST)
+    );
+    // And the trace says the guardrail acted, apart from the calls it only read.
+    assert_eq!(rows.guard()[0].decision, "guardrail_intervened");
+}
+
+#[tokio::test]
+async fn zero_token_usage_without_an_intervention_is_not_free() {
+    let (d, _rows) = guarded("g-zero", |_| {}).await;
+    let mut b = answered_body();
+    b["usage"] = json!({"inputTokens": 0, "outputTokens": 0, "totalTokens": 0});
+    d.up.push(json_answer(200, &[], &b));
+    send(
+        &d.st,
+        call(&converse_path(), &body_with(Some(40))).run("gz-1"),
+    )
+    .await;
+    assert!(spent(&d.st, "gz-1").await.0 > ANSWERED_GUARD_COST);
+}
+
+#[tokio::test]
+async fn a_trace_on_any_stream_frame_is_taken_out_and_the_frame_keeps_its_type() {
+    let (d, _rows) = guarded("g-stop-trace", |_| {}).await;
+    let mut frames = stream_with_trace(
+        52,
+        10,
+        Some(trace(assessment(1, 0), Some(assessment(1, 1)))),
+        "end_turn",
+    );
+    let n = frames.len();
+    frames[n - 2] = ev(
+        "messageStop",
+        json!({"stopReason": "end_turn",
+               "trace": trace(assessment(0, 0), None)}),
+    );
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gs-1"),
+    )
+    .await;
+    assert!(!s.text().contains("match-value"), "{}", s.text());
+    let out = frames_of(&s.body);
+    assert_eq!(out[n - 2].event_type.as_deref(), Some("messageStop"));
+    assert_eq!(out[n - 1].event_type.as_deref(), Some("metadata"));
+}
+
+#[tokio::test]
+async fn a_metadata_frame_that_cannot_be_read_is_not_relayed() {
+    let (d, _rows) = guarded("g-bad-meta", |_| {}).await;
+    let mut frames = stream_with_trace(52, 10, None, "end_turn");
+    let n = frames.len();
+    frames[n - 1] = encode_event("metadata", br#"{"trace": "match-value@example.test"#);
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gm-1"),
+    )
+    .await;
+    assert!(!s.text().contains("match-value"), "{}", s.text());
+}
+
+#[tokio::test]
+async fn a_second_trace_in_a_stream_is_added_to_the_first() {
+    let (d, rows) = guarded("g-two-traces", |_| {}).await;
+    let one = trace(assessment(1, 0), Some(assessment(1, 1)));
+    let mut frames = stream_with_trace(52, 10, Some(one.clone()), "end_turn");
+    frames.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "trace": one}),
+    ));
+    d.up.push(eventstream_answer(&frames, 0));
+    send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gt2-1"),
+    )
+    .await;
+    assert_eq!(rows.guard()[0].cost_microusd, 2 * ANSWERED_GUARD_COST);
+}
+
+#[tokio::test]
+async fn a_damaged_stream_with_a_guardrail_on_ends_as_a_broken_connection() {
+    let (d, _rows) = guarded("g-broken", |_| {}).await;
+    let mut frames = stream_with_trace(52, 10, None, "end_turn");
+    let n = frames.len();
+    frames.truncate(n - 2);
+    frames.push(vec![0xAA; 64]);
+    d.up.push(eventstream_answer(&frames, 0));
+    let s = send(
+        &d.st,
+        call(&stream_path(), &body_with(Some(40))).run("gb-1"),
+    )
+    .await;
+    assert!(s.broken, "{}", s.text());
+}
+
+#[test]
+fn a_guardrail_setting_that_is_not_text_refuses_to_start() {
+    use std::os::unix::ffi::OsStringExt;
+    let odd = std::ffi::OsString::from_vec(vec![b'g', b'r', 0xff, b':', b'1']);
+    let got =
+        Guardrail::from_env(|name| (name == "TOKENFUSE_CONVERSE_GUARDRAIL").then(|| odd.clone()));
+    assert!(got.is_err(), "{got:?}");
+    assert!(tokenfuse_gateway::awsauth::env_text(Some(odd)).is_some());
+}
+
+#[test]
+fn the_guardrail_prices_say_the_day_they_were_read() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/tokenfuse-constants.json"
+    ))
+    .unwrap();
+    assert_eq!(contract["price_book"]["guardrail"]["as_of"], "2026-12-23");
+    assert_eq!(
+        contract["price_book"]["guardrail"]["as_of"],
+        tokenfuse_gateway::guardrail::PRICES_AS_OF
+    );
 }
