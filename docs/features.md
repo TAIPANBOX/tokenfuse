@@ -6,7 +6,7 @@
 <sub>One shared core, enabled as config-gated capability packs.</sub>
 </div>
 
-Everything below is **implemented and tested in CI**, and is in the tagged **v1.36.0** release (see [Project status](../README.md#-project-status) for the current release, and [docs/releases](releases/README.md) for the ones before it).
+Everything below is **implemented and tested in CI**, and is in the tagged **v1.36.1** release (see [Project status](../README.md#-project-status) for the current release, and [docs/releases](releases/README.md) for the ones before it).
 
 **Cost & control**
 - 💰 **Per-run budgets**: a hard cap for a whole task, with hierarchical roll-up so a sub-agent's spend counts against its parent.
