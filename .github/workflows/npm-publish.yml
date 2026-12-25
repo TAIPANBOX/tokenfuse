@@ -2,14 +2,14 @@ name: publish npm
 
 # Manual publish of the `tokenfuse` npm package (sdk/js) to the public registry.
 #
-# Where to put the token:
-#   GitHub → repo Settings → Secrets and variables → Actions → New repository
-#   secret, name it exactly  NPM_TOKEN  and paste an npm *automation* token
-#   (npmjs.com → Access Tokens → Generate → Automation).
+# Trusted publishing, no stored token. Configure once on npmjs.com:
+#   package tokenfuse -> Settings -> Trusted publishing -> GitHub Actions
+# with organization TAIPANBOX, repository tokenfuse, workflow npm-publish.yml,
+# environment npm, and `npm publish` among the allowed actions. npm drops a new
+# configuration that has not published within two days. Until it exists the
+# publish step fails and publishes nothing. npm attaches provenance by itself.
 #
-# Then run: Actions tab → "publish npm" → Run workflow. actions/setup-node wires
-# the token into a temporary .npmrc via NODE_AUTH_TOKEN. Nothing is committed to
-# the repo, so it never shadows a local `npm login`.
+# Then run: Actions tab -> "publish npm" -> Run workflow, once per tag.
 on:
   workflow_dispatch:
 
@@ -25,11 +25,18 @@ jobs:
   publish:
     name: build + publish
     runs-on: ubuntu-24.04
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/tokenfuse
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
       - name: Test
         working-directory: sdk/js
@@ -37,5 +44,3 @@ jobs:
       - name: Publish to npm
         working-directory: sdk/js
         run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
