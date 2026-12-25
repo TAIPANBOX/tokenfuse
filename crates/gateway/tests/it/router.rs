@@ -168,7 +168,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
         output_tokens: OUTPUT_TOKENS,
         ..Default::default()
     };
-    let expected_cost = prices.cost("claude-haiku-4-5", &usage).unwrap();
+    let expected_cost = prices.cost("claude-haiku-5-5", &usage).unwrap();
     let cost_hdr = resp
         .headers()
         .get("x-fuse-cost-usd")
