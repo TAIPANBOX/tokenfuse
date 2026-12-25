@@ -328,6 +328,7 @@ fn run(data: &Path) -> (Child, String) {
         }
     }
     let _ = child.kill();
+    let _ = child.wait();
     panic!("the control plane never listened");
 }
 
