@@ -386,7 +386,7 @@ run_case "teeth-shards: a map line putting a case in a shard that does not exist
 lines = open(p).read().split("\n")
 i = next(n for n, l in enumerate(lines) if l and not l.startswith("#"))
 f = lines[i].split("\t")
-f[0] = "9"
+f[0] = "999"
 lines[i] = "\t".join(f)
 open(p, "w").write("\n".join(lines))')" \
 	"is not a shard"
