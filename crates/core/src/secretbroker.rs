@@ -381,6 +381,9 @@ pub struct Injection {
     pub replaced: usize,
     /// Handles whose secret was not in the vault (left as-is).
     pub missing: Vec<String>,
+    /// Handles this caller may use, standing where the secret may not: the
+    /// secret's name and the path it stood at (left as-is).
+    pub misplaced: Vec<(String, String)>,
     /// Handles whose secret EXISTS but carries a [`ScopeRule`] this call's
     /// (agent, tool) does not satisfy (left as-is, same as `missing`, but
     /// reported separately: this is a deliberate access-control decision,
@@ -554,18 +557,57 @@ mod tests {
     }
 
     #[test]
-    fn only_the_arguments_of_a_call_are_substituted() {
+    fn a_handle_stands_in_the_arguments_and_the_meta_and_nowhere_else() {
         let vault = SecretVault::from_pairs("gh=ghp_REAL");
         let mut v = json!({
             "name": "{{secret:gh}}",
-            "_meta": { "note": "{{secret:gh}}" },
+            "_meta": { "typryx/key": "{{secret:gh}}" },
             "arguments": { "t": "{{secret:gh}}" }
         });
         let inj = inject_secrets(&mut v, &vault, None, "");
-        assert_eq!(inj.replaced, 1);
         assert_eq!(v["name"], "{{secret:gh}}");
-        assert_eq!(v["_meta"]["note"], "{{secret:gh}}");
+        assert_eq!(v["_meta"]["typryx/key"], "ghp_REAL");
         assert_eq!(v["arguments"]["t"], "ghp_REAL");
+        assert_eq!(inj.replaced, 2);
+        assert_eq!(
+            inj.misplaced,
+            vec![("gh".to_string(), "name".to_string())],
+            "a handle no rule lets stand there is reported, never passed over"
+        );
+    }
+
+    #[test]
+    fn a_secret_can_be_held_to_one_meta_key() {
+        // Keys of `_meta` carry dots of their own, so the rest of the path is one key.
+        let vault = scoped("gh=tools:ask;args:_meta.com.example/key");
+        let mut v = json!({"_meta": {"com.example/key": "{{secret:gh}}"}});
+        assert_eq!(inject_secrets(&mut v, &vault, None, "ask").replaced, 1);
+        for v in [
+            json!({"_meta": {"com": {"example/key": "{{secret:gh}}"}}}),
+            json!({"_meta": {"com.example/key": {"k": "{{secret:gh}}"}}}),
+            json!({"_meta": {"other": "{{secret:gh}}"}}),
+            json!({"arguments": {"com.example/key": "{{secret:gh}}"}}),
+        ] {
+            let mut got = v.clone();
+            let inj = inject_secrets(&mut got, &vault, None, "ask");
+            assert_eq!((inj.replaced, inj.misplaced.len()), (0, 1), "{v}");
+            assert_eq!(got, v);
+        }
+    }
+
+    #[test]
+    fn a_wrong_caller_is_told_apart_from_a_wrong_place() {
+        let vault = scoped("gh=tools:ask;args:arguments.key");
+        let handle = json!({"arguments": {"body": "{{secret:gh}}"}});
+        let wrong_caller = inject_secrets(&mut handle.clone(), &vault, None, "delete");
+        assert_eq!(wrong_caller.refused, vec!["gh".to_string()]);
+        assert!(wrong_caller.misplaced.is_empty());
+        let wrong_place = inject_secrets(&mut handle.clone(), &vault, None, "ask");
+        assert!(wrong_place.refused.is_empty());
+        assert_eq!(
+            wrong_place.misplaced,
+            vec![("gh".to_string(), "arguments.body".to_string())]
+        );
     }
 
     #[test]
@@ -593,7 +635,7 @@ mod tests {
             let mut got = v.clone();
             let inj = inject_secrets(&mut got, &vault, None, "t");
             assert_eq!(inj.replaced, 0, "{v}");
-            assert_eq!(inj.refused, vec!["gh".to_string()], "{v}");
+            assert_eq!(inj.misplaced.len(), 1, "{v}");
             assert_eq!(got, v);
         }
     }
@@ -606,11 +648,14 @@ mod tests {
             "{{secret:gh}} and more",
             "Bearer {{secret:gh}}{{secret:gh}}",
             "Token {{secret:gh}}",
+            "bearer {{secret:gh}}",
+            "Bearer  {{secret:gh}}",
+            " {{secret:gh}}",
         ] {
             let mut v = json!({"arguments": {"url": value}});
             let inj = inject_secrets(&mut v, &vault, None, "t");
             assert_eq!(inj.replaced, 0, "{value}");
-            assert!(!inj.refused.is_empty(), "{value}");
+            assert!(!inj.misplaced.is_empty(), "{value}");
         }
     }
 
@@ -621,7 +666,8 @@ mod tests {
             "gh=args:arguments",
             "gh=args:arguments.",
             "gh=args:arguments..x",
-            "gh=args:_meta.x",
+            "gh=args:_meta",
+            "gh=args:_meta.",
             "gh=args:arguments.a;args:arguments.b",
         ] {
             assert!(parse_scope_spec(spec).is_err(), "{spec}");

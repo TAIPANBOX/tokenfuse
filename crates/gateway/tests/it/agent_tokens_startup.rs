@@ -244,4 +244,6 @@ fn a_governed_broker_refuses_to_start_with_an_args_only_rule() {
         .unwrap();
     assert_eq!(status.and_then(|s| s.code()), Some(2), "{err}");
     assert!(err.contains("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES"), "{err}");
+    // The secret has a rule: the message must say what the rule lacks.
+    assert!(err.contains("names no agent and no tool: gh"), "{err}");
 }

@@ -235,6 +235,31 @@ async fn the_governed_broker_with_no_policy_plane_says_so() {
     assert!(out.contains("policy_hook=off(no-url)"), "{out}");
 }
 
+/// The one way out the refusal message offers, and the startup line says the
+/// operator took it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_governed_broker_told_to_accept_unscoped_secrets_starts_and_says_so() {
+    let (upstream, _) = counting_upstream().await;
+    let broker = start_broker(
+        "governed",
+        &upstream,
+        &[
+            ("TOKENFUSE_MCP_SECRETS", "gh=x"),
+            ("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES", "0"),
+        ],
+    );
+    let out = broker.output();
+    assert!(out.contains("secret_scopes=optional(env)"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_governed_broker_says_every_secret_needs_a_scope() {
+    let (upstream, _) = counting_upstream().await;
+    let broker = start_broker("governed", &upstream, &[]);
+    let out = broker.output();
+    assert!(out.contains("secret_scopes=required(profile)"), "{out}");
+}
+
 /// Writes `json` to a file unique to this test and returns its path.
 fn policy_file(name: &str, json: &str) -> String {
     let path = std::env::temp_dir().join(format!(
