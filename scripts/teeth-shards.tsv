@@ -89,6 +89,13 @@
 10	1	pinned-installs: cargo-zigbuild loses --locked
 5	0	pinned-installs: cargo zigbuild runs with no zig installed
 5	0	pinned-installs: cargo zigbuild runs with no cargo-zigbuild installed
+5	0	sdk-publish: the publish job lacks what the tests need
+5	0	sdk-publish: CI moves a version and the publish job stays
+5	0	sdk-publish: the publish job installs what CI does not
+5	0	sdk-publish: the pins in another order and on one line are the same
+5	0	sdk-publish: the job with the token checks the code out
+5	0	sdk-publish: the job that runs the code can mint a token
+5	0	sdk-publish: the build job renamed, so it measured nothing
 5	0	same-doors: a door configured in one process only
 5	0	same-doors: an exception written in a form nothing reads
 5	0	same-doors: a stale process-local exception on a door both processes configure

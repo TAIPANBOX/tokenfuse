@@ -1013,6 +1013,42 @@ run_case "pinned-installs: cargo zigbuild runs with no cargo-zigbuild installed"
 	"$(py 'edit(".github/workflows/release.yml", "          cargo install cargo-zigbuild --version 0.24.1 --locked\n", "")')" \
 	"no pinned cargo-zigbuild installed"
 
+# --- the publish workflow tests with what CI tests with (invariant 174) -----
+
+run_case "sdk-publish: the publish job lacks what the tests need" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install httpx==0.28.1 cryptography==46.0.7\n", "")')" \
+	"does not install httpx==0.28.1"
+
+run_case "sdk-publish: CI moves a version and the publish job stays" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "cryptography==46.0.7", "cryptography==46.0.8")')" \
+	"does not install cryptography==46.0.8"
+
+run_case "sdk-publish: the publish job installs what CI does not" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "pytest==9.1.1 build", "pytest==9.1.1 requests==2.32.5 build")')" \
+	"installs requests==2.32.5"
+
+run_case "sdk-publish: the pins in another order and on one line are the same" pass \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install pytest==9.1.1 build==1.3.0\n          pip install httpx==0.28.1 cryptography==46.0.7\n", "          pip install cryptography==46.0.7 httpx==0.28.1 build==1.3.0 pytest==9.1.1\n")')"
+
+run_case "sdk-publish: the job with the token checks the code out" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "      - uses: actions/download-artifact@", "      - uses: actions/checkout@v7\n      - uses: actions/download-artifact@")')" \
+	"holds the PyPI token and brings code in"
+
+run_case "sdk-publish: the job that runs the code can mint a token" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "    permissions:\n      contents: read\n    env:", "    permissions:\n      contents: read\n      id-token: write\n    env:")')" \
+	"runs the code and can mint a token"
+
+run_case "sdk-publish: the build job renamed, so it measured nothing" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "\n  build:\n", "\n  package:\n")')" \
+	"measured nothing"
+
 # --- both processes configure the same doors --------------------------------
 
 # The fault this gate was written for, planted as it actually happened: a door

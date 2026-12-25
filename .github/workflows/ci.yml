@@ -162,6 +162,11 @@ jobs:
       - name: every tool CI installs is pinned
         run: ./scripts/pinned-installs.sh
 
+      # The publish workflow is run by hand once per release, so a test
+      # dependency it lacks shows only then, frozen into the tag (invariant 174).
+      - name: the SDK is published with what CI tested it with
+        run: ./scripts/sdk-publish-matches-ci.sh
+
       # Every file directly under a crate's tests/ is a test binary that links
       # the whole dependency graph, DataFusion included, so one test run after a
       # change relinked about forty of them. A crate's integration tests are
