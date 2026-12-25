@@ -2,7 +2,9 @@
 
 The current release and what came before it, newest first.
 
-The newest tag, [v1.35.0](v1.35.0.md), is a minor release, mostly for the Amazon Bedrock Converse door: an operator's Bedrock Guardrail runs on every call with its charge in the budget, AWS can bill each agent or each run as its own identity, and the gateway writes `requestMetadata` itself; a key in the identity map may also name its own rate limits.
+The newest tag, [v1.36.0](v1.36.0.md), is a minor release about what a call costs: current prices for Claude Opus 5.6 and Sonnet 5.6, fast, priority and US-only calls charged at the vendor's multiple, long prompts at the long-prompt rate, and a router whose default models are still served.
+
+Before it, [v1.35.0](v1.35.0.md), is a minor release, mostly for the Amazon Bedrock Converse door: an operator's Bedrock Guardrail runs on every call with its charge in the budget, AWS can bill each agent or each run as its own identity, and the gateway writes `requestMetadata` itself; a key in the identity map may also name its own rate limits.
 
 Before it, [v1.34.0](v1.34.0.md), is a minor release about how fast a revocation reaches the gateway: the delegation door asks vouchryx for its revocation list every 3 seconds instead of every 12, and the optional WebAssembly engine moves to wasmtime 50.0.5 for three advisories.
 
