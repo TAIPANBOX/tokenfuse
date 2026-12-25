@@ -10,6 +10,7 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::store::Store;
 
@@ -57,8 +58,8 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::Unreadable { path, error } => write!(
                 f,
-                "refusing to start: the state file {} cannot be read ({error}). It has not been \
-                 touched. Fix the permissions or the disk and start again",
+                "refusing to start: the state file {} or its directory cannot be read ({error}). \
+                 Nothing has been touched. Fix the permissions or the disk and start again",
                 path.display()
             ),
             Refusal::Corrupt { path, kept, error } => write!(
@@ -72,7 +73,9 @@ impl fmt::Display for Refusal {
             Refusal::CannotSetAside { path, parse, error } => write!(
                 f,
                 "refusing to start: the state file {} does not parse ({parse}) and could not be \
-                 renamed ({error}). It has not been touched",
+                 renamed ({error}). It has not been touched. Move it out of the way by hand \
+                 (keep it) or put a good state file there; {START_EMPTY_ENV} does not override \
+                 this",
                 path.display()
             ),
             Refusal::SetAside { path, kept } => write!(
@@ -85,7 +88,7 @@ impl fmt::Display for Refusal {
             ),
             Refusal::Unwritable { path, error } => write!(
                 f,
-                "refusing to start: the empty state file {} could not be written ({error})",
+                "refusing to start: saving the empty state file {} failed ({error})",
                 path.display()
             ),
         }
@@ -278,18 +281,50 @@ impl Disk for RealDisk {
 
 /// Replace `path` with `data` so that a crash or a power cut leaves either the
 /// old file or the new one whole: temporary file, sync it, rename, sync the
-/// directory.
+/// directory. The error says whether the new file is in place.
 pub(crate) fn persist<D: Disk>(disk: &mut D, path: &Path, data: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    let file = disk.write(&tmp, data)?;
-    disk.sync(&file)?;
-    drop(file);
-    disk.rename(&tmp, path)?;
-    disk.sync_dir(directory_of(path))
+    let replaced = disk.write(&tmp, data).and_then(|file| {
+        disk.sync(&file)?;
+        drop(file);
+        disk.rename(&tmp, path)
+    });
+    replaced.map_err(|e| explained(&e, "not written, the change is only in memory"))?;
+    match disk.sync_dir(directory_of(path)) {
+        Ok(()) => Ok(()),
+        // Some filesystems (SMB mounts among them) cannot sync a directory at
+        // all: the file is in place, and writing it again would change nothing.
+        Err(e) if cannot_sync_a_directory(&e) => {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    "this filesystem cannot sync a directory ({e}): a power cut right after a \
+                     save could bring the previous state file back"
+                );
+            }
+            Ok(())
+        }
+        Err(e) => Err(explained(
+            &e,
+            "written, but its directory could not be synced, so a power cut could bring the \
+             previous file back",
+        )),
+    }
 }
 
-/// One autosave pass: nothing when nothing changed. A write that failed leaves
-/// the store dirty, so the next pass tries again.
+fn cannot_sync_a_directory(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
+}
+
+fn explained(e: &io::Error, what: &str) -> io::Error {
+    io::Error::new(e.kind(), format!("{what}: {e}"))
+}
+
+/// One autosave pass: nothing when nothing changed. A write that failed, or
+/// panicked, leaves the store dirty, so the next pass tries again.
 pub fn autosave_once(store: &Store, path: &Path) -> Option<io::Result<()>> {
     autosave_with(store, || store.save(path))
 }
@@ -298,13 +333,20 @@ fn autosave_with(
     store: &Store,
     save: impl FnOnce() -> io::Result<()>,
 ) -> Option<io::Result<()>> {
+    struct Pending<'a>(&'a Store, bool);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            if !self.1 {
+                self.0.mark_dirty();
+            }
+        }
+    }
     if !store.take_dirty() {
         return None;
     }
+    let mut pending = Pending(store, false);
     let saved = save();
-    if saved.is_err() {
-        store.mark_dirty();
-    }
+    pending.1 = saved.is_ok();
     Some(saved)
 }
 

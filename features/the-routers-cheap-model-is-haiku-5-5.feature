@@ -16,9 +16,8 @@ Feature: The router's cheap model is Claude Haiku 5.5
     When the router routes it
     Then it is sent to claude-haiku-4-5, which takes it
 
-  # @test:test_version_is_the_packaged_version
-  # @test:test_raise_for_fuse_unit_budget_exceeded
-  Scenario: The SDK says its own version and types a unit's spent budget
-    Given the published SDK
-    When its version is read, or the gateway refuses with unit_budget_exceeded
-    Then the version is the package's own, and the refusal is its own exception
+  # @test:a_request_is_not_moved_to_a_model_that_refuses_its_fields
+  Scenario: A request is not moved up to a model that would refuse it
+    Given a task class that needs a higher tier than the model asked for
+    When the request carries something the higher models refuse
+    Then it keeps the model it asked for

@@ -247,16 +247,20 @@ impl Router {
         max_tokens: Option<u64>,
         completions: u64,
     ) -> RouteDecision {
-        self.route_with(requested_model, task_class, |model: &str| {
-            estimate_cost(prices, model, body_len, max_tokens, completions)
-        })
+        self.route_with(
+            requested_model,
+            task_class,
+            |_| true,
+            |model: &str| estimate_cost(prices, model, body_len, max_tokens, completions),
+        )
     }
 
     /// [`Router::route`] with every candidate priced on the date the call is
     /// admitted (invariant 156). The production path. A request that names a
     /// speed or a geography keeps its model (invariant 171): not every model
     /// accepts those fields, and a cheaper one could refuse the call. A request
-    /// carrying fields Haiku 5.5 refuses is not moved to it (invariant 173).
+    /// is not moved, up or down, to a model that refuses what it carries
+    /// (invariant 173).
     #[allow(clippy::too_many_arguments)]
     pub fn route_at(
         &self,
@@ -272,26 +276,31 @@ impl Router {
         if mode.pins_model {
             return RouteDecision::kept(requested_model);
         }
-        self.route_with(requested_model, task_class, |model: &str| {
-            if mode.older_fields && crate::pricemode::refuses_older_fields(model) {
-                return None;
-            }
-            crate::estimate::estimate_cost_at(
-                prices,
-                model,
-                mode,
-                body_len,
-                max_tokens,
-                completions,
-                at_millis,
-            )
-        })
+        self.route_with(
+            requested_model,
+            task_class,
+            |model: &str| !crate::pricemode::refuses(model, mode),
+            |model: &str| {
+                crate::estimate::estimate_cost_at(
+                    prices,
+                    model,
+                    mode,
+                    body_len,
+                    max_tokens,
+                    completions,
+                    at_millis,
+                )
+            },
+        )
     }
 
     fn route_with(
         &self,
         requested_model: &str,
         task_class: &str,
+        // Whether the call may be moved to a candidate. The model asked for is
+        // priced whatever it says: the caller chose it.
+        takes: impl Fn(&str) -> bool,
         cost_of: impl Fn(&str) -> Option<Microusd>,
     ) -> RouteDecision {
         let Some(rule) = self.resolve_class(task_class) else {
@@ -300,7 +309,7 @@ impl Router {
         let eligible: Vec<&Candidate> = rule
             .candidates
             .iter()
-            .filter(|c| c.tier >= rule.required_tier)
+            .filter(|c| c.tier >= rule.required_tier && takes(&c.model))
             .collect();
         if eligible.is_empty() {
             return RouteDecision::kept(requested_model);

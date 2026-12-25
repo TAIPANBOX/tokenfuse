@@ -48,3 +48,27 @@ Feature: A state file that cannot be used stops the control plane
     When it is saved
     Then the file is synced before the rename and the directory after it
     And a write that fails is an error and is tried again
+
+  # @test:a_corrupt_file_that_cannot_be_set_aside_refuses_even_with_the_flag
+  Scenario: A corrupt file that cannot be moved is never passed over
+    Given a corrupt state file in a directory the service cannot write
+    When it starts, with or without the flag
+    Then it exits 2, leaves the file and says to move it by hand
+
+  # @test:a_change_reaches_the_state_file_while_the_plane_runs
+  # @test:a_change_made_just_before_sigterm_is_saved
+  # @test:an_open_stream_does_not_hold_the_stop
+  Scenario: A running plane saves, and saves once more when it is stopped
+    Given a running control plane
+    When a budget is set and the service is told to stop
+    Then the budget is in the state file and the process exits cleanly
+    And an event stream left open does not hold the stop
+
+  # @test:an_error_says_whether_the_new_file_is_in_place
+  # @test:a_filesystem_that_cannot_sync_a_directory_is_not_a_failed_save
+  # @test:a_save_that_panicked_leaves_the_store_to_be_saved
+  Scenario: A save says what did happen
+    Given a filesystem that fails one step of a save
+    When the state is saved
+    Then the error says whether the new file is in place
+    And a directory that can never be synced is not a failed save

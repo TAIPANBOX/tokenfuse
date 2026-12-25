@@ -38,6 +38,13 @@ jobs:
           # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      - name: Publish only from the release tag of this version
+        run: |
+          version=$(node -p 'require("./sdk/js/package.json").version')
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "run this from the tag v$version, not $GITHUB_REF: nothing published" >&2
+            exit 1
+          fi
       - name: Test
         working-directory: sdk/js
         run: node test.js

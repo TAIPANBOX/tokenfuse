@@ -52,6 +52,11 @@ Storage is concurrency-safe, keyed `org → run`, and **durable**: set
 autosaves every 2 s (temporary file, fsync, rename, directory fsync), so it
 survives a restart. A write that fails is logged as an error and tried again.
 
+The path must be a regular file in a directory the service can write: not a
+bind mount of the single file (it cannot be renamed over) and not a symlink (the
+first save replaces it with a regular file). On SIGTERM or SIGINT the plane
+waits up to 5 s for requests in flight, saves once more and exits.
+
 **A state file that cannot be used stops the start** (exit 2), because a plane
 that forgot its kills and budgets is worse than one that is down (invariant 172):
 
