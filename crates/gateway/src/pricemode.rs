@@ -47,6 +47,67 @@ pub struct PriceMode {
     /// The request names a field that only some models accept, so the router
     /// leaves its model alone: a cheaper model could refuse the call.
     pub pins_model: bool,
+    /// The request carries something Claude Haiku 5.5 refuses (a sampling
+    /// setting, a thinking budget, an assistant prefill, an older computer
+    /// tool), so the router does not move it there (invariant 173).
+    pub older_fields: bool,
+}
+
+/// Whether `model` refuses the fields [`PriceMode::older_fields`] names.
+pub fn refuses_older_fields(model: &str) -> bool {
+    model.contains("claude-haiku-5-5") || model.contains("claude-haiku-5.5")
+}
+
+fn given(v: Option<&Value>) -> bool {
+    v.is_some_and(|v| !v.is_null())
+}
+
+/// The last message is the assistant's own, to be continued.
+fn prefills(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .and_then(|m| m.last())
+        .is_some_and(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+}
+
+fn older_anthropic_fields(request: &Value) -> bool {
+    ["temperature", "top_p", "top_k"]
+        .iter()
+        .any(|f| given(request.get(*f)))
+        || request.pointer("/thinking/type").and_then(Value::as_str) == Some("enabled")
+        || request
+            .get("tools")
+            .and_then(Value::as_array)
+            .is_some_and(|tools| {
+                tools.iter().any(|t| {
+                    t.get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|ty| ty.starts_with("computer_2025"))
+                })
+            })
+        || prefills(request)
+}
+
+fn older_openai_fields(request: &Value) -> bool {
+    given(request.get("temperature")) || given(request.get("top_p")) || prefills(request)
+}
+
+fn older_converse_fields(request: &Value) -> bool {
+    [
+        "/inferenceConfig/temperature",
+        "/inferenceConfig/topP",
+        "/additionalModelRequestFields/temperature",
+        "/additionalModelRequestFields/top_p",
+        "/additionalModelRequestFields/top_k",
+    ]
+    .iter()
+    .any(|p| given(request.pointer(p)))
+        || request
+            .pointer("/additionalModelRequestFields/thinking/type")
+            .and_then(Value::as_str)
+            == Some("enabled")
+        || prefills(request)
 }
 
 /// What an answer says it was billed at; `None` where it says nothing.
@@ -109,6 +170,7 @@ impl PriceMode {
                         .map_or(Speed::List, |w| anthropic_speed(&w).unwrap_or(Speed::Fast)),
                     resident: pinned,
                     resident_asked: pinned,
+                    older_fields: older_anthropic_fields(request),
                 }
             }
             Wire::OpenAi => {
@@ -120,9 +182,13 @@ impl PriceMode {
                     speed,
                     resident: false,
                     resident_asked: false,
+                    older_fields: older_openai_fields(request),
                 }
             }
-            Wire::Converse => PriceMode::default(),
+            Wire::Converse => PriceMode {
+                older_fields: older_converse_fields(request),
+                ..PriceMode::default()
+            },
         }
     }
 

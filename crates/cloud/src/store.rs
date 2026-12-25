@@ -4265,7 +4265,8 @@ impl Store {
         out
     }
 
-    /// Atomically write a JSON snapshot to `path` (private tmp file + rename).
+    /// Durably write a JSON snapshot to `path` (invariant 172): see
+    /// [`crate::state`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let data = {
             let inner = self.inner.read().unwrap();
@@ -4288,9 +4289,7 @@ impl Store {
             serde_json::to_vec(&snap)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
         };
-        let tmp = path.with_extension("tmp");
-        write_file_private(&tmp, &data)?;
-        std::fs::rename(&tmp, path)
+        crate::state::persist(&mut crate::state::RealDisk, path, &data)
     }
 
     /// Load a snapshot from `path` into the store. A missing file is a clean
@@ -4301,7 +4300,13 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        let snap: SnapshotOwned = serde_json::from_slice(&data)
+        self.install(&data)
+    }
+
+    /// Replace the store's state with the snapshot in `data`. Changes nothing
+    /// when it does not parse (`InvalidData`).
+    pub(crate) fn install(&self, data: &[u8]) -> std::io::Result<()> {
+        let snap: SnapshotOwned = serde_json::from_slice(data)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let mut inner = self.inner.write().unwrap();
         inner.orgs = snap.orgs;
@@ -4387,7 +4392,7 @@ impl Store {
         // C7: don't blindly trust a possibly-corrupt/tampered snapshot — after
         // installing it, verify every org's audit chain end-to-end and warn
         // (with the org and the first broken index) if one fails. The
-        // snapshot file is local-only and 0600 (see `write_file_private`), so
+        // snapshot file is local-only and 0600 (see `crate::state::RealDisk`), so
         // this only SURFACES a problem; it never refuses to load.
         for (org, chain) in &inner.audit {
             if let Err(break_index) = audit::verify_chain(chain) {
@@ -4618,6 +4623,11 @@ impl Store {
         let d = inner.dirty;
         inner.dirty = false;
         d
+    }
+
+    /// Ask the next autosave to write again: a write failed (invariant 172).
+    pub fn mark_dirty(&self) {
+        self.inner.write().unwrap().dirty = true;
     }
 }
 
@@ -5210,27 +5220,6 @@ fn burn_since(log: &VecDeque<Sample>, start: i64, now: i64) -> i64 {
     log.iter()
         .filter(|s| s.ts_millis >= start && s.ts_millis <= now)
         .fold(0i64, |acc, s| acc.saturating_add(s.cost_microusd))
-}
-
-/// Write `data` to `path` with owner-only permissions on unix (the snapshot can
-/// hold budget/kill state), a plain write elsewhere.
-fn write_file_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(data)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, data)
-    }
 }
 
 #[cfg(test)]

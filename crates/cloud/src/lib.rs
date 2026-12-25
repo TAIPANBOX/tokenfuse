@@ -18,6 +18,7 @@ pub mod keys;
 pub mod oidc;
 pub mod push;
 pub mod replay;
+pub mod state;
 pub mod store;
 
 pub use audit_keyryx::{signer_from as audit_signer_from, AuditSigner, KeyryxSigner};

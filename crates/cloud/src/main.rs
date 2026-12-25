@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokenfuse_cloud::{
-    app, openapi_spec, parse_keys, AppState, AuditSigner, IncidentConfig, NullSender, OidcConfig,
-    PushPipeline, PushSender, Store,
+    app, openapi_spec, parse_keys, state, AppState, AuditSigner, IncidentConfig, NullSender,
+    OidcConfig, PushPipeline, PushSender, Store,
 };
 
 #[tokio::main]
@@ -157,21 +157,51 @@ async fn main() {
         Arc::new(Store::with_config(incident_cfg, alert_pct).with_event_exporter(event_exporter));
 
     // Durable persistence: load a snapshot on startup and autosave every 2s.
+    // A state file that is there and cannot be used stops the start (invariant
+    // 172): a plane that forgot its kills and budgets is worse than one that is
+    // down.
     if let Ok(path) = std::env::var("TOKENFUSE_CLOUD_DATA") {
         if !path.is_empty() {
             let p = std::path::PathBuf::from(&path);
-            if let Err(e) = store.load(&p) {
-                tracing::warn!("could not load snapshot {path}: {e}");
+            let start_empty = env_flag(state::START_EMPTY_ENV);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            match state::open(&store, &p, start_empty, now) {
+                Ok(state::Start::Empty { kept }) => tracing::warn!(
+                    "STARTING WITH EMPTY STATE because {} is set: no budgets, kills, paired \
+                     devices or audit history. Kept: {kept:?}. Unset it now",
+                    state::START_EMPTY_ENV
+                ),
+                Ok(started) => {
+                    if start_empty {
+                        tracing::warn!(
+                            "{} is set and was not needed ({started:?}): unset it, or the next \
+                             unusable state file is set aside and the plane starts empty",
+                            state::START_EMPTY_ENV
+                        );
+                    }
+                }
+                Err(refusal) => {
+                    tracing::error!("{refusal}");
+                    std::process::exit(2);
+                }
             }
             let s = Arc::clone(&store);
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(2));
                 loop {
                     ticker.tick().await;
-                    if s.take_dirty() {
-                        if let Err(e) = s.save(&p) {
-                            tracing::warn!("could not save snapshot: {e}");
-                        }
+                    let (s, p) = (Arc::clone(&s), p.clone());
+                    // The write syncs the disk, so it stays off the workers
+                    // that answer requests.
+                    match tokio::task::spawn_blocking(move || state::autosave_once(&s, &p)).await {
+                        Ok(Some(Err(e))) => tracing::error!(
+                            "could not save the state file, the change is only in memory: {e}"
+                        ),
+                        Ok(_) => {}
+                        Err(e) => tracing::error!("the state autosave task failed: {e}"),
                     }
                 }
             });
@@ -268,7 +298,7 @@ async fn main() {
     };
 
     tracing::info!("browser origins answered: {}", cors.describe());
-    let state = AppState::new(Arc::clone(&store), Arc::new(keys), alert_pct)
+    let app_state = AppState::new(Arc::clone(&store), Arc::new(keys), alert_pct)
         .with_cors(cors)
         .with_oidc(oidc)
         .with_audit_signing_key(audit_signing_key)
@@ -294,7 +324,7 @@ async fn main() {
         .await
         .expect("bind control-plane address");
     tracing::info!("tokenfuse cloud control plane listening on {addr} ({key_count} org key(s))");
-    axum::serve(listener, app(state))
+    axum::serve(listener, app(app_state))
         .await
         .expect("serve control plane");
 }

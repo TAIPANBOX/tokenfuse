@@ -1,4 +1,6 @@
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -135,6 +137,27 @@ def test_an_openai_body_with_code_only_still_maps():
         tokenfuse.raise_for_fuse(402, body)
 
 
-def test_version_is_the_gateway_line():
-    assert tokenfuse.__version__ == "1.0.1"
+def test_version_is_the_packaged_version():
+    """``__version__`` is what a caller reads; it must be what was published."""
+    project = (Path(__file__).parents[1] / "pyproject.toml").read_text()
+    packaged = re.search(r'^version = "([^"]+)"', project, re.M).group(1)
+    assert tokenfuse.__version__ == packaged
+
+
+def test_raise_for_fuse_unit_budget_exceeded():
+    body = {
+        "error": {
+            "type": "unit_budget_exceeded",
+            "reason": "unit 'treasury' monthly budget exceeded",
+            "budget_usd": 1.0,
+            "spent_usd": 1.5,
+        }
+    }
+    assert hasattr(tokenfuse, "UnitBudgetExceeded")
+    with pytest.raises(tokenfuse.UnitBudgetExceeded) as excinfo:
+        tokenfuse.raise_for_fuse(402, body)
+    # A caller that handles a spent budget handles the unit's too.
+    assert isinstance(excinfo.value, tokenfuse.BudgetExceeded)
+    assert excinfo.value.budget_usd == 1.0
+    assert excinfo.value.spent_usd == 1.5
 

@@ -744,6 +744,12 @@ run_case "audit: a recorded crate that is actually built" fail \
 	"$(py 'edit("scripts/audit.sh", "\"RUSTSEC-2026-0235\": \"rkyv\",", "\"RUSTSEC-2026-0235\": \"serde\",")')" \
 	"IS in the build graph"
 
+# The other kind of reason: an unmaintained crate we only get through others.
+run_case "audit: an ignored unmaintained crate becomes a direct dependency" fail \
+	"./scripts/audit.sh" \
+	"$(py 'edit("crates/core/Cargo.toml", "[dependencies]\n", "[dependencies]\nhumantime = \"2\"\n")')" \
+	"is a direct dependency of tokenfuse-core"
+
 run_case "audit: no ignore list left to check" fail \
 	"./scripts/audit.sh" \
 	"$(py 'import os; os.remove(".cargo/audit.toml")')" \

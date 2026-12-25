@@ -19,6 +19,18 @@ ignore = [
   # asserts that rkyv is absent from the build graph.
   "RUSTSEC-2026-0235",
 
+  # chrono (RUSTSEC-2026-0543), chrono-tz (RUSTSEC-2026-0555) and humantime
+  # (RUSTSEC-2026-0542) are reported unmaintained. None of the three names a
+  # vulnerability. All reach us only through dependencies (datafusion, arrow,
+  # parquet, object_store and openraft), so there is nothing of ours to move to
+  # another crate and no version of them that clears the notice. Ignored since
+  # 2026-12-25. scripts/audit.sh fails the day any manifest here names one of
+  # them itself. A vulnerability in one of them would carry its own id and still
+  # fail the audit.
+  "RUSTSEC-2026-0542",
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2026-0555",
+
   # The zstd advisory 2026-0391 and the zstd-safe advisory 2026-0403 were ignored here from
   # 2026-10-28 as a temporary accepted risk "until DataFusion 56", on the reasoning that the
   # only fixes were zstd 0.14.3 and zstd-safe 8.2.0, which need parquet and arrow-ipc 60.

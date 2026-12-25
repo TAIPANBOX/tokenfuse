@@ -87,6 +87,7 @@ All inherit `tokenfuse.FuseError` (fields: `run_id`, `budget_usd`, `spent_usd`,
 `policy_id`, `reason`):
 
 - `BudgetExceeded`: the run's budget would be exceeded
+- `UnitBudgetExceeded`: the unit's monthly budget would be exceeded (a subclass of `BudgetExceeded`)
 - `LoopDetected`: a runaway loop was detected
 - `PolicyViolation`: a policy limit was hit
 - `Killed`: an operator killed the run
