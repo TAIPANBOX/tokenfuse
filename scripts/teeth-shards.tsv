@@ -68,6 +68,12 @@
 5	0	pinned-installs: a cargo install loses its version
 5	0	pinned-installs: a cargo install loses --locked
 5	0	pinned-installs: a pip install loses its ==
+5	0	pinned-installs: a floating package after a pinned one
+5	0	pinned-installs: a floating package beside a requirements file
+5	0	pinned-installs: a floating npm package beside a pinned one
+5	0	pinned-installs: a floating apt package beside a pinned one
+5	0	pinned-installs: a floating crate beside a pinned one
+5	0	pinned-installs: options with values beside pinned packages
 5	0	pinned-installs: a toolchain channel is not a tool install
 5	0	pinned-installs: an unpinned command quoted in a comment
 5	0	pinned-installs: no install commands left, so it measured nothing
@@ -93,6 +99,8 @@
 5	0	sdk-publish: CI moves a version and the publish job stays
 5	0	sdk-publish: the publish job installs what CI does not
 5	0	sdk-publish: the pins in another order and on one line are the same
+5	0	sdk-publish: the build tool moves in the publish job alone
+5	0	sdk-publish: CI stops building the package
 5	0	sdk-publish: the job with the token checks the code out
 5	0	sdk-publish: the job that runs the code can mint a token
 5	0	sdk-publish: the build job renamed, so it measured nothing

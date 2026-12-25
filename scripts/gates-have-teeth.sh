@@ -845,6 +845,35 @@ run_case "pinned-installs: a pip install loses its ==" fail \
 	"$(py 'edit(".github/workflows/ci.yml", "pip install pytest==9.1.1", "pip install pytest")')" \
 	"pkg==X.Y.Z"
 
+run_case "pinned-installs: a floating package after a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install openapi-spec-validator==0.9.0 requests")')" \
+	"pkg==X.Y.Z"
+
+run_case "pinned-installs: a floating package beside a requirements file" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install -r requirements.txt requests")')" \
+	"pkg==X.Y.Z"
+
+run_case "pinned-installs: a floating npm package beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "npm install -g left@1.0.0 right")')" \
+	"pkg@X.Y.Z"
+
+run_case "pinned-installs: a floating apt package beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "apt-get install -y left=1.0 right")')" \
+	"or an explicit pkg=version"
+
+run_case "pinned-installs: a floating crate beside a pinned one" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "cargo install --locked left@1.0.0 right")')" \
+	"a version (--version X.Y.Z)"
+
+run_case "pinned-installs: options with values beside pinned packages" pass \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "pip install openapi-spec-validator==0.9.0", "pip install --only-binary :all: --index-url https://pypi.org/simple openapi-spec-validator==0.9.0 && true")')"
+
 run_case "pinned-installs: a toolchain channel is not a tool install" pass \
 	"./scripts/pinned-installs.sh" \
 	"$(py 'edit(".github/workflows/ci.yml", "      - run: rustup toolchain install stable", "      - run: rustup toolchain install stable\\n      - run: rustup toolchain install nightly")')"
@@ -1032,7 +1061,17 @@ run_case "sdk-publish: the publish job installs what CI does not" fail \
 
 run_case "sdk-publish: the pins in another order and on one line are the same" pass \
 	"./scripts/sdk-publish-matches-ci.sh" \
-	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install pytest==9.1.1 build==1.3.0\n          pip install httpx==0.28.1 cryptography==46.0.7\n", "          pip install cryptography==46.0.7 httpx==0.28.1 build==1.3.0 pytest==9.1.1\n")')"
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "          pip install pytest==9.1.1 build==1.6.1\n          pip install httpx==0.28.1 cryptography==46.0.7\n", "          pip install cryptography==46.0.7 httpx==0.28.1 build==1.6.1 pytest==9.1.1\n")')"
+
+run_case "sdk-publish: the build tool moves in the publish job alone" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/sdk-publish.yml", "build==1.6.1", "build==1.3.0")')" \
+	"installs build==1.3.0"
+
+run_case "sdk-publish: CI stops building the package" fail \
+	"./scripts/sdk-publish-matches-ci.sh" \
+	"$(py 'edit(".github/workflows/ci.yml", "        run: python -m build\n", "        run: python --version\n")')" \
+	"does not build the package"
 
 run_case "sdk-publish: the job with the token checks the code out" fail \
 	"./scripts/sdk-publish-matches-ci.sh" \

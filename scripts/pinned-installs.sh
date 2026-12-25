@@ -30,6 +30,10 @@
 #                    in this header for leaving apt alone.
 #   runs-on          a released image label, never a `-latest` one.
 #
+#   A line that names several packages needs a pin on EVERY one. Until
+#   2026-12-25 one `==` anywhere on the line was enough, so `pip install pytest
+#   build==1.6.1` read as pinned.
+#
 #   zig              (since 2026-12-10, the musl linker) only from PyPI, with
 #                    `pip install --require-hashes -r <file>` where the file
 #                    pins `ziglang==X.Y.Z` with a `--hash=sha256:` per wheel.
@@ -133,10 +137,40 @@ def strip_comment(line):
     return out
 
 
+# Options whose value is the next word, so that the value is not read as the name
+# of a package. An option missing here makes the gate refuse a pinned line, never
+# accept a floating one.
+TAKES_VALUE = {
+    "-r", "--requirement", "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+    "-t", "--target", "--prefix", "--root", "--only-binary", "--no-binary", "--python",
+    "--registry", "--features", "-F", "--profile", "-o", "--option", "--snapshot",
+}
+
+
+def packages(rest):
+    """The words of an install command that name packages: up to the end of the
+    shell command, without options and their values."""
+    out, skip = [], False
+    for word in re.split(r"&&|\|\||[;|]", rest, maxsplit=1)[0].split():
+        word = word.strip("'\"")
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            skip = word in TAKES_VALUE
+        elif word and word != "\\":
+            out.append(word)
+    return out
+
+
+def every(rest, pin):
+    names = packages(rest)
+    return bool(names) and all(re.search(pin, n) for n in names)
+
+
 # (verb pattern, human name, predicate deciding whether the rest is pinned)
 def cargo_pinned(rest):
     missing = []
-    if not re.search(r"--version[= ]\S+", rest) and not re.search(r"^\s*\S+@\S+", rest):
+    if not re.search(r"--version[= ]\S+", rest) and not every(rest, r"^[^@]+@\S+"):
         missing.append("a version (--version X.Y.Z)")
     if "--locked" not in rest:
         missing.append("--locked")
@@ -144,16 +178,16 @@ def cargo_pinned(rest):
 
 
 def pip_pinned(rest):
-    if re.search(r"(^|\s)-r(\s|=)", rest):
+    if re.search(r"(^|\s)-r(\s|=)", rest) and not packages(rest):
         return []
-    if "==" in rest:
+    if every(rest, r"^[^=]+==[^=]"):
         return []
     return ["a version (pkg==X.Y.Z), or -r a requirements file"]
 
 
 def npm_pinned(rest):
-    # the package sits after the -g flag; a pin is name@version
-    if re.search(r"[\w@/.-]+@[\w.-]+", rest.replace("-g", " ")):
+    # a pin is name@version; the leading @ of a scope is not one
+    if every(rest, r"^.+@[\w.-]+$"):
         return []
     return ["a version (pkg@X.Y.Z)"]
 
@@ -163,7 +197,7 @@ def apt_pinned(rest):
         return []
     # An explicit pkg=version is accepted, but it is the weaker form: it holds
     # only until the archive publishes a new build inside the same release.
-    if re.search(r"[\w.+-]+=[\w.:+~-]+", rest):
+    if every(rest, r"^[\w.+:-]+=[\w.:+~-]+$"):
         return []
     return ["a snapshot (--snapshot YYYYMMDDTHHMMSSZ), or an explicit pkg=version"]
 

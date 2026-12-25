@@ -95,7 +95,7 @@ jobs:
           echo "contents: v$VERSION at $(git rev-parse HEAD); workflow: $GITHUB_REF at $GITHUB_SHA"
       - name: Install
         run: |
-          pip install pytest==9.1.1 build==1.3.0
+          pip install pytest==9.1.1 build==1.6.1
           pip install httpx==0.28.1 cryptography==46.0.7
       - name: Test
         working-directory: sdk/python
