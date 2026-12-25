@@ -107,6 +107,7 @@ cargo test -p tokenfuse-gateway --features cluster --test cluster_backend
 ./scripts/no-reader-leaves-a-pipe-early.sh  # invariant 145
 ./scripts/outbound-tls-is-pinned.sh  # invariant 151
 ./scripts/taint-raised-has-one-writer.sh  # invariant 152
+./scripts/sdk-publish-matches-ci.sh  # invariant 174
 ./scripts/gates-have-teeth.sh   # needs a clean tree; see below
 ```
 
@@ -8717,6 +8718,11 @@ is public, so a literal publishes somebody's username to everyone who reads it.
 
     **Where it says nothing.** A client that names Haiku 4.5 gets Haiku 5.5 when the router is on: a response can start with a `thinking` block, `stop_reason` can be `refusal`, a small `max_tokens` can end before any text, and Priority Tier does not apply; the router is off by default and `TOKENFUSE_ROUTER_RULES` keeps 4.5. Models named by an operator's own rules are not checked. On the OpenAI wire and Bedrock mantle the built-in rules can name a bare Claude id the upstream does not serve; only the Converse door checks the id.
     *(test: `router::tests::a_request_with_fields_haiku_5_5_refuses_is_not_moved_to_it`, `a_request_is_not_moved_to_a_model_that_refuses_its_fields`, `the_default_cheap_model_is_haiku_5_5`, and `a_request_with_a_temperature_is_forwarded_to_the_model_that_takes_it` through `app()`.)*
+
+174. **The Python SDK is published from its release tag, tested with what CI tests it with, and the job that holds the PyPI token runs none of its code.** `@claude 2026-12-25`, open to reversal: `sdk-publish.yml` takes the version, may be started only from `main` or the tag `v<version>`, checks out that tag alone, and stops unless the tag is on `main` and `pyproject.toml` and `__init__.py` carry the version. Its tests and build run in a job with no `id-token`; the publishing job checks nothing out and accepts exactly one sdist and one wheel. Starting it from `main` is allowed because the first publish of v1.37.0 stopped at a test step that lacked `httpx` and `cryptography`, a fault of the workflow that was frozen into the tag.
+
+    **Where it says nothing.** Started from `main`, PyPI's attestation names the `main` commit that carried the workflow, not the tag; the build job prints both commits and the sha256 of both files. `npm-publish.yml` and the crate job still run from the tag only.
+    *(gate: `scripts/sdk-publish-matches-ci.sh`; seven teeth cases "sdk-publish: ..." in `scripts/gates-have-teeth.sh`. The refusals of the workflow itself are shell steps in it, with no gate.)*
 
 ## Coverage floor
 
