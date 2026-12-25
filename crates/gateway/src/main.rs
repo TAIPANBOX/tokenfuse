@@ -437,13 +437,30 @@ async fn mcp_broker() {
         } else {
             tokenfuse_gateway::defaults::source_of("TOKENFUSE_WARDRYX_MODE")
         };
+    // Read as 1|true (on) or 0|false (off); any other value is refused before
+    // the listener binds, rather than read as off (invariant 98). Unset, the
+    // profile decides.
+    let require_secret_scopes =
+        tokenfuse_gateway::defaults::require_secret_scopes_under_env(profile);
     let governance = tokenfuse_gateway::defaults::governance_line(
         profile,
-        &[(
-            "policy_hook",
-            format!("{:?}", wardryx.mode).to_lowercase(),
-            policy_hook_source,
-        )],
+        &[
+            (
+                "policy_hook",
+                format!("{:?}", wardryx.mode).to_lowercase(),
+                policy_hook_source,
+            ),
+            (
+                "secret_scopes",
+                if require_secret_scopes {
+                    "required"
+                } else {
+                    "optional"
+                }
+                .to_string(),
+                tokenfuse_gateway::defaults::source_of("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES"),
+            ),
+        ],
     );
     if profile.is_governed() {
         tracing::info!("{governance}");
@@ -457,9 +474,7 @@ async fn mcp_broker() {
     );
     // Optional per-secret scoping (docs/23-mcp-broker-v2.md section 4, CLAUDE.md
     // invariant 23): which agent ids and/or tool names may resolve which
-    // secret. Configured SEPARATELY from TOKENFUSE_MCP_SECRETS above, so an
-    // existing deployment that never sets this keeps every secret resolvable
-    // by any agent, any tool, byte-for-byte unchanged. Set-but-unusable (a
+    // secret, and where it may stand. Set-but-unusable (a
     // typo, an unknown clause label) refuses to start rather than silently
     // leaving the named secret unscoped: same fail-closed posture
     // TOKENFUSE_MCP_KEYS and TOKENFUSE_IDENTITY_MAP already take for their own
@@ -476,12 +491,8 @@ async fn mcp_broker() {
     if let Some(warning) = tokenfuse_gateway::mcpbroker::unscoped_secrets_warning(&vault) {
         tracing::warn!("{warning}");
     }
-    // The opt-in stricter posture beside the warning above: refuse to start
-    // rather than merely warn. Same parsing this file already uses for
-    // Read as 1|true (on) or 0|false (off); any other value is refused before
-    // the listener binds, rather than read as off (invariant 98).
-    let require_secret_scopes =
-        tokenfuse_gateway::defaults::require_secret_scopes_under_env(profile);
+    // And under the governed profile, or on the operator's word, a refusal to
+    // start rather than a warning.
     if let Some(refusal) =
         tokenfuse_gateway::mcpbroker::refuse_unscoped_secrets(&vault, require_secret_scopes)
     {

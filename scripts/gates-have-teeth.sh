@@ -3884,6 +3884,62 @@ run_case "loops: the binary ships growth with no floor" fail \
 	"$(py 'edit("crates/gateway/src/main.rs", "min_tokens: 8_000", "min_tokens: 0")')" \
 	"the_first_steps_of_a_small_conversation_are_not_a_runaway ... FAILED"
 
+# --- invariant 23: where a secret may stand (T3) ---
+run_case "secret: a handle outside the arguments and the meta is filled" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_handle_stands_in_the_arguments_and_the_meta_and_nowhere_else" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "Some(ARGUMENTS | META)) {\n            return false;", "Some(ARGUMENTS | META)) {\n            return true;")')" \
+	"a_handle_stands_in_the_arguments_and_the_meta_and_nowhere_else ... FAILED"
+
+run_case "secret: a handle in the meta reaches the server as text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_handle_in_the_meta_of_a_call_reaches_the_upstream_as_the_secret" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "Some(ARGUMENTS | META)) {", "Some(ARGUMENTS)) {")')" \
+	"a_handle_in_the_meta_of_a_call_reaches_the_upstream_as_the_secret ... FAILED"
+
+run_case "secret: a dotted meta key is a path" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_secret_can_be_held_to_one_meta_key" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "Some(key) => path == [META, key],", "Some(_) => p.split(\x27.\x27).eq(path.iter().map(|c| &**c)),")')" \
+	"a_secret_can_be_held_to_one_meta_key ... FAILED"
+
+run_case "secret: a misplaced handle is forwarded" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_handle_where_no_secret_may_stand_is_refused_and_nothing_is_forwarded" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if let Some((name, path)) = inj.misplaced.first() {", "if let Some((name, path)) = inj.misplaced.first().filter(|_| false) {")')" \
+	"a_handle_where_no_secret_may_stand_is_refused_and_nothing_is_forwarded ... FAILED"
+
+run_case "secret: a prefix in another case is taken for Bearer" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_is_never_part_of_a_longer_string" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "value.strip_prefix(BEARER).unwrap_or(value)", "value.trim_start_matches(\"bearer \").strip_prefix(BEARER).unwrap_or(value)")')" \
+	"a_path_scoped_secret_is_never_part_of_a_longer_string ... FAILED"
+
+run_case "secret: a path-scoped one stands anywhere" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_anywhere_else_is_refused" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "&& paths.iter().any(|p| match meta_key(p) {", "&& paths.iter().any(|p| true || match meta_key(p) {")')" \
+	"a_path_scoped_secret_anywhere_else_is_refused ... FAILED"
+
+run_case "secret: a dotted key is two members" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_anywhere_else_is_refused" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "None => p.split(\x27.\x27).eq(path.iter().map(|c| &**c)),", "None => *p == path.join(\".\"),")')" \
+	"a_path_scoped_secret_anywhere_else_is_refused ... FAILED"
+
+run_case "secret: a path-scoped one is part of a longer string" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_is_never_part_of_a_longer_string" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "w.strip_suffix(CLOSE)) == Some(name)", "w.strip_suffix(CLOSE)).map_or(true, |_| true)")')" \
+	"a_path_scoped_secret_is_never_part_of_a_longer_string ... FAILED"
+
+run_case "secret: an args clause takes any name" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::an_args_clause_that_names_no_argument_refuses_the_spec" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "values.iter().find(|p| !is_argument_path(p))", "values.iter().find(|p| !is_argument_path(p) && p.is_empty())")')" \
+	"an_args_clause_that_names_no_argument_refuses_the_spec ... FAILED"
+
+run_case "secret: an args clause alone counts as a scope" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_args_only_rule" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none())", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none() && r.args.is_none())")')" \
+	"a_governed_broker_refuses_to_start_with_an_args_only_rule ... FAILED"
+
+run_case "secret: governed starts with an unscoped one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_unscoped_secret" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "return Ok(profile.is_governed());", "return Ok(profile.is_governed() && value.is_some());")')" \
+	"a_governed_broker_refuses_to_start_with_an_unscoped_secret ... FAILED"
+
 # --- invariant 166: the Converse door forwards what it judged to the model it priced ---
 #
 # Not a script gate: held by cargo test, through the real router, a real HttpProvider and a
@@ -3908,42 +3964,6 @@ run_case "loops: the binary ships growth with no floor" fail \
 # names the test that must fail, so a fault that breaks something else is WRONG REASON and
 # not a pass. The first nineteen follow the order of docs/29 section 11; docs/29 section 14
 # names the faults of section 11 that have no case and why.
-# --- invariant 23: where a secret may stand (T3) ---
-run_case "secret: a handle outside the arguments is substituted" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::only_the_arguments_of_a_call_are_substituted" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "    if let Some(arguments) = params.get_mut(ARGUMENTS) {\n", "    if let Some(arguments) = Some(params) {\n")')" \
-	"only_the_arguments_of_a_call_are_substituted ... FAILED"
-
-run_case "secret: a path-scoped one stands anywhere" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_anywhere_else_is_refused" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "&& paths.iter().any(|p| p.split(\x27.\x27).eq(path.iter()))", "&& (true || paths.iter().any(|p| p.split(\x27.\x27).eq(path.iter())))")')" \
-	"a_path_scoped_secret_anywhere_else_is_refused ... FAILED"
-
-run_case "secret: a dotted key is two members" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_anywhere_else_is_refused" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "p.split(\x27.\x27).eq(path.iter())", "*p == path.join(\".\")")')" \
-	"a_path_scoped_secret_anywhere_else_is_refused ... FAILED"
-
-run_case "secret: a path-scoped one is part of a longer string" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_is_never_part_of_a_longer_string" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "w.strip_suffix(CLOSE)) == Some(name)", "w.strip_suffix(CLOSE)).map_or(true, |_| true)")')" \
-	"a_path_scoped_secret_is_never_part_of_a_longer_string ... FAILED"
-
-run_case "secret: an args clause takes any name" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::an_args_clause_that_names_no_argument_refuses_the_spec" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "values.iter().find(|p| !is_argument_path(p))", "values.iter().find(|p| !is_argument_path(p) && p.is_empty())")')" \
-	"an_args_clause_that_names_no_argument_refuses_the_spec ... FAILED"
-
-run_case "secret: an args clause alone counts as a scope" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_args_only_rule" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none())", ".is_none_or(|r| r.agents.is_none() && r.tools.is_none() && r.args.is_none())")')" \
-	"a_governed_broker_refuses_to_start_with_an_args_only_rule ... FAILED"
-
-run_case "secret: governed starts with an unscoped one" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact agent_tokens_startup::a_governed_broker_refuses_to_start_with_an_unscoped_secret" \
-	"$(py 'edit("crates/gateway/src/defaults.rs", "return Ok(profile.is_governed());", "return Ok(profile.is_governed() && value.is_some());")')" \
-	"a_governed_broker_refuses_to_start_with_an_unscoped_secret ... FAILED"
-
 # --- invariant 169: Bedrock Guardrails on the Converse door, named mutants (T3) ---
 run_case "guardrail: its charge is not reserved before the call" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::the_guardrail_is_reserved_before_the_call_and_refused_when_it_does_not_fit" \

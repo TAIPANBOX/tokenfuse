@@ -1175,8 +1175,9 @@ async fn pii_masks_in_tool_args() {
 // Before this, `SecretVault::get` took only a name: any authenticated
 // caller, as any agent, calling any tool, could resolve any secret in the
 // vault by using its handle. These tests cover the fix: resolution is now
-// identity-aware, a rule is optional and configured separately from
-// TOKENFUSE_MCP_SECRETS, and an unscoped secret behaves exactly as before.
+// identity-aware, and a rule is configured separately from
+// TOKENFUSE_MCP_SECRETS. Whether a broker may run with an unscoped secret is
+// the profile's decision at startup (agent_tokens_startup.rs).
 
 /// Like `broker_state`, but the caller supplies the vault directly (with
 /// whatever `ScopeRule`s it wants set) instead of the hardcoded unscoped
@@ -1484,13 +1485,10 @@ async fn the_stdio_transport_refuses_a_misplaced_secret_too() {
     assert_eq!(forwarded[0]["params"]["arguments"]["key"], "ghp_REALSECRET");
 }
 
-/// Back-compat pin: a vault built with no `set_scope` call at all (the shape
-/// every existing `TOKENFUSE_MCP_SECRETS`-only deployment has) resolves for a
-/// call with no agent id header and no Wardryx configured, exactly as
-/// `injects_secret_before_forwarding` already pins above for the
-/// pre-scoping vault builder. This is the guarantee CLAUDE.md invariant 23
-/// states: scoping is additive, and a deployment that never sets
-/// `TOKENFUSE_MCP_SECRET_SCOPES` sees no behaviour change.
+/// A vault built with no `set_scope` call at all, which a broker started with
+/// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=0` or under `observe` may hold,
+/// resolves for a call with no agent id header and no Wardryx configured, as
+/// `injects_secret_before_forwarding` pins above.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unscoped_secret_still_resolves_for_any_agent_unchanged() {
     let upstream = spawn_server(Router::new().route("/", post(stub))).await;

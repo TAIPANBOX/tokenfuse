@@ -241,26 +241,42 @@ a rule naming which agent ids and/or which tool names may resolve it, and at
 which arguments it may stand. The handle syntax is unchanged; a caller still
 only ever holds `{{secret:NAME}}`.
 
-A handle is substituted only inside `params.arguments`. One in `params.name`,
-`_meta` or anywhere else is forwarded as the text it is.
+A handle is substituted inside `params.arguments` and `params._meta`; a server
+that keeps its key out of a tool's arguments (typryx, scopyx) takes it in the
+second. A handle of a configured secret anywhere else in `params`, `params.name`
+included, refuses the call with `-32008` and names the place. Until v1.36.1 the
+broker filled a handle wherever it stood in `params`.
 
 ```
 TOKENFUSE_MCP_SECRET_SCOPES="github_token=agents:ci-bot|release-bot;tools:create_issue;args:arguments.headers.Authorization,stripe_key=agents:billing-agent"
 ```
 
-Each comma-separated entry binds one secret name to an optional `agents:`
-clause and/or an optional `tools:` clause (`;`-separated when both are
-present), each a `|`-joined set. A clause that is absent leaves that
+Each comma-separated entry binds one secret name to an optional `agents:`,
+`tools:` and `args:` clause (`;`-separated), each a `|`-joined set. A clause that is absent leaves that
 dimension unconstrained: `agents:ci-bot` with no `tools:` clause lets
 `ci-bot` use the secret with any tool. A secret named in NO entry at all is
-**unscoped**: resolvable by any agent, any tool, anywhere in the arguments.
+**unscoped**: resolvable by any agent, any tool, anywhere in the arguments and
+`_meta`.
 
-**`args:` names argument paths**, each `arguments.NAME`, deeper with more dots,
-an array item by its number. A secret with that clause stands only at one of
-them, and only as the whole value or after `Bearer `: a tool that sends one of
-its arguments somewhere else cannot be handed the value inside a URL or a
-message body. Anywhere else, or inside a longer string, the call is refused.
-Paths are compared member by member, so a key that contains a dot is not two.
+**`args:` names paths**: `arguments.NAME`, deeper with more dots, an array item
+by its number (an object member named by the same number is the same path), or
+`_meta.KEY`. A secret with that clause stands only at one of them, and only as
+the whole value or after exactly `Bearer `: a tool that sends one of its
+arguments somewhere else cannot be handed the value inside a URL or a message
+body. Anywhere else, or inside a longer string, the call is refused. Argument
+paths are compared member by member, so a key that contains a dot is not two and
+cannot be named; keys of `_meta` carry dots of their own (`com.example/key`), so
+everything after `_meta.` is one key. Paths are case-sensitive, unlike the names
+of HTTP headers: name the spelling your agent sends.
+
+**What a rule does not decide.** `args:` fixes the place and not the destination:
+with a tool that takes both a URL and headers, the agent still chooses where the
+header goes. `tools:` names a tool and not a server: with several named
+upstreams, any of them that offers a tool of that name can be sent the secret.
+`agents:` is as strong as the door in front of it: with neither keys bound to
+agents nor the proof door, `x-fuse-agent-id` is the caller's own word. Over
+`--stdio` a call carries no agent id, so an `agents:` rule never resolves there;
+use `tools:`.
 
 Unlike a malformed `TOKENFUSE_MCP_UPSTREAMS`/`TOKENFUSE_MCP_SECRETS` entry
 (skipped with a warning, the rest of the spec still usable), **one malformed
@@ -278,20 +294,23 @@ still trigger whatever side effect that tool has, carrying a syntactically
 broken credential in place of a real one. An agent with no authorization for
 a secret has no business causing that tool to run at all, so the call is
 refused at the same point the Wardryx gate above refuses one: before
-forwarding, with nothing sent upstream. The refusal names the secret,
-the calling agent, and the tool; it never names or logs the secret's value.
+forwarding, with nothing sent upstream. The refusal names the secret and either
+the calling agent and the tool, or the place the handle may not stand at; it
+never names or logs the secret's value.
 
 **Visibility is not optional even though scoping is.** An unscoped secret is
 resolvable by any agent, any tool, which is a real risk that must never be
-silent: the broker logs, at startup, how many configured secrets carry no
-rule. **Under the governed profile, which is the default, the broker refuses to
-start while any configured secret has no `TOKENFUSE_MCP_SECRET_SCOPES` rule**,
-naming the secrets and how to fix it. `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`
+silent: the broker logs, at startup, how many configured secrets are held to no
+agent and no tool. **Under the governed profile, which is the default, the broker
+refuses to start while there is one**, naming the secrets and how to fix it. `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`
 (`1`/`true`/`0`/`false`) overrides the profile either way; under
 `TOKENFUSE_PROFILE=observe` it is off unless set. A rule with `agents:` or
 `tools:` alone satisfies it. A rule with `args:` alone does not: it says where
 the secret may stand and leaves every agent and tool free to use it, so the
-secret counts as unscoped.
+secret counts as unscoped. There is no word for "every agent and every tool, on
+purpose" for one secret (`tools:*` is a tool named `*`); `0` says it for the whole
+vault. The startup line carries `secret_scopes=required` or `optional` and whether
+the profile or the environment decided it.
 
 This is a separate axis from the door (`TOKENFUSE_MCP_KEYS`,
 `refuse_open_bind`, section "The broker's own door" in docs/12): the door
@@ -334,7 +353,8 @@ is not detected.
   case with `400 identity_required` instead, matching the LLM path.
 - `-32008` a `{{secret:NAME}}` handle names a secret that HAS a
   `TOKENFUSE_MCP_SECRET_SCOPES` rule, and this call's (agent, tool) does not
-  satisfy it, or the handle does not stand where the rule lets it. Distinct from `-32004`: this is the vault's own decision and
+  satisfy it, or the handle stands where the secret may not; the message says
+  which. Distinct from `-32004`: this is the vault's own decision and
   fires whether or not Wardryx is configured at all. Distinct from `-32007`:
   this call DID present an identity, just not one the rule admits.
 

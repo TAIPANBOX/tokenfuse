@@ -19,6 +19,7 @@ gateway refuse to start, naming both values (CLAUDE.md invariant 136).
 | The policy hook (`TOKENFUSE_WARDRYX_MODE`) | `enforce` with a closed failmode, **once `TOKENFUSE_WARDRYX_URL` is set**; off without a URL | off |
 | Declassification (`/v1/fuse/declassify`) | closed unless `TOKENFUSE_DECLASSIFY_KEY` is set | open to whoever can reach it |
 | The admin routes (`/v1/runs`, kill, `/v1/keys`, `/v1/policy-plane`, `/v1/agent-ids`) | refused with `403 admin_keys_required` on loopback too, until `TOKENFUSE_ADMIN_KEYS` is set | open on loopback, refused on a wide bind |
+| The MCP broker with a secret held to no agent and no tool (`TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`) | **refuses to start** (exit 2) | starts, with a warning naming the secret |
 | A listener beyond loopback with nothing authenticating its callers | **refuses to start** (exit 2) | starts, with the invariant 119 warning |
 
 The rest of the gateway is the same under both profiles. Secret scanning
