@@ -231,9 +231,12 @@ impl PriceMode {
             }
             Wire::Converse => PriceMode {
                 older_fields: older_converse_fields(request),
-                forces_tool_or_no_thinking: ["/toolConfig/toolChoice/any", "/toolConfig/toolChoice/tool"]
-                    .iter()
-                    .any(|p| given(request.pointer(p)))
+                forces_tool_or_no_thinking: [
+                    "/toolConfig/toolChoice/any",
+                    "/toolConfig/toolChoice/tool",
+                ]
+                .iter()
+                .any(|p| given(request.pointer(p)))
                     || thinking(request, "/additionalModelRequestFields").0 == Some("disabled"),
                 no_thinking_at_high_effort: no_thinking_at_high_effort(thinking(
                     request,

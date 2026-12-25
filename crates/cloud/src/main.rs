@@ -2,6 +2,7 @@
 //! durable persistence; mutations, pairing, the alert pipeline and the OpenAPI
 //! contract landed in A4 to A9.
 
+use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 

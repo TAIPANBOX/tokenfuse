@@ -329,10 +329,7 @@ pub fn autosave_once(store: &Store, path: &Path) -> Option<io::Result<()>> {
     autosave_with(store, || store.save(path))
 }
 
-fn autosave_with(
-    store: &Store,
-    save: impl FnOnce() -> io::Result<()>,
-) -> Option<io::Result<()>> {
+fn autosave_with(store: &Store, save: impl FnOnce() -> io::Result<()>) -> Option<io::Result<()>> {
     struct Pending<'a>(&'a Store, bool);
     impl Drop for Pending<'_> {
         fn drop(&mut self) {

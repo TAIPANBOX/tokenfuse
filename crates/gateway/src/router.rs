@@ -810,7 +810,8 @@ mod tests {
         }
         // Haiku 5.5 refuses thinking off only at the two highest efforts.
         for effort in ["xhigh", "max"] {
-            let body = json!({"thinking": {"type": "disabled"}, "output_config": {"effort": effort}});
+            let body =
+                json!({"thinking": {"type": "disabled"}, "output_config": {"effort": effort}});
             assert_eq!(
                 route("claude-opus-5-6", "cheap", body),
                 "claude-haiku-4-5",
@@ -836,7 +837,11 @@ mod tests {
             "claude-haiku-4-5"
         );
         assert_eq!(
-            route("claude-sonnet-5-6", "cheap", json!({"thinking": {"type": "disabled"}})),
+            route(
+                "claude-sonnet-5-6",
+                "cheap",
+                json!({"thinking": {"type": "disabled"}})
+            ),
             "claude-haiku-5-5"
         );
     }
