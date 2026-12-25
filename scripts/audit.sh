@@ -156,6 +156,7 @@ echo
 #    under every feature of every target, it cannot get in.
 echo "checking that each ignored advisory's reason still holds"
 python3 - "$ids" <<'PY'
+import json
 import re
 import subprocess
 import sys
@@ -167,17 +168,55 @@ REACHABILITY = {
     "RUSTSEC-2026-0235": "rkyv",
 }
 
+# "Unmaintained, and only through others": the advisory is a notice with no
+# vulnerability, and no manifest of ours names the crate. The day one does, the
+# choice of an unmaintained crate is ours and the ignore has to be argued again.
+TRANSITIVE = {
+    "RUSTSEC-2026-0542": "humantime",
+    "RUSTSEC-2026-0543": "chrono",
+    "RUSTSEC-2026-0555": "chrono-tz",
+}
+
 ids = [i for i in sys.argv[1].split() if i]
 fail = False
 
 # 1. a recorded reason
 for advisory in ids:
-    if advisory not in REACHABILITY:
+    if advisory not in REACHABILITY and advisory not in TRANSITIVE:
         print(f"FAIL: {advisory} is ignored but this script has no reason recorded for it.")
-        print("      Add the crate it concerns to REACHABILITY, or stop ignoring it.")
+        print("      Add the crate it concerns to REACHABILITY or TRANSITIVE, or stop ignoring it.")
         fail = True
 
-# 2. the "never built" reasons
+# 2. the "only through others" reasons
+direct = {}
+if not fail and any(a in TRANSITIVE for a in ids):
+    for manifest in ["Cargo.toml", "crates/cluster/Cargo.toml", "crates/radar/Cargo.toml"]:
+        out = subprocess.run(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1",
+             "--manifest-path", manifest],
+            capture_output=True,
+            text=True,
+        )
+        packages = json.loads(out.stdout)["packages"] if out.returncode == 0 else []
+        if not packages:
+            print(f"FAIL: cargo metadata read no package from {manifest}, so whether an "
+                  "ignored crate is a direct dependency was not checked.")
+            fail = True
+        for package in packages:
+            for dependency in package["dependencies"]:
+                direct.setdefault(dependency["name"], package["name"])
+    for advisory in ids:
+        crate = TRANSITIVE.get(advisory)
+        if crate is None or fail:
+            continue
+        if crate in direct:
+            print(f"FAIL: {advisory} is ignored because '{crate}' only comes through "
+                  f"dependencies, but it is a direct dependency of {direct[crate]}.")
+            fail = True
+        else:
+            print(f"  ok  {advisory}: no manifest of ours names '{crate}'")
+
+# 3. the "never built" reasons
 if not fail:
     for advisory in ids:
         crate = REACHABILITY.get(advisory)

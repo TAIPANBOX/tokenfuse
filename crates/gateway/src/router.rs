@@ -86,10 +86,18 @@ pub struct RouterRules {
 pub fn default_rules() -> RouterRules {
     let cheap = ClassRule {
         required_tier: Tier::Haiku,
-        candidates: vec![Candidate {
-            model: "claude-haiku-4-5".to_string(),
-            tier: Tier::Haiku,
-        }],
+        // Haiku 5.5 is the cheap one. Haiku 4.5 stays for a request carrying
+        // something 5.5 refuses (invariant 173), which 4.5 still accepts.
+        candidates: vec![
+            Candidate {
+                model: "claude-haiku-5-5".to_string(),
+                tier: Tier::Haiku,
+            },
+            Candidate {
+                model: "claude-haiku-4-5".to_string(),
+                tier: Tier::Haiku,
+            },
+        ],
     };
     let hard = ClassRule {
         required_tier: Tier::Sonnet,
@@ -239,15 +247,20 @@ impl Router {
         max_tokens: Option<u64>,
         completions: u64,
     ) -> RouteDecision {
-        self.route_with(requested_model, task_class, |model: &str| {
-            estimate_cost(prices, model, body_len, max_tokens, completions)
-        })
+        self.route_with(
+            requested_model,
+            task_class,
+            |_| true,
+            |model: &str| estimate_cost(prices, model, body_len, max_tokens, completions),
+        )
     }
 
     /// [`Router::route`] with every candidate priced on the date the call is
     /// admitted (invariant 156). The production path. A request that names a
     /// speed or a geography keeps its model (invariant 171): not every model
-    /// accepts those fields, and a cheaper one could refuse the call.
+    /// accepts those fields, and a cheaper one could refuse the call. A request
+    /// is not moved, up or down, to a model that refuses what it carries
+    /// (invariant 173).
     #[allow(clippy::too_many_arguments)]
     pub fn route_at(
         &self,
@@ -263,23 +276,31 @@ impl Router {
         if mode.pins_model {
             return RouteDecision::kept(requested_model);
         }
-        self.route_with(requested_model, task_class, |model: &str| {
-            crate::estimate::estimate_cost_at(
-                prices,
-                model,
-                mode,
-                body_len,
-                max_tokens,
-                completions,
-                at_millis,
-            )
-        })
+        self.route_with(
+            requested_model,
+            task_class,
+            |model: &str| !crate::pricemode::refuses(model, mode),
+            |model: &str| {
+                crate::estimate::estimate_cost_at(
+                    prices,
+                    model,
+                    mode,
+                    body_len,
+                    max_tokens,
+                    completions,
+                    at_millis,
+                )
+            },
+        )
     }
 
     fn route_with(
         &self,
         requested_model: &str,
         task_class: &str,
+        // Whether the call may be moved to a candidate. The model asked for is
+        // priced whatever it says: the caller chose it.
+        takes: impl Fn(&str) -> bool,
         cost_of: impl Fn(&str) -> Option<Microusd>,
     ) -> RouteDecision {
         let Some(rule) = self.resolve_class(task_class) else {
@@ -288,7 +309,7 @@ impl Router {
         let eligible: Vec<&Candidate> = rule
             .candidates
             .iter()
-            .filter(|c| c.tier >= rule.required_tier)
+            .filter(|c| c.tier >= rule.required_tier && takes(&c.model))
             .collect();
         if eligible.is_empty() {
             return RouteDecision::kept(requested_model);
@@ -348,12 +369,16 @@ mod tests {
     use super::*;
     use tokenfuse_core::ModelPrice;
 
-    /// A price book mirroring the built-in default rules' three models, plus
+    /// A price book mirroring the built-in default rules' models, plus
     /// one model the router has no tier opinion about (never declared as a
     /// candidate anywhere), priced cheaper than all three so the "never
     /// route up for an unknown model" contract has something real to prove.
     fn prices() -> PriceBook {
         PriceBook::new()
+            .with(
+                "claude-haiku-5-5",
+                ModelPrice::per_mtok_usd(0.10, 0.50, 0.01, 0.125),
+            )
             .with(
                 "claude-haiku-4-5",
                 ModelPrice::per_mtok_usd(1.00, 5.00, 0.10, 1.25),
@@ -394,19 +419,19 @@ mod tests {
                 name: "opus requested for a cheap task downgrades to haiku",
                 requested: "claude-opus-5-6",
                 task_class: "cheap",
-                expected: "claude-haiku-4-5",
+                expected: "claude-haiku-5-5",
             },
             Case {
                 name: "sonnet requested for the default class downgrades to haiku",
                 requested: "claude-sonnet-5-6",
                 task_class: "default",
-                expected: "claude-haiku-4-5",
+                expected: "claude-haiku-5-5",
             },
             Case {
-                name: "haiku requested for a cheap task stays haiku",
+                name: "haiku 4.5 requested for a cheap task moves to haiku 5.5",
                 requested: "claude-haiku-4-5",
                 task_class: "cheap",
-                expected: "claude-haiku-4-5",
+                expected: "claude-haiku-5-5",
             },
             Case {
                 name: "haiku requested for a hard task upgrades to sonnet",
@@ -430,13 +455,13 @@ mod tests {
                 name: "unrecognized task class falls back to the default class",
                 requested: "claude-opus-5-6",
                 task_class: "some-bogus-class",
-                expected: "claude-haiku-4-5",
+                expected: "claude-haiku-5-5",
             },
             Case {
                 name: "absent task class (empty header) falls back to the default class",
                 requested: "claude-opus-5-6",
                 task_class: "",
-                expected: "claude-haiku-4-5",
+                expected: "claude-haiku-5-5",
             },
             Case {
                 name: "a model the router has no tier opinion on is never upgraded",
@@ -458,9 +483,9 @@ mod tests {
         let p = prices();
         // haiku is the cheapest known model; nothing in the "cheap" class can
         // beat it, so the router must keep it, not just happen to.
-        let decision = r.route("claude-haiku-4-5", "cheap", &p, 4000, Some(1000), 1);
+        let decision = r.route("claude-haiku-5-5", "cheap", &p, 4000, Some(1000), 1);
         assert!(!decision.routed());
-        assert_eq!(decision.chosen_model, "claude-haiku-4-5");
+        assert_eq!(decision.chosen_model, "claude-haiku-5-5");
     }
 
     #[test]
@@ -603,7 +628,7 @@ mod tests {
         let r = Router::new(RouterMode::Off, default_rules());
         let p = prices();
         let decision = r.route("claude-opus-5-6", "cheap", &p, 4000, Some(1000), 1);
-        assert_eq!(decision.chosen_model, "claude-haiku-4-5");
+        assert_eq!(decision.chosen_model, "claude-haiku-5-5");
     }
 
     #[test]
@@ -737,6 +762,90 @@ mod tests {
         assert!(seen >= 6, "the rules were read");
     }
 
+    /// Invariant 173: a request is not moved, up or down, to a model that
+    /// answers 400 to what it carries.
+    #[test]
+    fn a_request_is_not_moved_to_a_model_that_refuses_its_fields() {
+        use crate::{pricemode::PriceMode, wire::Wire};
+        use serde_json::json;
+        let p = prices();
+        let route = |asked: &str, class: &str, body: serde_json::Value| {
+            let mode = PriceMode::of_request(Wire::Anthropic, &body);
+            router()
+                .route_at(asked, class, &p, 4000, Some(1000), 1, mode, 0)
+                .chosen_model
+        };
+        // Refused by all three newest models: an upgrade has nowhere to go.
+        let prefill = json!({"role": "assistant", "content": "{"});
+        for body in [
+            json!({"temperature": 0.2}),
+            json!({"top_k": 5}),
+            json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            json!({"thinking": {"type": "between_tools"}}),
+            json!({"tools": [{"type": "computer_20241022", "name": "computer"}]}),
+            json!({"messages": [prefill]}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+        }
+        // Refused by Sonnet 5.6 and Opus 5.6, taken by Haiku 5.5.
+        for body in [
+            json!({"thinking": {"type": "disabled"}}),
+            json!({"tool_choice": {"type": "any"}}),
+            json!({"tool_choice": {"type": "tool", "name": "t"}}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+            assert_eq!(
+                route("claude-opus-5-6", "cheap", body.clone()),
+                "claude-haiku-5-5",
+                "{body}"
+            );
+        }
+        // Haiku 5.5 refuses thinking off only at the two highest efforts.
+        for effort in ["xhigh", "max"] {
+            let body =
+                json!({"thinking": {"type": "disabled"}, "output_config": {"effort": effort}});
+            assert_eq!(
+                route("claude-opus-5-6", "cheap", body),
+                "claude-haiku-4-5",
+                "{effort}"
+            );
+        }
+        // A tool choice left to the model is no reason to stay.
+        for body in [
+            json!({}),
+            json!({"thinking": {"type": "adaptive"}}),
+            json!({"tool_choice": {"type": "auto"}}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-sonnet-5-6",
+                "{body}"
+            );
+        }
+        // What the asked model itself refuses is the caller's business: the
+        // router still moves the call to a cheaper model that takes it.
+        assert_eq!(
+            route("claude-opus-5-6", "cheap", json!({"temperature": 0.2})),
+            "claude-haiku-4-5"
+        );
+        assert_eq!(
+            route(
+                "claude-sonnet-5-6",
+                "cheap",
+                json!({"thinking": {"type": "disabled"}})
+            ),
+            "claude-haiku-5-5"
+        );
+    }
+
     /// Invariant 171: a request that names a speed or a geography keeps the
     /// model it asked for; the same request without them is routed.
     #[test]
@@ -748,12 +857,95 @@ mod tests {
             let d = router().route_at("claude-opus-5-6", "cheap", &p, 4000, Some(1000), 1, mode, 0);
             d.chosen_model
         };
-        assert_eq!(route(serde_json::json!({})), "claude-haiku-4-5");
+        assert_eq!(route(serde_json::json!({})), "claude-haiku-5-5");
         for body in [
             serde_json::json!({"speed": "fast"}),
             serde_json::json!({"inference_geo": "global"}),
         ] {
             assert_eq!(route(body), "claude-opus-5-6");
+        }
+    }
+
+    /// Invariant 173: Haiku 5.5 refuses these with a 400, Haiku 4.5 takes
+    /// them, so the request is routed to 4.5 as it was before 5.5 became the
+    /// cheap one.
+    #[test]
+    fn a_request_with_fields_haiku_5_5_refuses_is_not_moved_to_it() {
+        use crate::{pricemode::PriceMode, wire::Wire};
+        use serde_json::json;
+        let p = prices();
+        let route = |wire, asked: &str, body: serde_json::Value| {
+            let mode = PriceMode::of_request(wire, &body);
+            router()
+                .route_at(asked, "cheap", &p, 4000, Some(1000), 1, mode, 0)
+                .chosen_model
+        };
+        let user = json!({"role": "user", "content": "hi"});
+        let prefill = json!({"role": "assistant", "content": "{"});
+        for (wire, body) in [
+            (Wire::Anthropic, json!({"temperature": 0.0})),
+            (Wire::Anthropic, json!({"top_p": 0.9})),
+            (Wire::Anthropic, json!({"top_k": 5})),
+            (
+                Wire::Anthropic,
+                json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            ),
+            (
+                Wire::Anthropic,
+                json!({"tools": [{"type": "computer_20250124", "name": "computer"}]}),
+            ),
+            (Wire::Anthropic, json!({"messages": [user, prefill]})),
+            (Wire::OpenAi, json!({"temperature": 0.7})),
+            (Wire::OpenAi, json!({"top_p": 1})),
+            (Wire::OpenAi, json!({"messages": [user, prefill]})),
+            (
+                Wire::Converse,
+                json!({"inferenceConfig": {"temperature": 0}}),
+            ),
+            (Wire::Converse, json!({"inferenceConfig": {"topP": 0.5}})),
+            (
+                Wire::Converse,
+                json!({"additionalModelRequestFields": {"top_k": 5}}),
+            ),
+            (
+                Wire::Converse,
+                json!({"additionalModelRequestFields": {"thinking": {"type": "enabled"}}}),
+            ),
+        ] {
+            assert_eq!(
+                route(wire, "claude-opus-5-6", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+            // Asked for 4.5 with them, it stays on 4.5.
+            assert_eq!(
+                route(wire, "claude-haiku-4-5", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+        }
+        // And these go to 5.5.
+        for body in [
+            json!({"temperature": null, "messages": [prefill, user]}),
+            json!({"thinking": {"type": "disabled"}}),
+            json!({"thinking": {"type": "adaptive"}, "max_tokens": 10}),
+            json!({"tools": [{"name": "temperature", "input_schema": {}}]}),
+        ] {
+            assert_eq!(
+                route(Wire::Anthropic, "claude-opus-5-6", body.clone()),
+                "claude-haiku-5-5",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_cheap_model_is_haiku_5_5() {
+        for class in ["cheap", "default"] {
+            assert_eq!(
+                default_rules().classes[class].candidates[0].model,
+                "claude-haiku-5-5"
+            );
         }
     }
 }

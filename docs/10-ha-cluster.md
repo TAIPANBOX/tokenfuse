@@ -195,7 +195,7 @@ synchronous and fire-and-forget so `SettleGuard::drop` still works — the local
 backend settles inline, the raft backend spawns the write.
 
 The raft stack is opt-in (feature `cluster`), so it ships as its own image tag
-**`ghcr.io/taipanbox/tokenfuse:cluster`** (the plain `tokenfuse` image stays
+**`ghcr.io/taipanbox/tokenfuse:<tag>-cluster`** (the plain `tokenfuse` image stays
 lean). Run one gateway per host; bootstrap on exactly one:
 
 ```bash
@@ -208,7 +208,7 @@ docker run -p 4100:4100 -p 5001:5001 -v tf1:/data \
   -e TOKENFUSE_CLUSTER_PEERS=1=http://host1:5001,2=http://host2:5001,3=http://host3:5001 \
   -e TOKENFUSE_CLUSTER_DATA_DIR=/data \
   -e TOKENFUSE_CLUSTER_BOOTSTRAP=1 \
-  ghcr.io/taipanbox/tokenfuse:cluster
+  ghcr.io/taipanbox/tokenfuse:<tag>-cluster
 ```
 
 (From source, the same flags work on a binary built with `--features cluster`.)

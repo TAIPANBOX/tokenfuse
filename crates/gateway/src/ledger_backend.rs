@@ -108,8 +108,9 @@ pub trait LedgerBackend: Send + Sync {
     /// gateway running the HA backend keeps today's behaviour: every run
     /// starts its spend at zero after a restart. Named rather than silent,
     /// the same posture invariant 49's own text already takes for that
-    /// backend ("compiled out of every shipped image"; `stack-k8s` and
-    /// `stack-single` never build the `cluster` feature in).
+    /// backend (the default images, `stack-k8s` and `stack-single` do
+    /// not build the `cluster` feature; `release.yml` publishes it only as the
+    /// separate `-cluster` image).
     async fn seed_spend(&self, run_id: &str, amount: Microusd, generation: u64) -> bool;
 
     /// Put reservations a previous process retained (invariant 50) back on this ledger with

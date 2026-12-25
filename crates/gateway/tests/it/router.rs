@@ -158,7 +158,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-5-5");
 
     // The exact `x-fuse-cost-usd` figure only matches haiku's rate if the
     // real settle path priced the rewritten model, not the originally
@@ -168,7 +168,7 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
         output_tokens: OUTPUT_TOKENS,
         ..Default::default()
     };
-    let expected_cost = prices.cost("claude-haiku-4-5", &usage).unwrap();
+    let expected_cost = prices.cost("claude-haiku-5-5", &usage).unwrap();
     let cost_hdr = resp
         .headers()
         .get("x-fuse-cost-usd")
@@ -179,14 +179,14 @@ async fn on_mode_rewrites_the_forwarded_body_and_prices_the_chosen_model() {
     assert_eq!(cost_hdr, format!("{:.6}", expected_cost.as_usd()));
 
     // The body actually sent upstream must carry the new model.
-    assert_eq!(captured_model(&captured).await, "claude-haiku-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-haiku-5-5");
 
     // Savings settle onto the "allow" row, distinguishable from a cache hit
     // (which would use `decision == "cache_hit"` and never reaches here).
     let records = sink.snapshot();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].decision, "allow");
-    assert_eq!(records[0].model, "claude-haiku-4-5");
+    assert_eq!(records[0].model, "claude-haiku-5-5");
     let expected_original_cost = prices.cost("claude-opus-5-6", &usage).unwrap();
     let expected_saved = expected_original_cost.saturating_sub(expected_cost);
     assert_eq!(records[0].saved_microusd, expected_saved.0);
@@ -214,7 +214,7 @@ async fn shadow_mode_reports_without_rewriting_body_or_price() {
         .to_string();
     // Shadow observed the cheaper route but did not apply it: the header is
     // prefixed `would-` so it is never mistaken for an applied rewrite.
-    assert_eq!(router_hdr, "would-claude-opus-5-6->claude-haiku-4-5");
+    assert_eq!(router_hdr, "would-claude-opus-5-6->claude-haiku-5-5");
 
     // But the forwarded body and the settled price are untouched.
     assert_eq!(captured_model(&captured).await, "claude-opus-5-6");
@@ -261,7 +261,7 @@ async fn never_routes_up_end_to_end_for_a_cheap_task() {
     let st = state(RouterMode::On, captured.clone(), sink.clone());
 
     // Already the cheapest model for a "cheap" task: nothing to route to.
-    let req = request(&body_with_model("claude-haiku-4-5"), "cheap");
+    let req = request(&body_with_model("claude-haiku-5-5"), "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -272,8 +272,8 @@ async fn never_routes_up_end_to_end_for_a_cheap_task() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-haiku-4-5=kept");
-    assert_eq!(captured_model(&captured).await, "claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-haiku-5-5=kept");
+    assert_eq!(captured_model(&captured).await, "claude-haiku-5-5");
 }
 
 #[tokio::test]
@@ -343,7 +343,7 @@ async fn absent_task_type_falls_back_to_the_default_class() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-5-5");
 }
 
 #[tokio::test]
@@ -415,14 +415,14 @@ async fn streaming_request_carries_the_router_header_too() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-4-5");
+    assert_eq!(router_hdr, "claude-opus-5-6->claude-haiku-5-5");
 
     // Draining the body is what triggers the streaming settle path; the
     // CapturingProvider used here always responds non-streaming (a single
     // chunk), which is enough to prove the header reached the client.
     assert_eq!(resp.headers().get("x-fuse-step").unwrap(), "1");
     let _ = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(captured_model(&captured).await, "claude-haiku-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-haiku-5-5");
 
     // The row a routed STREAM writes keeps the zero its `saved_microusd`
     // carried before the row moved into the settle guard (invariant 50):
@@ -432,7 +432,7 @@ async fn streaming_request_carries_the_router_header_too() {
     let records = sink.snapshot();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].decision, "allow");
-    assert_eq!(records[0].model, "claude-haiku-4-5");
+    assert_eq!(records[0].model, "claude-haiku-5-5");
     assert_eq!(records[0].saved_microusd, 0);
 }
 
@@ -468,7 +468,7 @@ async fn model_with_header_illegal_byte_drops_router_header_instead_of_panicking
     // Everything else about the managed response is unaffected: the guard
     // only touches this one header.
     assert!(resp.headers().get("x-fuse-cost-usd").is_some());
-    assert_eq!(captured_model(&captured).await, "claude-haiku-4-5");
+    assert_eq!(captured_model(&captured).await, "claude-haiku-5-5");
 }
 
 #[tokio::test]
@@ -492,5 +492,22 @@ async fn streaming_model_with_header_illegal_byte_drops_router_header_instead_of
     // Draining the body proves the streaming settle path also completes
     // without a panic.
     let _ = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(captured_model(&captured).await, "claude-haiku-5-5");
+}
+
+/// Invariant 173, over HTTP: a cheap-class request with a temperature is
+/// forwarded to Haiku 4.5, not to Haiku 5.5, which would answer 400.
+#[tokio::test]
+async fn a_request_with_a_temperature_is_forwarded_to_the_model_that_takes_it() {
+    let captured = CapturedBody::default();
+    let sink = RecordingSink::default();
+    let st = state(RouterMode::On, captured.clone(), sink.clone());
+
+    let body = r#"{"model":"claude-opus-5-6","temperature":0,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}"#;
+    let resp = tokenfuse_gateway::app(st)
+        .oneshot(request(body, "cheap"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(captured_model(&captured).await, "claude-haiku-4-5");
 }

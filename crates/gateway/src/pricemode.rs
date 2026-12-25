@@ -47,6 +47,104 @@ pub struct PriceMode {
     /// The request names a field that only some models accept, so the router
     /// leaves its model alone: a cheaper model could refuse the call.
     pub pins_model: bool,
+    /// The request carries something Claude Haiku 5.5, Sonnet 5.6 and Opus
+    /// 5.6 all refuse (a sampling setting, a thinking budget, an assistant
+    /// prefill, an older computer tool), so the router does not move it to any
+    /// of them (invariant 173).
+    pub older_fields: bool,
+    /// Thinking turned off or a forced tool call: Sonnet 5.6 and Opus 5.6
+    /// refuse both.
+    pub forces_tool_or_no_thinking: bool,
+    /// Thinking turned off at effort `xhigh` or `max`, which Haiku 5.5 refuses.
+    pub no_thinking_at_high_effort: bool,
+}
+
+/// Whether `model` answers 400 to what the request asks for, by the fields
+/// `mode` read from it. The ids are matched in any platform's spelling.
+pub fn refuses(model: &str, mode: PriceMode) -> bool {
+    let named = |dashed: &str, dotted: &str| {
+        model.contains(&format!("claude-{dashed}")) || model.contains(&format!("claude-{dotted}"))
+    };
+    if named("haiku-5-5", "haiku-5.5") {
+        return mode.older_fields || mode.no_thinking_at_high_effort;
+    }
+    if named("sonnet-5-6", "sonnet-5.6") || named("opus-5-6", "opus-5.6") {
+        return mode.older_fields
+            || mode.forces_tool_or_no_thinking
+            || mode.no_thinking_at_high_effort;
+    }
+    false
+}
+
+/// `thinking.type`, and the effort beside it, under `at`.
+fn thinking<'a>(request: &'a Value, at: &str) -> (Option<&'a str>, Option<&'a str>) {
+    let word = |p: &str| request.pointer(&format!("{at}{p}")).and_then(Value::as_str);
+    (word("/thinking/type"), word("/output_config/effort"))
+}
+
+/// A thinking type the newest models refuse whatever the effort.
+fn old_thinking(kind: Option<&str>) -> bool {
+    matches!(kind, Some("enabled" | "between_tools"))
+}
+
+fn no_thinking_at_high_effort((kind, effort): (Option<&str>, Option<&str>)) -> bool {
+    kind == Some("disabled") && matches!(effort, Some("xhigh" | "max"))
+}
+
+fn forced_tool(request: &Value) -> bool {
+    matches!(
+        request.pointer("/tool_choice/type").and_then(Value::as_str),
+        Some("any" | "tool")
+    )
+}
+
+fn given(v: Option<&Value>) -> bool {
+    v.is_some_and(|v| !v.is_null())
+}
+
+/// The last message is the assistant's own, to be continued.
+fn prefills(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .and_then(|m| m.last())
+        .is_some_and(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+}
+
+fn older_anthropic_fields(request: &Value) -> bool {
+    ["temperature", "top_p", "top_k"]
+        .iter()
+        .any(|f| given(request.get(*f)))
+        || old_thinking(thinking(request, "").0)
+        || request
+            .get("tools")
+            .and_then(Value::as_array)
+            .is_some_and(|tools| {
+                tools.iter().any(|t| {
+                    t.get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|ty| ty.starts_with("computer_202") && ty < "computer_2026")
+                })
+            })
+        || prefills(request)
+}
+
+fn older_openai_fields(request: &Value) -> bool {
+    given(request.get("temperature")) || given(request.get("top_p")) || prefills(request)
+}
+
+fn older_converse_fields(request: &Value) -> bool {
+    [
+        "/inferenceConfig/temperature",
+        "/inferenceConfig/topP",
+        "/additionalModelRequestFields/temperature",
+        "/additionalModelRequestFields/top_p",
+        "/additionalModelRequestFields/top_k",
+    ]
+    .iter()
+    .any(|p| given(request.pointer(p)))
+        || old_thinking(thinking(request, "/additionalModelRequestFields").0)
+        || prefills(request)
 }
 
 /// What an answer says it was billed at; `None` where it says nothing.
@@ -109,6 +207,10 @@ impl PriceMode {
                         .map_or(Speed::List, |w| anthropic_speed(&w).unwrap_or(Speed::Fast)),
                     resident: pinned,
                     resident_asked: pinned,
+                    older_fields: older_anthropic_fields(request),
+                    forces_tool_or_no_thinking: forced_tool(request)
+                        || thinking(request, "").0 == Some("disabled"),
+                    no_thinking_at_high_effort: no_thinking_at_high_effort(thinking(request, "")),
                 }
             }
             Wire::OpenAi => {
@@ -120,9 +222,28 @@ impl PriceMode {
                     speed,
                     resident: false,
                     resident_asked: false,
+                    older_fields: older_openai_fields(request),
+                    forces_tool_or_no_thinking: request.get("tool_choice").is_some_and(|c| {
+                        c.as_str() == Some("required") || c.get("function").is_some()
+                    }),
+                    no_thinking_at_high_effort: false,
                 }
             }
-            Wire::Converse => PriceMode::default(),
+            Wire::Converse => PriceMode {
+                older_fields: older_converse_fields(request),
+                forces_tool_or_no_thinking: [
+                    "/toolConfig/toolChoice/any",
+                    "/toolConfig/toolChoice/tool",
+                ]
+                .iter()
+                .any(|p| given(request.pointer(p)))
+                    || thinking(request, "/additionalModelRequestFields").0 == Some("disabled"),
+                no_thinking_at_high_effort: no_thinking_at_high_effort(thinking(
+                    request,
+                    "/additionalModelRequestFields",
+                )),
+                ..PriceMode::default()
+            },
         }
     }
 

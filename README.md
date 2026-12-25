@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.36.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-3282-brightgreen)
+![tests](https://img.shields.io/badge/tests-3307-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -184,7 +184,7 @@ sequenceDiagram
 Three properties make this safe in production:
 
 1. **Shadow → Warn → Enforce.** Start a budget in shadow mode (`TOKENFUSE_MODE=shadow`, observe only); flip to enforce when you trust it. Enforcement is the default now, so the first step is the one you take on purpose.
-2. **Fail-open by default.** If TokenFuse itself has trouble, your traffic keeps flowing, so it never becomes a single point of failure. (And for the reverse, never *losing* a budget, it can run as a raft-replicated [HA cluster](docs/10-ha-cluster.md).)
+2. **Fail-open by default.** If TokenFuse itself has trouble, your traffic keeps flowing, so it never becomes a single point of failure. (It can also run as a raft-replicated [HA cluster](docs/10-ha-cluster.md), so budgets survive a node or a restart. The cluster fails open too: a reserve it cannot agree on is granted.)
 3. **Metadata-only.** It measures cost and behavior; it does **not** store prompt contents by default.
 
 Because cost is *estimated* before the call and *settled* after it, TokenFuse's numbers are a fast pre-flight approximation reconciled against real usage, not a hard real-time guarantee - see the [FAQ](#-faq) for what that means in practice.
@@ -413,7 +413,7 @@ flowchart LR
 
 **Does it read or store my prompts?** No. Metadata-only by default. It measures cost and behavior, not content.
 
-**Is the budget enforcement a hard real-time guarantee?** No - be precise about this. TokenFuse estimates cost *before* forwarding a call and settles the real cost from the response afterward; it's a fast pre-flight approximation reconciled against actual usage, not a guarantee that not one extra cent can ever be spent. It's also **fail-open** by default: if TokenFuse itself has trouble, traffic keeps flowing rather than stalling your agents. That's a deliberate trade-off for availability - run the raft **HA cluster** if you need the opposite guarantee (never losing a budget).
+**Is the budget enforcement a hard real-time guarantee?** No - be precise about this. TokenFuse estimates cost *before* forwarding a call and settles the real cost from the response afterward; it's a fast pre-flight approximation reconciled against actual usage, not a guarantee that not one extra cent can ever be spent. It's also **fail-open** by default: if TokenFuse itself has trouble, traffic keeps flowing rather than stalling your agents. That's a deliberate trade-off for availability. The raft **HA cluster** replicates budgets so they survive a lost node or a restart, but it does not change this: while it cannot reach consensus, a reserve fails open and the call goes through unchecked, with a warning in the log.
 
 **Is it free?** Yes, all of it. TokenFuse is open source (Apache-2.0) and free to self-host, with no seat limits and no time limit: the CLI, the local proxy, `tokenfuse mcp-scan` and its GitHub Action, and the **Cloud** control plane and dashboard (fleet spend, alerts, central budgets, the kill-switch). There is no paid TokenFuse tier. A separate commercial product provides the **secured, managed enterprise control room** over the whole stack (authenticated remote access over a tunnel, unified fleet control, hardware-signed actions); TokenFuse itself stays free and open.
 

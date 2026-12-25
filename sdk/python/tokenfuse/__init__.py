@@ -37,6 +37,7 @@ __all__ = [
     "check_response",
     "FuseError",
     "BudgetExceeded",
+    "UnitBudgetExceeded",
     "LoopDetected",
     "PolicyViolation",
     "Killed",
@@ -45,7 +46,7 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "1.0.1"
+__version__ = "1.37.0"
 
 DEFAULT_GATEWAY = "http://127.0.0.1:4100"
 
@@ -125,6 +126,13 @@ class BudgetExceeded(FuseError):
     """The run's budget would be exceeded (error type ``budget_exceeded``)."""
 
 
+class UnitBudgetExceeded(BudgetExceeded):
+    """The monthly budget of the run's unit would be exceeded (error type
+    ``unit_budget_exceeded``). ``budget_usd`` and ``spent_usd`` are the unit's,
+    and ``reason`` names it. A subclass of :class:`BudgetExceeded`, so code that
+    handles a spent budget handles this one too."""
+
+
 class LoopDetected(FuseError):
     """A runaway loop was detected (error type ``loop_detected``)."""
 
@@ -149,6 +157,7 @@ class DlpBlocked(FuseError):
 
 _ERROR_TYPES: dict[str, type[FuseError]] = {
     "budget_exceeded": BudgetExceeded,
+    "unit_budget_exceeded": UnitBudgetExceeded,
     "loop_detected": LoopDetected,
     "policy_violation": PolicyViolation,
     "killed": Killed,

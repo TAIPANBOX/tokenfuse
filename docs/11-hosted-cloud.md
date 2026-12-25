@@ -49,7 +49,27 @@ enforcement.
 
 Storage is concurrency-safe, keyed `org → run`, and **durable**: set
 `TOKENFUSE_CLOUD_DATA=<path>` and the store loads a JSON snapshot on startup and
-autosaves every 2 s (atomic tmp+rename), so it survives a restart. A SQL/columnar
+autosaves every 2 s (temporary file, fsync, rename, directory fsync), so it
+survives a restart. A write that fails is logged as an error and tried again.
+
+The path must be a regular file in a directory the service can write: not a
+bind mount of the single file (it cannot be renamed over) and not a symlink (the
+first save replaces it with a regular file). On SIGTERM or SIGINT the plane
+waits up to 5 s for requests in flight, saves once more and exits.
+
+**A state file that cannot be used stops the start** (exit 2), because a plane
+that forgot its kills and budgets is worse than one that is down (invariant 172):
+
+- it does not parse: it is renamed to `<name>.corrupt-<unix seconds>` (an earlier
+  one is never overwritten), and every later start is refused too while there is
+  no state file beside that copy;
+- it cannot be read (permissions, I/O): nothing is renamed; fix the cause.
+
+To recover, put a good file back at the path, or set
+`TOKENFUSE_CLOUD_START_EMPTY=1` to start with no budgets, kills, paired devices
+or audit history, then unset it. The flag never discards a file that loads, and
+does not override a read error. No file and no kept copy is a first start, as
+before. A SQL/columnar
 backend (Postgres/ClickHouse) for scale + retention is a drop-in behind the same
 `Store` methods.
 
