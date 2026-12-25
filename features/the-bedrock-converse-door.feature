@@ -221,6 +221,13 @@ Feature: The Bedrock Converse door, a third front on one gateway
     When the answer comes back, or the input is stopped and no token is billed
     Then the units the trace reports are charged in the same budget as a row of their own
 
+  # @test:an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names
+  # @test:an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated
+  Scenario: An answer the guardrail had no reason to read is charged for what it read
+    Given an answer of tool calls alone, whose trace names the units of the request and none of the answer
+    When the call settles
+    Then those units are the whole guardrail charge, and an answer with anything else beside the tool calls stays an estimate
+
   # @test:a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation
   # @test:a_stream_the_caller_never_finishes_reading_charges_the_guardrail_reservation
   Scenario: A report that cannot be read is never free

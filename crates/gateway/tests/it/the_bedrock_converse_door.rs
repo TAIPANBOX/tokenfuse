@@ -2950,6 +2950,178 @@ async fn a_missing_or_unreadable_trace_settles_the_guardrail_at_its_reservation(
     }
 }
 
+/// Frames of a stream that writes these blocks, one start or delta payload
+/// each, stops for `stop` and carries this trace.
+fn block_frames(blocks: &[(&str, Value)], stop: &str, t: Value) -> Vec<Vec<u8>> {
+    let mut out = vec![ev("messageStart", json!({"role": "assistant"}))];
+    out.extend(
+        blocks
+            .iter()
+            .map(|(kind, payload)| ev(kind, payload.clone())),
+    );
+    out.push(ev("contentBlockStop", json!({"contentBlockIndex": 0})));
+    out.push(ev("messageStop", json!({"stopReason": stop})));
+    out.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "metrics": {"latencyMs": 5}, "trace": t}),
+    ));
+    out
+}
+
+fn tool_start() -> (&'static str, Value) {
+    (
+        "contentBlockStart",
+        json!({"contentBlockIndex": 0, "start": {"toolUse": {"toolUseId": "t-1", "name": "read_file"}}}),
+    )
+}
+
+fn tool_delta() -> (&'static str, Value) {
+    (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{}"}}}),
+    )
+}
+
+/// The frames of a stream Bedrock really sent, two tool calls with their padding,
+/// with this usage and trace in its closing frame.
+fn recorded_tool_frames(t: Value) -> Vec<Vec<u8>> {
+    let bytes = include_bytes!("../../testdata/converse/tool-stream.response.bin");
+    let decoded = FrameDecoder::new().push(bytes);
+    assert!(decoded.error.is_none());
+    let mut out: Vec<Vec<u8>> = decoded
+        .frames
+        .into_iter()
+        .filter(|f| f.event_type.as_deref() != Some("metadata"))
+        .map(|f| f.raw)
+        .collect();
+    assert!(out.len() > 6, "the recording holds two tool calls");
+    out.push(ev(
+        "metadata",
+        json!({"usage": usage_json(52, 10), "metrics": {"latencyMs": 5}, "trace": t}),
+    ));
+    out
+}
+
+/// Bedrock does not judge the arguments a model writes for a tool, so an answer
+/// of tool use alone has no output assessment and nothing more to charge.
+#[tokio::test]
+async fn an_answer_of_tool_use_alone_settles_at_the_units_the_trace_names() {
+    let mut body = tool_answer("read_file", json!({"path": "a"}), 52, 10);
+    body["trace"] = trace(assessment(1, 1), None);
+    let two_calls = {
+        let mut b = body.clone();
+        let one = b["output"]["message"]["content"][0].clone();
+        b["output"]["message"]["content"] = json!([one, one]);
+        b
+    };
+    let frames = block_frames(
+        &[tool_start(), tool_delta()],
+        "tool_use",
+        trace(assessment(1, 1), None),
+    );
+    let recorded = recorded_tool_frames(trace(assessment(1, 1), None));
+    for (tag, path, answer) in [
+        ("g-tool", converse_path(), json_answer(200, &[], &body)),
+        (
+            "g-tool-2",
+            converse_path(),
+            json_answer(200, &[], &two_calls),
+        ),
+        ("g-tool-s", stream_path(), eventstream_answer(&frames, 0)),
+        ("g-tool-r", stream_path(), eventstream_answer(&recorded, 0)),
+    ] {
+        let (d, rows) = guarded(tag, |_| {}).await;
+        d.up.push(answer);
+        send(&d.st, call(&path, &body_with(Some(4096))).run(tag)).await;
+        let g = rows.guard();
+        assert_eq!(g.len(), 1, "{tag}");
+        assert_eq!(
+            (g[0].decision.as_str(), g[0].cost_microusd),
+            ("guardrail", BLOCKED_COST),
+            "{tag}"
+        );
+        assert_eq!(
+            spent(&d.st, tag).await,
+            Microusd(cost(MODEL, 52, 10, 0, 0).0 + BLOCKED_COST),
+            "{tag}"
+        );
+    }
+}
+
+/// Only tool use is known to go unjudged. Anything else in the answer, or an
+/// answer this build cannot tell, settles at the reservation as before.
+#[tokio::test]
+async fn an_answer_with_more_than_tool_use_and_no_output_assessment_is_estimated() {
+    let tool = json!({"toolUse": {"toolUseId": "t-1", "name": "read_file", "input": {}}});
+    let body = |content: Value, stop: &str| {
+        json!({
+            "output": {"message": {"role": "assistant", "content": content}},
+            "stopReason": stop,
+            "usage": usage_json(52, 10),
+            "metrics": {"latencyMs": 5},
+            "trace": trace(assessment(1, 1), None)
+        })
+    };
+    let unread_units = {
+        let mut b = body(json!([tool]), "tool_use");
+        b["trace"]["guardrail"]["inputAssessment"][GR]["invocationMetrics"]["usage"]
+            ["contentPolicyUnits"] = json!("many");
+        b
+    };
+    let whole = [
+        body(json!([{"text": "reading"}, tool]), "tool_use"),
+        body(
+            json!([tool, {"reasoningContent": {"reasoningText": {"text": "x"}}}]),
+            "tool_use",
+        ),
+        body(json!([tool, {"text": ""}]), "tool_use"),
+        body(json!([{"toolUse": {}, "text": "both"}]), "tool_use"),
+        body(json!([]), "tool_use"),
+        body(json!("text"), "tool_use"),
+        body(json!([tool]), "end_turn"),
+        unread_units,
+    ];
+    let text = (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 1, "delta": {"text": "x"}}),
+    );
+    let reasoning = (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 1, "delta": {"reasoningContent": {"text": "x"}}}),
+    );
+    let image = (
+        "contentBlockStart",
+        json!({"contentBlockIndex": 1, "start": {"image": {}}}),
+    );
+    let new_event = ("contentBlockNew", json!({"contentBlockIndex": 1}));
+    let streams = [
+        (vec![tool_start(), tool_delta(), text], "tool_use"),
+        (vec![tool_start(), reasoning], "tool_use"),
+        (vec![tool_start(), tool_delta(), image], "tool_use"),
+        (vec![tool_start(), new_event], "tool_use"),
+        (vec![], "tool_use"),
+        (vec![tool_start(), tool_delta()], "end_turn"),
+    ];
+    let answers = whole
+        .iter()
+        .map(|b| (converse_path(), json_answer(200, &[], b)))
+        .chain(streams.iter().map(|(blocks, stop)| {
+            let f = block_frames(blocks, stop, trace(assessment(1, 1), None));
+            (stream_path(), eventstream_answer(&f, 0))
+        }));
+    for (i, (path, answer)) in answers.enumerate() {
+        let tag = format!("g-more-{i}");
+        let (d, rows) = guarded(&tag, |_| {}).await;
+        d.up.push(answer);
+        send(&d.st, call(&path, &body_with(Some(4096))).run(&tag)).await;
+        let g = rows.guard();
+        assert_eq!(g.len(), 1, "{tag}");
+        assert_eq!(g[0].decision, "guardrail_estimated", "{tag}");
+        // 1 input unit and 17 output units (4096 tokens), every policy.
+        assert_eq!(g[0].cost_microusd, 18 * 840, "{tag}");
+    }
+}
+
 #[tokio::test]
 async fn a_stream_the_caller_never_finishes_reading_charges_the_guardrail_reservation() {
     let (d, rows) = guarded("g-broken", |_| {}).await;
