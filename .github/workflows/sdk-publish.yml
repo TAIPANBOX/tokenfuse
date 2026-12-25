@@ -18,9 +18,15 @@ name: publish sdks
 # and says so rather than failing inside cargo.
 #
 # Both jobs are workflow_dispatch only: a tag must not publish a package whose
-# registry side nobody configured yet.
+# registry side nobody configured yet. The crate goes out only when its box is
+# ticked: a run meant for PyPI must not publish to a second registry.
 on:
   workflow_dispatch:
+    inputs:
+      crate:
+        description: "Also publish the tokenfuse crate to crates.io"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +39,7 @@ jobs:
       name: pypi
       url: https://pypi.org/project/tokenfuse-sdk/
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +61,7 @@ jobs:
 
   crate:
     name: publish the tokenfuse umbrella crate
+    if: inputs.crate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
