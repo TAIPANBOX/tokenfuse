@@ -3907,7 +3907,7 @@ run_case "secret: a misplaced handle is forwarded" fail \
 
 run_case "secret: a prefix in another case is taken for Bearer" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact secretbroker::tests::a_path_scoped_secret_is_never_part_of_a_longer_string" \
-	"$(py 'edit("crates/core/src/secretbroker.rs", "value.strip_prefix(BEARER).unwrap_or(value)", "value.trim_start_matches(\"bearer \").strip_prefix(BEARER).unwrap_or(value)")')" \
+	"$(py 'edit("crates/core/src/secretbroker.rs", "value.strip_prefix(BEARER).unwrap_or(value)", "value.strip_prefix(BEARER).or_else(|| value.strip_prefix(\"bearer \")).unwrap_or(value)")')" \
 	"a_path_scoped_secret_is_never_part_of_a_longer_string ... FAILED"
 
 run_case "secret: a path-scoped one stands anywhere" fail \
