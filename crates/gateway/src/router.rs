@@ -753,6 +753,85 @@ mod tests {
         assert!(seen >= 6, "the rules were read");
     }
 
+    /// Invariant 173: a request is not moved, up or down, to a model that
+    /// answers 400 to what it carries.
+    #[test]
+    fn a_request_is_not_moved_to_a_model_that_refuses_its_fields() {
+        use crate::{pricemode::PriceMode, wire::Wire};
+        use serde_json::json;
+        let p = prices();
+        let route = |asked: &str, class: &str, body: serde_json::Value| {
+            let mode = PriceMode::of_request(Wire::Anthropic, &body);
+            router()
+                .route_at(asked, class, &p, 4000, Some(1000), 1, mode, 0)
+                .chosen_model
+        };
+        // Refused by all three newest models: an upgrade has nowhere to go.
+        let prefill = json!({"role": "assistant", "content": "{"});
+        for body in [
+            json!({"temperature": 0.2}),
+            json!({"top_k": 5}),
+            json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            json!({"thinking": {"type": "between_tools"}}),
+            json!({"tools": [{"type": "computer_20241022", "name": "computer"}]}),
+            json!({"messages": [prefill]}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+        }
+        // Refused by Sonnet 5.6 and Opus 5.6, taken by Haiku 5.5.
+        for body in [
+            json!({"thinking": {"type": "disabled"}}),
+            json!({"tool_choice": {"type": "any"}}),
+            json!({"tool_choice": {"type": "tool", "name": "t"}}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-haiku-4-5",
+                "{body}"
+            );
+            assert_eq!(
+                route("claude-opus-5-6", "cheap", body.clone()),
+                "claude-haiku-5-5",
+                "{body}"
+            );
+        }
+        // Haiku 5.5 refuses thinking off only at the two highest efforts.
+        for effort in ["xhigh", "max"] {
+            let body = json!({"thinking": {"type": "disabled"}, "output_config": {"effort": effort}});
+            assert_eq!(
+                route("claude-opus-5-6", "cheap", body),
+                "claude-haiku-4-5",
+                "{effort}"
+            );
+        }
+        // A tool choice left to the model is no reason to stay.
+        for body in [
+            json!({}),
+            json!({"thinking": {"type": "adaptive"}}),
+            json!({"tool_choice": {"type": "auto"}}),
+        ] {
+            assert_eq!(
+                route("claude-haiku-4-5", "hard", body.clone()),
+                "claude-sonnet-5-6",
+                "{body}"
+            );
+        }
+        // What the asked model itself refuses is the caller's business: the
+        // router still moves the call to a cheaper model that takes it.
+        assert_eq!(
+            route("claude-opus-5-6", "cheap", json!({"temperature": 0.2})),
+            "claude-haiku-4-5"
+        );
+        assert_eq!(
+            route("claude-sonnet-5-6", "cheap", json!({"thinking": {"type": "disabled"}})),
+            "claude-haiku-5-5"
+        );
+    }
+
     /// Invariant 171: a request that names a speed or a geography keeps the
     /// model it asked for; the same request without them is routed.
     #[test]

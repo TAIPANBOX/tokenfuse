@@ -291,10 +291,17 @@ pub(crate) fn persist<D: Disk>(disk: &mut D, path: &Path, data: &[u8]) -> io::Re
 /// One autosave pass: nothing when nothing changed. A write that failed leaves
 /// the store dirty, so the next pass tries again.
 pub fn autosave_once(store: &Store, path: &Path) -> Option<io::Result<()>> {
+    autosave_with(store, || store.save(path))
+}
+
+fn autosave_with(
+    store: &Store,
+    save: impl FnOnce() -> io::Result<()>,
+) -> Option<io::Result<()>> {
     if !store.take_dirty() {
         return None;
     }
-    let saved = store.save(path);
+    let saved = save();
     if saved.is_err() {
         store.mark_dirty();
     }
@@ -310,13 +317,15 @@ mod tests {
     struct Recorded {
         steps: Vec<String>,
         fail: Option<&'static str>,
+        kind: Option<io::ErrorKind>,
     }
 
     impl Recorded {
         fn step(&mut self, name: &str, detail: String) -> io::Result<()> {
             self.steps.push(format!("{name} {detail}"));
             if self.fail == Some(name) {
-                return Err(io::Error::other(name.to_string()));
+                let kind = self.kind.unwrap_or(io::ErrorKind::Other);
+                return Err(io::Error::new(kind, name.to_string()));
             }
             Ok(())
         }
@@ -362,9 +371,62 @@ mod tests {
                 ..Default::default()
             };
             let got = persist(&mut disk, Path::new("/d/state.json"), b"{}");
-            assert_eq!(got.map_err(|e| e.to_string()), Err(fail.to_string()));
+            let got = got.expect_err(fail).to_string();
+            assert!(got.ends_with(fail), "{fail}: {got}");
             assert_eq!(disk.steps.len(), steps, "{fail}: {:?}", disk.steps);
         }
+    }
+
+    #[test]
+    fn an_error_says_whether_the_new_file_is_in_place() {
+        for (fail, said) in [
+            ("write", "not written"),
+            ("sync", "not written"),
+            ("rename", "not written"),
+            ("sync_dir", "written, but its directory could not be synced"),
+        ] {
+            let mut disk = Recorded {
+                fail: Some(fail),
+                ..Default::default()
+            };
+            let got = persist(&mut disk, Path::new("/d/state.json"), b"{}");
+            let got = got.expect_err(fail).to_string();
+            assert!(got.starts_with(said), "{fail}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_filesystem_that_cannot_sync_a_directory_is_not_a_failed_save() {
+        for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::Unsupported] {
+            let mut disk = Recorded {
+                fail: Some("sync_dir"),
+                kind: Some(kind),
+                ..Default::default()
+            };
+            let got = persist(&mut disk, Path::new("/d/state.json"), b"{}");
+            assert!(got.is_ok(), "{kind:?}: {got:?}");
+
+            // The same kind from the rename is a save that did not happen.
+            let mut disk = Recorded {
+                fail: Some("rename"),
+                kind: Some(kind),
+                ..Default::default()
+            };
+            assert!(persist(&mut disk, Path::new("/d/state.json"), b"{}").is_err());
+        }
+    }
+
+    #[test]
+    fn a_save_that_panicked_leaves_the_store_to_be_saved() {
+        let store = Store::new();
+        store.set_budget("acme", "r1", 1);
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            autosave_with(&store, || panic!("the save panicked"))
+        }));
+
+        assert!(panicked.is_err());
+        assert!(store.take_dirty(), "the change is still waiting for a save");
     }
 
     #[test]
