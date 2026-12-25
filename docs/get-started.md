@@ -10,7 +10,7 @@ Tell TokenFuse where the provider is with `TOKENFUSE_UPSTREAM`, then send your a
 docker run -p 4100:4100 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.36.0
+  ghcr.io/taipanbox/tokenfuse:v1.36.1
 ```
 
 `TOKENFUSE_PROFILE=observe` in that command is the choice to run **without client
@@ -49,7 +49,7 @@ docker run -p 4100:4100 \
   -e TOKENFUSE_UPSTREAM_KEY_FILE=/run/secrets/bedrock-key \
   -v "$PWD/bedrock-key:/run/secrets/bedrock-key:ro" \
   -e TOKENFUSE_CLIENT_KEYS=sk-gateway-example:billing \
-  ghcr.io/taipanbox/tokenfuse:v1.36.0
+  ghcr.io/taipanbox/tokenfuse:v1.36.1
 ```
 
 Point the SDK at it with three variables: the endpoint, the gateway's key as the bearer, and a region:
@@ -94,7 +94,7 @@ curl http://localhost:4100/v1/messages \
 docker run -p 4100:4100 -e TOKENFUSE_MODE=shadow \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.36.0
+  ghcr.io/taipanbox/tokenfuse:v1.36.1
 ```
 
 `TOKENFUSE_MODE` = `enforce` (default under the governed profile) · `shadow` (default under `observe`) · `warn`.
@@ -105,7 +105,7 @@ docker run -p 4100:4100 -e TOKENFUSE_MODE=shadow \
 docker run -p 4100:4100 -e TOKENFUSE_MODE=enforce -e TOKENFUSE_MAX_RUN_BUDGET_USD=25 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.36.0
+  ghcr.io/taipanbox/tokenfuse:v1.36.1
 ```
 
 A clamped call's response carries `x-fuse-budget-clamped: <ceiling>` (absent when nothing was clamped) and the first clamp of each run is logged once. A caller may still ask for less than the ceiling. An open run never moves up on a caller's declaration, so a later call cannot widen it, to the ceiling or otherwise (invariant 135); the answer to a call whose raise was refused carries `x-fuse-budget: raise-refused; kept=<usd>`, naming the budget the run kept, on both doors and on a stream too. A budget an operator set in the Cloud is the operator's own word and is not clamped, and it moves the run either way. Unset (the default) changes nothing. A value the gateway cannot read (`0`, `-1`, `1e9`, `abc`) exits 2 at startup rather than starting with no ceiling. It is one figure per run, not a per-agent limit: tying a budget to an agent identity needs client keys.
