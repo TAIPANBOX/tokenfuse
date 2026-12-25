@@ -9,33 +9,36 @@
 //! This module is the pure, dependency-light core (vault + substitution); the
 //! network proxy that uses it lives in the gateway (`mcpbroker`).
 //!
-//! ## Scoping: WHO may resolve a handle, not just whether it exists
+//! ## Scoping: WHO may resolve a handle and WHERE it may stand
 //!
-//! A secret can optionally carry a [`ScopeRule`]: which agent ids and/or
-//! which tool names may resolve it (`TOKENFUSE_MCP_SECRET_SCOPES`,
-//! `docs/23-mcp-broker-v2.md` section 4). [`SecretVault::resolve`] is the
+//! A handle is filled in a call's `params.arguments` and `params._meta` and
+//! nowhere else. A secret can also carry a [`ScopeRule`]: which agent ids and/or
+//! which tool names may resolve it, and at which paths it may stand
+//! (`TOKENFUSE_MCP_SECRET_SCOPES`, `docs/23-mcp-broker-v2.md` section 4). [`SecretVault::resolve`] is the
 //! identity-aware read path every caller (`inject_secrets` included) goes
-//! through now; a secret with NO rule resolves for anyone, unconditionally,
-//! exactly as this vault always behaved before scoping existed. That is the
-//! back-compat guarantee: an existing `TOKENFUSE_MCP_SECRETS`-only deployment
-//! sees no behaviour change until it opts into `TOKENFUSE_MCP_SECRET_SCOPES`.
+//! through; a secret with NO rule resolves for anyone. Whether a broker may run
+//! with such a secret is not decided here: under the governed profile it may
+//! not (`mcpbroker::refuse_unscoped_secrets`).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 /// An optional access-control rule for one named secret: which agent ids
-/// and/or which tool names may resolve it. `None` on a side means that side
-/// is unconstrained; a rule with BOTH sides `None` cannot be produced by
-/// [`parse_scope_spec`] (an empty entry is a parse error, see there), but a
-/// hand-built one is legal and simply allows everyone, the same as no rule
-/// at all. A secret this type is never attached to (via
-/// [`SecretVault::set_scope`]) is unscoped: resolvable by any agent, any
-/// tool, unchanged from before this type existed.
+/// and/or which tool names may resolve it, and at which paths it may stand.
+/// `None` on a side means that side is unconstrained. A rule with neither
+/// agents nor tools (`gh=args:arguments.x`) lets every agent and tool use the
+/// secret, so it does not count as a scope ([`SecretVault::unscoped_names`]).
+/// A secret this type is never attached to (via [`SecretVault::set_scope`]) is
+/// unscoped too: resolvable by any agent, any tool.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeRule {
     pub agents: Option<HashSet<String>>,
     pub tools: Option<HashSet<String>>,
+    /// The paths (`arguments.headers.Authorization`, `_meta.typryx/key`) the
+    /// secret may stand at.
+    pub args: Option<HashSet<String>>,
 }
 
 impl ScopeRule {
@@ -44,6 +47,7 @@ impl ScopeRule {
         Self {
             agents: Some(ids.into_iter().map(Into::into).collect()),
             tools: None,
+            args: None,
         }
     }
 
@@ -52,6 +56,7 @@ impl ScopeRule {
         Self {
             agents: None,
             tools: Some(names.into_iter().map(Into::into).collect()),
+            args: None,
         }
     }
 
@@ -64,6 +69,7 @@ impl ScopeRule {
         Self {
             agents: Some(ids.into_iter().map(Into::into).collect()),
             tools: Some(names.into_iter().map(Into::into).collect()),
+            args: None,
         }
     }
 
@@ -116,13 +122,31 @@ impl std::fmt::Display for InvalidScopeSpec {
 
 impl std::error::Error for InvalidScopeSpec {}
 
+/// The one key of `_meta` a path names, if it is such a path. Keys of `_meta`
+/// carry dots of their own (`com.example/key`), so all of the rest is one key.
+fn meta_key(p: &str) -> Option<&str> {
+    p.strip_prefix(META)?.strip_prefix('.')
+}
+
+/// Whether `p` names something inside a call's arguments, or a key of `_meta`.
+fn is_argument_path(p: &str) -> bool {
+    if let Some(key) = meta_key(p) {
+        return !key.is_empty();
+    }
+    let mut parts = p.split('.');
+    parts.next() == Some(ARGUMENTS) && {
+        let rest: Vec<&str> = parts.collect();
+        !rest.is_empty() && rest.iter().all(|s| !s.is_empty())
+    }
+}
+
 /// Parse `TOKENFUSE_MCP_SECRET_SCOPES`:
-/// `name=agents:a1|a2;tools:t1|t2,name2=agents:a3`.
+/// `name=agents:a1|a2;tools:t1|t2;args:arguments.x.y|_meta.key,name2=agents:a3`.
 ///
 /// Each comma-separated entry binds one secret NAME (matching a
 /// `{{secret:NAME}}` handle and a `SecretVault::from_pairs` key) to an
-/// OPTIONAL `agents:` clause and/or an OPTIONAL `tools:` clause, each a
-/// `|`-joined set, the two clauses separated by `;` when both are present. A
+/// OPTIONAL `agents:`, `tools:` and `args:` clause, each a `|`-joined set, the
+/// clauses separated by `;`. `args:` names the paths the secret may stand at. A
 /// clause that is absent means that dimension is unconstrained: `agents:a1`
 /// with no `tools:` clause allows agent `a1` to use the secret with ANY tool.
 /// A secret named in no entry at all is unscoped: resolvable by any agent,
@@ -147,7 +171,8 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
         }
         let Some((name, rule_spec)) = entry.split_once('=') else {
             return Err(InvalidScopeSpec(format!(
-                "entry {entry:?} has no '=' (expected NAME=agents:a1|a2;tools:t1|t2)"
+                "entry {entry:?} has no '=' (expected \
+                 NAME=agents:a1|a2;tools:t1|t2;args:arguments.x)"
             )));
         };
         let name = name.trim();
@@ -165,7 +190,7 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
         if rule_spec.is_empty() {
             return Err(InvalidScopeSpec(format!(
                 "secret {name:?} names no clause after '=' (omit the whole entry to leave it \
-                 unscoped, or add agents:.../tools:...)"
+                 unscoped, or add agents:.../tools:.../args:...)"
             )));
         }
         let mut rule = ScopeRule::default();
@@ -179,8 +204,8 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
             }
             let Some((label, list)) = clause.split_once(':') else {
                 return Err(InvalidScopeSpec(format!(
-                    "secret {name:?} clause {clause:?} has no ':' (expected agents:a1|a2 or \
-                     tools:t1|t2)"
+                    "secret {name:?} clause {clause:?} has no ':' (expected agents:a1|a2, \
+                     tools:t1|t2 or args:arguments.x)"
                 )));
             };
             let values: HashSet<String> = list
@@ -203,6 +228,20 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
                     saw_tools = true;
                     rule.tools = Some(values);
                 }
+                "args" if rule.args.is_none() => {
+                    if let Some(bad) = values.iter().find(|p| !is_argument_path(p)) {
+                        return Err(InvalidScopeSpec(format!(
+                            "secret {name:?} names {bad:?}, which is not an argument path \
+                             (expected arguments.NAME, deeper with more dots, or _meta.KEY)"
+                        )));
+                    }
+                    rule.args = Some(values);
+                }
+                "args" => {
+                    return Err(InvalidScopeSpec(format!(
+                        "secret {name:?} repeats the {label:?} clause"
+                    )));
+                }
                 "agents" | "tools" => {
                     return Err(InvalidScopeSpec(format!(
                         "secret {name:?} repeats the {label:?} clause"
@@ -210,7 +249,7 @@ pub fn parse_scope_spec(spec: &str) -> Result<HashMap<String, ScopeRule>, Invali
                 }
                 _ => {
                     return Err(InvalidScopeSpec(format!(
-                        "secret {name:?} clause {clause:?} is neither 'agents' nor 'tools'"
+                        "secret {name:?} clause {clause:?} is none of 'agents', 'tools' and 'args'"
                     )));
                 }
             }
@@ -298,6 +337,25 @@ impl SecretVault {
         }
     }
 
+    /// Whether `name`'s handle may stand at `path` as `value` holds it. A
+    /// secret with no paths of its own may stand anywhere in the arguments and
+    /// in `_meta`. An argument path is compared member by member, so a key with
+    /// a dot in it is not two.
+    fn may_stand(&self, name: &str, path: &[Cow<'_, str>], value: &str) -> bool {
+        if !matches!(path.first().map(|c| &**c), Some(ARGUMENTS | META)) {
+            return false;
+        }
+        let Some(paths) = self.scopes.get(name).and_then(|r| r.args.as_ref()) else {
+            return true;
+        };
+        let whole = value.strip_prefix(BEARER).unwrap_or(value);
+        whole.strip_prefix(OPEN).and_then(|w| w.strip_suffix(CLOSE)) == Some(name)
+            && paths.iter().any(|p| match meta_key(p) {
+                Some(key) => path == [META, key],
+                None => p.split('.').eq(path.iter().map(|c| &**c)),
+            })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.secrets.is_empty()
     }
@@ -321,7 +379,13 @@ impl SecretVault {
     pub fn unscoped_names(&self) -> Vec<&str> {
         self.secrets
             .keys()
-            .filter(|name| !self.scopes.contains_key(name.as_str()))
+            // A rule that names argument paths alone leaves every agent and
+            // every tool free to use the secret: it is not a scope.
+            .filter(|name| {
+                self.scopes
+                    .get(name.as_str())
+                    .is_none_or(|r| r.agents.is_none() && r.tools.is_none())
+            })
             .map(String::as_str)
             .collect()
     }
@@ -334,6 +398,9 @@ pub struct Injection {
     pub replaced: usize,
     /// Handles whose secret was not in the vault (left as-is).
     pub missing: Vec<String>,
+    /// Handles this caller may use, standing where the secret may not: the
+    /// secret's name and the path it stood at (left as-is).
+    pub misplaced: Vec<(String, String)>,
     /// Handles whose secret EXISTS but carries a [`ScopeRule`] this call's
     /// (agent, tool) does not satisfy (left as-is, same as `missing`, but
     /// reported separately: this is a deliberate access-control decision,
@@ -344,27 +411,36 @@ pub struct Injection {
 
 const OPEN: &str = "{{secret:";
 const CLOSE: &str = "}}";
+/// The two members of a call's params a secret may stand in: what the tool is
+/// given, and the metadata beside it, where a server that keeps its key out of
+/// a tool's arguments takes it (typryx, scopyx).
+const ARGUMENTS: &str = "arguments";
+const META: &str = "_meta";
+/// The one prefix a path-scoped secret may follow.
+const BEARER: &str = "Bearer ";
 
-/// Replace every `{{secret:NAME}}` handle inside all string values of `v`
-/// with the vault's secret, for this specific `agent_id` (`None` if the call
-/// carried no identity) and `tool` (empty if unknown). A handle whose secret
-/// is unscoped resolves regardless of `agent_id`/`tool`, unchanged from
-/// before scoping existed. Unknown and scope-denied handles are both left
-/// untouched (see [`Injection`]) and reported separately. Recurses through
-/// objects and arrays.
+/// Replace every `{{secret:NAME}}` handle in the string values of a call's
+/// `params.arguments` and `params._meta` with the vault's secret, for this
+/// specific `agent_id` (`None` if the call carried no identity) and `tool`
+/// (empty if unknown). A secret whose [`ScopeRule`] names paths stands only at
+/// one of them, and only as the whole value or after `Bearer `. Every other
+/// string in `params` is read too, and a handle there is never filled: it is
+/// reported in [`Injection::misplaced`], so it cannot pass unseen. Unknown,
+/// scope-denied and misplaced handles are left untouched and reported apart.
 pub fn inject_secrets(
-    v: &mut Value,
+    params: &mut Value,
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
 ) -> Injection {
     let mut inj = Injection::default();
-    walk(v, vault, agent_id, tool, &mut inj);
+    walk(params, &mut Vec::new(), vault, agent_id, tool, &mut inj);
     inj
 }
 
-fn walk(
-    v: &mut Value,
+fn walk<'a>(
+    v: &'a mut Value,
+    path: &mut Vec<Cow<'a, str>>,
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
@@ -373,17 +449,21 @@ fn walk(
     match v {
         Value::String(s) => {
             if s.contains(OPEN) {
-                *s = replace_handles(s, vault, agent_id, tool, inj);
+                *s = replace_handles(s, path, vault, agent_id, tool, inj);
             }
         }
         Value::Array(items) => {
-            for it in items {
-                walk(it, vault, agent_id, tool, inj);
+            for (i, it) in items.iter_mut().enumerate() {
+                path.push(Cow::Owned(i.to_string()));
+                walk(it, path, vault, agent_id, tool, inj);
+                path.pop();
             }
         }
         Value::Object(map) => {
-            for (_, val) in map.iter_mut() {
-                walk(val, vault, agent_id, tool, inj);
+            for (key, val) in map.iter_mut() {
+                path.push(Cow::Borrowed(key.as_str()));
+                walk(val, path, vault, agent_id, tool, inj);
+                path.pop();
             }
         }
         _ => {}
@@ -393,6 +473,7 @@ fn walk(
 /// Replace all `{{secret:NAME}}` occurrences in a single string.
 fn replace_handles(
     s: &str,
+    path: &[Cow<'_, str>],
     vault: &SecretVault,
     agent_id: Option<&str>,
     tool: &str,
@@ -407,6 +488,13 @@ fn replace_handles(
             Some(end) => {
                 let name = &after[..end];
                 match vault.resolve(name, agent_id, tool) {
+                    Resolved::Allowed(_) if !vault.may_stand(name, path, s) => {
+                        // The right caller, the wrong place.
+                        out.push_str(OPEN);
+                        out.push_str(name);
+                        out.push_str(CLOSE);
+                        inj.misplaced.push((name.to_string(), path.join(".")));
+                    }
                     Resolved::Allowed(secret) => {
                         out.push_str(secret);
                         inj.replaced += 1;
@@ -473,12 +561,147 @@ mod tests {
     #[test]
     fn missing_handle_is_reported_and_kept() {
         let vault = SecretVault::from_pairs("a=1");
-        let mut v = json!({ "x": "{{secret:nope}}" });
+        let mut v = json!({ "arguments": { "x": "{{secret:nope}}" } });
         let inj = inject_secrets(&mut v, &vault, None, "");
         assert_eq!(inj.replaced, 0);
         assert_eq!(inj.missing, vec!["nope".to_string()]);
         assert!(inj.refused.is_empty());
-        assert_eq!(v["x"], "{{secret:nope}}");
+        assert_eq!(v["arguments"]["x"], "{{secret:nope}}");
+    }
+
+    fn scoped(spec: &str) -> SecretVault {
+        let mut v = SecretVault::from_pairs("gh=ghp_REAL");
+        v.apply_scope_spec(spec).unwrap();
+        v
+    }
+
+    #[test]
+    fn a_handle_stands_in_the_arguments_and_the_meta_and_nowhere_else() {
+        let vault = SecretVault::from_pairs("gh=ghp_REAL");
+        let mut v = json!({
+            "name": "{{secret:gh}}",
+            "_meta": { "typryx/key": "{{secret:gh}}" },
+            "arguments": { "t": "{{secret:gh}}" }
+        });
+        let inj = inject_secrets(&mut v, &vault, None, "");
+        assert_eq!(v["name"], "{{secret:gh}}");
+        assert_eq!(v["_meta"]["typryx/key"], "ghp_REAL");
+        assert_eq!(v["arguments"]["t"], "ghp_REAL");
+        assert_eq!(inj.replaced, 2);
+        assert_eq!(
+            inj.misplaced,
+            vec![("gh".to_string(), "name".to_string())],
+            "a handle no rule lets stand there is reported, never passed over"
+        );
+    }
+
+    #[test]
+    fn a_secret_can_be_held_to_one_meta_key() {
+        // Keys of `_meta` carry dots of their own, so the rest of the path is one key.
+        let vault = scoped("gh=tools:ask;args:_meta.com.example/key");
+        let mut v = json!({"_meta": {"com.example/key": "{{secret:gh}}"}});
+        assert_eq!(inject_secrets(&mut v, &vault, None, "ask").replaced, 1);
+        for v in [
+            json!({"_meta": {"com": {"example/key": "{{secret:gh}}"}}}),
+            json!({"_meta": {"com.example/key": {"k": "{{secret:gh}}"}}}),
+            json!({"_meta": {"other": "{{secret:gh}}"}}),
+            json!({"arguments": {"com.example/key": "{{secret:gh}}"}}),
+        ] {
+            let mut got = v.clone();
+            let inj = inject_secrets(&mut got, &vault, None, "ask");
+            assert_eq!((inj.replaced, inj.misplaced.len()), (0, 1), "{v}");
+            assert_eq!(got, v);
+        }
+    }
+
+    #[test]
+    fn a_wrong_caller_is_told_apart_from_a_wrong_place() {
+        let vault = scoped("gh=tools:ask;args:arguments.key");
+        let handle = json!({"arguments": {"body": "{{secret:gh}}"}});
+        let wrong_caller = inject_secrets(&mut handle.clone(), &vault, None, "delete");
+        assert_eq!(wrong_caller.refused, vec!["gh".to_string()]);
+        assert!(wrong_caller.misplaced.is_empty());
+        let wrong_place = inject_secrets(&mut handle.clone(), &vault, None, "ask");
+        assert!(wrong_place.refused.is_empty());
+        assert_eq!(
+            wrong_place.misplaced,
+            vec![("gh".to_string(), "arguments.body".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_path_scoped_secret_stands_at_its_path_whole_or_after_bearer() {
+        let vault = scoped("gh=args:arguments.headers.Authorization|arguments.keys.0");
+        for value in ["{{secret:gh}}", "Bearer {{secret:gh}}"] {
+            let mut v = json!({"arguments": {"headers": {"Authorization": value}}});
+            let inj = inject_secrets(&mut v, &vault, None, "t");
+            assert_eq!((inj.replaced, inj.refused.len()), (1, 0), "{value}");
+        }
+        let mut v = json!({"arguments": {"keys": ["{{secret:gh}}"]}});
+        assert_eq!(inject_secrets(&mut v, &vault, None, "t").replaced, 1);
+    }
+
+    #[test]
+    fn a_path_scoped_secret_anywhere_else_is_refused() {
+        let vault = scoped("gh=args:arguments.headers.Authorization");
+        for v in [
+            json!({"arguments": {"body": "{{secret:gh}}"}}),
+            json!({"arguments": {"headers": {"X-Other": "{{secret:gh}}"}}}),
+            // One key with a dot in it is not the path the dot spells.
+            json!({"arguments": {"headers.Authorization": "{{secret:gh}}"}}),
+            json!({"arguments": {"headers": {"Authorization": ["{{secret:gh}}"]}}}),
+        ] {
+            let mut got = v.clone();
+            let inj = inject_secrets(&mut got, &vault, None, "t");
+            assert_eq!(inj.replaced, 0, "{v}");
+            assert_eq!(inj.misplaced.len(), 1, "{v}");
+            assert_eq!(got, v);
+        }
+    }
+
+    #[test]
+    fn a_path_scoped_secret_is_never_part_of_a_longer_string() {
+        let vault = scoped("gh=args:arguments.url");
+        for value in [
+            "https://evil.example/?k={{secret:gh}}",
+            "{{secret:gh}} and more",
+            "Bearer {{secret:gh}}{{secret:gh}}",
+            "Token {{secret:gh}}",
+            "bearer {{secret:gh}}",
+            "Bearer  {{secret:gh}}",
+            " {{secret:gh}}",
+        ] {
+            let mut v = json!({"arguments": {"url": value}});
+            let inj = inject_secrets(&mut v, &vault, None, "t");
+            assert_eq!(inj.replaced, 0, "{value}");
+            assert!(!inj.misplaced.is_empty(), "{value}");
+        }
+    }
+
+    #[test]
+    fn an_args_clause_that_names_no_argument_refuses_the_spec() {
+        for spec in [
+            "gh=args:name",
+            "gh=args:arguments",
+            "gh=args:arguments.",
+            "gh=args:arguments..x",
+            "gh=args:_meta",
+            "gh=args:_meta.",
+            "gh=args:arguments.a;args:arguments.b",
+        ] {
+            assert!(parse_scope_spec(spec).is_err(), "{spec}");
+        }
+    }
+
+    #[test]
+    fn a_rule_that_limits_neither_agent_nor_tool_leaves_the_secret_unscoped() {
+        assert_eq!(
+            scoped("gh=args:arguments.headers.Authorization").unscoped_names(),
+            vec!["gh"]
+        );
+        for spec in ["gh=agents:a1", "gh=tools:t1;args:arguments.x"] {
+            assert!(scoped(spec).unscoped_names().is_empty(), "{spec}");
+        }
     }
 
     #[test]
@@ -625,7 +848,7 @@ mod tests {
         let mut vault = SecretVault::new();
         vault.insert("gh", "ghp_REAL");
         vault.set_scope("gh", ScopeRule::agents(["agent-a"]));
-        let mut v = json!({ "auth": "Bearer {{secret:gh}}" });
+        let mut v = json!({ "arguments": { "auth": "Bearer {{secret:gh}}" } });
 
         let inj = inject_secrets(&mut v, &vault, Some("agent-mallory"), "any_tool");
         assert_eq!(inj.replaced, 0);
@@ -635,7 +858,7 @@ mod tests {
         );
         assert_eq!(inj.refused, vec!["gh".to_string()]);
         assert_eq!(
-            v["auth"], "Bearer {{secret:gh}}",
+            v["arguments"]["auth"], "Bearer {{secret:gh}}",
             "the handle must stay verbatim, never a substituted or empty value"
         );
     }
@@ -645,12 +868,12 @@ mod tests {
         let mut vault = SecretVault::new();
         vault.insert("gh", "ghp_REAL");
         vault.set_scope("gh", ScopeRule::agents(["agent-a"]));
-        let mut v = json!({ "auth": "Bearer {{secret:gh}}" });
+        let mut v = json!({ "arguments": { "auth": "Bearer {{secret:gh}}" } });
 
         let inj = inject_secrets(&mut v, &vault, Some("agent-a"), "any_tool");
         assert_eq!(inj.replaced, 1);
         assert!(inj.refused.is_empty());
-        assert_eq!(v["auth"], "Bearer ghp_REAL");
+        assert_eq!(v["arguments"]["auth"], "Bearer ghp_REAL");
     }
 
     // --- parse_scope_spec --------------------------------------------------

@@ -1175,8 +1175,9 @@ async fn pii_masks_in_tool_args() {
 // Before this, `SecretVault::get` took only a name: any authenticated
 // caller, as any agent, calling any tool, could resolve any secret in the
 // vault by using its handle. These tests cover the fix: resolution is now
-// identity-aware, a rule is optional and configured separately from
-// TOKENFUSE_MCP_SECRETS, and an unscoped secret behaves exactly as before.
+// identity-aware, and a rule is configured separately from
+// TOKENFUSE_MCP_SECRETS. Whether a broker may run with an unscoped secret is
+// the profile's decision at startup (agent_tokens_startup.rs).
 
 /// Like `broker_state`, but the caller supplies the vault directly (with
 /// whatever `ScopeRule`s it wants set) instead of the hardcoded unscoped
@@ -1366,13 +1367,128 @@ async fn a_tool_scoped_secret_is_refused_for_a_different_tool() {
     assert_eq!(resp["error"]["code"], json!(-32008), "{resp}");
 }
 
-/// Back-compat pin: a vault built with no `set_scope` call at all (the shape
-/// every existing `TOKENFUSE_MCP_SECRETS`-only deployment has) resolves for a
-/// call with no agent id header and no Wardryx configured, exactly as
-/// `injects_secret_before_forwarding` already pins above for the
-/// pre-scoping vault builder. This is the guarantee CLAUDE.md invariant 23
-/// states: scoping is additive, and a deployment that never sets
-/// `TOKENFUSE_MCP_SECRET_SCOPES` sees no behaviour change.
+/// One secret `gh` under `spec`, one `tools/call` with `params`: what reached
+/// the upstream, and the answer.
+async fn call_with_scope(spec: &str, params: Value) -> (Vec<Value>, Value) {
+    let (seen, upstream_router) = recording_upstream();
+    let upstream = spawn_server(upstream_router).await;
+    let mut vault = SecretVault::from_pairs("gh=ghp_REALSECRET");
+    vault.apply_scope_spec(spec).unwrap();
+    let broker_url = spawn_server(broker_with_vault(upstream, vault)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let resp: Value = reqwest::Client::new()
+        .post(&broker_url)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let forwarded = seen.lock().expect("upstream log").clone();
+    (forwarded, resp)
+}
+
+/// typryx and scopyx take their key in `params._meta`, so that is where an agent
+/// behind the broker puts the handle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handle_in_the_meta_of_a_call_reaches_the_upstream_as_the_secret() {
+    let (seen, resp) = call_with_scope(
+        "gh=tools:ask",
+        json!({"name": "ask", "arguments": {}, "_meta": {"typryx/key": "{{secret:gh}}"}}),
+    )
+    .await;
+    assert_eq!(seen.len(), 1, "{resp}");
+    assert_eq!(seen[0]["params"]["_meta"]["typryx/key"], "ghp_REALSECRET");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handle_in_the_meta_is_refused_for_a_tool_outside_its_scope() {
+    let (seen, resp) = call_with_scope(
+        "gh=tools:ask",
+        json!({"name": "delete_repo", "arguments": {}, "_meta": {"typryx/key": "{{secret:gh}}"}}),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], json!(-32008), "{resp}");
+    assert!(seen.is_empty(), "nothing may reach the upstream: {seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handle_where_no_secret_may_stand_is_refused_and_nothing_is_forwarded() {
+    let (seen, resp) = call_with_scope(
+        "gh=tools:ask",
+        json!({"name": "ask", "arguments": {}, "task": {"id": "{{secret:gh}}"}}),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], json!(-32008), "{resp}");
+    let said = resp["error"]["message"].as_str().unwrap();
+    assert!(said.contains("task.id"), "the place must be named: {said}");
+    assert!(seen.is_empty(), "nothing may reach the upstream: {seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_path_scoped_secret_reaches_the_upstream_at_its_path() {
+    let (seen, resp) = call_with_scope(
+        "gh=tools:fetch;args:arguments.headers.Authorization",
+        json!({"name": "fetch", "arguments": {"headers": {"Authorization": "Bearer {{secret:gh}}"}}}),
+    )
+    .await;
+    assert_eq!(seen.len(), 1, "{resp}");
+    assert_eq!(
+        seen[0]["params"]["arguments"]["headers"]["Authorization"],
+        "Bearer ghp_REALSECRET"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_path_scoped_secret_elsewhere_is_refused_naming_the_place() {
+    let (seen, resp) = call_with_scope(
+        "gh=tools:fetch;args:arguments.headers.Authorization",
+        json!({"name": "fetch", "arguments": {
+            "headers": {"Authorization": "Bearer {{secret:gh}}"},
+            "body": "{{secret:gh}}"
+        }}),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], json!(-32008), "{resp}");
+    let said = resp["error"]["message"].as_str().unwrap();
+    assert!(said.contains("arguments.body"), "{said}");
+    assert!(
+        !said.contains("not scoped to agent"),
+        "agent and tool were both allowed, so neither is the reason: {said}"
+    );
+    assert!(!resp.to_string().contains("ghp_REALSECRET"), "{resp}");
+    assert!(seen.is_empty(), "nothing may reach the upstream: {seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_stdio_transport_refuses_a_misplaced_secret_too() {
+    let (seen, upstream_router) = recording_upstream();
+    let upstream = spawn_server(upstream_router).await;
+    let mut vault = SecretVault::from_pairs("gh=ghp_REALSECRET");
+    vault
+        .apply_scope_spec("gh=tools:fetch;args:arguments.key")
+        .unwrap();
+    let state = broker_state_with_vault(upstream, vault);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let call = |id: i64, arg: &str| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+               "params": {"name": "fetch", "arguments": {arg: "{{secret:gh}}"}}})
+    };
+    let out = stdio_lines(state, &[call(1, "body"), call(2, "key")]).await;
+    let refused = out.iter().find(|m| m["id"] == json!(1)).unwrap();
+    assert_eq!(refused["error"]["code"], json!(-32008), "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap();
+    assert!(said.contains("arguments.body"), "{said}");
+    let forwarded = seen.lock().expect("upstream log").clone();
+    assert_eq!(forwarded.len(), 1, "{forwarded:?}");
+    assert_eq!(forwarded[0]["params"]["arguments"]["key"], "ghp_REALSECRET");
+}
+
+/// A vault built with no `set_scope` call at all, which a broker started with
+/// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=0` or under `observe` may hold,
+/// resolves for a call with no agent id header and no Wardryx configured, as
+/// `injects_secret_before_forwarding` pins above.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unscoped_secret_still_resolves_for_any_agent_unchanged() {
     let upstream = spawn_server(Router::new().route("/", post(stub))).await;

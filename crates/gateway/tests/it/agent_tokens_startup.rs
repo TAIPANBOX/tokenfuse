@@ -203,3 +203,47 @@ fn agent_tokens_off_still_start_the_gateway() {
         "TOKENFUSE_AGENT_TOKENS=off must still start the gateway"
     );
 }
+
+#[test]
+fn a_governed_broker_refuses_to_start_with_an_unscoped_secret() {
+    let mut child = spawn(broker(&[
+        ("TOKENFUSE_PROFILE", "governed".to_string()),
+        ("TOKENFUSE_MCP_SECRETS", "gh=x".to_string()),
+    ]));
+    let status = exits_within(&mut child);
+    let _ = child.kill();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.and_then(|s| s.code()), Some(2), "{err}");
+    assert!(err.contains("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES"), "{err}");
+}
+
+#[test]
+fn a_governed_broker_refuses_to_start_with_an_args_only_rule() {
+    let mut child = spawn(broker(&[
+        ("TOKENFUSE_PROFILE", "governed".to_string()),
+        ("TOKENFUSE_MCP_SECRETS", "gh=x".to_string()),
+        (
+            "TOKENFUSE_MCP_SECRET_SCOPES",
+            "gh=args:arguments.headers.Authorization".to_string(),
+        ),
+    ]));
+    let status = exits_within(&mut child);
+    let _ = child.kill();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.and_then(|s| s.code()), Some(2), "{err}");
+    assert!(err.contains("TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES"), "{err}");
+    // The secret has a rule: the message must say what the rule lacks.
+    assert!(err.contains("names no agent and no tool: gh"), "{err}");
+}

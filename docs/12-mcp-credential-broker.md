@@ -31,8 +31,9 @@ It's a JSON-RPC proxy the agent points its MCP client at (`TOKENFUSE_MCP_ADDR`,
 default `127.0.0.1:4200`), forwarding to `TOKENFUSE_MCP_UPSTREAM`:
 
 - **`tools/call`** → `secretbroker::inject_secrets` replaces every
-  `{{secret:NAME}}` handle in the params with the vault's value just before
-  forwarding. Unknown handles are left verbatim and logged (never silently
+  `{{secret:NAME}}` handle in `params.arguments` and `params._meta` with the vault's
+  value just before forwarding. A handle of a known secret anywhere else in `params`
+  refuses the call. Unknown handles are left verbatim and logged (never silently
   emptied). Secret *values* are never logged — only counts.
 - **`tools/list`** → the existing scanner (`tokenfuse_core::mcp`) checks a
   tool's description **and every documented parameter in its `inputSchema`**
@@ -49,10 +50,11 @@ are unit-tested (nested objects/arrays, missing handles, plain values untouched)
 a richer vault (files, a secrets manager) plugs in behind the same type.
 
 **Resolution is identity-aware.** A secret can optionally carry a rule naming
-which agent ids and/or which tool names may resolve it
-(`TOKENFUSE_MCP_SECRET_SCOPES`, configured SEPARATELY from the values above);
-a secret named in no rule is unscoped, resolvable by any agent, any tool,
-exactly as before this existed. Full writeup, the wire grammar, the refusal
+which agent ids and/or which tool names may resolve it, and where it may stand
+(`TOKENFUSE_MCP_SECRET_SCOPES`, configured SEPARATELY from the values above).
+A secret held to no agent and no tool is unscoped, resolvable by any agent, any
+tool, and under the governed profile, which is the default, the broker refuses to
+start with one. Full writeup, the wire grammar, the refusal
 shape, and the `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` strict switch:
 [docs/23 section 4](23-mcp-broker-v2.md#4-secret-scoping-who-may-resolve-which-secret).
 
@@ -61,12 +63,14 @@ shape, and the `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` strict switch:
 ```bash
 TOKENFUSE_MCP_UPSTREAM=https://mcp.example.com/rpc \
 TOKENFUSE_MCP_SECRETS="github_token=ghp_REAL" \
+TOKENFUSE_MCP_SECRET_SCOPES="github_token=tools:create_issue" \
 TOKENFUSE_MCP_SCAN=block \
   tokenfuse mcp-broker            # listens on 127.0.0.1:4200
 ```
 
 Point the agent's MCP client at `http://127.0.0.1:4200`, and have it pass
-`{{secret:github_token}}` wherever the token would go.
+`{{secret:github_token}}` where the token would go in the arguments of
+`create_issue`, or in the call's `_meta` for a server that takes its key there.
 
 ## Tested
 

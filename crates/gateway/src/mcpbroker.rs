@@ -3,7 +3,7 @@
 //! Jobs at the boundary between the agent and a real MCP server:
 //!
 //! 1. **Credential brokering** - on `tools/call`, replace `{{secret:NAME}}`
-//!    handles in the params with real secrets from the vault *just before*
+//!    handles in its arguments and `_meta` with real secrets from the vault *just before*
 //!    forwarding. The agent (and the LLM prompt, trace, and memory) only ever
 //!    holds handles; the secret appears only on the wire to the MCP server.
 //! 2. **Policy gate (the second PEP, docs/23)** - on `tools/call`, put the call
@@ -37,7 +37,7 @@
 //! `_SECRET_SCOPES` (which agent ids and/or tool names may resolve which
 //! secret, off unless set, see [`BrokerState::vault`] and
 //! `docs/23-mcp-broker-v2.md` section 4), `_REQUIRE_SECRET_SCOPES` (refuse to
-//! start if any configured secret has no scope rule, off unless set),
+//! start if any configured secret has no scope rule, on under the governed profile),
 //! `_CLIENT_IDS` + `_PROOF_URL` + `_REQUIRE_PROOF` (the proof door, off unless
 //! set, see [`crate::mcpdoor`] and `docs/24-mcp-proof-door.md`), plus the
 //! shared `TOKENFUSE_WARDRYX_*` for the policy gate.
@@ -724,25 +724,24 @@ pub fn refuse_open_bind(
     ))
 }
 
-/// The startup message for how many configured secrets carry no
-/// `TOKENFUSE_MCP_SECRET_SCOPES` rule, or `None` when the vault is empty or
-/// every configured secret is scoped.
+/// The startup message for how many configured secrets no
+/// `TOKENFUSE_MCP_SECRET_SCOPES` rule holds to an agent or a tool, or `None`
+/// when the vault is empty or every configured secret is scoped.
 ///
-/// An unscoped secret is resolvable by ANY agent, ANY tool: the only
-/// behaviour before scoping existed, and still the default (invariant 23,
-/// CLAUDE.md). That default must never be silent, so this fires whenever it
-/// applies rather than only above some threshold. [`refuse_unscoped_secrets`]
-/// is the opt-in stricter posture beside this warning; a warning alone is a
-/// message, not a control.
+/// An unscoped secret is resolvable by ANY agent, ANY tool (invariant 23,
+/// CLAUDE.md). That must never be silent, so this fires whenever it applies
+/// rather than only above some threshold. A warning alone is a message, not a
+/// control: [`refuse_unscoped_secrets`] is the control, on under the governed
+/// profile.
 pub fn unscoped_secrets_warning(vault: &SecretVault) -> Option<String> {
     let unscoped = vault.unscoped_names();
     if unscoped.is_empty() {
         return None;
     }
     Some(format!(
-        "mcp broker: {} of {} configured secret(s) carry no TOKENFUSE_MCP_SECRET_SCOPES rule \
-         and are resolvable by any agent, any tool: {}. Set TOKENFUSE_MCP_SECRET_SCOPES to \
-         narrow them, or set TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1 to refuse to start until \
+        "mcp broker: {} of {} configured secret(s) are resolvable by any agent, any tool, \
+         because TOKENFUSE_MCP_SECRET_SCOPES has no rule for them or a rule that names no agent \
+         and no tool: {}. Add agents: or tools: to narrow them, or set TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1 to refuse to start until \
          every secret is scoped.",
         unscoped.len(),
         vault.len(),
@@ -752,15 +751,12 @@ pub fn unscoped_secrets_warning(vault: &SecretVault) -> Option<String> {
 
 /// Whether the broker must refuse to start because
 /// `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` is on and at least one configured
-/// secret carries no `TOKENFUSE_MCP_SECRET_SCOPES` rule, or `None` to
-/// proceed exactly as before (which may still print
-/// [`unscoped_secrets_warning`]).
+/// secret is held to no agent and no tool, or `None` to proceed (which may
+/// still print [`unscoped_secrets_warning`]).
 ///
-/// `require_scopes: false` (the default) never refuses, so an existing
-/// `TOKENFUSE_MCP_SECRETS`-only deployment starts exactly as it always has,
-/// the same back-compat guarantee [`refuse_open_bind`] gives a deployment
-/// with no `TOKENFUSE_MCP_KEYS`. An operator who wants every secret scoped
-/// as a hard precondition, not merely a warning read after the fact, opts in.
+/// `require_scopes` is on under the governed profile and off under observe
+/// unless the variable says otherwise
+/// (`defaults::require_secret_scopes_under`). Off never refuses.
 pub fn refuse_unscoped_secrets(vault: &SecretVault, require_scopes: bool) -> Option<String> {
     if !require_scopes {
         return None;
@@ -770,9 +766,10 @@ pub fn refuse_unscoped_secrets(vault: &SecretVault, require_scopes: bool) -> Opt
         return None;
     }
     Some(format!(
-        "refusing to start: TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1 and {} of {} configured \
-         secret(s) carry no TOKENFUSE_MCP_SECRET_SCOPES rule: {}. Add a rule for each (or \
-         drop it from TOKENFUSE_MCP_SECRETS), or unset TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES to \
+        "refusing to start: every secret must be scoped (TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES, \
+         on by default under the governed profile) and for {} of {} configured secret(s) \
+         TOKENFUSE_MCP_SECRET_SCOPES has no rule, or a rule that names no agent and no tool: {}. \
+         Add agents: or tools: for each (or drop it from TOKENFUSE_MCP_SECRETS), or set TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=0 to \
          run with unscoped secrets allowed.",
         unscoped.len(),
         vault.len(),
@@ -2755,6 +2752,29 @@ async fn process_into(
                     ),
                 );
             }
+            if let Some((name, path)) = inj.misplaced.first() {
+                // The caller may use this secret, and not here: outside the
+                // arguments and `_meta`, or not at a path its rule names.
+                // Refused for the same reason as above, and said apart from
+                // it, because the agent and the tool are not what is wrong.
+                tracing::warn!(
+                    secret = %name,
+                    path = ?path,
+                    count = inj.misplaced.len(),
+                    agent_id = agent_id.unwrap_or(""),
+                    tool = %tool,
+                    "mcp broker: secret handle where the secret may not stand"
+                );
+                return rpc_error(
+                    &id,
+                    SECRET_SCOPE_RPC_CODE,
+                    &format!(
+                        "blocked: secret {name:?} may not stand at {path:?}: a secret stands in \
+                         the arguments or _meta of a call, and one whose rule names paths only at \
+                         one of them, whole or after \"Bearer \""
+                    ),
+                );
+            }
         }
 
         // Nothing judged this call, and it is about to be brokered. Whether a
@@ -3410,8 +3430,8 @@ mod tests {
     // Invariant 23 (CLAUDE.md): an unscoped secret is resolvable by any
     // agent, any tool, which is a real risk that must never be silent.
     // `unscoped_secrets_warning` is the always-on visibility;
-    // `refuse_unscoped_secrets` is the opt-in stricter posture beside it,
-    // gated on `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES`.
+    // `refuse_unscoped_secrets` is the control beside it, on under the governed
+    // profile unless `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES` says otherwise.
 
     fn a_vault_with(secrets: &[(&str, &str)]) -> tokenfuse_core::SecretVault {
         let mut vault = tokenfuse_core::SecretVault::new();
@@ -3451,7 +3471,7 @@ mod tests {
         assert_eq!(
             refuse_unscoped_secrets(&vault, false),
             None,
-            "the default (off) must behave exactly as before this existed"
+            "off must never refuse"
         );
     }
 

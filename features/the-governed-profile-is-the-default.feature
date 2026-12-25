@@ -146,6 +146,24 @@ Feature: The gateway enforces by default, and observation is a named choice
     When the MCP broker starts
     Then its startup line says the policy hook is off because there is no URL
 
+  # @test:a_governed_broker_refuses_to_start_with_an_unscoped_secret
+  Scenario: A governed broker does not start with a secret every agent may use
+    Given TOKENFUSE_PROFILE is governed and a brokered secret has no rule
+    When the MCP broker starts
+    Then it exits with code 2 before listening, naming the switch that decides it
+
+  # @test:a_governed_broker_refuses_to_start_with_an_args_only_rule
+  Scenario: A rule that says only where a secret may stand does not limit who uses it
+    Given TOKENFUSE_PROFILE is governed and a secret's rule names a path and no agent or tool
+    When the MCP broker starts
+    Then it exits with code 2 and says the rule names no agent and no tool
+
+  # @test:a_governed_broker_told_to_accept_unscoped_secrets_starts_and_says_so
+  Scenario: The operator may accept unscoped secrets by name
+    Given TOKENFUSE_PROFILE is governed and TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES is "0"
+    When the MCP broker starts with a secret that has no rule
+    Then it listens, and its startup line says secret scopes are optional from the environment
+
   # @test:a_policy_file_with_no_mode_is_enforce_under_governed
   Scenario: A policy file that names no mode is enforce under governed
     Given TOKENFUSE_PROFILE is governed and a policy file names no mode
