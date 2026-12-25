@@ -382,7 +382,7 @@ jobs:
         run: cargo test
 
   # The teeth harness is the slowest step in this repository, 30 to 60 minutes as
-  # one job, so it runs as eight shards of the same case list. Shard i runs the
+  # one job, so it runs as twelve shards of the same case list. Shard i runs the
   # cases scripts/teeth-shards.tsv gives it (balanced by the seconds each case took
   # in CI; a case the file does not name runs where its position puts it), and
   # scripts/teeth-shards-cover-every-case.sh requires the shards together to run
@@ -391,14 +391,14 @@ jobs:
   # the three to agree. Standard runners: this repository is public, so they cost
   # nothing.
   teeth:
-    name: teeth (shard ${{ matrix.shard }} of 8)
+    name: teeth (shard ${{ matrix.shard }} of 12)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
-      TEETH_SHARD: ${{ matrix.shard }}/8
+      TEETH_SHARD: ${{ matrix.shard }}/12
     steps:
       # fetch-depth: 0 here too: this job runs gates-have-teeth.sh, whose
       # stated-numbers cases call the version-badge check, and a checkout

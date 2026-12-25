@@ -5,254 +5,663 @@
 # CI run with: python3 scripts/teeth-rebalance.py LOG... > scripts/teeth-shards.tsv
 # A case this file does not name runs in the shard its position gives it, so adding a
 # case needs no edit here; scripts/teeth-shards-cover-every-case.sh checks the result.
-4	2	teeth-shards: the shards together run every case once
-2	1	teeth-shards: a filter that drops every fifth case is not a partition
-5	2	teeth-shards: a filter that runs a case in every shard up to its own is not a partition
-7	0	teeth-shards: a harness that is gone, so the shards measured nothing
-6	2	teeth-shards: a matrix that skips a shard disagrees with its divisor
-7	2	teeth-shards: a divisor left at four under a matrix of eight
-8	2	teeth-shards: the matrix gone from the workflow, so the count measured nothing
-4	4	teeth-shards: a map line naming a case that does not exist
-5	4	teeth-shards: a map line putting a case in a shard that does not exist
-6	4	teeth-shards: a map that names one case twice
-7	0	teeth-shards: a map that is gone, so the balance measured nothing
-3	2	teeth-shards: a case the map does not name still runs in exactly one shard
-7	0	core-deps: a dependency core is not allowed
-7	0	core-deps: an allowed dependency removed
-7	0	core-deps: cargo missing, so it measured nothing
-7	0	dto-boundary: a core type on a DTO through value_type
-3	1	dto-boundary: an exception whose reason stopped holding
-7	0	replicated-shape: a field added to the replicated state
-2	1	replicated-shape: a type renamed, so it measured nothing
-1	281	stated-numbers: the badge disagrees with the suite
+4	26	teeth-shards: the shards together run every case once
+7	8	teeth-shards: a filter that drops every fifth case is not a partition
+9	12	teeth-shards: a filter that runs a case in every shard up to its own is not a partition
+5	0	teeth-shards: a harness that is gone, so the shards measured nothing
+1	10	teeth-shards: a matrix that skips a shard disagrees with its divisor
+8	8	teeth-shards: a divisor left at four under a matrix of twelve
+5	10	teeth-shards: the matrix gone from the workflow, so the count measured nothing
+7	13	teeth-shards: a map line naming a case that does not exist
+3	22	teeth-shards: a map line putting a case in a shard that does not exist
+5	12	teeth-shards: a map that names one case twice
+5	0	teeth-shards: a map that is gone, so the balance measured nothing
+8	17	teeth-shards: a case the map does not name still runs in exactly one shard
+5	0	core-deps: a dependency core is not allowed
+5	0	core-deps: an allowed dependency removed
+5	0	core-deps: cargo missing, so it measured nothing
+5	0	dto-boundary: a core type on a DTO through value_type
+5	0	dto-boundary: an exception whose reason stopped holding
+5	0	replicated-shape: a field added to the replicated state
+5	0	replicated-shape: a type renamed, so it measured nothing
+1	274	stated-numbers: the badge disagrees with the suite
 1	0	stated-numbers: the version badge disagrees with the newest tag
 1	0	stated-numbers: an old count quoted in prose elsewhere
 1	0	stated-numbers: a suite output that counts fewer tests than the badge says
 1	0	stated-numbers: a suite output with no result line in it, so it measured nothing
 1	0	stated-numbers: a suite output that agrees with the badge passes without a second run
-7	0	honest-claims: a control upgraded, which is over-claiming
-7	0	honest-claims: the MCP door row upgraded to Enforced, which is over-claiming
-7	0	honest-claims: the OWASP MCP framework id renamed in FRAMEWORK_VERSIONS
-7	0	honest-claims: README stops stating a limitation
-7	0	honest-claims: the catalog parse broke, so it measured nothing
-7	0	honest-claims: a merely-relevant framework promoted to enforced
-7	0	honest-claims: a new relevance claim nobody recorded
-7	0	honest-claims: the relevance category emptied, so it measured nothing
-7	0	honest-claims: a relevance row reworded but not moved
-7	0	runnable-quickstart: the headline command loses its flag
-7	0	runnable-quickstart: the headline command loses its profile
-3	1	runnable-quickstart: the compose gateway loses its profile
-4	1	runnable-quickstart: the compose gateway loses its flag
-7	0	runnable-quickstart: a subcommand and a prose ellipsis
-5	1	runnable-quickstart: the compose image renamed, so it measured nothing
-7	0	runnable-quickstart: the compose control plane loses its host
-7	0	runnable-quickstart: the control plane published on every interface
-7	0	runnable-quickstart: a key written into the compose file
+5	0	honest-claims: a control upgraded, which is over-claiming
+5	0	honest-claims: the MCP door row upgraded to Enforced, which is over-claiming
+5	0	honest-claims: the OWASP MCP framework id renamed in FRAMEWORK_VERSIONS
+5	0	honest-claims: README stops stating a limitation
+1	1	honest-claims: the catalog parse broke, so it measured nothing
+5	0	honest-claims: a merely-relevant framework promoted to enforced
+5	0	honest-claims: a new relevance claim nobody recorded
+5	0	honest-claims: the relevance category emptied, so it measured nothing
+5	0	honest-claims: a relevance row reworded but not moved
+4	1	runnable-quickstart: the headline command loses its flag
+5	0	runnable-quickstart: the headline command loses its profile
+5	0	runnable-quickstart: the compose gateway loses its profile
+1	1	runnable-quickstart: the compose gateway loses its flag
+5	0	runnable-quickstart: a subcommand and a prose ellipsis
+2	1	runnable-quickstart: the compose image renamed, so it measured nothing
+4	1	runnable-quickstart: the compose control plane loses its host
+5	0	runnable-quickstart: the control plane published on every interface
+5	0	runnable-quickstart: a key written into the compose file
 6	1	runnable-quickstart: the control-plane image renamed, so it measured nothing
-7	0	runnable-quickstart: a compose image back on latest
-3	29	constants: a wire string changed without regenerating
-6	11	audit: the same answer under a hook's environment
-6	16	audit: an ignore with no reason recorded
-4	8	audit: a recorded crate that is actually built
-7	0	audit: no ignore list left to check
+5	0	runnable-quickstart: a compose image back on latest
+5	0	runnable-quickstart: a docs page left on an older image
+7	1	runnable-quickstart: a docs page that names no image
+2	27	constants: a wire string changed without regenerating
+3	11	audit: the same answer under a hook's environment
+6	2	audit: an ignore with no reason recorded
+6	10	audit: a recorded crate that is actually built
+5	0	audit: an ignored unmaintained crate becomes a direct dependency
+4	6	audit: no ignore list left to check
 1	0	stated-numbers: no badge left to compare against
 1	0	stated-numbers: the version badge line removed, so it measured nothing
-4	20	constants: the published artifact deleted
-8	6	features-are-bound: a binding names a test that is gone
-4	6	features-are-bound: a scenario with nothing behind it
-1	3	features-are-bound: the subject taken away entirely
-3	5	features-are-bound: an integration-test binding is still a binding
-7	0	pinned-installs: a cargo install loses its version
-4	2	pinned-installs: a cargo install loses --locked
-7	0	pinned-installs: a pip install loses its ==
-8	1	pinned-installs: a toolchain channel is not a tool install
-7	0	pinned-installs: an unpinned command quoted in a comment
-7	0	pinned-installs: no install commands left, so it measured nothing
-7	0	apt-snapshot-probe: the service is unreachable
-7	0	apt-snapshot-probe: the service answers, so it must not fire
-7	0	apt-snapshot-probe: no pin given, so it measured nothing
-7	0	pinned-installs: an apt install loses its snapshot
-7	0	pinned-installs: a runner label goes back to -latest
-7	0	same-doors: a door configured in one process only
-7	0	same-doors: an exception written in a form nothing reads
-7	0	same-doors: a stale process-local exception on a door both processes configure
-7	0	same-doors: the broker's policy hook removed while serve keeps its own
-7	0	same-doors: the startup wiring it reads is gone
-7	0	same-doors: an explained one-sided door, reworded
-2	29	the-openai-door: serve the mismatched door instead of refusing
-5	6	hierarchical-budgets: an unknown parent walked past silently
-4	25	settlement-owns-the-call: a retained reservation released instead
-5	30	usage-is-read-from-events: a data field replaces the buffer instead of appending
-7	0	compat-surface: a frozen route renamed in lib.rs
-7	0	compat-surface: an env name gone from components.json
-7	0	compat-surface: a subcommand renamed in main.rs
-7	0	compat-surface: COMPATIBILITY.md edited by hand
-7	0	compat-surface: an additive name added
-7	0	compat-surface: the manifest is gone
-7	0	compat-surface: a file a where entry names is gone
-5	45	D9: all send errors release
-3	47	D9: a followed redirect
-2	17	D9: a refused connection retained
-4	21	D9: request-build failure retained
-2	50	D9: harmless source comment
-7	0	D9: suite removed
-7	0	one-test-binary: a second tests/*.rs planted
-7	0	one-test-binary: a module file under tests/it is not a binary
-7	0	one-test-binary: an allowed binary that no longer exists
-7	0	one-test-binary: no crates at all, so it measured nothing
-8	36	price-book: claude-sonnet-5 loses its row and falls back
-8	37	price-book: the operator file's rate cap is gone
-5	20	reasoning-is-output: the output read from completion_tokens alone
-6	33	reasoning-is-output: the reasoning detail added on top of completion
-8	29	reasoning-is-output: the gap taken against the prompt net of the cache
-3	22	focus-export: an identity refusal filed under the claimed agent
-7	36	focus-export: a block reason on a row the Breaker did not block
-3	19	focus-export: the key dropped from the export
-7	24	gemini-price-book: gemini-2.5-flash loses its row and falls back
-6	12	gemini-price-book: gemini-2.5-pro loses its long-prompt tier
-4	10	long-prompt: the tier ignored in cost
-6	6	long-prompt: a prompt AT the threshold priced long
-7	12	long-prompt: an OpenAI cache write not netted out of input
-8	12	cloud-evidence: the known decisions cut back to the first seven reasons
-2	12	cloud-identity: a refusal filed under the claimed agent
-7	11	cloud-identity: the claimed agent reaches the incident detectors
-3	9	cloud-identity: a credential counted among an owner's agents
-8	14	price-book-route: served outside the admin gate
-6	44	price-book-route: the operator's replaced rows lost after startup
-6	13	price-book-route: no bound on the caller-chosen ids listed
-3	19	warn-identity: the forwarded call's row loses the reason
-7	13	warn-identity: the export drops the reason
-7	4	warn-identity: the Cloud shows a reason outside the vocabulary
-2	5	visible: a late record replaces a later call's decision
-7	7	visible: a refused call counted as a fallback charge
-8	17	visible: the gateway names a basis on a refusal
-2	14	tool-timeout: the tool path's default reverted to the shared 50 ms
-6	20	tool-timeout: the precedence ignores a shared value the operator set
-2	17	tool-timeout: the model path's default moved to 1000 ms
-4	30	drifted-tool: the state keyed by tool name only
-3	14	drifted-tool: a refusal that never clears
-5	13	drifted-tool: warn mode refuses
-7	17	drifted-tool: a listing's changes are never recorded
-1	1	no-owner-quotes: a planted marker line is refused
-5	2	no-owner-quotes: a clean line passes
-6	2	no-owner-quotes: non-Latin test input in a Rust raw string with inner quotes passes
-7	2	no-owner-quotes: the same text in a Rust comment is refused
-7	0	no-owner-quotes: an empty index, so it measured nothing
-7	15	seed-gate: the gate never consulted on the request path
-4	14	seed-gate: a failed startup seed leaves the gate open
-4	46	seed-gate: the retry reads the seed and never opens the gate
-6	13	seed-gate: shadow forwards and does not say so
-8	11	seed-gate: a restored reservation refuses the late unit seed
-2	24	streamed-tools: the hold never engaged
-8	16	streamed-tools: the OpenAI wire's tool calls not read
-7	42	streamed-tools: the Anthropic wire's tool calls not read
-4	23	streamed-tools: the held call leaks before the refusal
-6	22	streamed-tools: only the event that opened the call is held
-7	0	no-html-from-data: a run field interpolated into innerHTML
-7	0	no-html-from-data: a run field concatenated into insertAdjacentHTML
-7	0	no-html-from-data: a run field set as textContent passes
-7	0	no-html-from-data: the page as committed passes
-7	0	no-html-from-data: a sink named in a comment or a string passes
-7	0	no-html-from-data: a second embedded script with a sink is found
-2	1	no-html-from-data: a constant string no ALLOW entry names
-7	0	no-html-from-data: a constant string the ALLOW list names with a reason passes
-7	0	no-html-from-data: an ALLOW entry with no reason
-3	1	no-html-from-data: an ALLOW entry that matches no sink
-7	0	no-html-from-data: the served page deleted, so it measured nothing
-7	0	no-html-from-data: no page embedded at all, so it measured nothing
-7	0	no-html-from-data: the page's script moved out of the page, so it measured nothing
-7	0	no-html-from-data: a script it cannot read to the end, so it measured nothing
-4	1	no-html-from-data: dangerouslySetInnerHTML in the dashboard
-7	0	no-html-from-data: the dashboard sources gone, so it measured nothing
-7	20	refused-key: the refusal never reported
-2	16	refused-key: the per-source limit removed
-8	20	refused-key: the fingerprint carries the key
-5	21	pii-recorded: shadow never sets the counts
-5	10	pii-recorded: the Cloud counts a refused record
-5	14	pii-recorded: the Cloud reads any string as a kind
-6	21	openrouter-ids: the openai/ twin not inserted
-3	17	openrouter-ids: the twin's long tier not inserted
-6	14	broker-run-id: the record names no run
-7	22	focus-basis-pii: the basis never set on the attribution
-7	13	focus-basis-pii: the export reads the PII column as the basis
-6	8	pii-iban: the checksum skipped
-1	6	pii-card: the decimal rule removed
-3	12	run-models: the model taken in arrival order
-3	15	run-models: a refusal counted as a model used
-4	19	run-models: the gateway's kill not read
-8	13	dlp-shadow: the queue never written
-2	13	dlp-shadow: a mask finding reported as shadow
-8	22	dlp-shadow: written before the PII scan could refuse
-7	0	attestation-derived: a planted read of the header in the broker
-7	0	attestation-derived: a read through the constant in the proxy
-7	0	attestation-derived: a comment naming the header passes
-5	1	attestation-derived: the module deleted, so it measured nothing
-2	20	unclassified: the starter rule no longer denies it
-8	5	unclassified: an unmapped tool requests nothing again
-5	23	attestation: the LLM path reads the caller's header again
-8	14	attestation: the broker's proof door is not counted
-6	16	failmode: an enforcing hook nobody configured fails open again
-3	13	tool-check: the key is not asked for
-2	22	tool-check: another key's run is described
-4	13	tool-check: the broker reads a refusal as an answer
-2	14	open-bind: the warning is never printed
-7	0	run-owner-first: the run's tool blocks recorded before the claim
-7	0	run-owner-first: the metered door never claims
-7	0	run-owner-first: the declared parent judged only after it is opened
-7	0	upstream-key: the copy loop skips the caller's credential unconditionally
-7	0	upstream-key: the copy loop never skips the caller's credential
-7	0	upstream-key: the gateway's own key is not sent upstream
-7	0	cloud-credentials: an org-key lookup by the raw bearer
-7	0	cloud-credentials: a device stored under the raw token
-7	0	cloud-credentials: parse_keys keys the map by the raw secret
-7	0	cloud-credentials: the digest function is gone, so it measured nothing
-7	0	cloud-credentials: a comment naming the old raw lookup is not a fault
-7	0	dashboard-key: the query is read before the fragment
-7	0	dashboard-key: the key is pushed into the history instead of stripped
-7	0	dashboard-key: the query is no longer read, so old links break
-6	1	dashboard-key: the page is gone, so it measured nothing
-7	0	dashboard-key: a comment naming location.hash above the code is not a fault
-7	0	upstream-key: the credential list drops x-api-key
-7	0	upstream-key: a comment naming the list passes
-7	0	upstream-key: provider.rs gone, so the gate measured nothing
-3	14	upstream-key: the caller's provider credential is not refused
-4	15	upstream-key: a stock SDK's key header is no longer read
-7	0	run-owner-first: the check reads the taint before the owner
-7	0	run-owner-first: a comment naming open_run above the claim passes
-7	0	run-owner-first: handle_call renamed, so it measured nothing
-5	15	run-ownership: another principal's run is answered
-4	17	run-ownership: a foreign parent is adopted
-5	19	run-ownership: the journal is not replayed
-7	21	run-ownership: the parent the ledger holds is not checked
-7	0	agent-tokens: the door read in one process only
-8	2	agent-tokens: typ unchecked, a delegation token read as an agent token
-1	2	agent-tokens: the proof's ath skipped
-4	12	agent-tokens: the replay cache bypassed at the LLM door
-6	25	agent-tokens: the revocation hook not passed
-7	15	agent-tokens: the header's agent not compared with the token's
-8	21	agent-tokens: require lets a static key in
-7	18	agent-tokens: an empty audience accepted at startup
-2	21	identity-source: a token's call told client-key
-8	7	checkpoints: prefix over the wrong bytes, the LF left out
-3	5	checkpoints: prev not chained to the record before
-2	3	checkpoints: an unsigned record counted as signed
-1	3	checkpoints: the signature over non-canonical bytes
-4	14	checkpoints: a key used after its statement expired
-5	26	broker-key: the refusal removed, the broker listens without its own key
-6	19	broker-key: the decision never refuses
-3	26	audit-keyryx: an unusable signer configuration left running
-1	7	audit-keyryx: keyryx's signature served unverified
-5	17	audit-keyryx: an unreachable keyryx replaced by the key in the environment
-7	7	audit-keyryx: a kid that is not the signing key's thumbprint served
-7	0	client-keys: the map keyed by a raw secret again
-7	0	client-keys: the lookup key no longer SHA-256 of the secret
-7	0	client-keys: the declassify key compared with == again
-7	0	client-keys: a comment naming the old map passes
-7	0	client-keys: clientkeys.rs gone, so the gate measured nothing
-5	13	run-budget: the proxy hands a caller's budget the operator's basis
-2	10	run-budget: the in-process ledger applies a caller's raise
-2	3	run-budget: an operator's raise capped at the held budget
-3	22	run-budget: the answer names the declared budget instead of the kept one
-5	30	price-mode: the settlement ignores the mode
-8	30	price-mode: the reservation ignores the mode
-2	30	router: a default candidate its vendor refuses
+10	19	constants: the published artifact deleted
+10	10	features-are-bound: a binding names a test that is gone
+8	13	features-are-bound: a scenario with nothing behind it
+5	6	features-are-bound: the subject taken away entirely
+11	10	features-are-bound: an integration-test binding is still a binding
+5	0	pinned-installs: a cargo install loses its version
+5	0	pinned-installs: a cargo install loses --locked
+5	0	pinned-installs: a pip install loses its ==
+5	0	pinned-installs: a toolchain channel is not a tool install
+5	0	pinned-installs: an unpinned command quoted in a comment
+5	0	pinned-installs: no install commands left, so it measured nothing
+5	0	apt-snapshot-probe: the service is unreachable
+5	0	apt-snapshot-probe: the service answers, so it must not fire
+5	0	apt-snapshot-probe: no pin given, so it measured nothing
+5	0	pinned-installs: an apt install loses its snapshot
+5	0	pinned-installs: a runner label goes back to -latest
+5	0	pinned-installs: a container named by tag only
+8	1	pinned-installs: a container named by a variable
+5	0	pinned-installs: an inline container with a tag
+5	0	pinned-installs: a container with a tag beside its digest is pinned
+5	0	pinned-installs: zig installed without --require-hashes
+9	1	pinned-installs: the zig requirements lose their hashes
+5	0	pinned-installs: the zig requirement loses its ==
+5	0	pinned-installs: zig installed by name, not from the hashed file
+5	0	pinned-installs: zig from a download instead of PyPI
+5	0	pinned-installs: cargo-zigbuild loses its version
+10	1	pinned-installs: cargo-zigbuild loses --locked
+5	0	pinned-installs: cargo zigbuild runs with no zig installed
+5	0	pinned-installs: cargo zigbuild runs with no cargo-zigbuild installed
+5	0	same-doors: a door configured in one process only
+5	0	same-doors: an exception written in a form nothing reads
+5	0	same-doors: a stale process-local exception on a door both processes configure
+5	0	same-doors: the broker's policy hook removed while serve keeps its own
+5	0	same-doors: the startup wiring it reads is gone
+5	0	same-doors: an explained one-sided door, reworded
+10	44	the-openai-door: serve the mismatched door instead of refusing
+6	6	hierarchical-budgets: an unknown parent walked past silently
+5	42	settlement-owns-the-call: a retained reservation released instead
+8	57	usage-is-read-from-events: a data field replaces the buffer instead of appending
+5	0	compat-surface: a frozen route renamed in lib.rs
+5	0	compat-surface: an env name gone from components.json
+5	0	compat-surface: a subcommand renamed in main.rs
+5	0	compat-surface: COMPATIBILITY.md edited by hand
+5	0	compat-surface: an additive name added
+11	1	compat-surface: the manifest is gone
+5	0	compat-surface: a file a where entry names is gone
+9	29	D9: all send errors release
+8	44	D9: a followed redirect
+5	23	D9: a refused connection retained
+10	55	D9: request-build failure retained
+1	22	D9: harmless source comment
+4	23	D9: suite removed
+5	0	one-test-binary: a second tests/*.rs planted
+5	0	one-test-binary: a module file under tests/it is not a binary
+5	0	one-test-binary: an allowed binary that no longer exists
+5	0	one-test-binary: no crates at all, so it measured nothing
+3	41	price-book: claude-sonnet-5 loses its row and falls back
+7	18	price-book: the operator file's rate cap is gone
+6	42	reasoning-is-output: the output read from completion_tokens alone
+9	44	reasoning-is-output: the reasoning detail added on top of completion
+8	18	reasoning-is-output: the gap taken against the prompt net of the cache
+6	32	focus-export: an identity refusal filed under the claimed agent
+8	34	focus-export: a block reason on a row the Breaker did not block
+7	16	focus-export: the key dropped from the export
+9	18	gemini-price-book: gemini-2.5-flash loses its row and falls back
+8	21	gemini-price-book: gemini-2.5-pro loses its long-prompt tier
+5	33	gemini-api: Carbon left at the promotional rate
+9	17	gemini-api: a rerouted id priced at its own old rate
+8	22	cache-floor: Claude rows left without a floor
+9	22	cache-floor: an OpenRouter id takes the lower floor
+9	21	cache-floor: a prompt of exactly the floor counted as below it
+5	16	cache-floor: cached tokens left out of a prompt
+11	19	cache-floor: the padded call priced as free
+4	10	cache-floor: a new price row drops the floor
+10	21	cache-floor: a row with no counts judged as a prompt of zero
+11	21	cache-floor: a cached call priced as if uncached
+2	26	cache-floor: a trace that cannot be read reported as empty
+3	27	cache-floor: the window floored while the page rounds it
+12	21	cache-floor: a burst of calls read as reads
+10	17	cache-floor: a zero write rate makes a padded write free
+12	19	cache-floor: the calls judged in trace order
+7	43	cache-floor: every padded call priced as a read
+5	18	cache-floor: the platform cache left out of what a call costs today
+10	15	cache-floor: the platform model preferred to the counters
+7	21	cache-floor: a padded read with no trailing window
+10	22	cache-floor: the platform cache of the id, not of the model serving it
+5	21	cache-floor: every padded call priced as a write
+11	15	cache-floor: the uncached tail not cut to the prompt
+6	18	cache-floor: a 1-hour write priced at the 5-minute rate
+11	53	cache-floor: the trace's 1-hour column not read
+11	17	cache-floor: a row with no cached rate priced as free
+12	15	cache-floor: a hiding character written raw to the JSON
+2	36	cache-floor: a call priced at the undated row
+6	21	cache-floor: a rerouted id judged by its own floor
+4	21	cache-floor: every workload scaled by the whole trace
+12	17	cache-floor: a read that does not refresh the prefix
+2	10	pricing: rate_at drifts from cost_at in a window
+2	21	cache-floor: the table's id cleaning reduced to spaces
+1	17	cache-floor: the next rate change looked for before the trace
+1	15	cache-floor: a row's platform cache judged by the id, not what serves it
+3	21	bedrock-euc1: the regional Nova 2 Lite row at the global rate
+8	21	bedrock-euc1: a gpt-oss row off by the 1K-to-1M factor
+9	21	bedrock-euc1: the Nova cache floor left unstated
+5	0	prices-dated: the proxy's estimate undated
+5	0	prices-dated: a comment naming the undated form
+5	0	prices-dated: an allowance that excuses nothing
+5	0	prices-dated: an undated call rustfmt split over lines
+5	15	retired: a settlement at the admission price only
+10	21	retired: an answering model lowers the charge
+9	11	retired: the window priced as its far side
+5	9	retired: a broken chain priced at the first id
+10	8	retired: an operator row still priced by the reroute
+7	20	retired: a 2xx after a refusal date charged as usual
+11	22	retired: any suffix read as a dated snapshot
+5	0	prices-dated: an undated call whose argument is itself a call
+5	0	prices-dated: an undated call written as a path
+8	27	retired: the reroute not applied in the gateway
+2	23	retired: an alias answered by its snapshot called a substitution
+3	23	retired: a 2xx inside the refusal window charged as the replacement
+1	19	retired: an unpriced answering name leaves the charge
+7	19	retired: an answer keeping a rerouted id ignores its own row
+1	23	dated: a step never taken
+11	8	dated: a step's window priced as its far side
+12	8	dated: an operator's row still follows the schedule
+3	26	price-mode: the settlement ignores the mode
+11	47	price-mode: the reservation ignores the mode
+5	19	router: a default candidate its vendor refuses
+5	4	dated: a step's long-prompt tier ignored
+4	18	dated: Vertex Neon's dated cache write dropped
+9	6	dated: a step in its window ends the walk
+1	5	dated: two steps on one date accepted
+2	3	dated: a step may drop the row's long tier
+12	22	dated: an operator's row drops a schedule silently
+2	25	dated: a rerouted id priced without the schedule
+11	21	dated: Neon's step input moved
+6	19	dated: a Gemini API step's write left at the old rate
+4	19	dated: the Neon row edited without its step
+8	24	dated: a rerouted id published as not announced
+7	5	dated: an empty schedule accepted
+6	4	dated: a tier given after a tierless schedule
+12	21	answers: a row whose platform no table names
+8	23	answers: a row with no floor and no note
+1	21	answers: a source with no page
+2	18	answers: a read date that is no date
+2	19	answers: one platform's read date left behind the others
+7	21	answers: an OpenRouter row silent on its vendor's retirement
+3	18	dated: Vertex 3.7 Flash without its standard-rate step
+5	17	dated: Vertex 3.6 Flash without its standard-rate step
+5	21	answers: a shutdown booked as a reroute
+6	21	dated: a reroute to a model priced apart adds no step
+5	20	dated: a reroute chain published at its last link's price
+6	17	dated: a step published without its window
+7	18	dated: the dropped schedule's note names no rerouted id
+4	21	seller: ProviderName read off the model again
+8	18	seller: a Bedrock host is not recognized
+6	15	seller: a look-alike host is taken for AWS
+9	23	seller: the sink does not stamp the record
+7	22	seller: a Bedrock geography is read as the vendor
+2	21	seller: an unusable override is accepted
+4	17	seller: a Bedrock host under api.aws is not recognized
+9	18	seller: the European Sovereign Cloud is not recognized
+9	27	seller: an unrecognized upstream is said only at info
+2	17	seller: the invoice issuer named apart is ignored
+5	22	seller: serve never wraps the sink
+3	21	reasoning: the two reasoning fields are summed
+8	21	reasoning: reasoning_content is not read
+3	19	reasoning: the 1.5 export drops the basis
+10	18	reasoning: a <think> tag is not read
+10	19	reasoning: the estimate is never applied
+9	21	reasoning: an estimate replaces a reported count
+11	18	reasoning: an estimate is not marked as one
+12	14	reasoning: streamed pieces are not joined
+10	21	reasoning: tool-call text counted as reasoning
+11	21	reasoning: the share is rounded down
+12	18	reasoning: the trace calls an estimate reported
+1	18	reasoning: the export drops the basis
+5	18	one-agent key: the check removed
+12	21	one-agent key: an empty agents list read as one agent
+3	17	one-agent key: several literal ids read as one agent
+10	29	one-agent key: the shared key not named at startup
+6	22	one-agent key: the strict-mode line dropped
+1	26	one-agent key: the broker ignores the proven agent
+12	48	one-agent key: a bound key naming no agent let through at the broker
+4	22	one-agent key: the broker never asks the map
+2	5	openai-wire: a legacy function_call not read
+3	5	openai-wire: the custom shape not read
+1	5	openai-wire: a nameless entry skipped
+7	4	openai-wire: a role function answer not scanned
+3	10	openai-wire: non-text tool content dropped
+10	27	openai-wire: a streamed function_call not held
+9	24	openai-wire: an answer without its call adds no label
+4	5	openai-wire: the parts not joined
+5	5	openai-wire: an object's leaf strings not read
+8	7	openai-wire: an object's strings not joined
+6	18	openai-wire: a bare delta judged as a call of its own
+6	5	help lines: a line that only contains a table line is set aside
+10	7	help lines: text with soft hyphens consults the table
+1	6	help lines: a no-break space at the end of a line is trimmed
+11	19	help lines: every line is a table line
+7	5	help lines: the signal never consults the table
+8	5	help lines: the excerpt quotes a help line
+9	5	help lines: a pattern that can cross a line may use the table
+10	5	help lines: any whitespace is collapsed, not only spaces and tabs
+11	5	long-prompt: the tier ignored in cost
+8	4	long-prompt: a prompt AT the threshold priced long
+2	6	long-prompt: a dated step's prompt AT the threshold priced long
+12	19	long-prompt: an OpenAI cache write not netted out of input
+6	12	cloud-evidence: the known decisions cut back to the first seven reasons
+9	10	cloud-identity: a refusal filed under the claimed agent
+1	10	cloud-identity: the claimed agent reaches the incident detectors
+6	9	cloud-identity: a credential counted among an owner's agents
+3	25	price-book-route: served outside the admin gate
+8	26	price-book-route: the operator's replaced rows lost after startup
+1	19	price-book-route: no bound on the caller-chosen ids listed
+4	18	warn-identity: the forwarded call's row loses the reason
+6	16	warn-identity: the export drops the reason
+9	4	warn-identity: the Cloud shows a reason outside the vocabulary
+10	4	visible: a late record replaces a later call's decision
+11	4	visible: a refused call counted as a fallback charge
+7	19	visible: the gateway names a basis on a refusal
+2	22	tool-timeout: the tool path's default reverted to the shared 50 ms
+10	24	tool-timeout: the precedence ignores a shared value the operator set
+4	16	tool-timeout: the model path's default moved to 1000 ms
+11	29	drifted-tool: the state keyed by tool name only
+6	20	drifted-tool: a refusal that never clears
+8	28	drifted-tool: warn mode refuses
+1	21	drifted-tool: a listing's changes are never recorded
+7	2	no-owner-quotes: a planted marker line is refused
+3	3	no-owner-quotes: a clean line passes
+8	2	no-owner-quotes: non-Latin test input in a Rust raw string with inner quotes passes
+12	1	no-owner-quotes: the same text in a Rust comment is refused
+5	0	no-owner-quotes: an empty index, so it measured nothing
+3	22	seed-gate: the gate never consulted on the request path
+7	28	seed-gate: a failed startup seed leaves the gate open
+9	57	seed-gate: the retry reads the seed and never opens the gate
+11	27	seed-gate: shadow forwards and does not say so
+2	18	seed-gate: a restored reservation refuses the late unit seed
+1	22	streamed-tools: the hold never engaged
+11	24	streamed-tools: the OpenAI wire's tool calls not read
+8	22	streamed-tools: the Anthropic wire's tool calls not read
+12	27	streamed-tools: the held call leaks before the refusal
+12	24	streamed-tools: only the event that opened the call is held
+5	0	no-html-from-data: a run field interpolated into innerHTML
+5	0	no-html-from-data: a run field concatenated into insertAdjacentHTML
+5	0	no-html-from-data: a run field set as textContent passes
+5	0	no-html-from-data: the page as committed passes
+5	0	no-html-from-data: a sink named in a comment or a string passes
+5	0	no-html-from-data: a second embedded script with a sink is found
+5	0	no-html-from-data: a constant string no ALLOW entry names
+5	0	no-html-from-data: a constant string the ALLOW list names with a reason passes
+5	0	no-html-from-data: an ALLOW entry with no reason
+5	0	no-html-from-data: an ALLOW entry that matches no sink
+5	0	no-html-from-data: the served page deleted, so it measured nothing
+5	0	no-html-from-data: no page embedded at all, so it measured nothing
+5	0	no-html-from-data: the page's script moved out of the page, so it measured nothing
+1	1	no-html-from-data: a script it cannot read to the end, so it measured nothing
+2	1	no-html-from-data: dangerouslySetInnerHTML in the dashboard
+5	0	no-html-from-data: the dashboard sources gone, so it measured nothing
+7	21	refused-key: the refusal never reported
+4	20	refused-key: the refusal at the require door never reported
+7	27	refused-key: a known key the list does not name is filed as an unknown one
+5	21	refused-key: the per-source limit removed
+10	23	refused-key: the fingerprint carries the key
+9	26	pii-recorded: shadow never sets the counts
+8	19	pii-recorded: the Cloud counts a refused record
+11	7	pii-recorded: the Cloud reads any string as a kind
+1	25	openrouter-ids: the openai/ twin not inserted
+2	16	openrouter-ids: the twin's long tier not inserted
+8	25	broker-run-id: the record names no run
+6	21	focus-basis-pii: the basis never set on the attribution
+4	21	focus-basis-pii: the export reads the PII column as the basis
+9	22	focus-cache: the allow row never carries the cache read
+7	24	focus-cache: the export reads the cache write as the cache read
+9	25	focus-cache: the 1.5 split drops the rounding remainder
+12	4	pii-iban: the checksum skipped
+12	5	pii-card: the decimal rule removed
+4	12	run-models: the model taken in arrival order
+2	5	run-models: a refusal counted as a model used
+9	19	run-models: the gateway's kill not read
+6	24	dlp-shadow: the queue never written
+2	20	dlp-shadow: a mask finding reported as shadow
+11	23	dlp-shadow: written before the PII scan could refuse
+3	1	attestation-derived: a planted read of the header in the broker
+5	0	attestation-derived: a read through the constant in the proxy
+5	0	attestation-derived: a comment naming the header passes
+5	0	attestation-derived: the module deleted, so it measured nothing
+12	23	unclassified: the starter rule no longer denies it
+3	5	unclassified: an unmapped tool requests nothing again
+6	28	attestation: the LLM path reads the caller's header again
+5	24	attestation: the broker's proof door is not counted
+10	22	failmode: an enforcing hook nobody configured fails open again
+3	16	tool-check: the key is not asked for
+2	21	tool-check: another key's run is described
+5	28	tool-check: the broker reads a refusal as an answer
+7	23	open-bind: the warning is never printed
+5	0	run-owner-first: the run's tool blocks recorded before the claim
+5	0	run-owner-first: the metered door never claims
+5	0	run-owner-first: the declared parent judged only after it is opened
+3	21	key-limits: the door never asks the limiter
+11	22	key-limits: the permit is given back when the headers go out
+8	21	provider-auth: the gateway never counts a refused credential
+4	8	provider-auth: one event per report, not per incident
+10	26	upstream-credentials: the broker sends no credential
+12	22	delegated-parent: a claimed chain read as proven
+4	24	delegated-parent: the ancestors above the parent are not judged
+4	28	delegated-parent: any proven chain passes
+3	20	delegated-parent: a prefix of the owner's agent passes
+8	20	rate-limited-event: every refusal written
+7	29	price-fallback-event: written for every call
+5	0	act-label: a tool member on the route
+5	0	act-label: the route left open to members it does not read
+5	0	act-label: the route reads the name map
+5	0	act-label: a comment naming the name map is not reading it
+4	1	act-label: the report takes the tool
+5	0	act-label: the classification read by the name a request chose
+5	0	act-label: nothing reports what the upstream answered
+5	0	act-label: the report after the checks that can return the answer
+5	0	act-label: a call naming no run is no longer refused
+5	0	act-label: the route gone, so the gate measured nothing
+5	0	act-label: the report renamed away, so the gate measured nothing
+5	0	upstream-key: the copy loop skips the caller's credential unconditionally
+5	0	upstream-key: the copy loop never skips the caller's credential
+5	0	upstream-key: the copy loop forwards the caller's credential beside a per-agent signature
+5	0	upstream-key: the gateway's own key is not sent upstream
+5	0	cloud-credentials: an org-key lookup by the raw bearer
+5	0	cloud-credentials: a device stored under the raw token
+5	0	cloud-credentials: parse_keys keys the map by the raw secret
+5	0	cloud-credentials: the digest function is gone, so it measured nothing
+5	0	cloud-credentials: a comment naming the old raw lookup is not a fault
+5	0	dashboard-key: the query is read before the fragment
+5	0	dashboard-key: the key is pushed into the history instead of stripped
+5	0	dashboard-key: the query is no longer read, so old links break
+5	0	dashboard-key: the page is gone, so it measured nothing
+5	0	dashboard-key: a comment naming location.hash above the code is not a fault
+5	0	upstream-key: the credential list drops x-api-key
+5	1	upstream-key: a comment naming the list passes
+5	0	upstream-key: provider.rs gone, so the gate measured nothing
+9	20	upstream-key: the caller's provider credential is not refused
+2	28	upstream-key: a stock SDK's key header is no longer read
+5	0	run-owner-first: the check reads the taint before the owner
+5	0	run-owner-first: a comment naming open_run above the claim passes
+5	0	run-owner-first: handle_call renamed, so it measured nothing
+3	28	run-ownership: another principal's run is answered
+6	29	run-ownership: a foreign parent is adopted
+9	21	run-ownership: the journal is not replayed
+7	22	run-ownership: the parent the ledger holds is not checked
+5	0	agent-tokens: the door read in one process only
+2	8	agent-tokens: typ unchecked, a delegation token read as an agent token
+3	8	agent-tokens: the proof's ath skipped
+8	28	agent-tokens: the replay cache bypassed at the LLM door
+2	24	agent-tokens: the revocation hook not passed
+10	21	agent-tokens: the header's agent not compared with the token's
+5	23	agent-tokens: require lets a static key in
+8	17	agent-tokens: an empty audience accepted at startup
+5	22	identity-source: a token's call told client-key
+1	5	checkpoints: prefix over the wrong bytes, the LF left out
+2	4	checkpoints: prev not chained to the record before
+3	4	checkpoints: an unsigned record counted as signed
+3	6	checkpoints: the signature over non-canonical bytes
+6	22	checkpoints: a key used after its statement expired
+12	36	broker-key: the refusal removed, the broker listens without its own key
+11	21	broker-key: the decision never refuses
+9	28	audit-keyryx: an unusable signer configuration left running
+3	18	audit-keyryx: keyryx's signature served unverified
+7	8	audit-keyryx: an unreachable keyryx replaced by the key in the environment
+1	14	audit-keyryx: a kid that is not the signing key's thumbprint served
+5	0	client-keys: the map keyed by a raw secret again
+5	0	client-keys: the lookup key no longer SHA-256 of the secret
+5	0	client-keys: the declassify key compared with == again
+5	0	client-keys: a comment naming the old map passes
+5	0	client-keys: clientkeys.rs gone, so the gate measured nothing
+4	22	run-budget: the proxy hands a caller's budget the operator's basis
+5	4	run-budget: the in-process ledger applies a caller's raise
+6	4	run-budget: an operator's raise capped at the held budget
+10	20	run-budget: the answer names the declared budget instead of the kept one
+6	1	no-reader-leaves-a-pipe-early: a gate pipes its text into grep -q again
+7	1	no-reader-leaves-a-pipe-early: the pipe is carried over a line
+9	2	no-reader-leaves-a-pipe-early: a workflow step reads through the pipe
+10	2	no-reader-leaves-a-pipe-early: the words are only in a comment
+5	0	no-reader-leaves-a-pipe-early: the words are a command handed to another shell
+11	2	no-reader-leaves-a-pipe-early: the words are in a here-document
+12	2	no-reader-leaves-a-pipe-early: grep -c reads to the end of a pipe
+8	1	no-reader-leaves-a-pipe-early: a here-string has no pipe to leave
+5	0	no-reader-leaves-a-pipe-early: a substitution in quotes reads through the pipe
+5	0	no-reader-leaves-a-pipe-early: a long option leaves as early as a short one
+9	1	no-reader-leaves-a-pipe-early: a quote left open loses the reader its place
+10	1	no-reader-leaves-a-pipe-early: the reader stops knowing -q
+11	1	no-reader-leaves-a-pipe-early: the reader stops reporting what it finds
+12	1	no-reader-leaves-a-pipe-early: the reader starts reading quoted text
+5	0	no-reader-leaves-a-pipe-early: the control writes less than a pipe holds
+1	1	no-reader-leaves-a-pipe-early: no pipe is read
+2	1	no-reader-leaves-a-pipe-early: no shell file is read
+3	1	no-reader-leaves-a-pipe-early: no workflow step is read
+6	23	delegation-beside: the key check removed
+7	18	delegation-beside: the actor check removed
+4	15	delegation-beside: the proof's ath not required
+4	23	delegation-beside: the replay check removed
+11	26	delegation-beside: the revocation hook not passed at the LLM door
+5	19	delegation-beside: the header with no agent token read as a claim
+2	23	delegation-beside: the broker tells the policy plane nothing was proven
+4	5	ledger: a record numbered at the end of a counter is taken back
+4	6	ledger: a step count at its ceiling wraps
+5	6	ledger: the leaf's ancestors are not asked
+7	4	ledger: a call that uses the budget up exactly is refused
+6	6	ledger: a settlement charges a run reopened since
+8	4	ledger: a reservation can be settled twice
+8	6	ledger: the bound on a restored number moves down
+8	18	ledger: a record refused for its number is not named
+5	5	ledger: a restore leaves the id counter behind
+5	29	streamed-args: Anthropic fragments not joined
+2	22	streamed-args: OpenAI fragments not joined
+12	21	streamed-args: the stream hands the judge no arguments
+10	25	streamed-args: the hold cap made exclusive
+6	5	streamed-args: arguments over the cap carry no finding
+12	26	streamed-args: unreadable arguments read as none
+3	23	streamed-args: a read judged on the whole answer's capabilities
+7	26	streamed-args: the check ignores the arguments it is sent
+6	26	streamed-args: the broker sends no arguments
+5	0	outbound-tls: a client built with reqwest::Client::new
+5	0	outbound-tls: a builder not handed the pinned configuration
+5	0	outbound-tls: a comment naming reqwest::Client::new passes
+4	1	outbound-tls: the module deleted, so it measured nothing
+11	25	outbound-tls: the hybrid group dropped from the gateway's pin
+9	18	outbound-tls: the provider default list taken instead of the pin
+4	71	taint-raised: a silent label addition planted in the proxy
+3	82	taint-raised: a silent addition after lib.rs declares its test module
+5	68	taint-raised: a file hidden by a cfg(test) mod declaration at its top
+11	35	taint-raised: an addition rustfmt split over three lines
+7	61	taint-raised: a second writer of the event planted in observedact
+2	83	taint-raised: a second writer under a renamed import
+12	50	taint-raised: the taint field made public again
+6	68	taint-raised: the adder made public again
+7	11	taint-raised: the compiler refuses an addition outside state
+4	42	taint-raised: a comment and a string naming the event and the call pass
+9	34	taint-raised: a test-only file naming the event passes
+5	0	taint-raised: the module deleted, so it measured nothing
+4	32	taint-raised: state.rs without the adders, so it measured nothing
+10	28	taint-raised: the labels of a tool the model asks for added with no event
+3	24	taint-raised: the carried set written as what was added
+1	21	taint-raised: the partition reads the declared set, so a carried label is written again
+1	24	taint-raised: every label reported new, so a carried one is written again
+5	26	taint-raised: a call that names no agent skipped again
+3	22	taint-raised: one label written under two sources
+10	18	taint-raised: every requested tool credited
+12	30	taint-raised: an empty name credited
+1	23	taint-raised: the detector's label accepted in a source map
+11	18	anonymous refusals: a binding mismatch skipped again
+7	5	anonymous refusals: no ceiling on the reserved subject
+4	26	anonymous refusals: no ceiling on the reserved subject, through the gateway
+4	29	anonymous refusals: the ceiling held against every subject
+9	4	anonymous refusals: the ceiling never starts a new minute
+11	20	anonymous refusals: taint_raised held by the anonymous ceiling
+11	28	anonymous refusals: a refused key held by the anonymous ceiling
+8	5	anonymous refusals: the own-limit path still capped
+2	26	declared pins: matched by name, not by fingerprint
+1	22	declared pins: hidden text acknowledged
+12	25	declared pins: a credential acknowledged
+9	6	declared pins: a hidden-text finding acknowledged
+9	5	declared pins: a parameter's hidden text not read
+6	19	declared pins: one tool of a shared name enough
+12	28	declared pins: the memo ignores the pins
+10	5	declared pins: a declared tool carries no fingerprint
+7	34	declared pins: an unusable file ignored
+8	24	declared pins: the schema not read for hidden text
+9	24	declared pins: a changed pinned tool not reported
+3	26	declared pins: a change warned on every call
+8	22	declared pins: a pin offered for text no pin may answer
+12	18	declared pins: no pin line offered
+2	29	anonymous refusals: a refused tool call skipped again
+10	24	anonymous refusals: the claimed-chain test sees the refusal skipped
+1	26	anonymous refusals: a shadow verdict skipped again
+9	22	anonymous refusals: a secret refusal skipped again
+7	25	anonymous refusals: a secret let through skipped again
+8	26	anonymous refusals: a budget refusal skipped again
+12	20	anonymous refusals: a budget would-block skipped again
+1	18	anonymous refusals: a provider failure skipped again
+3	29	anonymous refusals: an over-cap chain skipped again
+6	27	anonymous refusals: a tool-check refusal skipped again
+11	24	anonymous refusals: a named call filed under the reserved subject
+1	20	anonymous refusals: an unnamed call spends the model's one fallback event
+8	23	a paid refusal: the buffered 403 names no price
+4	19	a paid refusal: the broken 2xx's 502 names no price
+7	21	a paid refusal: the streamed refusal event names no price
+7	16	header text: the conversion lets a sign outside ASCII through
+5	21	header text: the streamed would-block header set from the raw reason
+6	21	focus 1.5: the deprecated ProviderName back in the 1.5 header
+2	19	focus 1.5: the host provider named after the model's maker
+10	4	loops: a repeat counted whatever it returned
+11	5	loops: a call with no result left out of the count
+10	6	loops: ping-pong blind to what the calls returned
+12	5	loops: growth counted from any size
+5	3	loops: an OpenAI result never read into its call
+2	5	loops: a new call does not end the count of old ones
+9	29	loops: the binary ships without the stop for a cycle
+6	25	loops: the binary ships an identical-call threshold nothing reaches
+9	23	loops: the binary ships growth with no floor
+11	4	secret: a handle outside the arguments and the meta is filled
+9	26	secret: a handle in the meta reaches the server as text
+12	4	secret: a dotted meta key is a path
+4	21	secret: a misplaced handle is forwarded
+5	18	secret: a prefix in another case is taken for Bearer
+11	6	secret: a path-scoped one stands anywhere
+1	4	secret: a dotted key is two members
+3	5	secret: a path-scoped one is part of a longer string
+4	4	secret: an args clause takes any name
+10	36	secret: an args clause alone counts as a scope
+2	32	secret: governed starts with an unscoped one
+2	21	guardrail: its charge is not reserved before the call
+3	31	guardrail: the settlement leaves it out of the budget
+10	29	guardrail: a refused call is charged for it
+5	27	guardrail: a blocked input is charged the token estimate
+3	21	guardrail: an unreadable trace settles at what was read, down to zero
+10	26	guardrail: a tool call alone is charged the reservation
+7	28	guardrail: text beside a tool call is left out of the estimate
+10	22	guardrail: an answer of no block at all counts as tool use
+7	20	guardrail: a tool call that did not end the answer counts as the whole of it
+4	27	guardrail: a block with more than a tool call counts as tool use
+2	27	guardrail: a stream event nobody knows is passed over
+10	23	guardrail: a stream delta that is not tool use is passed over
+11	23	guardrail: a stream block that starts as something else is passed over
+12	23	guardrail: the trace reaches a caller who did not ask for it
+11	26	guardrail: a callers other version is accepted
+11	22	guardrail: guardContent narrows what it reads
+3	19	guardrail: DRAFT is accepted as a version
+6	28	guardrail: the output ceiling is counted in tokens, not characters
+11	29	guardrail: a caller who asks is given the trace without the operator
+5	25	guardrail: a trace member nobody priced is passed over
+5	20	guardrail: reasoning units with no policy count are priced as one
+12	24	guardrail: raw response fields pass with a guardrail on
+12	26	identity: a run session is held under the agent alone
+12	22	identity: a run session is served to another agent
+6	20	identity: a refused run session falls back to the shared one
+3	27	identity: a name too long is cut instead of refused
+8	27	identity: the caller overrides our key
+7	26	refusal: a refused call leaves its estimate on the team
+8	21	guardrail: an answer stopped on the way out is free of tokens
+7	24	guardrail: zero usage with no intervention is free
+5	28	guardrail: a stream frame keeps its trace
+7	22	guardrail: a stripped frame loses its type
+10	19	guardrail: an unreadable metadata frame is relayed
+9	27	guardrail: a second trace replaces the first
+10	27	guardrail: a setting that is not text reads as unset
+6	26	identity: a setting that is not text reads as unset
+4	20	guardrail: its prices carry another day
+7	23	guardrail: an intervention cannot be told in the trace
+2	20	guardrail: the export calls a stopped call estimated
+9	17	guardrail: the key history counts a stopped call twice
+1	5	cloud: a sites count takes a guardrail row as a call
+8	11	cloud: the team month counts a guardrail row as a call
+12	7	cloud: the day counts a guardrail row as a call
+2	12	cloud: the series counts a guardrail row as a call
+4	5	cloud: a guardrail row is the runs last decision
+12	6	cloud: the model loses the guardrails charge
+12	11	cloud: the model counts a guardrail row as a call
+5	23	identity: first calls of a run each ask sts
+6	18	identity: a refusal by sts is asked again at once
+11	27	per-agent: every agent signs under one shared session
+12	27	per-agent: the door sends a per-agent call unsigned
+4	25	per-agent: a call that names no agent is not refused at the door
+9	21	per-agent: an agent named only by a header is signed for
+11	19	per-agent: the caller's requestMetadata agent is kept
+7	27	per-agent: an agent's session is asked of STS on every call
+4	18	per-agent: a key file is accepted beside the per-agent role
+2	15	per-agent: the session token is sent but not signed
+5	22	per-agent: the model id path is signed encoded once
+10	21	per-agent: two agent ids map to one session name
+2	25	converse: the settlement ignores the last metadata
+8	16	converse: the default maxTokens is not reserved
+6	23	converse: the caller's bytes are forwarded, not the canonical body
+6	27	converse: the text of a document is not scanned by DLP
+11	21	converse: a streamed tool call is released before the policy decides
+3	20	converse: the frame hold is never engaged
+8	30	converse: only the frame that opened the call is held
+6	22	converse: the refusal frame names no price
+6	24	converse: the streamed refusal is not told what the call cost
+9	16	converse: the refusal frame is built with a wrong checksum
+4	23	converse: a frame that fails its message checksum is passed through
+4	22	converse: a path and a header naming two runs are accepted
+2	18	converse: an ARN of another region is accepted
+12	19	converse: the id as sent, not the canonical one, reaches the price and the policy
+4	28	converse: a SigV4 caller is not refused
+5	27	converse: the key goes over plain http to a host that is not loopback
+5	26	converse: the gateway's own provider key is echoed to the caller
+8	20	converse: the semantic cache serves this wire
+3	25	converse: the proof is checked against another door's path
+4	26	converse: the upstream path is the caller's raw path
+3	18	converse: the model id is decoded twice
+3	15	converse: a caller's own maxTokens is replaced by the default
+2	22	converse: an unclassified member is inert
+1	25	converse: an s3Location source is allowed
+9	20	converse: the additionalModelRequestFields allowlist lets an output limit through
+10	17	converse: the json of a tool result is left out of the view
+7	18	converse: cache tokens are added into the input count
+12	21	converse: an unknown member of a stream start is read as text
+11	17	converse: an unknown member of a stream delta opens no call
+12	17	converse: InvokeModel is served through the door
+12	29	converse: a refusal loses its error type
+1	21	converse: a budget refusal is a ThrottlingException
+1	19	converse: the priority tier is allowed
+10	15	converse: the wire is inferred from a Bedrock upstream URL
+2	23	converse: the stream keeps relaying after a frame fails its checksum
+3	22	converse: a refusal's reason is left out of the message
+1	17	converse: an unknown block of a buffered answer is read as text
+11	15	converse: a caller marks its own tool use as one the provider ran
+1	22	converse: a SigV4A signature is not refused

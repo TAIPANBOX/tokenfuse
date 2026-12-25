@@ -2,9 +2,11 @@
 
 The current release and what came before it, newest first.
 
-The newest tag, [v1.36.1](v1.36.1.md), is a patch release for a gateway that runs an operator's Bedrock Guardrail on the Converse door: an answer that only calls a tool is charged the guardrail units Bedrock names, not the whole reservation.
+The newest tag, [v1.37.0](v1.37.0.md), is a minor release that closes two ways of losing something quietly: the MCP secret broker hands a secret out only where it may stand, and the control plane never starts empty over a state file it cannot use. The router's cheap model is Claude Haiku 5.5. Read "Before you upgrade" in its notes first.
 
-Before it, [v1.36.0](v1.36.0.md), is a minor release about what a call costs: current prices for Claude Opus 5.6 and Sonnet 5.6, fast, priority and US-only calls charged at the vendor's multiple, long prompts at the long-prompt rate, and a router whose default models are still served.
+Before it, [v1.36.1](v1.36.1.md), is a patch release for a gateway that runs an operator's Bedrock Guardrail on the Converse door: an answer that only calls a tool is charged the guardrail units Bedrock names, not the whole reservation.
+
+Before that, [v1.36.0](v1.36.0.md), is a minor release about what a call costs: current prices for Claude Opus 5.6 and Sonnet 5.6, fast, priority and US-only calls charged at the vendor's multiple, long prompts at the long-prompt rate, and a router whose default models are still served.
 
 Before it, [v1.35.0](v1.35.0.md), is a minor release, mostly for the Amazon Bedrock Converse door: an operator's Bedrock Guardrail runs on every call with its charge in the budget, AWS can bill each agent or each run as its own identity, and the gateway writes `requestMetadata` itself; a key in the identity map may also name its own rate limits.
 

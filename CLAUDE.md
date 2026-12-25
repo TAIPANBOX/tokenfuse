@@ -7952,7 +7952,13 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     eight shards, against 5430 in the four earlier runs (median per case, runs 40748837322, 40744615283,
     40739697227, 40275834312), and the slowest shard was 8.4 minutes against 14 to 18.
 
-    Not covered: the wall time with eight shards is measured in CI, not here; the shards compile the same
+    `@decided 2026-12-25`, paraphrased: split the long check further, for wall time. Twelve shards and a map cut
+    again. By then the map named 251 of 660 cases, the rest ran by position, and the eight shards took 19 to 25
+    minutes (`@measured` the CI run of #640, 2026-12-25, 10455 seconds of cases and baselines). The new map deals
+    the cases out at about 873 seconds a shard. Not more than twelve: the account runs twenty jobs at once. The
+    cover gate now warns, without failing, when more than a fifth of the cases are not in the map.
+
+    Not covered: the wall time with twelve shards is measured in CI, not here; the shards compile the same
     dependencies, each in its own runner; how many jobs run at once is bounded by the account's concurrency
     limit, which this repository cannot see, so two pull requests in flight may queue; a map cut from one run
     goes stale as cases are added (they still run once, by position, and `teeth-rebalance.py` re-cuts it); and
@@ -7960,7 +7966,7 @@ is public, so a literal publishes somebody's username to everyone who reads it.
     fails the comparison rather than passing it.
     *(gate: `scripts/teeth-shards-cover-every-case.sh`; teeth cases in `scripts/gates-have-teeth.sh`: the real
     harness partitions, a filter that drops every fifth case, a filter that runs a case in every shard up to its
-    own, a harness that is gone, a matrix that skips a shard, a divisor left at four under a matrix of eight, the
+    own, a harness that is gone, a matrix that skips a shard, a divisor left at four under a matrix of twelve, the
     matrix gone from the workflow, a map entry for a case that does not exist, a shard that does not exist, a case
     named twice, a map that is gone, and one that must not fail: a case the map does not name; for the suite
     output, a count below the badge, an output with no result line, and an agreeing one)*

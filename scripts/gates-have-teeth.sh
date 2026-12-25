@@ -355,17 +355,17 @@ run_case "teeth-shards: a harness that is gone, so the shards measured nothing" 
 # name each state it. These edit the workflow itself, which `restore` puts back.
 run_case "teeth-shards: a matrix that skips a shard disagrees with its divisor" fail \
 	"./scripts/teeth-shards-cover-every-case.sh" \
-	"$(py 'edit(".github/workflows/ci.yml", "shard: [1, 2, 3, 4, 5, 6, 7, 8]", "shard: [1, 2, 3, 4, 5, 6, 7, 9]")')" \
+	"$(py 'edit(".github/workflows/ci.yml", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]")')" \
 	"disagrees with itself"
 
-run_case "teeth-shards: a divisor left at four under a matrix of eight" fail \
+run_case "teeth-shards: a divisor left at four under a matrix of twelve" fail \
 	"./scripts/teeth-shards-cover-every-case.sh" \
-	"$(py 'edit(".github/workflows/ci.yml", "TEETH_SHARD: ${{ matrix.shard }}/8", "TEETH_SHARD: ${{ matrix.shard }}/4")')" \
+	"$(py 'edit(".github/workflows/ci.yml", "TEETH_SHARD: ${{ matrix.shard }}/12", "TEETH_SHARD: ${{ matrix.shard }}/4")')" \
 	"disagrees with itself"
 
 run_case "teeth-shards: the matrix gone from the workflow, so the count measured nothing" fail \
 	"./scripts/teeth-shards-cover-every-case.sh" \
-	"$(py 'edit(".github/workflows/ci.yml", "shard: [1, 2, 3, 4, 5, 6, 7, 8]", "shard: all")')" \
+	"$(py 'edit(".github/workflows/ci.yml", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]", "shard: all")')" \
 	"measured nothing"
 
 # The shard map (scripts/teeth-shards.tsv) decides which shard runs which case, so it
@@ -386,7 +386,7 @@ run_case "teeth-shards: a map line putting a case in a shard that does not exist
 lines = open(p).read().split("\n")
 i = next(n for n, l in enumerate(lines) if l and not l.startswith("#"))
 f = lines[i].split("\t")
-f[0] = "9"
+f[0] = "999"
 lines[i] = "\t".join(f)
 open(p, "w").write("\n".join(lines))')" \
 	"is not a shard"
