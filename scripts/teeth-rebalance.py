@@ -3,7 +3,7 @@
 
     python3 scripts/teeth-rebalance.py LOG [LOG ...] > scripts/teeth-shards.tsv
 
-LOG is the log of a teeth job from CI (all eight shards of a run make the best input;
+LOG is the log of a teeth job from CI (all the shards of a run make the best input;
 several runs are fine, the median of a case's runs is taken). The harness prints, for
 every case it judged, `ok  <case> (fail|pass)  <seconds>s`, and for every baseline the
 baseline pass took, `baseline  <case>  <seconds>s`; a case's weight is the two added.
@@ -17,7 +17,7 @@ case is never a reason for a bad balance and never a reason for a failure.
 Cases that share a cost are kept in one shard, because the cost is paid once per shard
 that has one of them: `stated-numbers:` cases are handed the output of one run of the
 whole suite by the harness, and the first of them in a shard pays for it. Spread over
-eight shards they would pay for it eight times. `--together PREFIX` names such a group.
+every shard they would pay for it in each one. `--together PREFIX` names such a group.
 
 The shard count is read from the workflow; `--shards N` overrides it for a trial.
 """

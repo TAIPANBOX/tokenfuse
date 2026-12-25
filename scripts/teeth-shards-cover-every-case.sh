@@ -168,3 +168,11 @@ done
 
 printf 'ok: %s cases, %s shards (from %s) with%s cases, each run by exactly one shard\n' "$full" "$shards" "$workflow" "$sizes"
 printf 'the map (%s) weighs them, in seconds:%s\n' "$map" "$weights"
+
+# A case the map does not name still runs, so a stale map is not a fault. It is slow:
+# on 2026-12-25 the map named 251 of 660 cases and the shards had grown from 8 to 25
+# minutes with nothing saying so. In CI this line is an annotation on the run.
+unnamed="$(comm -23 "$work/all.sorted" <(uniq "$work/map.names") | grep -c .)"
+if [ $((unnamed * 5)) -gt "$full" ]; then
+	printf '::warning::%s of %s teeth cases are not in %s, so the shards are balanced by guess. Re-cut it with scripts/teeth-rebalance.py.\n' "$unnamed" "$full" "$map"
+fi
