@@ -46,7 +46,7 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "1.36.1"
+__version__ = "1.37.0"
 
 DEFAULT_GATEWAY = "http://127.0.0.1:4100"
 

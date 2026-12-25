@@ -67,7 +67,7 @@ function runHeaders(runId, opts = {}) {
 const agent = require("./agent.js");
 
 module.exports = {
-  VERSION: "1.36.1",
+  VERSION: "1.37.0",
   DEFAULT_GATEWAY,
   gatewayUrl,
   messagesUrl,
