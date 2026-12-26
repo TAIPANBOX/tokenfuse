@@ -549,7 +549,7 @@ jobs:
     # pinned-installs.sh refuses a container named by tag. To raise it, take
     # the digest the image workflow publishes and change it here.
     container:
-      image: ghcr.io/taipanbox/rust-builder@sha256:49d7b519a497e2a26d4f5dcaadec3703a031935099dc4a6afc9fae9ddca8cf80
+      image: ghcr.io/taipanbox/rust-builder@sha256:36c5c722d66346b7e1c3b84a27fe9125b9e2b0f953a14915285573d2be8e8380
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust (stable + nightly + rust-src)
