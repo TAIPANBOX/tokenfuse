@@ -2,7 +2,7 @@ Feature: A brokered secret stands only where it may, and a handle anywhere else 
 
   An agent holds a handle, `{{secret:NAME}}`, and the MCP broker puts the value in
   its place on the way to the tool server. The value stands in a call's arguments or
-  in its `_meta`, where servers such as typryx and scopyx take their key. A rule can
+  in its `_meta`, where a server such as scopyx takes its key. A rule can
   hold it to named paths. A handle anywhere else used to be forwarded as text, so a
   misplaced one looked like a broken key at the server (CLAUDE.md invariant 23).
 

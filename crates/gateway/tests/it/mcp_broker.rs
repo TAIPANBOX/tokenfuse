@@ -1389,24 +1389,24 @@ async fn call_with_scope(spec: &str, params: Value) -> (Vec<Value>, Value) {
     (forwarded, resp)
 }
 
-/// typryx and scopyx take their key in `params._meta`, so that is where an agent
-/// behind the broker puts the handle.
+/// A server such as scopyx takes its key in `params._meta`, so that is where an
+/// agent behind the broker puts the handle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_handle_in_the_meta_of_a_call_reaches_the_upstream_as_the_secret() {
     let (seen, resp) = call_with_scope(
         "gh=tools:ask",
-        json!({"name": "ask", "arguments": {}, "_meta": {"typryx/key": "{{secret:gh}}"}}),
+        json!({"name": "ask", "arguments": {}, "_meta": {"acme/key": "{{secret:gh}}"}}),
     )
     .await;
     assert_eq!(seen.len(), 1, "{resp}");
-    assert_eq!(seen[0]["params"]["_meta"]["typryx/key"], "ghp_REALSECRET");
+    assert_eq!(seen[0]["params"]["_meta"]["acme/key"], "ghp_REALSECRET");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_handle_in_the_meta_is_refused_for_a_tool_outside_its_scope() {
     let (seen, resp) = call_with_scope(
         "gh=tools:ask",
-        json!({"name": "delete_repo", "arguments": {}, "_meta": {"typryx/key": "{{secret:gh}}"}}),
+        json!({"name": "delete_repo", "arguments": {}, "_meta": {"acme/key": "{{secret:gh}}"}}),
     )
     .await;
     assert_eq!(resp["error"]["code"], json!(-32008), "{resp}");

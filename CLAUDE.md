@@ -1236,10 +1236,10 @@ build)`, `cloud apns (feature build)`.
    with `TOKENFUSE_MCP_REQUIRE_SECRET_SCOPES=1`, it refuses to start with one
    (`mcpbroker::refuse_unscoped_secrets`), naming the secrets and how to fix
    it; `0` is the operator's word that they are accepted.
-   A handle is filled in `params.arguments` and `params._meta`, where typryx and
-   scopyx take their key, and nowhere else: a known secret's handle anywhere
+   A handle is filled in `params.arguments` and `params._meta`, where a server
+   such as scopyx takes its key, and nowhere else: a known secret's handle anywhere
    else in `params` refuses the call with the same `-32008`, naming the place. A
-   rule may name paths (`args:arguments.headers.Authorization|_meta.typryx/key`):
+   rule may name paths (`args:arguments.headers.Authorization|_meta.acme/key`):
    that secret stands only at one of them, whole or after `Bearer `, argument
    paths compared member by member and a key of `_meta` as one name.
    (gate: the `secret:` cases of `scripts/gates-have-teeth.sh`)

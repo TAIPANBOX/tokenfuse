@@ -36,7 +36,7 @@ use serde_json::Value;
 pub struct ScopeRule {
     pub agents: Option<HashSet<String>>,
     pub tools: Option<HashSet<String>>,
-    /// The paths (`arguments.headers.Authorization`, `_meta.typryx/key`) the
+    /// The paths (`arguments.headers.Authorization`, `_meta.acme/key`) the
     /// secret may stand at.
     pub args: Option<HashSet<String>>,
 }
@@ -413,7 +413,7 @@ const OPEN: &str = "{{secret:";
 const CLOSE: &str = "}}";
 /// The two members of a call's params a secret may stand in: what the tool is
 /// given, and the metadata beside it, where a server that keeps its key out of
-/// a tool's arguments takes it (typryx, scopyx).
+/// a tool's arguments takes it (scopyx).
 const ARGUMENTS: &str = "arguments";
 const META: &str = "_meta";
 /// The one prefix a path-scoped secret may follow.
@@ -580,12 +580,12 @@ mod tests {
         let vault = SecretVault::from_pairs("gh=ghp_REAL");
         let mut v = json!({
             "name": "{{secret:gh}}",
-            "_meta": { "typryx/key": "{{secret:gh}}" },
+            "_meta": { "acme/key": "{{secret:gh}}" },
             "arguments": { "t": "{{secret:gh}}" }
         });
         let inj = inject_secrets(&mut v, &vault, None, "");
         assert_eq!(v["name"], "{{secret:gh}}");
-        assert_eq!(v["_meta"]["typryx/key"], "ghp_REAL");
+        assert_eq!(v["_meta"]["acme/key"], "ghp_REAL");
         assert_eq!(v["arguments"]["t"], "ghp_REAL");
         assert_eq!(inj.replaced, 2);
         assert_eq!(

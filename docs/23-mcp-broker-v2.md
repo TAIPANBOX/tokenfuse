@@ -242,7 +242,7 @@ which arguments it may stand. The handle syntax is unchanged; a caller still
 only ever holds `{{secret:NAME}}`.
 
 A handle is substituted inside `params.arguments` and `params._meta`; a server
-that keeps its key out of a tool's arguments (typryx, scopyx) takes it in the
+that keeps its key out of a tool's arguments (scopyx) takes it in the
 second. A handle of a configured secret anywhere else in `params`, `params.name`
 included, refuses the call with `-32008` and names the place. Until v1.36.1 the
 broker filled a handle wherever it stood in `params`.
