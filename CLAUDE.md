@@ -1164,8 +1164,8 @@ build)`, `cloud apns (feature build)`.
    digest.** snapshot.ubuntu.com answered 500 again on 2026-12-10 and held up
    pull requests through the radar job's `System deps` step (clang, llvm,
    libelf-dev). That job now runs in the shared builder image,
-   `ghcr.io/taipanbox/rust-builder@sha256:49d7b519...` (the image published from
-   TAIPANBOX/rust-builder 26008b2, tag `1.100.1-20261210`,
+   `ghcr.io/taipanbox/rust-builder@sha256:36c5c722...` (the image published from
+   TAIPANBOX/rust-builder 40e7890, tag `1.100.1-20261226`,
    cosign-signed, its own apt pinned by snapshot.debian.org timestamp and
    `pkg=version` at image build). `@claude` 2026-12-10, a choice made on the
    estate supervisor's instruction, open to reversal: ci.yml then runs no apt
