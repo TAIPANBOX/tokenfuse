@@ -680,3 +680,15 @@
 1	17	converse: an unknown block of a buffered answer is read as text
 11	15	converse: a caller marks its own tool use as one the provider ran
 1	22	converse: a SigV4A signature is not refused
+1	0	invariants-are-indexed: a rule listed with no file
+2	0	invariants-are-indexed: a file CLAUDE.md does not list
+3	0	invariants-are-indexed: a file taken away
+4	0	invariants-are-indexed: one number listed twice
+5	0	invariants-are-indexed: a title that moved in one place only
+6	0	invariants-are-indexed: a file holding another number
+7	0	invariants-are-indexed: a citation of a number that does not exist
+8	0	invariants-are-indexed: the text of a rule written back into CLAUDE.md
+9	0	invariants-are-indexed: a longer text in an invariant file passes
+10	0	invariants-are-indexed: a title wrapped in its file passes
+11	0	invariants-are-indexed: the list gone from CLAUDE.md, so it measured nothing
+12	0	invariants-are-indexed: every invariant file gone, so it measured nothing

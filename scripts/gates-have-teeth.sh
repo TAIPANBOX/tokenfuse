@@ -4540,6 +4540,73 @@ run_case "converse: a SigV4A signature is not refused" fail \
 	"$(py 'edit("crates/gateway/src/converse.rs", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)\n            || scheme.eq_ignore_ascii_case(\x22AWS4-ECDSA-P256-SHA256\x22)", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)")')" \
 	"sigv4_and_sigv4a_signatures_are_both_recognised ... FAILED"
 
+# --- CLAUDE.md is an index, and the text of a rule is in its own file ----------
+#
+# Invariant 175. CLAUDE.md reached 849 KB because nothing measured it, so the list
+# and docs/invariants/ are held together both ways, and the ceiling is held. Each
+# edit is to a tracked file, because `restore` cleans only crates/ and scripts/.
+run_case "invariants-are-indexed: a rule listed with no file" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("CLAUDE.md", "\n- 143 ", "\n- 9143 A rule nobody wrote.\n- 143 ")')" \
+	"docs/invariants/9143.md does not hold it"
+
+run_case "invariants-are-indexed: a file CLAUDE.md does not list" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("CLAUDE.md", "\n- 143 ", "\n- not listed: ")')" \
+	"docs/invariants/143.md is not listed"
+
+run_case "invariants-are-indexed: a file taken away" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'import os; os.remove("docs/invariants/144.md")')" \
+	"docs/invariants/144.md does not hold it"
+
+run_case "invariants-are-indexed: one number listed twice" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("CLAUDE.md", "\n- 143 ", "\n- 145 A check says something else.\n- 143 ")')" \
+	"lists invariant 145 twice"
+
+run_case "invariants-are-indexed: a title that moved in one place only" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("docs/invariants/78.md", "A crate has one", "A crate has at most one")')" \
+	"the title of invariant 78 differs"
+
+run_case "invariants-are-indexed: a file holding another number" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("docs/invariants/78.md", "78. **", "87. **")')" \
+	"docs/invariants/78.md does not open with"
+
+run_case "invariants-are-indexed: a citation of a number that does not exist" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("scripts/core-deps.sh", "See CLAUDE.md invariant 1.", "See CLAUDE.md invariant 9001.")')" \
+	"cites CLAUDE.md invariant 9001, which does not exist"
+
+run_case "invariants-are-indexed: the text of a rule written back into CLAUDE.md" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'open("CLAUDE.md", "a").write("One more sentence of a long rule.\n" * 1500)')" \
+	"over its ceiling of 40000"
+
+run_case "invariants-are-indexed: a longer text in an invariant file passes" pass \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'open("docs/invariants/78.md", "a").write("     One more sentence of a long rule.\n" * 1500)')"
+
+run_case "invariants-are-indexed: a title wrapped in its file passes" pass \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("docs/invariants/78.md", "A crate has one", "A crate has\n    one")')"
+
+run_case "invariants-are-indexed: the list gone from CLAUDE.md, so it measured nothing" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'edit("CLAUDE.md", "\n## Invariants\n", "\n## Rules\n")')" \
+	"so this check measured nothing"
+
+run_case "invariants-are-indexed: every invariant file gone, so it measured nothing" fail \
+	"./scripts/invariants-are-indexed.sh" \
+	"$(py 'import glob, os
+files = glob.glob("docs/invariants/*.md")
+assert files, "no files to remove"
+for f in files:
+    os.remove(f)')" \
+	"so this check measured nothing"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

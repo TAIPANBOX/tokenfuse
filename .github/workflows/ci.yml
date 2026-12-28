@@ -182,6 +182,12 @@ jobs:
       - name: the teeth shards run every case exactly once
         run: ./scripts/teeth-shards-cover-every-case.sh
 
+      # CLAUDE.md is read whole at the start of every session and had grown to 849
+      # KB. It lists the invariants by number and title, the texts are in
+      # docs/invariants/, and this holds the two together and the size (invariant 175).
+      - name: CLAUDE.md is an index of the invariants
+        run: ./scripts/invariants-are-indexed.sh
+
       # This repository is public. No tracked file quotes the owner or names him
       # as the one who said or decided something; a decision is recorded as
       # @decided and a paraphrase (invariant 101).
