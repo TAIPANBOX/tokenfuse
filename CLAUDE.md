@@ -83,6 +83,9 @@ cargo test -p tokenfuse-gateway --features cluster --test cluster_backend
 ./scripts/outbound-tls-is-pinned.sh  # invariant 151
 ./scripts/taint-raised-has-one-writer.sh  # invariant 152
 ./scripts/sdk-publish-matches-ci.sh  # invariant 174
+./scripts/both-processes-configure-the-same-doors.sh  # invariant 34
+./scripts/client-keys-are-digested.sh  # invariant 134
+./scripts/production-prices-name-their-instant.sh  # invariant 156
 ./scripts/invariants-are-indexed.sh  # invariant 175
 ./scripts/gates-have-teeth.sh   # needs a clean tree; see below
 ```
@@ -264,8 +267,6 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 36 Whether a policy JUDGED an action is a separate fact from whether the action OCCURRED, and a door that keeps only the first keeps nothing for the deployment that configured no policy.
 - 48 A subject revocation names a party, wherever that party stands in the chain.
 - 51 A declared chain longer than the record holds is refused at the door, whether or not anybody verifies chains, and the two chain caps bound different things.
-- 74 The policy plane is told which call the broker is about to make, what it is shown is bounded, and it is shown before any secret is in it.
-- 100 The argument cap TokenFuse applies to a tool call equals the bound the policy plane refuses at, and the two constants are held equal.
 - 117 An enforcing policy hook fails closed unless an operator chose open.
 - 140 The policy decision point is given the agent token that admitted the call, exactly as presented, and never the proof.
 
@@ -286,10 +287,12 @@ The open list is `docs/invariants/without-a-gate.md`.
 
 ### MCP broker and tool scan
 
+- 74 The policy plane is told which call the broker is about to make, what it is shown is bounded, and it is shown before any secret is in it.
 - 76 The broker speaks MCP's streamable HTTP to its upstream: it says what it accepts, and it reads what it said it accepts.
 - 77 The broker carries the session a stateful MCP server opens, bound to the server that opened it and the credential that asked.
 - 91 A tool the broker saw change since it was pinned cannot be called while scan is block.
 - 92 The scan reads what a tool's metadata says, in every text the model reads, and it reports the shape rather than the secret.
+- 100 The argument cap TokenFuse applies to a tool call equals the bound the policy plane refuses at, and the two constants are held equal.
 - 108 A brokered call's `tool_call` record names the run the caller named.
 - 142 A message the MCP broker cannot judge is refused whole and never forwarded: a JSON-RPC batch, anything that is not one JSON object, and an object whose `method` is not a string.
 - 146 The MCP broker's `tools/list` leaves out the tools wardryx refuses the calling agent outright, under `deny_tool` or outside an `allow_tool` list, and nothing else.
