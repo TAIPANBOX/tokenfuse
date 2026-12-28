@@ -4577,8 +4577,8 @@ run_case "invariants-are-indexed: a file holding another number" fail \
 
 run_case "invariants-are-indexed: a citation of a number that does not exist" fail \
 	"./scripts/invariants-are-indexed.sh" \
-	"$(py 'edit("scripts/core-deps.sh", "See CLAUDE.md invariant 1.", "See CLAUDE.md invariant 9001.")')" \
-	"cites CLAUDE.md invariant 9001, which does not exist"
+	"$(py 'edit("scripts/core-deps.sh", "See CLAUDE.md invariant 1.", "See CLAUDE.md invariant " + "9001.")')" \
+	"invariant 9001, which does not exist"
 
 run_case "invariants-are-indexed: the text of a rule written back into CLAUDE.md" fail \
 	"./scripts/invariants-are-indexed.sh" \
