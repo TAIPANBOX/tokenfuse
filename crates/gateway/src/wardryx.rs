@@ -464,6 +464,12 @@ struct DecideWireResponse {
     /// that predates this field is never assumed cacheable by silence.
     #[serde(default)]
     cacheable: bool,
+    /// How a grant of this hold reaches the call, `retry` or `token`
+    /// (wardryx's `approval_delivery`). Read as a loose value on purpose: an
+    /// answer whose member is some other type must stay the hold it is, not
+    /// become a decode error the failmode decides.
+    #[serde(default)]
+    approval_delivery: Option<serde_json::Value>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -625,13 +631,16 @@ impl WardryxClient {
             serde_json::from_slice(&bytes).map_err(|e| WardryxError::Decode(e.to_string()))?;
         let decision = WardryxDecision::parse(&wire.decision)
             .ok_or(WardryxError::UnknownDecision(wire.decision))?;
+        let retry_same_call = req.tool_call.is_some()
+            && decision == WardryxDecision::Hold
+            && wire.approval_delivery.as_ref().and_then(|v| v.as_str()) == Some("retry");
         let outcome = WardryxOutcome {
             decision,
             policy_version: wire.policy_version,
             reason: wire.reason,
             approval_id: wire.approval_id,
             approval_token_required: wire.approval_token_required.unwrap_or(true),
-            retry_same_call: false,
+            retry_same_call,
             // A plane that answered. This is the value that makes the flag
             // worth having: without a decode path that sets it false, an
             // "unreachable" flag is a constant.
