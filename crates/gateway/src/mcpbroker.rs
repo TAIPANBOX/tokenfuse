@@ -930,6 +930,46 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     })
 }
 
+/// The wait a held call suggests before it is repeated, in seconds. A person
+/// takes longer than this to decide, so it paces an agent's repeats and
+/// promises nothing about when the approval comes.
+const HELD_RETRY_AFTER_SECS: u64 = 15;
+
+/// The answer to a held call that wardryx will open when the agent repeats it
+/// (invariant 179): the hold's usual message and code, then fixed sentences and
+/// a machine-readable `data`. No word of either comes from the policy plane or
+/// the agent, save the cleaned approval id and reason already in `message`, and
+/// no approval token is ever part of it.
+///
+/// `presented_token` is whether this call carried `x-fuse-approval-token`:
+/// wardryx applies a kept grant only to a repeat that presents none, so a
+/// client that sends the header on every call is told to leave it off.
+fn held_for_a_repeat(id: &Value, message: &str, approval_id: &str, presented_token: bool) -> Value {
+    let without = if presented_token {
+        "; send the retry without x-fuse-approval-token"
+    } else {
+        ""
+    };
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32004,
+            "message": format!(
+                "{message}; after a person approves it, retry this same call with the same \
+                 arguments: the approval opens it once, and a changed call is held again as a \
+                 new one{without}"
+            ),
+            "data": {
+                "kind": "approval_required",
+                "approval_id": approval_id,
+                "retry": "same_call",
+                "retry_after_s": HELD_RETRY_AFTER_SECS,
+            },
+        },
+    })
+}
+
 /// JSON-RPC's own code for a message that is not a valid request object.
 const INVALID_REQUEST_RPC_CODE: i64 = -32600;
 
@@ -2648,25 +2688,35 @@ async fn process_into(
                             }
                             WardryxDecision::Hold => {
                                 // The broker can't run the approval ceremony, so
-                                // a hold is a refusal-with-reason here; the
-                                // approval row Wardryx created can be granted and
-                                // the call retried with x-fuse-approval-token.
+                                // a hold is a refusal-with-reason here. The
+                                // approval Wardryx created is granted by a
+                                // person, and the call is then either repeated
+                                // as it was, when Wardryx said it applies the
+                                // grant to the repeat, or retried with
+                                // x-fuse-approval-token (invariant 179).
                                 tracing::warn!(tool = %tool, "mcp broker: wardryx held tool call (approval required)");
-                                let appr = outcome
+                                let approval = outcome
                                     .approval_id
                                     .as_deref()
                                     .map(cleaned_reason)
-                                    .filter(|a| !a.is_empty())
+                                    .filter(|a| !a.is_empty());
+                                let appr = approval
+                                    .as_deref()
                                     .map(|a| format!(" (approval {a})"))
                                     .unwrap_or_default();
-                                return rpc_error(
-                                    &id,
-                                    -32004,
-                                    &format!(
-                                        "blocked: tool {tool:?} requires approval{appr}{}",
-                                        reason_suffix(&outcome.reason)
-                                    ),
+                                let message = format!(
+                                    "blocked: tool {tool:?} requires approval{appr}{}",
+                                    reason_suffix(&outcome.reason)
                                 );
+                                return match approval {
+                                    Some(approval) if outcome.retry_same_call => held_for_a_repeat(
+                                        &id,
+                                        &message,
+                                        &approval,
+                                        ctx.approval_token.is_some(),
+                                    ),
+                                    _ => rpc_error(&id, -32004, &message),
+                                };
                             }
                             WardryxDecision::Allow => {}
                         }

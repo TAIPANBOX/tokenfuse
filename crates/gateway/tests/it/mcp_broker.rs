@@ -602,6 +602,153 @@ async fn wardryx_enforce_hold_removes_invisible_characters_from_reason_and_appro
     assert!(!message.chars().any(hidden), "{message:?}");
 }
 
+// ---------------------------------------------------------------------------
+// Invariant 179: a held call says to repeat it only when wardryx said a repeat
+// opens it
+// ---------------------------------------------------------------------------
+
+/// The hold wardryx sends for a tool call, with `extra` members added or
+/// replacing the usual ones.
+fn a_hold(extra: Value) -> Value {
+    let mut hold = json!({
+        "decision": "hold",
+        "policy_version": "test-v1",
+        "reason": "a person must approve a deploy",
+        "approval_id": "appr-7",
+        "approval_token_required": true,
+    });
+    for (k, v) in extra.as_object().expect("an object") {
+        hold[k] = v.clone();
+    }
+    hold
+}
+
+/// The broker's answer to one `tools/call` that the policy plane answers with
+/// `pdp_body`, presenting `headers` besides the agent id.
+async fn held_call(pdp_body: Value, headers: &[(&str, &str)]) -> Value {
+    let upstream = spawn_server(Router::new().route("/", post(stub))).await;
+    let pdp = stub_pdp_answer(pdp_body).await;
+    let broker_url = spawn_server(broker_cfg(
+        upstream,
+        ScanMode::Off,
+        tokenfuse_core::DlpMode::Off,
+        None,
+        Default::default(),
+        a_wardryx(WardryxMode::Enforce, pdp),
+    ))
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let mut req = reqwest::Client::new()
+        .post(&broker_url)
+        .header("x-fuse-agent-id", "agent://acme.example/tool-user");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    req.json(&json!({
+        "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+        "params": { "name": "deploy", "arguments": { "env": "prod" } }
+    }))
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap()
+}
+
+/// What the broker has always said for this hold, byte for byte.
+const HELD_AS_BEFORE: &str =
+    "blocked: tool \"deploy\" requires approval (approval appr-7) (a person must approve a deploy)";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_call_wardryx_opens_on_a_repeat_says_to_retry_the_same_call() {
+    let resp = held_call(a_hold(json!({ "approval_delivery": "retry" })), &[]).await;
+
+    assert_eq!(resp["error"]["code"], json!(-32004), "{resp}");
+    assert_eq!(
+        resp["error"]["data"],
+        json!({
+            "kind": "approval_required",
+            "approval_id": "appr-7",
+            "retry": "same_call",
+            "retry_after_s": 15,
+        }),
+        "{resp}"
+    );
+    let message = resp["error"]["message"].as_str().unwrap();
+    assert_eq!(
+        message,
+        format!(
+            "{HELD_AS_BEFORE}; after a person approves it, retry this same call with the same \
+             arguments: the approval opens it once, and a changed call is held again as a new one"
+        ),
+        "the old text stays the beginning, and the rest is fixed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_wardryx_will_not_open_on_a_repeat_is_answered_as_before() {
+    // An older wardryx sends no approval_delivery; "token", a word the broker
+    // does not know and a value that is not a word all read as "token".
+    for extra in [
+        json!({}),
+        json!({ "approval_delivery": "token" }),
+        json!({ "approval_delivery": "Retry" }),
+        json!({ "approval_delivery": "later" }),
+        json!({ "approval_delivery": null }),
+        json!({ "approval_delivery": 7 }),
+        json!({ "approval_delivery": ["retry"] }),
+    ] {
+        let resp = held_call(a_hold(extra.clone()), &[]).await;
+        assert_eq!(
+            resp["error"],
+            json!({ "code": -32004, "message": HELD_AS_BEFORE }),
+            "{extra}: {resp}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_retry_promise_with_no_approval_to_grant_is_not_passed_on() {
+    for id in [json!(null), json!(""), json!("\u{200b}")] {
+        let resp = held_call(
+            a_hold(json!({ "approval_delivery": "retry", "approval_id": id.clone() })),
+            &[],
+        )
+        .await;
+        assert!(resp["error"].get("data").is_none(), "{id}: {resp}");
+        assert!(
+            !resp["error"]["message"].as_str().unwrap().contains("retry"),
+            "{id}: {resp}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_approval_token_reaches_the_agent_and_a_presented_one_is_left_off_the_retry() {
+    // wardryx applies a kept grant only to a repeat that presents no token, so a
+    // call that presented one is told to leave it off. Neither that token nor
+    // one the plane put in its answer comes back.
+    let resp = held_call(
+        a_hold(json!({
+            "approval_delivery": "retry",
+            "approval_token": "signed-token-from-the-plane",
+            "grant": { "token": "signed-token-from-the-plane" },
+        })),
+        &[("x-fuse-approval-token", "signed-token-presented")],
+    )
+    .await;
+
+    assert_eq!(resp["error"]["data"]["retry"], "same_call", "{resp}");
+    let message = resp["error"]["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("; send the retry without x-fuse-approval-token"),
+        "{message}"
+    );
+    assert!(!resp.to_string().contains("signed-token"), "{resp}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn wardryx_enforce_deny_removes_invisible_characters_from_its_reason() {
     // A deny reason reaches the model the same way a hold reason does, so the

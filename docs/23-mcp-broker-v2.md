@@ -75,6 +75,17 @@ Decisions:
   interactive approval ceremony, so a hold is a refusal-with-reason here; the
   approval row Wardryx created can be granted and the call retried with
   `x-fuse-approval-token`, which the broker forwards to the PDP.
+- **enforce + hold that a repeat opens**: when Wardryx answers the hold with
+  `approval_delivery: "retry"`, it applies the grant to the agent's repeat of
+  the same call, so no token is carried. The code and the start of the message
+  stay as above, followed by the instruction to repeat the same call with the
+  same arguments once a person approves it, and `error.data` is
+  `{"kind":"approval_required","approval_id":"<id>","retry":"same_call","retry_after_s":15}`.
+  The approval opens the call once; a changed call is held again as a new one.
+  A call that presented `x-fuse-approval-token` is also told to send the retry
+  without it. An answer without the field (an older Wardryx), with any other
+  value or with no approval id is the refusal above and nothing more. Only the
+  broker reads the field: the LLM proxy's `403` is unchanged (invariant 179).
 - **shadow**: never blocks; the response is annotated
   `{"_tokenfuse": {"wardryx": "would-<decision>"}}` so a rollout can see what
   enforce would do.
