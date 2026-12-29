@@ -1,6 +1,8 @@
 //! What this gateway writes about a peer's address, and how much of a peer's answer it
 //! holds (CLAUDE.md invariant 187).
 
+use std::time::Duration;
+
 /// What stands for an address that cannot be shown without a risk.
 const NOT_SHOWN: &str = "<an address not shown: it is not a URL and may hold a credential>";
 
@@ -33,14 +35,28 @@ pub fn shown_url(url: &str) -> String {
     }
 }
 
+/// Why a request with the time limit `limit` failed, without its URL. The limit is said
+/// when it is the reason, because "error sending request" does not tell an operator that
+/// the peer was there and said nothing.
+pub fn why(e: reqwest::Error, limit: Duration) -> String {
+    if e.is_timeout() {
+        return format!("no answer within {limit:?}");
+    }
+    e.without_url().to_string()
+}
+
 /// Read an answer whole, giving up before the piece that would take it past `cap`. The
-/// request's own time limit covers the reading.
-pub async fn read_capped(mut answer: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+/// request's own time limit, `limit`, covers the reading.
+pub async fn read_capped(
+    mut answer: reqwest::Response,
+    cap: usize,
+    limit: Duration,
+) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     while let Some(piece) = answer
         .chunk()
         .await
-        .map_err(|e| format!("reading the answer: {}", e.without_url()))?
+        .map_err(|e| format!("reading the answer: {}", why(e, limit)))?
     {
         if body.len() + piece.len() > cap {
             return Err(format!("the answer is over the {cap}-byte cap"));
@@ -102,9 +118,8 @@ mod tests {
             }
         });
         let answer = crate::tls::client().get(&url).send().await.unwrap();
-        let read =
-            tokio::time::timeout(std::time::Duration::from_secs(5), read_capped(answer, 4096))
-                .await;
+        let limit = Duration::from_secs(5);
+        let read = tokio::time::timeout(limit, read_capped(answer, 4096, limit)).await;
         assert_eq!(
             read,
             Ok(Err("the answer is over the 4096-byte cap".to_string()))

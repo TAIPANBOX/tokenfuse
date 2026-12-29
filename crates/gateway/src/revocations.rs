@@ -179,11 +179,11 @@ pub async fn fetch(
         .timeout(limit)
         .send()
         .await
-        .map_err(|e| format!("fetching {shown}: {}", e.without_url()))?;
+        .map_err(|e| format!("fetching {shown}: {}", crate::peer::why(e, limit)))?;
     if !res.status().is_success() {
         return Err(format!("fetching {shown}: HTTP {}", res.status()));
     }
-    let body = crate::peer::read_capped(res, MAX_SNAPSHOT_BYTES)
+    let body = crate::peer::read_capped(res, MAX_SNAPSHOT_BYTES, limit)
         .await
         .map_err(|why| format!("{shown}: {why}"))?;
     let raw = std::str::from_utf8(&body).map_err(|e| format!("{shown} is not UTF-8: {e}"))?;

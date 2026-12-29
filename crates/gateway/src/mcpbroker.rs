@@ -253,7 +253,8 @@ pub struct Limits {
     /// The most time one request may take, from sending it to the last byte of its
     /// answer, however steadily that comes.
     pub upstream_total: Duration,
-    /// The most bytes of one answer that are held.
+    /// The most bytes of one answer that are held: of a document, or of one event of a
+    /// stream.
     pub upstream_body: usize,
     /// The longest one question to the taint gateway may take, its answer included.
     pub gateway_answer: Duration,
@@ -1020,7 +1021,8 @@ enum Lost {
     Overlong(Duration),
     /// Its answer is over this many bytes.
     TooLarge(usize),
-    /// The exchange broke after it may have begun.
+    /// The exchange broke after it may have begun, or ended with something that is not
+    /// an answer.
     Broken(String),
 }
 
@@ -1103,9 +1105,6 @@ fn log_lost(tool: &str, method: &str, upstream: &str, lost: &Lost) {
 /// An event ends at an empty line, and a line at CR, LF or CRLF, as in
 /// `provider::split_sse_events`.
 struct EventEnds {
-    /// Where the event being read began.
-    start: usize,
-    at: usize,
     line_is_empty: bool,
     after_cr: bool,
 }
@@ -1113,17 +1112,15 @@ struct EventEnds {
 impl EventEnds {
     fn new() -> Self {
         EventEnds {
-            start: 0,
-            at: 0,
             line_is_empty: true,
             after_cr: false,
         }
     }
 
-    /// The next event of `body` that has ended, or `None` until more of it comes.
-    fn next_in(&mut self, body: &[u8]) -> Option<std::ops::Range<usize>> {
-        while let Some(&b) = body.get(self.at) {
-            self.at += 1;
+    /// How much of `piece`, the next bytes of the stream, belongs to the event being read,
+    /// when that event ends in it. What is left of the piece is asked about again.
+    fn end_in(&mut self, piece: &[u8]) -> Option<usize> {
+        for (at, &b) in piece.iter().enumerate() {
             let second_half = b == b'\n' && self.after_cr;
             self.after_cr = b == b'\r';
             if second_half {
@@ -1131,9 +1128,7 @@ impl EventEnds {
             }
             let line_ends = b == b'\r' || b == b'\n';
             if line_ends && self.line_is_empty {
-                let event = self.start..self.at;
-                self.start = self.at;
-                return Some(event);
+                return Some(at + 1);
             }
             self.line_is_empty = line_ends;
         }
@@ -1144,9 +1139,11 @@ impl EventEnds {
 /// Collect the body of an upstream's answer to request `id`, within the broker's limits
 /// (invariant 187). The silence clock starts again with every piece; `deadline` does not.
 ///
-/// On an event stream the reading ends with the event that answers `id`, which is the one
-/// [`upstream_reply`] takes from the whole stream: what follows it was never relayed, and
-/// a server may leave the stream open.
+/// Of an event stream one event is held at a time, and the reading ends with the one that
+/// answers `id`, which is the one [`upstream_reply`] takes from the whole stream. An event
+/// before it (progress, a log line, a server's own request) was never relayed, so it is let
+/// go once it has been read and does not count towards the byte cap; what follows the
+/// answer was never relayed either, and a server may leave the stream open.
 async fn collect_body(
     mut upstream: reqwest::Response,
     limits: &Limits,
@@ -1168,18 +1165,32 @@ async fn collect_body(
             }
             Err(_) => return Err(limits.expired(deadline)),
         };
-        if body.len() + piece.len() > limits.upstream_body {
-            return Err(Lost::TooLarge(limits.upstream_body));
-        }
-        body.extend_from_slice(&piece);
-        if let Some(events) = &mut events {
-            while let Some(event) = events.next_in(&body) {
-                if upstream_reply(content_type, &body[event], id).is_ok() {
-                    return Ok(body);
-                }
+        let mut rest = &piece[..];
+        loop {
+            let end = events.as_mut().and_then(|e| e.end_in(rest));
+            let (part, after) = rest.split_at(end.unwrap_or(rest.len()));
+            if body.len() + part.len() > limits.upstream_body {
+                return Err(Lost::TooLarge(limits.upstream_body));
             }
+            body.extend_from_slice(part);
+            if end.is_none() {
+                break;
+            }
+            if upstream_reply(content_type, &body, id).is_ok() {
+                return Ok(body);
+            }
+            body.clear();
+            rest = after;
         }
     }
+}
+
+/// Whether an upstream's refusal leaves open that the tool ran. A 5xx is as often the word
+/// of a proxy that stopped waiting (504) or lost its server (502) as the server's own, and
+/// 408 is a server that stopped waiting. The other 4xx refuse a request before it is acted
+/// on, 429 among them: it says that the request was turned away for coming too soon.
+fn may_have_run_behind(status: reqwest::StatusCode) -> bool {
+    status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT
 }
 
 /// The wait a held call suggests before it is repeated, in seconds. A person
@@ -2422,7 +2433,10 @@ async fn report_observed_act(
                 ctx,
                 run_id,
                 DependencyEffect::DeniedUnasked,
-                &format!("mcp broker: the label gateway at {url} {what}"),
+                &format!(
+                    "mcp broker: the label gateway at {} {what}",
+                    crate::peer::shown_url(&url)
+                ),
             );
             return Err(format!("blocked: the label gateway {what}"));
         }
@@ -2459,12 +2473,21 @@ fn taint_gate_unanswered(
     } else {
         DependencyEffect::AllowedUngoverned
     };
+    // In the log too: the bus is off unless an operator named a file for it, and a call
+    // let through ungoverned must not be something nobody was told.
+    tracing::warn!(
+        effect = effect.as_wire_str(),
+        "mcp broker: the taint gate {what}, so its failmode decided this call"
+    );
     record_gateway_unanswered(
         st,
         ctx,
         run_id,
         effect,
-        &format!("mcp broker: the taint gate at {url} {what}"),
+        &format!(
+            "mcp broker: the taint gate at {} {what}",
+            crate::peer::shown_url(url)
+        ),
     );
     if st.taint_failclosed {
         Err(format!("blocked: the taint gate {what}"))
@@ -3230,7 +3253,13 @@ async fn process_into(
         if out.notification {
             out.status = axum::http::StatusCode::from_u16(status.as_u16()).ok();
         }
-        return rpc_error(&id, -32000, &format!("upstream error: {}", e.without_url()));
+        let refused = format!("upstream error: {}", e.without_url());
+        if may_have_run_behind(status) {
+            let lost = Lost::Broken(refused);
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+            return lost_answer(&id, &method, &lost);
+        }
+        return rpc_error(&id, -32000, &refused);
     }
     if out.notification {
         // Accepted, and answered with nothing: the upstream's 202 has no body
@@ -3253,7 +3282,13 @@ async fn process_into(
     };
     let mut out: Value = match upstream_reply(&content_type, &bytes, &id) {
         Ok(v) => v,
-        Err(e) => return rpc_error(&id, -32000, &e),
+        // It took the request and what it sent back is not an answer: a document cut
+        // short, or a stream that ended before the answer came.
+        Err(what) => {
+            let lost = Lost::Broken(what);
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+            return lost_answer(&id, &method, &lost);
+        }
     };
 
     // The act the agent cannot rename: this server answered this call, so the run
@@ -4312,12 +4347,17 @@ mod tests {
                 let whole = upstream_reply(SSE, &bytes, &id).expect("an answer");
                 for cut in 0..=bytes.len() {
                     let mut events = EventEnds::new();
+                    let mut event = Vec::new();
                     let mut found = None;
-                    for body in [&bytes[..cut], &bytes[..]] {
-                        while let Some(event) = events.next_in(body) {
-                            let reply = upstream_reply(SSE, &body[event], &id).ok();
+                    for mut piece in [&bytes[..cut], &bytes[cut..]] {
+                        while let Some(end) = events.end_in(piece) {
+                            event.extend_from_slice(&piece[..end]);
+                            let reply = upstream_reply(SSE, &event, &id).ok();
                             found = found.or(reply);
+                            event.clear();
+                            piece = &piece[end..];
                         }
+                        event.extend_from_slice(piece);
                     }
                     assert_eq!(
                         found.as_ref(),
@@ -4329,6 +4369,6 @@ mod tests {
         }
         // An event that has not ended is not an answer yet.
         let open = format!("data: {answer}\n");
-        assert_eq!(EventEnds::new().next_in(open.as_bytes()), None);
+        assert_eq!(EventEnds::new().end_in(open.as_bytes()), None);
     }
 }

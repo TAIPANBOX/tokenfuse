@@ -733,3 +733,15 @@
 4	25	silent peer: a limit of zero is accepted
 5	25	silent peer: a total shorter than the silence is accepted
 6	25	silent peer: the operator's limits never reach the broker
+7	25	silent peer: a proxy's 504 is said to have run nothing
+9	25	silent peer: a 408 is said to have run nothing
+5	25	silent peer: a refused call is said to have run
+8	25	silent peer: a stream that ended with no answer is said to have run nothing
+10	25	silent peer: a broken document is said to have run nothing
+11	25	silent peer: what a stream said before its answer is held
+12	25	silent peer: one event of any size is held
+7	25	silent peer: a call let through by a silent taint gate is not in the log
+9	25	silent peer: the record of a silent taint gate holds its URL
+5	25	silent peer: the record of a silent label gateway holds its URL
+8	25	silent peer: a feed that hit its limit does not say so
+6	25	silent peer: a malformed upstream entry is printed whole

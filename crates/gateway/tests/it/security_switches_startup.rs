@@ -267,17 +267,24 @@ fn a_key_in_an_upstreams_url_reaches_no_log_answer_or_record() {
     let events =
         std::env::temp_dir().join(format!("tf-upstream-url-{}.ndjson", std::process::id()));
     std::fs::remove_file(&events).ok();
+    let user = format!("u:{MARK}");
+    // An entry with its name left out, which the broker skips and says so.
+    let nameless = format!("https://{user}@tools.example/mcp");
     let (reply, wrote) = call_a_silent_upstream(
-        |host| {
-            let user = format!("u:{MARK}");
-            format!("http://{user}@{host}/mcp?key={MARK}")
-        },
-        &[("TOKENFUSE_EVENTS_PATH", events.to_str().unwrap())],
+        |host| format!("http://{user}@{host}/mcp?key={MARK}"),
+        &[
+            ("TOKENFUSE_EVENTS_PATH", events.to_str().unwrap()),
+            ("TOKENFUSE_MCP_UPSTREAMS", nameless.as_str()),
+        ],
     );
     let bus = std::fs::read_to_string(&events).unwrap_or_default();
     // Each was written, so its silence about the key means something.
     assert!(reply.contains("may have run"), "{reply:?}: {wrote}");
     assert!(wrote.contains("no answer from the upstream"), "{wrote}");
+    assert!(
+        wrote.contains("ignoring malformed entry number 1 (want name=url)"),
+        "{wrote}"
+    );
     assert!(bus.contains("tool_call"), "{bus:?}");
     for (what, text) in [("answer", &reply), ("log", &wrote), ("record", &bus)] {
         assert!(!text.contains(MARK), "the {what} holds the key: {text}");

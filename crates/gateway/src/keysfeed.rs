@@ -118,11 +118,11 @@ async fn fetch_body(
         .timeout(limit)
         .send()
         .await
-        .map_err(|e| format!("fetching {shown}: {}", e.without_url()))?;
+        .map_err(|e| format!("fetching {shown}: {}", crate::peer::why(e, limit)))?;
     if !res.status().is_success() {
         return Err(format!("fetching {shown}: HTTP {}", res.status()));
     }
-    let body = crate::peer::read_capped(res, MAX_KEYSET_BYTES)
+    let body = crate::peer::read_capped(res, MAX_KEYSET_BYTES, limit)
         .await
         .map_err(|why| format!("{shown}: {why}"))?;
     String::from_utf8(body).map_err(|e| format!("{shown} is not UTF-8: {e}"))
@@ -556,8 +556,8 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(started, Ok(Err(_))),
-            "a key server that says nothing must end the start, not hold it"
+            matches!(&started, Ok(Err(why)) if why.ends_with("no answer within 300ms")),
+            "a key server that says nothing must end the start, not hold it, and say so"
         );
     }
 

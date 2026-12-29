@@ -389,18 +389,21 @@ async fn mcp_broker() {
     // A request picks one by its `X-Fuse-Mcp-Upstream` header; an entry missing
     // its `=` is skipped with a warning rather than silently mis-parsed.
     let mut named_upstreams = std::collections::BTreeMap::new();
-    for entry in std::env::var("TOKENFUSE_MCP_UPSTREAMS")
+    for (nth, entry) in std::env::var("TOKENFUSE_MCP_UPSTREAMS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|e| !e.is_empty())
+        .enumerate()
     {
         match entry.split_once('=') {
             Some((name, url)) if !name.trim().is_empty() && !url.trim().is_empty() => {
                 named_upstreams.insert(name.trim().to_string(), url.trim().to_string());
             }
+            // By its place and not by its text, which may be a URL with a key in it.
             _ => eprintln!(
-                "TOKENFUSE_MCP_UPSTREAMS: ignoring malformed entry {entry:?} (want name=url)"
+                "TOKENFUSE_MCP_UPSTREAMS: ignoring malformed entry number {} (want name=url)",
+                nth + 1
             ),
         }
     }

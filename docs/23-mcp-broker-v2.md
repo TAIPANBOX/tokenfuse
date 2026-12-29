@@ -358,7 +358,9 @@ its call by sending anything, for example the keep-alive comments of an event st
 Two more limits hold however steadily it sends: `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS`
 (4 hours) for the whole request, and `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES` (64 MiB) for
 the answer. An event stream is read up to the event that answers the request; what comes
-after it was never relayed, so a server may leave the stream open.
+after it was never relayed, so a server may leave the stream open. Progress and log events
+before it are not relayed either and do not count towards the byte cap, which there holds
+for one event.
 
 A `tools/call` that got no answer may still have run. The agent is told so:
 
@@ -368,18 +370,34 @@ A `tools/call` that got no answer may still have run. The agent is told so:
  "data": {"kind": "outcome_unknown", "may_have_run": true}}
 ```
 
-A connection that broke after the call was sent, an answer that was not whole in time and
-one over the byte cap get the same words after their own reason. A connection that was
-never made does not: nothing was sent. The error never asks for a repeat, also when the
-call was let through by a person's approval, because that approval is spent. The `tool_call` record says the call was brokered, as it always
-did; how it ended is in the broker's log.
+The same words follow the reason when a connection broke after the call was sent, an answer
+was not whole in time or was over the byte cap, a stream ended before the answer, the body
+is not an answer, or the status is 5xx or 408. A connection that was never made does not
+get them, because nothing was sent, and neither do a 3xx and the other 4xx, 429 included:
+those refuse a request before it is acted on. The error never asks for a repeat, also when
+the call was let through by a person's approval, because that approval is spent. The
+`tool_call` record says the call was brokered, as it always did; how it ended is in the
+broker's log.
 
 An upstream's URL may hold a key. The log names the upstream by its configured name, or by
 host and port. The `upstream` of a `tool_call` record is the URL without its user info, its
 query and its fragment, and no error text carries a URL.
 
-Set the limit below the time your agent's MCP client waits, or the client gives up first
-and never reads this. See CLAUDE.md invariant 187.
+What an operator should set and know:
+
+- **The client's own limit comes first.** The MCP TypeScript SDK gives up on a request after
+  60 s unless told otherwise, so its agent leaves before the broker does and never reads
+  `outcome_unknown`. For long tools raise the client's limit above the broker's.
+- **An ingress has a limit too.** A proxy between the broker and the tool server that waits
+  60 s answers 504 long before the broker's 600 s. The agent is told that the call may have
+  run; to get the answer instead, raise the proxy's limit.
+- **Keep-alive comments hold a call for up to 4 hours,** the total limit. Lower
+  `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS` if no tool of yours runs that long.
+- **A taint gateway that is slow lets calls pass when its failmode is open,** the default.
+  After 5 s the call goes on ungoverned. The broker writes a warning that says so, with
+  `effect="allowed_ungoverned"`; set `TOKENFUSE_MCP_TAINT_FAILMODE=closed` to refuse instead.
+
+See CLAUDE.md invariant 187.
 
 ## Wire error codes (broker JSON-RPC)
 

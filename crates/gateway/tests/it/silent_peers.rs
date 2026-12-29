@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -333,6 +333,107 @@ async fn an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not() {
     );
 }
 
+/// A response with a body of its own length, for the statuses and the broken documents.
+fn response(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+         connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+async fn answering(whole: String) -> String {
+    peer(vec![(Duration::ZERO, whole)], After::Close).await.0
+}
+
+/// The error of `req` through an upstream that answers `whole`, checked to have words that
+/// start with `starts`.
+async fn error_of(whole: String, req: Value, starts: &str) -> Value {
+    let up = answering(whole).await;
+    let out = ask(&broker(&up), req).await;
+    let error = out.reply["error"].clone();
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with(starts), "{starts:?}: {}", out.reply);
+    error
+}
+
+fn assert_may_have_run(error: &Value) {
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(message.ends_with(MAY_HAVE_RUN), "{error}");
+    assert_eq!(
+        error["data"],
+        json!({ "kind": "outcome_unknown", "may_have_run": true }),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not() {
+    // 504 is a proxy that stopped waiting for a tool that goes on running.
+    for status in ["500 No", "502 No", "503 No", "504 No", "408 No"] {
+        let error = error_of(response(status, ""), call(), "upstream error: ").await;
+        assert_may_have_run(&error);
+    }
+    for status in [
+        "307 No", "400 No", "401 No", "403 No", "404 No", "406 No", "429 No",
+    ] {
+        let error = error_of(response(status, ""), call(), "upstream error: ").await;
+        assert!(error.get("data").is_none(), "{status}: {error}");
+        assert!(
+            !error.to_string().contains("may have run"),
+            "{status}: {error}"
+        );
+    }
+    // Only a tool call runs a tool.
+    let listing = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" });
+    let error = error_of(response("504 No", ""), listing, "upstream error: ").await;
+    assert!(error.get("data").is_none(), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_that_ends_without_the_answer_says_the_call_may_have_run() {
+    let progress = json!({ "jsonrpc": "2.0", "method": "notifications/progress" });
+    let whole = format!("{}data: {progress}\n\n", head("text/event-stream"));
+    let error = error_of(whole, call(), "upstream event stream carried no response").await;
+    assert_may_have_run(&error);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_that_is_not_whole_json_says_the_call_may_have_run() {
+    let cut = response("200 OK", &answer()[..30]);
+    let error = error_of(cut, call(), "bad upstream json: ").await;
+    assert_may_have_run(&error);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_stream_says_before_its_answer_does_not_count_towards_the_cap() {
+    let progress = json!({ "jsonrpc": "2.0", "method": "notifications/progress" });
+    let told = format!("data: {progress}\n\n");
+    let last = format!("data: {}\n\n", answer());
+    let whole = head("text/event-stream") + &told.repeat(50) + &last;
+    let (up, _) = peer(vec![(Duration::ZERO, whole)], After::Close).await;
+    let mut st = broker(&up);
+    let largest = told.len().max(last.len());
+    st.limits.upstream_body = largest;
+    let out = ask(&st, call()).await;
+    assert_eq!(
+        out.reply["result"]["content"],
+        json!("done"),
+        "{}",
+        out.reply
+    );
+    // One event over the cap is refused, whichever it is.
+    st.limits.upstream_body = largest - 1;
+    let out = ask(&st, call()).await;
+    let what = format!("the upstream's answer is over the {}-byte cap", largest - 1);
+    assert_eq!(
+        out.reply["error"],
+        unknown_outcome(&what),
+        "{}",
+        out.reply
+    );
+}
+
 /// A key as it may stand in an upstream's URL.
 const MARK: &str = "MARKED-SECRET";
 
@@ -449,17 +550,69 @@ async fn an_approved_call_that_got_no_answer_is_not_told_to_repeat() {
 
 // --- the taint gateway ---
 
+/// Everything the code under test logs on this thread while the guard lives.
+#[derive(Clone, Default)]
+struct Logged(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logged {
+    fn here(&self) -> tracing::subscriber::DefaultGuard {
+        let sink = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || sink.clone())
+                .with_ansi(false)
+                .finish(),
+        )
+    }
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+/// The records of `kind` in an events file.
+fn on_bus(path: &std::path::Path, kind: &str) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["type"] == kind)
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_silent_taint_gateway_leaves_the_call_to_the_failmode() {
+    let dir = std::env::temp_dir().join(format!("tf-silent-gate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     for failclosed in [false, true] {
         let (gateway, asked) = silent().await;
         let (up, hits) = talking().await;
         let mut st = broker(&up);
-        st.taint_gateway = Some(gateway);
+        // Its URL may hold a key as well.
+        let user = format!("u:{MARK}");
+        st.taint_gateway = Some(gateway.replace("http://", &format!("http://{user}@")));
         st.taint_failclosed = failclosed;
-        let out = ask(&st, call()).await;
+        let events = dir.join(format!("{failclosed}.ndjson"));
+        let _ = std::fs::remove_file(&events);
+        let exporter = tokenfuse_core::agent_event::Exporter::open(events.to_str().unwrap());
+        st.events = Arc::new(exporter.unwrap());
+        let mut ctx = caller();
+        ctx.event_agent_id = ctx.agent_id.clone();
+        let log = Logged::default();
+        let guard = log.here();
+        let out = within("the broker's answer", process_call(&st, call(), &ctx)).await;
+        drop(guard);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        if failclosed {
+        let effect = if failclosed {
             assert_eq!(
                 out.reply["error"]["message"],
                 json!("blocked: the taint gate did not answer in time"),
@@ -467,6 +620,7 @@ async fn a_silent_taint_gateway_leaves_the_call_to_the_failmode() {
                 out.reply
             );
             assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing was forwarded");
+            "denied_unasked"
         } else {
             assert_eq!(
                 out.reply["result"]["content"],
@@ -474,7 +628,31 @@ async fn a_silent_taint_gateway_leaves_the_call_to_the_failmode() {
                 "{}",
                 out.reply
             );
-        }
+            let calls = on_bus(&events, "tool_call");
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert_eq!(calls[0]["data"]["decision"], json!("allowed-ungoverned"));
+            "allowed_ungoverned"
+        };
+        let failed = on_bus(&events, "dependency_failed");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0]["data"]["effect"], json!(effect));
+        assert_eq!(
+            failed[0]["data"]["detail"],
+            json!(format!(
+                "mcp broker: the taint gate at {gateway}/v1/fuse/check-tool-call did not answer \
+                 in time"
+            ))
+        );
+        // The bus is off by default; the log is not.
+        let text = log.text();
+        let said = text
+            .lines()
+            .find(|l| l.contains("the taint gate did not answer in time"));
+        assert!(
+            said.is_some_and(|l| l.contains("WARN") && l.contains(effect)),
+            "{text}"
+        );
+        assert!(!text.contains(MARK), "{text}");
     }
 }
 
@@ -485,8 +663,22 @@ async fn an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run() {
     let mut st = broker(&up);
     st.upstream_labels =
         upstream_labels_from(Some("default=web"), &up, &BTreeMap::new()).expect("a usable spec");
-    st.taint_gateway = Some(gateway);
-    let out = ask(&st, call()).await;
+    let user = format!("u:{MARK}");
+    st.taint_gateway = Some(gateway.replace("http://", &format!("http://{user}@")));
+    let events = std::env::temp_dir().join(format!("tf-silent-label-{}", std::process::id()));
+    let _ = std::fs::remove_file(&events);
+    let exporter = tokenfuse_core::agent_event::Exporter::open(events.to_str().unwrap());
+    st.events = Arc::new(exporter.unwrap());
+    let mut ctx = caller();
+    ctx.event_agent_id = ctx.agent_id.clone();
+    let out = within("the broker's answer", process_call(&st, call(), &ctx)).await;
+    let failed = on_bus(&events, "dependency_failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    let detail = failed[0]["data"]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.starts_with(&format!("mcp broker: the label gateway at {gateway}/")),
+        "{detail}"
+    );
     assert_eq!(hits.load(Ordering::SeqCst), 1);
     assert!(out.reply.get("result").is_none(), "{}", out.reply);
     assert_eq!(
@@ -561,8 +753,8 @@ async fn a_name_that_never_resolves_ends_a_poll_at_its_limit() {
     )
     .await;
     assert!(
-        matches!(fetched, Ok(Err(_))),
-        "the poll must fail rather than wait: {fetched:?}"
+        matches!(&fetched, Ok(Err(why)) if why.ends_with("no answer within 5s")),
+        "the poll must fail rather than wait, and say why: {fetched:?}"
     );
     let took = began.elapsed();
     assert!(took < FETCH_LIMIT + Duration::from_secs(1), "{took:?}");

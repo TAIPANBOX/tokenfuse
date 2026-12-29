@@ -4644,22 +4644,22 @@ run_case "silent peer: an upstream that drips is never cut" fail \
 
 run_case "silent peer: an answer of any size is held" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if body.len() + piece.len() > limits.upstream_body {", "if false && body.len() + piece.len() > limits.upstream_body {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if body.len() + part.len() > limits.upstream_body {", "if false && body.len() + part.len() > limits.upstream_body {")')" \
 	"an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not ... FAILED"
 
 run_case "silent peer: an answer at the byte cap is refused" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if body.len() + piece.len() > limits.upstream_body {", "if body.len() + piece.len() >= limits.upstream_body {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if body.len() + part.len() > limits.upstream_body {", "if body.len() + part.len() >= limits.upstream_body {")')" \
 	"an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not ... FAILED"
 
 run_case "silent peer: a stream left open holds the answer it has given" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_that_is_here_is_the_answer_though_its_stream_stays_open" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if upstream_reply(content_type, &body[event], id).is_ok() {", "if false && upstream_reply(content_type, &body[event], id).is_ok() {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if upstream_reply(content_type, &body, id).is_ok() {", "if false && upstream_reply(content_type, &body, id).is_ok() {")')" \
 	"an_answer_that_is_here_is_the_answer_though_its_stream_stays_open ... FAILED"
 
 run_case "silent peer: a stream is left at an event that is not the answer" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_that_is_here_is_the_answer_though_its_stream_stays_open" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if upstream_reply(content_type, &body[event], id).is_ok() {", "if true || upstream_reply(content_type, &body[event], id).is_ok() {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if upstream_reply(content_type, &body, id).is_ok() {", "if true || upstream_reply(content_type, &body, id).is_ok() {")')" \
 	"an_answer_that_is_here_is_the_answer_though_its_stream_stays_open ... FAILED"
 
 run_case "silent peer: a line that ends in two bytes ends an event" fail \
@@ -4699,7 +4699,7 @@ run_case "silent peer: the agent reads the URL a send failed on" fail \
 
 run_case "silent peer: the agent reads the URL that answered an error" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::no_failure_shows_the_key_in_an_upstreams_url" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "-32000, &format!(\x22upstream error: {}\x22, e.without_url()));", "-32000, &format!(\x22upstream error: {e}\x22));")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let refused = format!(\x22upstream error: {}\x22, e.without_url());", "let refused = format!(\x22upstream error: {e}\x22);")')" \
 	"no_failure_shows_the_key_in_an_upstreams_url ... FAILED"
 
 run_case "silent peer: the record holds the upstream's whole URL" fail \
@@ -4821,6 +4821,66 @@ run_case "silent peer: the operator's limits never reach the broker" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact security_switches_startup::the_upstream_timeout_an_operator_sets_ends_a_silent_call" \
 	"$(py 'edit("crates/gateway/src/main.rs", "let limits = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();", "let _ = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();\n    let limits = tokenfuse_gateway::mcpbroker::Limits::default();")')" \
 	"the_upstream_timeout_an_operator_sets_ends_a_silent_call ... FAILED"
+
+run_case "silent peer: a proxy's 504 is said to have run nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "status.is_server_error() || status", "false && status.is_server_error() || status")')" \
+	"a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not ... FAILED"
+
+run_case "silent peer: a 408 is said to have run nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "status.is_server_error() || status ==", "status.is_server_error() || false && status ==")')" \
+	"a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not ... FAILED"
+
+run_case "silent peer: a refused call is said to have run" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    status.is_server_error() || status ==", "    status.is_client_error() || status.is_server_error() || status ==")')" \
+	"a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not ... FAILED"
+
+run_case "silent peer: a stream that ended with no answer is said to have run nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_stream_that_ends_without_the_answer_says_the_call_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            let lost = Lost::Broken(what);\n            log_lost", "            if content_type.contains(\x22event-stream\x22) {\n                return rpc_error(&id, -32000, &what);\n            }\n            let lost = Lost::Broken(what);\n            log_lost")')" \
+	"a_stream_that_ends_without_the_answer_says_the_call_may_have_run ... FAILED"
+
+run_case "silent peer: a broken document is said to have run nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_that_is_not_whole_json_says_the_call_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            let lost = Lost::Broken(what);\n            log_lost", "            if !content_type.contains(\x22event-stream\x22) {\n                return rpc_error(&id, -32000, &what);\n            }\n            let lost = Lost::Broken(what);\n            log_lost")')" \
+	"an_answer_that_is_not_whole_json_says_the_call_may_have_run ... FAILED"
+
+run_case "silent peer: what a stream said before its answer is held" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::what_a_stream_says_before_its_answer_does_not_count_towards_the_cap" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            body.clear();\n            rest = after;", "            rest = after;")')" \
+	"what_a_stream_says_before_its_answer_does_not_count_towards_the_cap ... FAILED"
+
+run_case "silent peer: one event of any size is held" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::what_a_stream_says_before_its_answer_does_not_count_towards_the_cap" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if body.len() + part.len() > limits.upstream_body {", "if events.is_none() && body.len() + part.len() > limits.upstream_body {")')" \
+	"what_a_stream_says_before_its_answer_does_not_count_towards_the_cap ... FAILED"
+
+run_case "silent peer: a call let through by a silent taint gate is not in the log" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_silent_taint_gateway_leaves_the_call_to_the_failmode" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    tracing::warn!(\n        effect = effect.as_wire_str(),", "    tracing::debug!(\n        effect = effect.as_wire_str(),")')" \
+	"a_silent_taint_gateway_leaves_the_call_to_the_failmode ... FAILED"
+
+run_case "silent peer: the record of a silent taint gate holds its URL" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_silent_taint_gateway_leaves_the_call_to_the_failmode" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            crate::peer::shown_url(url)\n        ),\n    );\n    if st.taint_failclosed", "            url\n        ),\n    );\n    if st.taint_failclosed")')" \
+	"a_silent_taint_gateway_leaves_the_call_to_the_failmode ... FAILED"
+
+run_case "silent peer: the record of a silent label gateway holds its URL" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                    crate::peer::shown_url(&url)\n                ),", "                    url\n                ),")')" \
+	"an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run ... FAILED"
+
+run_case "silent peer: a feed that hit its limit does not say so" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_name_that_never_resolves_ends_a_poll_at_its_limit" \
+	"$(py 'edit("crates/gateway/src/peer.rs", "if e.is_timeout() {", "if false && e.is_timeout() {")')" \
+	"a_name_that_never_resolves_ends_a_poll_at_its_limit ... FAILED"
+
+run_case "silent peer: a malformed upstream entry is printed whole" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact security_switches_startup::a_key_in_an_upstreams_url_reaches_no_log_answer_or_record" \
+	"$(py 'edit("crates/gateway/src/main.rs", "malformed entry number {} (want name=url)\x22,\n                nth + 1", "malformed entry number {} {entry} (want name=url)\x22,\n                nth + 1")')" \
+	"a_key_in_an_upstreams_url_reaches_no_log_answer_or_record ... FAILED"
 
 # --- CLAUDE.md is an index, and the text of a rule is in its own file ----------
 #

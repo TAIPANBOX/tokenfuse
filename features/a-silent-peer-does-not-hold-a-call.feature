@@ -21,6 +21,15 @@ Feature: A peer that says nothing does not hold a call
     When the agent is answered
     Then only the first says that it may have run
 
+  # @test:a_status_that_may_hide_a_run_says_so_and_a_refusal_does_not
+  # @test:a_stream_that_ends_without_the_answer_says_the_call_may_have_run
+  # @test:an_answer_that_is_not_whole_json_says_the_call_may_have_run
+  Scenario: Something comes back that is not an answer
+    Given a proxy that answers 504 for a tool still running, a stream that ends early, or a broken document
+    When the agent is answered
+    Then it is told that the call may have run
+    And a call the server refused before acting on it is not said to have run
+
   # @test:an_approved_call_that_got_no_answer_is_not_told_to_repeat
   Scenario: An approval that is spent is not a reason to repeat
     Given a person approved a held call and its repeat reached a silent tool server
@@ -33,6 +42,13 @@ Feature: A peer that says nothing does not hold a call
     Given a tool server that keeps sending for longer than the limit, or leaves its stream open after the answer
     When its answer has come
     Then the agent gets the answer
+
+  # @test:what_a_stream_says_before_its_answer_does_not_count_towards_the_cap
+  Scenario: A long tool that reports its progress is not cut for it
+    Given a tool server whose progress reports together are larger than the byte cap
+    When its answer has come
+    Then the agent gets the answer
+    And a single report or answer over the cap is still refused
 
   # @test:a_name_that_never_resolves_ends_the_call_at_the_connect_limit
   # @test:a_name_that_never_resolves_ends_a_poll_at_its_limit
@@ -64,6 +80,7 @@ Feature: A peer that says nothing does not hold a call
     Given a taint gateway that takes the question and does not answer
     When the time for its answer has passed
     Then a call is let through or refused by the failmode the operator chose
+    And the log and the record say which
     And an answer withheld for its label says that the call has run
 
   # @test:an_unreadable_upstream_limit_stops_the_broker_before_it_serves
