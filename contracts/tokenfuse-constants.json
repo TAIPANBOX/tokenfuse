@@ -17443,6 +17443,22 @@
     "ultrafast+resident"
   ],
   "regenerate_with": "./scripts/constants.sh --write",
+  "run_cost": {
+    "command": "tokenfuse run-cost --traces <dir-or-glob> --run <id> --json",
+    "components": [
+      "input",
+      "cache_read",
+      "cache_write_5m",
+      "cache_write_1h",
+      "input_cache_unknown",
+      "output",
+      "unmetered",
+      "guardrail"
+    ],
+    "estimate": "tool_results_estimate",
+    "schema": "taipanbox.dev/tokenfuse-run-cost/v1",
+    "schema_version": 1
+  },
   "schema": "taipanbox.dev/tokenfuse-constants/v1",
   "schema_version": 1,
   "source_repo": "TAIPANBOX/tokenfuse",

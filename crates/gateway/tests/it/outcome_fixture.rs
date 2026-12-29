@@ -49,7 +49,7 @@ fn file(name: &str) -> PathBuf {
     path
 }
 
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tf-outcome-fixture-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -58,7 +58,14 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// An admitted call that settled on counted tokens: run, step, seconds after
 /// [`START`], model, microdollars, outcome label.
-fn row(run: &str, step: u32, second: i64, model: &str, cost: i64, label: &str) -> CallRecord {
+pub(crate) fn row(
+    run: &str,
+    step: u32,
+    second: i64,
+    model: &str,
+    cost: i64,
+    label: &str,
+) -> CallRecord {
     CallRecord {
         ts_millis: START + second * 1_000,
         run_id: run.into(),
@@ -172,9 +179,9 @@ fn records() -> Vec<CallRecord> {
 }
 
 /// Write `records` through the gateway's sink and return the one segment.
-fn segment(dir: &Path) -> PathBuf {
+pub(crate) fn segment(dir: &Path, records: Vec<CallRecord>) -> PathBuf {
     let sink = ParquetSink::new(dir, 1_000).unwrap();
-    for r in records() {
+    for r in records {
         sink.record(r);
     }
     sink.flush();
@@ -188,7 +195,7 @@ fn segment(dir: &Path) -> PathBuf {
 
 /// Every row of a parquet file, in file order, every column by name. NULL is
 /// JSON null.
-fn parquet_rows(path: &Path) -> Vec<Map<String, Value>> {
+pub(crate) fn parquet_rows(path: &Path) -> Vec<Map<String, Value>> {
     let file = std::fs::File::open(path).unwrap();
     let reader = ParquetRecordBatchReaderBuilder::try_new(file)
         .expect("a parquet file")
@@ -224,7 +231,7 @@ fn parquet_rows(path: &Path) -> Vec<Map<String, Value>> {
 }
 
 /// The real binary over `traces`, with nothing from the environment in it.
-fn tokenfuse(args: &[&str]) -> String {
+pub(crate) fn tokenfuse(args: &[&str]) -> String {
     let done = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
         .args(args)
         .env_remove("TOKENFUSE_PRICE_BOOK")
@@ -323,7 +330,7 @@ fn the_ndjson_holds_the_rows_of_the_parquet_file() {
 fn the_published_parquet_holds_the_rows_this_file_describes() {
     let published = parquet_rows(&file("calls.parquet"));
     let dir = scratch("rows");
-    let written = parquet_rows(&segment(&dir));
+    let written = parquet_rows(&segment(&dir, records()));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(published.len(), written.len(), "rows in calls.parquet");
     for (i, (have, want)) in published.iter().zip(&written).enumerate() {
@@ -431,7 +438,7 @@ fn regenerate_the_published_outcome_fixture() {
     std::fs::create_dir_all(&dir).unwrap();
     let traces = scratch("regenerate");
     let parquet = dir.join("calls.parquet");
-    std::fs::copy(segment(&traces), &parquet).unwrap();
+    std::fs::copy(segment(&traces, records()), &parquet).unwrap();
     let _ = std::fs::remove_dir_all(&traces);
     let ndjson: String = parquet_rows(&parquet)
         .into_iter()

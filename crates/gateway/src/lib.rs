@@ -63,6 +63,7 @@ pub mod resourcemeta;
 pub mod retainedjournal;
 pub mod revocations;
 pub mod router;
+pub mod runcostcli;
 pub mod runowners;
 pub mod savingscli;
 pub mod seedgate;

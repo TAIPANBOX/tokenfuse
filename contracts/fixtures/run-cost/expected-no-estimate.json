@@ -1,0 +1,280 @@
+{
+  "schema": "taipanbox.dev/tokenfuse-run-cost/v1",
+  "schema_version": 1,
+  "run_id": "run-no-estimate",
+  "cost_microusd": 8100,
+  "cost_usd": "0.008100",
+  "calls": 3,
+  "sent_calls": 3,
+  "cache_hits": 0,
+  "blocked_calls": 0,
+  "other_calls": 0,
+  "guardrail_charges": 0,
+  "fallback_priced_calls": 0,
+  "price_row_missing_calls": 0,
+  "models": [
+    "claude-haiku-4-5"
+  ],
+  "components": {
+    "input": {
+      "cost_microusd": 3600,
+      "cost_usd": "0.003600",
+      "tokens": 3600
+    },
+    "cache_read": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": 0
+    },
+    "cache_write_5m": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": 0
+    },
+    "cache_write_1h": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": 0
+    },
+    "input_cache_unknown": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": 0
+    },
+    "output": {
+      "cost_microusd": 4500,
+      "cost_usd": "0.004500",
+      "tokens": 900
+    },
+    "unmetered": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": null
+    },
+    "guardrail": {
+      "cost_microusd": 0,
+      "cost_usd": "0.000000",
+      "tokens": null
+    }
+  },
+  "tool_results_estimate": {
+    "cost_microusd_est": null,
+    "cost_usd_est": null,
+    "tokens_est": null,
+    "new_tokens_est": null,
+    "resent_tokens_est": null,
+    "results": null,
+    "sent_calls": 3,
+    "measured_calls": 0,
+    "priced_calls": 0
+  },
+  "steps": [
+    {
+      "step": 1,
+      "cost_microusd": 2700,
+      "cost_usd": "0.002700",
+      "calls": 1,
+      "sent_calls": 1,
+      "cache_hits": 0,
+      "blocked_calls": 0,
+      "other_calls": 0,
+      "guardrail_charges": 0,
+      "fallback_priced_calls": 0,
+      "price_row_missing_calls": 0,
+      "models": [
+        "claude-haiku-4-5"
+      ],
+      "components": {
+        "input": {
+          "cost_microusd": 1200,
+          "cost_usd": "0.001200",
+          "tokens": 1200
+        },
+        "cache_read": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_5m": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_1h": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "input_cache_unknown": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "output": {
+          "cost_microusd": 1500,
+          "cost_usd": "0.001500",
+          "tokens": 300
+        },
+        "unmetered": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        },
+        "guardrail": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        }
+      },
+      "tool_results_estimate": {
+        "cost_microusd_est": null,
+        "cost_usd_est": null,
+        "tokens_est": null,
+        "new_tokens_est": null,
+        "resent_tokens_est": null,
+        "results": null,
+        "sent_calls": 1,
+        "measured_calls": 0,
+        "priced_calls": 0
+      }
+    },
+    {
+      "step": 2,
+      "cost_microusd": 2700,
+      "cost_usd": "0.002700",
+      "calls": 1,
+      "sent_calls": 1,
+      "cache_hits": 0,
+      "blocked_calls": 0,
+      "other_calls": 0,
+      "guardrail_charges": 0,
+      "fallback_priced_calls": 0,
+      "price_row_missing_calls": 0,
+      "models": [
+        "claude-haiku-4-5"
+      ],
+      "components": {
+        "input": {
+          "cost_microusd": 1200,
+          "cost_usd": "0.001200",
+          "tokens": 1200
+        },
+        "cache_read": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_5m": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_1h": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "input_cache_unknown": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "output": {
+          "cost_microusd": 1500,
+          "cost_usd": "0.001500",
+          "tokens": 300
+        },
+        "unmetered": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        },
+        "guardrail": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        }
+      },
+      "tool_results_estimate": {
+        "cost_microusd_est": null,
+        "cost_usd_est": null,
+        "tokens_est": null,
+        "new_tokens_est": null,
+        "resent_tokens_est": null,
+        "results": null,
+        "sent_calls": 1,
+        "measured_calls": 0,
+        "priced_calls": 0
+      }
+    },
+    {
+      "step": 3,
+      "cost_microusd": 2700,
+      "cost_usd": "0.002700",
+      "calls": 1,
+      "sent_calls": 1,
+      "cache_hits": 0,
+      "blocked_calls": 0,
+      "other_calls": 0,
+      "guardrail_charges": 0,
+      "fallback_priced_calls": 0,
+      "price_row_missing_calls": 0,
+      "models": [
+        "claude-haiku-4-5"
+      ],
+      "components": {
+        "input": {
+          "cost_microusd": 1200,
+          "cost_usd": "0.001200",
+          "tokens": 1200
+        },
+        "cache_read": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_5m": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "cache_write_1h": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "input_cache_unknown": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": 0
+        },
+        "output": {
+          "cost_microusd": 1500,
+          "cost_usd": "0.001500",
+          "tokens": 300
+        },
+        "unmetered": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        },
+        "guardrail": {
+          "cost_microusd": 0,
+          "cost_usd": "0.000000",
+          "tokens": null
+        }
+      },
+      "tool_results_estimate": {
+        "cost_microusd_est": null,
+        "cost_usd_est": null,
+        "tokens_est": null,
+        "new_tokens_est": null,
+        "resent_tokens_est": null,
+        "results": null,
+        "sent_calls": 1,
+        "measured_calls": 0,
+        "priced_calls": 0
+      }
+    }
+  ]
+}

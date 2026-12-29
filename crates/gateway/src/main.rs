@@ -287,6 +287,19 @@ async fn main() {
                 std::process::exit(1);
             }
         }
+        // `tokenfuse run-cost --traces <dir-or-glob> --run <id> [--json]`: what
+        // one run cost by component and by step (invariant 182, docs/run-cost.md).
+        Some("run-cost") => {
+            let rest: Vec<String> = args.collect();
+            let done = match tokenfuse_gateway::runcostcli::parse_args(&rest) {
+                Ok(rargs) => tokenfuse_gateway::runcostcli::run(&rargs).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = done {
+                eprintln!("run-cost error: {e}");
+                std::process::exit(1);
+            }
+        }
         // `tokenfuse constants` prints the stack constants this repository
         // publishes (`contracts/tokenfuse-constants.json`), built from the live
         // Rust definitions rather than from that file. It is what
@@ -353,6 +366,7 @@ fn print_help() {
          \x20 focus-export  export the Parquet trace as a FOCUS 1.2 CSV (FOCUS 1.5: --spec 1.5 --billing-account-id <id>)\n\
          \x20 firewall      report what the agent firewall did over a run\n\
          \x20 outcomes      unit economics per X-Fuse-Outcome tag\n\
+         \x20 run-cost      what one run cost, by component and by step\n\
          \x20 constants     print the published stack constants\n\
          \x20 mcp-broker    run the MCP credential-broker proxy\n\
          \n\
