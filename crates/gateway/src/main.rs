@@ -1831,7 +1831,11 @@ async fn serve() {
     if let Ok(endpoint) = std::env::var("TOKENFUSE_OTLP_ENDPOINT") {
         if !endpoint.is_empty() {
             tracing::info!(%endpoint, "exporting OTLP spans");
-            let otel = Arc::new(tokenfuse_gateway::otel::OtelSink::new(&endpoint));
+            // process-local: the MCP broker writes no call row, so it has no
+            // span to name.
+            let semconv = tokenfuse_gateway::defaults::otlp_semconv_from_env();
+            tracing::info!(semconv = semconv.word(), "OTLP span names");
+            let otel = Arc::new(tokenfuse_gateway::otel::OtelSink::new(&endpoint, semconv));
             sink = Arc::new(TeeSink {
                 first: sink,
                 second: otel,

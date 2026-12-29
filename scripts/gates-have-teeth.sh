@@ -2743,6 +2743,32 @@ run_case "tool-results: an encrypted payload measured as text" fail \
 	"$(py 'edit("crates/core/src/injection.rs", "&& !k.starts_with(\"encrypted_\")", "")')" \
 	"a_server_side_result_is_measured_by_its_readable_text_and_is_never_new ... FAILED"
 
+# --- invariant 181: the GenAI names of the OTLP span --------------------------
+run_case "otel: an old name gone under transition" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact otel::tests::the_transition_span_keeps_every_old_attribute_and_adds_the_agent" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "system.filter(|_| !latest)", "system.filter(|_| latest)")')" \
+	"the_transition_span_keeps_every_old_attribute_and_adds_the_agent ... FAILED"
+
+run_case "otel: the agent written on a row refused for identity" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact otel::tests::a_row_refused_for_identity_names_the_key_and_never_the_agent" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "if refused_identity {", "if refused_identity && rec.key_id == \"-\" {")')" \
+	"a_row_refused_for_identity_names_the_key_and_never_the_agent ... FAILED"
+
+run_case "otel: a free-text agent header written as the agent" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact otel::tests::the_span_carries_no_text_of_the_callers_it_did_not_carry_before" \
+	"$(py 'edit("crates/gateway/src/otel.rs", "tokenfuse_core::agent_event::is_canonical_agent_id(&rec.agent_id)", "!rec.agent_id.is_empty()")')" \
+	"the_span_carries_no_text_of_the_callers_it_did_not_carry_before ... FAILED"
+
+run_case "otel: the current input tokens leave the cache out" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact otel::tests::the_latest_span_counts_cache_inside_the_input" \
+	"$(py 'edit("crates/gateway/src/otel.rs", ".saturating_add(rec.cache_read_tokens.unwrap_or(0))", ".saturating_add(0)")')" \
+	"the_latest_span_counts_cache_inside_the_input ... FAILED"
+
+run_case "otel: serve never reading the names variable" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact otlp_span_names::the_binary_writes_the_names_the_variable_chose" \
+	"$(py 'edit("crates/gateway/src/main.rs", "let semconv = tokenfuse_gateway::defaults::otlp_semconv_from_env();", "let semconv = tokenfuse_gateway::defaults::OtlpSemconv::Transition;")')" \
+	"the_binary_writes_the_names_the_variable_chose ... FAILED"
+
 # --- invariant 110: IBANs, and decimals are not cards -------------------------
 run_case "pii-iban: the checksum skipped" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_wrong_checksum_length_or_country_is_not_an_iban" \

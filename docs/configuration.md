@@ -103,6 +103,7 @@ Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v
 | Env var | Default | Meaning |
 |---|---|---|
 | `TOKENFUSE_OTLP_ENDPOINT` | unset or empty ⇒ no OTel export | The OTLP endpoint the gateway sends its telemetry to, alongside the Parquet traces. |
+| `TOKENFUSE_OTLP_SEMCONV` | `transition` (default) · `latest` | Which OpenTelemetry GenAI names each span is written in ([otel.md](otel.md)). `transition` keeps every attribute an earlier release wrote and adds the current ones; `latest` writes the current names and meanings only, so `gen_ai.usage.input_tokens` then counts the cache inside it. An unrecognised value is treated as `transition`, with a warning. |
 | `TOKENFUSE_KEY_RPS` | unset (off) | Calls per second each caller (client key, agent token, or all unauthenticated callers together) may make on the LLM doors; over it the call is refused `429` with `Retry-After`, before anything is reserved. A value that is not a positive number stops the gateway at start. |
 | `TOKENFUSE_KEY_BURST` | the rate, at least 1 | The most calls a caller's bucket holds at once; needs `TOKENFUSE_KEY_RPS`. |
 | `TOKENFUSE_KEY_CONCURRENCY` | unset (off) | Calls in flight per caller, counted until the answer, streamed or not, has gone out; over it the call is refused `429`. |

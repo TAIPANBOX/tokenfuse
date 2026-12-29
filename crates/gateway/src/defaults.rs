@@ -643,6 +643,52 @@ pub fn tool_result_tokens_mode_from_env() -> ToolResultTokensMode {
     tool_result_tokens_mode_from(std::env::var(TOOL_RESULT_TOKENS_ENV).ok().as_deref())
 }
 
+/// Which GenAI names the OTLP span is written in
+/// (`TOKENFUSE_OTLP_SEMCONV`: `transition | latest`), invariant 181.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OtlpSemconv {
+    /// Every attribute an older reader knows stays as it was, and the current
+    /// names are written beside them.
+    #[default]
+    Transition,
+    /// The current names and meanings only.
+    Latest,
+}
+
+impl OtlpSemconv {
+    /// The word `tokenfuse.semconv` carries on every span.
+    pub fn word(self) -> &'static str {
+        match self {
+            OtlpSemconv::Transition => "transition",
+            OtlpSemconv::Latest => "latest",
+        }
+    }
+}
+
+/// The variable [`otlp_semconv_from_env`] reads.
+pub const OTLP_SEMCONV_ENV: &str = "TOKENFUSE_OTLP_SEMCONV";
+
+/// `transition` when unset, and for a value nobody wrote (said in a warning):
+/// the reading that takes nothing away from a collector.
+pub fn otlp_semconv_from(value: Option<&str>) -> OtlpSemconv {
+    match value.map(str::trim) {
+        Some("latest") => OtlpSemconv::Latest,
+        None | Some("") | Some("transition") => OtlpSemconv::Transition,
+        Some(other) => {
+            tracing::warn!(
+                value = %other,
+                "TOKENFUSE_OTLP_SEMCONV must be transition or latest; treating this value as transition"
+            );
+            OtlpSemconv::Transition
+        }
+    }
+}
+
+/// [`otlp_semconv_from`] against the process environment.
+pub fn otlp_semconv_from_env() -> OtlpSemconv {
+    otlp_semconv_from(std::env::var(OTLP_SEMCONV_ENV).ok().as_deref())
+}
+
 /// Semantic cache mode (`TOKENFUSE_CACHE`): `off | shadow | on`.
 ///
 /// **Unset is `off`**, since invariant 63. It used to be `shadow`, which put
@@ -1573,6 +1619,33 @@ mod tests {
                 panic!("{set:?} was read as {refused:?}");
             };
             assert!(why.contains(SILENCE) && why.contains(TOTAL), "{why}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod otlp_semconv_tests {
+    use super::*;
+
+    /// Unset, empty, blank and a mistyped word all keep every old name; only
+    /// the word `latest` moves to the current ones (invariant 181).
+    #[test]
+    fn only_the_word_latest_changes_the_span_names() {
+        for unchanged in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("transition"),
+            Some("lattest"),
+        ] {
+            assert_eq!(
+                otlp_semconv_from(unchanged),
+                OtlpSemconv::Transition,
+                "{unchanged:?}"
+            );
+        }
+        for latest in [Some("latest"), Some(" latest ")] {
+            assert_eq!(otlp_semconv_from(latest), OtlpSemconv::Latest, "{latest:?}");
         }
     }
 }

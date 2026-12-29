@@ -68,7 +68,7 @@ Status: frozen at 1.0.0 (2026-09-14): the surface below is the promise of this m
 - `--openapi`
 - held in: `crates/gateway/src/main.rs`, `crates/cloud/src/main.rs`
 
-### env (83)
+### env (84)
 
 - `TOKENFUSE_ADDR`
 - `TOKENFUSE_ADMIN_KEYS`
@@ -119,6 +119,7 @@ Status: frozen at 1.0.0 (2026-09-14): the surface below is the promise of this m
 - `TOKENFUSE_MCP_UPSTREAMS`
 - `TOKENFUSE_MODE`
 - `TOKENFUSE_OTLP_ENDPOINT`
+- `TOKENFUSE_OTLP_SEMCONV`
 - `TOKENFUSE_REQUIRE_RUN_ID`
 - `TOKENFUSE_ROUTER`
 - `TOKENFUSE_ROUTER_RULES`
@@ -349,6 +350,7 @@ Status: frozen at 1.0.0 (2026-09-14): the surface below is the promise of this m
 - Amazon Bedrock Guardrails on the Converse door (TOKENFUSE_CONVERSE_GUARDRAIL, TOKENFUSE_CONVERSE_GUARD_CONTENT, TOKENFUSE_CONVERSE_GUARDRAIL_STREAM_MODE, TOKENFUSE_CONVERSE_GUARDRAIL_POLICIES, TOKENFUSE_CONVERSE_GUARDRAIL_TRACE, the trace decisions guardrail and guardrail_estimated, contracts/tokenfuse-constants.json#price_book.guardrail): the operator's guardrail on every call, its charge reserved and settled as its own cost row (invariant 169); new in this release, so the shape may still move
 - whose identity a Converse call carries to AWS (TOKENFUSE_CONVERSE_SESSION_IDENTITY=shared|agent|run, TOKENFUSE_CONVERSE_REQUEST_METADATA=on, the requestMetadata agent, run, step and team keys, the STS RoleSessionName and SourceIdentity of a run session): the operator's choice of a session per agent or per run, and requestMetadata written by the gateway alone (invariant 170); new in this release, so the shape may still move
 - the tool-result estimate and the price mode of a row (TOKENFUSE_TOOL_RESULT_TOKENS, the tool_result_tokens_est, tool_result_new_tokens_est, tool_result_count and price_mode trace columns, the x_step, x_cost_only, x_price_mode, x_tool_result_tokens_est, x_tool_result_new_tokens_est and x_tool_result_count FOCUS columns, appended after x_reasoning_basis): an estimate from characters, recorded only when asked (invariant 176), and the price mode a row was priced in (invariant 177); new in this release, so the shape may still move
+- the GenAI names of an OTLP span (TOKENFUSE_OTLP_SEMCONV=transition|latest): under transition, the default for this major, every attribute an earlier release wrote is unchanged and the current names are added beside them, and under latest the span is written in the current names and meanings (invariant 181); the OpenTelemetry GenAI conventions are in Development, so the attribute names added here may still move
 
 ## Support
 
