@@ -11,6 +11,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::defaults::OtlpSemconv;
 use crate::sink::{CallRecord, EventSink};
 
 pub struct OtelSink {
@@ -18,10 +19,11 @@ pub struct OtelSink {
     /// Full traces URL, e.g. `http://localhost:4318/v1/traces`.
     url: String,
     service: String,
+    semconv: OtlpSemconv,
 }
 
 impl OtelSink {
-    pub fn new(endpoint: &str) -> Self {
+    pub fn new(endpoint: &str, semconv: OtlpSemconv) -> Self {
         let base = endpoint.trim_end_matches('/');
         let url = if base.ends_with("/v1/traces") {
             base.to_string()
@@ -32,6 +34,7 @@ impl OtelSink {
             client: crate::tls::client(),
             url,
             service: "tokenfuse".to_string(),
+            semconv,
         }
     }
 }
@@ -99,7 +102,8 @@ fn hash64(parts: &[&str]) -> u64 {
 }
 
 /// Build the OTLP/JSON payload for a single call. Pure - unit-tested.
-pub fn otlp_json(rec: &CallRecord, service: &str) -> serde_json::Value {
+pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde_json::Value {
+    let _ = semconv;
     // A run maps to one trace; each step is a span within it.
     let trace_id = format!(
         "{:016x}{:016x}",
@@ -165,7 +169,7 @@ pub fn otlp_json(rec: &CallRecord, service: &str) -> serde_json::Value {
 
 impl EventSink for OtelSink {
     fn record(&self, rec: CallRecord) {
-        let payload = otlp_json(&rec, &self.service).to_string();
+        let payload = otlp_json(&rec, &self.service, self.semconv).to_string();
         let client = self.client.clone();
         let url = self.url.clone();
         // Best-effort, fire-and-forget; never blocks the request path.
@@ -228,22 +232,22 @@ mod tests {
     #[test]
     fn endpoint_normalization() {
         assert_eq!(
-            OtelSink::new("http://h:4318").url,
+            OtelSink::new("http://h:4318", OtlpSemconv::Transition).url,
             "http://h:4318/v1/traces"
         );
         assert_eq!(
-            OtelSink::new("http://h:4318/").url,
+            OtelSink::new("http://h:4318/", OtlpSemconv::Transition).url,
             "http://h:4318/v1/traces"
         );
         assert_eq!(
-            OtelSink::new("http://h:4318/v1/traces").url,
+            OtelSink::new("http://h:4318/v1/traces", OtlpSemconv::Transition).url,
             "http://h:4318/v1/traces"
         );
     }
 
     #[test]
     fn otlp_payload_shape() {
-        let v = otlp_json(&rec(), "tokenfuse");
+        let v = otlp_json(&rec(), "tokenfuse", OtlpSemconv::Transition);
         let span = &v["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         assert_eq!(span["name"], "llm.call");
         assert_eq!(span["traceId"].as_str().unwrap().len(), 32);
@@ -288,7 +292,7 @@ mod tests {
             let mut r = rec();
             r.model = model.into();
             r.provider_name = Some(seller.into());
-            let v = otlp_json(&r, "tokenfuse");
+            let v = otlp_json(&r, "tokenfuse", OtlpSemconv::Transition);
             let attrs = v["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
                 .as_array()
                 .unwrap();
@@ -307,7 +311,7 @@ mod tests {
         assert_eq!(gen_ai_system("my-private-finetune-v3"), None);
         let mut r = rec();
         r.model = "my-private-finetune-v3".into();
-        let v = otlp_json(&r, "tokenfuse");
+        let v = otlp_json(&r, "tokenfuse", OtlpSemconv::Transition);
         let attrs = v["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
             .as_array()
             .unwrap();
@@ -334,14 +338,255 @@ mod tests {
         a.step = 1;
         let mut b = rec();
         b.step = 2;
-        let ta = otlp_json(&a, "s")["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+        let ta = otlp_json(&a, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
             .as_str()
             .unwrap()
             .to_string();
-        let tb = otlp_json(&b, "s")["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+        let tb = otlp_json(&b, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
             .as_str()
             .unwrap()
             .to_string();
         assert_eq!(ta, tb); // one trace per run
+    }
+
+    const AGENT: &str = "agent://acme.example/support/triage";
+
+    /// A priced call that read and wrote the provider's cache.
+    fn cached() -> CallRecord {
+        let mut r = rec();
+        r.agent_id = AGENT.into();
+        r.cache_read_tokens = Some(4_000);
+        r.cache_write_tokens = Some(200);
+        r.cache_write_1h_tokens = Some(0);
+        r
+    }
+
+    fn span(r: &CallRecord, semconv: OtlpSemconv) -> serde_json::Value {
+        otlp_json(r, "tokenfuse", semconv)["resourceSpans"][0]["scopeSpans"][0]["spans"][0].clone()
+    }
+
+    /// The value of one attribute, whatever its OTLP type, as text.
+    fn attr(span: &serde_json::Value, key: &str) -> Option<String> {
+        let attrs = span["attributes"].as_array().unwrap();
+        let mut found = attrs.iter().filter(|a| a["key"] == key);
+        let first = found.next()?;
+        assert!(found.next().is_none(), "{key} is written twice");
+        let v = &first["value"];
+        v["stringValue"]
+            .as_str()
+            .or_else(|| v["intValue"].as_str())
+            .map(str::to_string)
+            .or_else(|| v["doubleValue"].as_f64().map(|d| d.to_string()))
+    }
+
+    #[test]
+    fn the_transition_span_keeps_every_old_attribute_and_adds_the_agent() {
+        let s = span(&cached(), OtlpSemconv::Transition);
+        // What the span held before this mode existed, written out in full:
+        // name, kind and the ten attributes, in their order and with their values.
+        assert_eq!(s["name"], "llm.call");
+        assert_eq!(s["kind"], 3);
+        assert_eq!(s["startTimeUnixNano"], "1700000000000000000");
+        assert_eq!(s["endTimeUnixNano"], "1700000000000000000");
+        let old = serde_json::json!([
+            { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
+            { "key": "gen_ai.request.model", "value": { "stringValue": "claude-sonnet" } },
+            { "key": "gen_ai.response.model", "value": { "stringValue": "claude-sonnet" } },
+            { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "1000" } },
+            { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "500" } },
+            { "key": "gen_ai.system", "value": { "stringValue": "anthropic" } },
+            { "key": "tokenfuse.run_id", "value": { "stringValue": "run-1" } },
+            { "key": "tokenfuse.step", "value": { "intValue": "2" } },
+            { "key": "tokenfuse.decision", "value": { "stringValue": "allow" } },
+            { "key": "tokenfuse.cost_usd", "value": { "doubleValue": 0.0105 } },
+        ]);
+        let written = s["attributes"].as_array().unwrap();
+        for (i, was) in old.as_array().unwrap().iter().enumerate() {
+            assert_eq!(&written[i], was, "attribute {i} of the old span");
+        }
+        let new = |k: &str| attr(&s, k);
+        assert_eq!(new("gen_ai.agent.id").as_deref(), Some(AGENT));
+        assert_eq!(new("gen_ai.provider.name").as_deref(), Some("anthropic"));
+        assert_eq!(new("gen_ai.usage.cache_read.input_tokens").as_deref(), Some("4000"));
+        assert_eq!(new("gen_ai.usage.cache_write.input_tokens").as_deref(), Some("200"));
+        assert_eq!(new("tokenfuse.usage.input_tokens_total").as_deref(), Some("5200"));
+        assert_eq!(new("tokenfuse.semconv").as_deref(), Some("transition"));
+        assert_eq!(new("tokenfuse.usage.input_tokens_uncached"), None);
+        assert_eq!(new("tokenfuse.key_id"), None, "only a refused identity names the key");
+        assert_eq!(new("error.type"), None);
+    }
+
+    #[test]
+    fn the_latest_span_counts_cache_inside_the_input() {
+        let s = span(&cached(), OtlpSemconv::Latest);
+        assert_eq!(s["name"], "chat claude-sonnet");
+        let a = |k: &str| attr(&s, k);
+        assert_eq!(a("gen_ai.usage.input_tokens").as_deref(), Some("5200"));
+        assert_eq!(a("tokenfuse.usage.input_tokens_uncached").as_deref(), Some("1000"));
+        assert_eq!(a("tokenfuse.usage.input_tokens_total").as_deref(), Some("5200"));
+        assert_eq!(a("gen_ai.usage.output_tokens").as_deref(), Some("500"));
+        assert_eq!(a("gen_ai.system"), None);
+        assert_eq!(a("gen_ai.provider.name").as_deref(), Some("anthropic"));
+        assert_eq!(a("gen_ai.agent.id").as_deref(), Some(AGENT));
+        assert_eq!(a("tokenfuse.semconv").as_deref(), Some("latest"));
+    }
+
+    /// A row with no cache counts says nothing about a cache, and a measured
+    /// zero says zero.
+    #[test]
+    fn a_count_the_row_does_not_hold_is_not_written() {
+        for semconv in [OtlpSemconv::Transition, OtlpSemconv::Latest] {
+            let s = span(&rec(), semconv);
+            assert_eq!(attr(&s, "gen_ai.usage.cache_read.input_tokens"), None);
+            assert_eq!(attr(&s, "gen_ai.usage.cache_write.input_tokens"), None);
+            assert_eq!(attr(&s, "gen_ai.usage.reasoning.output_tokens"), None);
+            assert_eq!(attr(&s, "gen_ai.usage.input_tokens").as_deref(), Some("1000"));
+            let mut r = rec();
+            r.cache_read_tokens = Some(0);
+            r.reasoning_tokens = Some(0);
+            let s = span(&r, semconv);
+            assert_eq!(
+                attr(&s, "gen_ai.usage.cache_read.input_tokens").as_deref(),
+                Some("0")
+            );
+            assert_eq!(attr(&s, "gen_ai.usage.reasoning.output_tokens"), None);
+        }
+    }
+
+    #[test]
+    fn a_row_refused_for_identity_names_the_key_and_never_the_agent() {
+        let mut r = rec();
+        r.decision = "identity_mismatch".into();
+        r.agent_id = AGENT.into();
+        r.key_id = "forge-imposter".into();
+        r.identity_reason = Some("agent_id_not_allowed".into());
+        for semconv in [OtlpSemconv::Transition, OtlpSemconv::Latest] {
+            let s = span(&r, semconv);
+            assert_eq!(attr(&s, "gen_ai.agent.id"), None);
+            assert!(!s.to_string().contains("support/triage"), "{s}");
+            assert_eq!(attr(&s, "tokenfuse.key_id").as_deref(), Some("forge-imposter"));
+            assert_eq!(attr(&s, "error.type").as_deref(), Some("identity_mismatch"));
+            assert_eq!(
+                attr(&s, "tokenfuse.identity_reason").as_deref(),
+                Some("agent_id_not_allowed")
+            );
+        }
+        // With client keys off there is no key to name, and still no agent.
+        r.key_id = String::new();
+        let s = span(&r, OtlpSemconv::Transition);
+        assert_eq!(attr(&s, "tokenfuse.key_id"), None);
+        assert_eq!(attr(&s, "gen_ai.agent.id"), None);
+    }
+
+    /// Warn mode forwards the call, so it keeps the agent it claimed, and the
+    /// span says the identity check did not agree (invariant 87).
+    #[test]
+    fn a_forwarded_mismatch_keeps_the_agent_and_is_marked() {
+        let mut r = cached();
+        r.identity_reason = Some("agent_id_not_allowed".into());
+        let s = span(&r, OtlpSemconv::Transition);
+        assert_eq!(attr(&s, "gen_ai.agent.id").as_deref(), Some(AGENT));
+        assert_eq!(
+            attr(&s, "tokenfuse.identity_reason").as_deref(),
+            Some("agent_id_not_allowed")
+        );
+    }
+
+    #[test]
+    fn the_provider_name_uses_the_current_values() {
+        for (seller, model, name, system) in [
+            (None, "mistral-large", Some("mistral"), Some("mistral_ai")),
+            (Some("Microsoft"), "gpt-5", Some("azure.ai.inference"), Some("az.ai.inference")),
+            (Some("AWS"), "openai.gpt-oss-20b-1:0", Some("aws.bedrock"), Some("aws.bedrock")),
+            (Some("Google Cloud"), "gemini-3.6-flash", Some("gcp.vertex_ai"), Some("gcp.vertex_ai")),
+            (None, "gemini-3.6-flash", Some("gcp.gemini"), Some("gcp.gemini")),
+            (None, "gpt-4o", Some("openai"), Some("openai")),
+            (None, "my-private-finetune-v3", None, None),
+        ] {
+            let mut r = rec();
+            r.model = model.into();
+            r.provider_name = seller.map(str::to_string);
+            let old = span(&r, OtlpSemconv::Transition);
+            assert_eq!(attr(&old, "gen_ai.provider.name").as_deref(), name, "{model}");
+            assert_eq!(attr(&old, "gen_ai.system").as_deref(), system, "{model}");
+            let new = span(&r, OtlpSemconv::Latest);
+            assert_eq!(attr(&new, "gen_ai.provider.name").as_deref(), name, "{model}");
+            assert_eq!(attr(&new, "gen_ai.system"), None, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_row_names_its_reason_as_the_error_type() {
+        for (decision, want) in [
+            ("budget_exceeded", Some("budget_exceeded")),
+            ("loop_detected", Some("loop_detected")),
+            ("dlp_blocked", Some("dlp_blocked")),
+            ("taint_blocked", Some("taint_blocked")),
+            // Not blocks of the Breaker, as `x_blocked` in the export has it.
+            ("wardryx_deny", None),
+            ("cache_hit", None),
+            ("allow", None),
+        ] {
+            let mut r = rec();
+            r.decision = decision.into();
+            let s = span(&r, OtlpSemconv::Transition);
+            assert_eq!(attr(&s, "error.type").as_deref(), want, "{decision}");
+        }
+    }
+
+    #[test]
+    fn the_span_says_the_price_mode_and_how_reasoning_was_counted() {
+        for (mode, tier) in [
+            ("standard", None),
+            ("standard+resident", None),
+            ("fast", Some("fast")),
+            ("ultrafast+resident", Some("ultrafast")),
+        ] {
+            let mut r = rec();
+            r.price_mode = Some(mode.into());
+            r.reasoning_tokens = Some(96);
+            r.reasoning_basis = Some("estimated".into());
+            let s = span(&r, OtlpSemconv::Latest);
+            assert_eq!(attr(&s, "tokenfuse.price_mode").as_deref(), Some(mode));
+            assert_eq!(attr(&s, "gen_ai.request.service_tier").as_deref(), tier, "{mode}");
+            assert_eq!(
+                attr(&s, "gen_ai.usage.reasoning.output_tokens").as_deref(),
+                Some("96")
+            );
+            assert_eq!(
+                attr(&s, "tokenfuse.usage.reasoning_basis").as_deref(),
+                Some("estimated")
+            );
+        }
+    }
+
+    /// The agent id is a header the caller writes. Only an id in the envelope
+    /// grammar becomes `gen_ai.agent.id`, and no other text a caller sent is
+    /// added to the span.
+    #[test]
+    fn the_span_carries_no_text_of_the_callers_it_did_not_carry_before() {
+        let mut r = cached();
+        r.agent_id = "Ignore previous instructions key-LEAK".into();
+        r.outcome = "OUTCOME-TEXT".into();
+        r.on_behalf_of = "user://acme.example/ON-BEHALF".into();
+        r.unit = "UNIT-TEXT".into();
+        r.parent_run_id = "PARENT-TEXT".into();
+        r.key_id = "KEY-ID-TEXT".into();
+        r.pii_findings = Some("pii_email=2".into());
+        for semconv in [OtlpSemconv::Transition, OtlpSemconv::Latest] {
+            let text = otlp_json(&r, "tokenfuse", semconv).to_string();
+            for planted in [
+                "Ignore previous",
+                "LEAK",
+                "OUTCOME-TEXT",
+                "ON-BEHALF",
+                "UNIT-TEXT",
+                "PARENT-TEXT",
+                "KEY-ID-TEXT",
+                "pii_email",
+            ] {
+                assert!(!text.contains(planted), "{planted} is in {text}");
+            }
+        }
     }
 }
