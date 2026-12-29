@@ -2155,7 +2155,7 @@ run_case "openai-wire: a nameless entry skipped" fail \
 
 run_case "openai-wire: a role function answer not scanned" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_legacy_function_message_is_a_tool_result" \
-	"$(py 'edit("crates/core/src/injection.rs", "        if role == Some(\"function\") {", "        if role == Some(\"function_off\") {")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "            Some(\"function\") => out.push(Found {", "            Some(\"function_off\") => out.push(Found {")')" \
 	"a_legacy_function_message_is_a_tool_result ... FAILED"
 
 run_case "openai-wire: non-text tool content dropped" fail \
@@ -2725,7 +2725,7 @@ run_case "tool-results: the estimate added to the billed input" fail \
 
 run_case "price-mode column: the settled row names no mode" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_row_says_the_price_mode_it_was_priced_in" \
-	"$(py 'edit("crates/gateway/src/settle.rs", "row.price_mode = Some(mode.label(&self.prices, &a.model).to_string());", "let _ = mode;")')" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "row.price_mode = Some(mode.label(&self.prices, &a.model).to_string());", "let _ = mode;\n        row.price_mode = None;")')" \
 	"a_row_says_the_price_mode_it_was_priced_in ... FAILED"
 
 run_case "tool-results: the guardrail cost row repeats the call's estimate" fail \
