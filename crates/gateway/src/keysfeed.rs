@@ -601,7 +601,13 @@ mod tests {
             let _ = sock.write_all(&vec![b' '; MAX_KEYSET_BYTES + 4096]).await;
             std::future::pending::<()>().await;
         });
-        let fetched = fetch(&crate::tls::client(), &url, Duration::from_secs(3)).await;
+        let client = crate::tls::client();
+        let fetched = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch(&client, &url, Duration::from_secs(3)),
+        )
+        .await
+        .expect("the fetch ends");
         assert_eq!(
             fetched.err(),
             Some(format!("{url}: the answer is over the 4194304-byte cap"))
