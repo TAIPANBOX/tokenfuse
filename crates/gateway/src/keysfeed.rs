@@ -73,13 +73,15 @@ pub fn wanted(get: impl Fn(&str) -> Option<String>) -> Wanted {
     let issuer = get("TOKENFUSE_DELEGATION_ISSUER").unwrap_or_default();
     if issuer.trim().is_empty() {
         return Wanted::Refused(format!(
-            "TOKENFUSE_DELEGATION_JWKS_URL ({url}) names a key set, but \
-             TOKENFUSE_DELEGATION_ISSUER is not set. A key set with no issuer verifies nothing."
+            "TOKENFUSE_DELEGATION_JWKS_URL ({}) names a key set, but \
+             TOKENFUSE_DELEGATION_ISSUER is not set. A key set with no issuer verifies nothing.",
+            crate::peer::shown_url(&url)
         ));
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Wanted::Refused(format!(
-            "TOKENFUSE_DELEGATION_JWKS_URL ({url}) is not an absolute http(s) URL."
+            "TOKENFUSE_DELEGATION_JWKS_URL ({}) is not an absolute http(s) URL.",
+            crate::peer::shown_url(&url)
         ));
     }
     let interval_ms =
@@ -110,32 +112,29 @@ async fn fetch_body(
     url: &str,
     limit: Duration,
 ) -> Result<String, String> {
+    let shown = crate::peer::shown_url(url);
     let res = client
         .get(url)
         .timeout(limit)
         .send()
         .await
-        .map_err(|e| format!("fetching {url}: {e}"))?;
+        .map_err(|e| format!("fetching {shown}: {}", e.without_url()))?;
     if !res.status().is_success() {
-        return Err(format!("fetching {url}: HTTP {}", res.status()));
+        return Err(format!("fetching {shown}: HTTP {}", res.status()));
     }
-    let body = res
-        .bytes()
+    let body = crate::peer::read_capped(res, MAX_KEYSET_BYTES)
         .await
-        .map_err(|e| format!("reading {url}: {e}"))?;
-    if body.len() > MAX_KEYSET_BYTES {
-        return Err(format!(
-            "{url} served {} bytes, over the {MAX_KEYSET_BYTES} cap",
-            body.len()
-        ));
-    }
-    String::from_utf8(body.to_vec()).map_err(|e| format!("{url} is not UTF-8: {e}"))
+        .map_err(|why| format!("{shown}: {why}"))?;
+    String::from_utf8(body).map_err(|e| format!("{shown} is not UTF-8: {e}"))
 }
 
 /// One fetch, and the same acceptance rule for the first fetch and every poll.
 /// `limit` covers the whole of it, the body included.
 pub async fn fetch(client: &reqwest::Client, url: &str, limit: Duration) -> Result<KeySet, String> {
-    accept(&fetch_body(client, url, limit).await?).map_err(|why| format!("{url}: {why}"))
+    accept(&fetch_body(client, url, limit).await?).map_err(|why| {
+        let shown = crate::peer::shown_url(url);
+        format!("{shown}: {why}")
+    })
 }
 
 /// The first fetch, which must succeed. Only then does the poller start, so a
@@ -194,7 +193,7 @@ pub fn spawn_poller(
             ticker.tick().await;
             if let Err(why) = poll_once(&client, &url, &live, limit).await {
                 tracing::warn!(
-                    url = %url,
+                    url = %crate::peer::shown_url(&url),
                     "key set poll failed, holding the keys already held: {why}"
                 );
             }
@@ -557,6 +556,53 @@ mod tests {
         assert!(
             matches!(started, Ok(Err(_))),
             "a key server that says nothing must end the start, not hold it"
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_key_poll_logs_no_credential_of_its_url() {
+        use crate::testlog::{captured_log, log_lock};
+        let _serial = log_lock();
+        captured_log().lock().unwrap().clear();
+        let user = "u:MARKED-SECRET";
+        let url = format!("http://{user}@127.0.0.1:1/marked-keys?key=MARKED-SECRET");
+        let held: Live = Arc::new(RwLock::new(
+            accept(&set_of(&Key::default(), "v-1")).expect("a key set"),
+        ));
+        spawn_poller(held, crate::tls::client(), url, 20, FETCH_LIMIT);
+        let read = || String::from_utf8_lossy(&captured_log().lock().unwrap()).into_owned();
+        let logged = tokio::time::timeout(Duration::from_secs(5), async {
+            while !read().contains("127.0.0.1:1/marked-keys") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let log = read();
+        assert!(logged.is_ok(), "the failed poll is in the log: {log}");
+        assert!(!log.contains("MARKED-SECRET"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn a_key_set_is_read_no_further_than_its_cap() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/jwks.json", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut request = [0u8; 4096];
+            let _ = sock.read(&mut request).await;
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            // More than the cap and then silence: reading on ends in a timeout.
+            let _ = sock.write_all(&vec![b' '; MAX_KEYSET_BYTES + 4096]).await;
+            std::future::pending::<()>().await;
+        });
+        let fetched = fetch(&crate::tls::client(), &url, Duration::from_secs(3)).await;
+        assert_eq!(
+            fetched.err(),
+            Some(format!("{url}: the answer is over the 4194304-byte cap"))
         );
     }
 }

@@ -46,6 +46,7 @@ pub mod obs;
 pub mod observedact;
 pub mod otel;
 pub mod outcomescli;
+pub mod peer;
 pub mod policyplane;
 pub mod pricebook;
 pub mod pricebookreport;

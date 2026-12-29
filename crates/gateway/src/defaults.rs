@@ -452,30 +452,65 @@ pub fn mcp_taint_failclosed_from_env() -> bool {
     ))
 }
 
-/// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` (invariant 187): how long the broker waits
-/// while an upstream sends nothing. Unset or blank is
-/// [`crate::mcpbroker::DEFAULT_UPSTREAM_SILENCE`]. A value that is not a positive
-/// whole number of seconds is refused, zero included: there is no "no limit".
-pub fn mcp_upstream_timeout_from(value: Option<&str>) -> Result<std::time::Duration, String> {
-    let Some(set) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(crate::mcpbroker::DEFAULT_UPSTREAM_SILENCE);
+/// The broker's limits on an upstream (invariant 187):
+/// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS`, how long it may send nothing;
+/// `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS`, how long one request may take in all; and
+/// `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES`, how much of its answer is held.
+///
+/// Unset or blank is the default. A value that is not a positive whole number is refused,
+/// zero included: there is no "no limit". So is a total shorter than the silence it has to
+/// contain, which would make the first value a setting that never does anything.
+pub fn mcp_upstream_limits_from(
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<crate::mcpbroker::Limits, String> {
+    use std::time::Duration;
+    let positive = |name: &str, default: u64, unit: &str| -> Result<u64, String> {
+        let value = get(name).unwrap_or_default();
+        let set = value.trim();
+        if set.is_empty() {
+            return Ok(default);
+        }
+        match set.parse::<u64>() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => Err(format!(
+                "{name} ({set}) is not a positive whole number of {unit}."
+            )),
+        }
     };
-    match set.parse::<u64>() {
-        Ok(secs) if secs > 0 => Ok(std::time::Duration::from_secs(secs)),
-        _ => Err(format!(
-            "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS ({set}) is not a positive whole number of \
-             seconds."
-        )),
+    let default = crate::mcpbroker::Limits::default();
+    let silence = positive(
+        "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS",
+        default.upstream_silence.as_secs(),
+        "seconds",
+    )?;
+    let total = positive(
+        "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS",
+        default.upstream_total.as_secs(),
+        "seconds",
+    )?;
+    let body = positive(
+        "TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES",
+        default.upstream_body as u64,
+        "bytes",
+    )?;
+    if total < silence {
+        return Err(format!(
+            "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS ({total}) is less than \
+             TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS ({silence}): a request cannot be silent for \
+             longer than it may take in all."
+        ));
     }
+    Ok(crate::mcpbroker::Limits {
+        upstream_silence: Duration::from_secs(silence),
+        upstream_total: Duration::from_secs(total),
+        upstream_body: usize::try_from(body).unwrap_or(usize::MAX),
+        ..default
+    })
 }
 
-/// [`mcp_upstream_timeout_from`] against the process environment.
-pub fn mcp_upstream_timeout_from_env() -> std::time::Duration {
-    exit_on_refusal(mcp_upstream_timeout_from(
-        std::env::var("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS")
-            .ok()
-            .as_deref(),
-    ))
+/// [`mcp_upstream_limits_from`] against the process environment.
+pub fn mcp_upstream_limits_from_env() -> crate::mcpbroker::Limits {
+    exit_on_refusal(mcp_upstream_limits_from(|name| std::env::var(name).ok()))
 }
 
 /// [`required_switch_from`] against the process environment, for the named
@@ -1488,28 +1523,56 @@ mod tests {
     }
 
     #[test]
-    fn mcp_upstream_timeout_refuses_what_is_not_a_positive_number_of_seconds() {
+    fn mcp_upstream_limits_refuse_what_is_not_a_positive_whole_number() {
+        use crate::mcpbroker::Limits;
         use std::time::Duration;
-        for unset in [None, Some(""), Some("  ")] {
-            assert_eq!(
-                mcp_upstream_timeout_from(unset),
-                Ok(Duration::from_secs(600)),
-                "{unset:?}"
-            );
-        }
+        const SILENCE: &str = "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS";
+        const TOTAL: &str = "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS";
+        const BODY: &str = "TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES";
+        let read = |set: &[(&str, &str)]| {
+            mcp_upstream_limits_from(|name| {
+                set.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        let default = Limits::default();
+        assert_eq!(default.upstream_silence, Duration::from_secs(600));
+        assert_eq!(default.upstream_total, Duration::from_secs(14_400));
+        assert_eq!(default.upstream_body, 67_108_864);
+        assert_eq!(read(&[]), Ok(default));
         assert_eq!(
-            mcp_upstream_timeout_from(Some(" 45 ")),
-            Ok(Duration::from_secs(45))
+            read(&[(SILENCE, ""), (TOTAL, "  "), (BODY, "")]),
+            Ok(default)
         );
-        for bad in ["0", "-5", "1.5", "10m", "soon"] {
-            let refused = mcp_upstream_timeout_from(Some(bad));
+        assert_eq!(
+            read(&[(SILENCE, " 45 "), (TOTAL, "45"), (BODY, "1024")]),
+            Ok(Limits {
+                upstream_silence: Duration::from_secs(45),
+                upstream_total: Duration::from_secs(45),
+                upstream_body: 1024,
+                ..default
+            })
+        );
+        for name in [SILENCE, TOTAL, BODY] {
+            for bad in ["0", "-5", "1.5", "10m", "soon"] {
+                let refused = read(&[(name, bad)]);
+                let Err(why) = refused else {
+                    panic!("{name}={bad} was read as {refused:?}");
+                };
+                assert!(why.contains(name) && why.contains(bad), "{why}");
+            }
+        }
+        for set in [
+            &[(SILENCE, "60"), (TOTAL, "59")][..],
+            &[(TOTAL, "599")][..],
+            &[(SILENCE, "14401")][..],
+        ] {
+            let refused = read(set);
             let Err(why) = refused else {
-                panic!("{bad} was read as {refused:?}");
+                panic!("{set:?} was read as {refused:?}");
             };
-            assert!(
-                why.contains("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS") && why.contains(bad),
-                "{why}"
-            );
+            assert!(why.contains(SILENCE) && why.contains(TOTAL), "{why}");
         }
     }
 }

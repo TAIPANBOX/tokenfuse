@@ -113,7 +113,8 @@ pub fn wanted(get: impl Fn(&str) -> Option<String>, door_on: bool) -> Wanted {
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Wanted::Refused(format!(
-            "TOKENFUSE_DELEGATION_REVOCATIONS ({url}) is not an absolute http(s) URL."
+            "TOKENFUSE_DELEGATION_REVOCATIONS ({}) is not an absolute http(s) URL.",
+            crate::peer::shown_url(&url)
         ));
     }
     let interval_ms = match get("TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS") {
@@ -172,27 +173,21 @@ pub async fn fetch(
     url: &str,
     limit: Duration,
 ) -> Result<Snapshot, String> {
+    let shown = crate::peer::shown_url(url);
     let res = client
         .get(url)
         .timeout(limit)
         .send()
         .await
-        .map_err(|e| format!("fetching {url}: {e}"))?;
+        .map_err(|e| format!("fetching {shown}: {}", e.without_url()))?;
     if !res.status().is_success() {
-        return Err(format!("fetching {url}: HTTP {}", res.status()));
+        return Err(format!("fetching {shown}: HTTP {}", res.status()));
     }
-    let body = res
-        .bytes()
+    let body = crate::peer::read_capped(res, MAX_SNAPSHOT_BYTES)
         .await
-        .map_err(|e| format!("reading {url}: {e}"))?;
-    if body.len() > MAX_SNAPSHOT_BYTES {
-        return Err(format!(
-            "{url} served {} bytes, over the {MAX_SNAPSHOT_BYTES} cap",
-            body.len()
-        ));
-    }
-    let raw = std::str::from_utf8(&body).map_err(|e| format!("{url} is not UTF-8: {e}"))?;
-    Snapshot::from_json(raw).map_err(|e| format!("{url} is not a revocation snapshot: {e}"))
+        .map_err(|why| format!("{shown}: {why}"))?;
+    let raw = std::str::from_utf8(&body).map_err(|e| format!("{shown} is not UTF-8: {e}"))?;
+    Snapshot::from_json(raw).map_err(|e| format!("{shown} is not a revocation snapshot: {e}"))
 }
 
 /// Build the feed from the environment: decide, refuse loudly, fetch once, then
@@ -220,7 +215,7 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
                     match cache.install(snapshot, now) {
                         Install::Applied => {
                             tracing::info!(
-                                url = %url,
+                                url = %crate::peer::shown_url(&url),
                                 entries,
                                 interval_ms,
                                 max_age_secs,
@@ -230,10 +225,11 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
                         }
                         refused => {
                             eprintln!(
-                                "tokenfuse: the first revocation snapshot from {url} was \
+                                "tokenfuse: the first revocation snapshot from {} was \
                                  refused ({refused:?}), so this door holds no list. Under \
                                  the configured fail mode it would refuse every delegated \
-                                 call while reporting itself as on."
+                                 call while reporting itself as on.",
+                                crate::peer::shown_url(&url)
                             );
                             std::process::exit(2);
                         }
@@ -284,13 +280,13 @@ pub fn spawn_poller(
                     match guard.install(snapshot, now) {
                         Install::Applied => {}
                         refused => {
-                            tracing::warn!(url = %url, refused = ?refused, "revocation list: snapshot refused");
+                            tracing::warn!(url = %crate::peer::shown_url(&url), refused = ?refused, "revocation list: snapshot refused");
                         }
                     }
                 }
                 Err(why) => {
                     let age = feed.read().unwrap_or_else(|p| p.into_inner()).age_secs(now);
-                    tracing::warn!(url = %url, age_secs = ?age, "revocation list: poll failed, held list ageing: {why}");
+                    tracing::warn!(url = %crate::peer::shown_url(&url), age_secs = ?age, "revocation list: poll failed, held list ageing: {why}");
                 }
             }
         }
@@ -537,5 +533,33 @@ mod tests {
             "an empty cache under the default fail mode must refuse, which is why \
              a door that cannot fetch must not start"
         );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_revocation_poll_logs_no_credential_of_its_url() {
+        use crate::testlog::{captured_log, log_lock};
+        let _serial = log_lock();
+        captured_log().lock().unwrap().clear();
+        let user = "u:MARKED-SECRET";
+        let url = format!("http://{user}@127.0.0.1:1/marked-revocations?key=MARKED-SECRET");
+        let held = Revocations::new(DEFAULT_MAX_AGE_SECS, FailMode::Closed);
+        spawn_poller(
+            Arc::new(RwLock::new(held)),
+            crate::tls::client(),
+            url,
+            20,
+            FETCH_LIMIT,
+        );
+        let read = || String::from_utf8_lossy(&captured_log().lock().unwrap()).into_owned();
+        let logged = tokio::time::timeout(Duration::from_secs(5), async {
+            while !read().contains("127.0.0.1:1/marked-revocations") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let log = read();
+        assert!(logged.is_ok(), "the failed poll is in the log: {log}");
+        assert!(!log.contains("MARKED-SECRET"), "{log}");
     }
 }

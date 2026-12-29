@@ -430,13 +430,13 @@ impl Keyryx {
         let mut resp = req
             .send()
             .await
-            .map_err(|e| format!("keyryx {route}: {e}"))?;
+            .map_err(|e| format!("keyryx {route}: {}", e.without_url()))?;
         let status = resp.status();
         let mut raw = Vec::new();
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| format!("reading keyryx's answer to {route}: {e}"))?
+            .map_err(|e| format!("reading keyryx's answer to {route}: {}", e.without_url()))?
         {
             if raw.len() + chunk.len() > MAX_RESPONSE {
                 return Err(format!(

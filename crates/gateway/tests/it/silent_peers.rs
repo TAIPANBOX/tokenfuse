@@ -155,6 +155,7 @@ fn broker(upstream: &str) -> BrokerState {
         limits: Limits {
             upstream_silence: SHORT,
             gateway_answer: SHORT,
+            ..Limits::default()
         },
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: None,
@@ -271,15 +272,115 @@ async fn an_upstream_that_keeps_sending_is_not_cut() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_that_is_here_is_the_answer_though_its_stream_stays_open() {
-    let whole = format!("{}data: {}\n\n", head("text/event-stream"), answer());
-    let (up, _) = peer(vec![(Duration::ZERO, whole)], After::Hold).await;
-    let out = ask(&broker(&up), call()).await;
+    // What comes before the answer is never relayed, a server's own request that reuses
+    // the id included, and does not end the reading either.
+    let before = json!({ "jsonrpc": "2.0", "id": 7, "method": "ping" });
+    let first = head("text/event-stream") + &format!(": hello\n\ndata: {before}\n\n");
+    let then = format!("data: {}\n\n", answer());
+    let pieces = vec![(Duration::ZERO, first), (Duration::from_millis(200), then)];
+    let (up, _) = peer(pieces, After::Hold).await;
+    let mut st = broker(&up);
+    // Far past what this test waits: the answer itself ends the reading.
+    st.limits.upstream_silence = Duration::from_secs(60);
+    let out = ask(&st, call()).await;
     assert_eq!(
         out.reply["result"]["content"],
         json!("done"),
         "{}",
         out.reply
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upstream_that_drips_for_ever_is_cut_at_the_total_limit() {
+    let gap = Duration::from_millis(100);
+    let mut pieces = vec![(Duration::ZERO, head("text/event-stream"))];
+    pieces.extend((0..200).map(|_| (gap, ":\n\n".to_string())));
+    let (up, _) = peer(pieces, After::Hold).await;
+    let mut st = broker(&up);
+    st.limits.upstream_silence = Duration::from_secs(2);
+    st.limits.upstream_total = Duration::from_millis(2500);
+    let out = ask(&st, call()).await;
+    assert_eq!(
+        out.reply["error"],
+        unknown_outcome(
+            "the upstream did not finish in time: its answer was not whole after 2.5s"
+        ),
+        "{}",
+        out.reply
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not() {
+    let (up, _) = talking().await;
+    let mut st = broker(&up);
+    let size = answer().len();
+    st.limits.upstream_body = size;
+    let at_the_cap = ask(&st, call()).await;
+    assert_eq!(
+        at_the_cap.reply["result"]["content"],
+        json!("done"),
+        "{}",
+        at_the_cap.reply
+    );
+    st.limits.upstream_body = size - 1;
+    let over = ask(&st, call()).await;
+    let what = format!("the upstream's answer is over the {}-byte cap", size - 1);
+    assert_eq!(
+        over.reply["error"],
+        unknown_outcome(&what),
+        "{}",
+        over.reply
+    );
+}
+
+/// A key as it may stand in an upstream's URL.
+const MARK: &str = "MARKED-SECRET";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_failure_shows_the_key_in_an_upstreams_url() {
+    let close = peer(Vec::new(), After::Close).await.0;
+    let half = head("application/json").replace("connection: close", "content-length: 999");
+    let half = peer(vec![(Duration::ZERO, half + "{")], After::Close).await.0;
+    let refusal = "HTTP/1.1 500 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    let refusing = peer(
+        vec![(Duration::ZERO, refusal.to_string())],
+        After::Close,
+    )
+    .await
+    .0;
+    let dir = std::env::temp_dir().join(format!("tf-silent-peers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (tag, up) in [
+        ("refused", "http://127.0.0.1:1".to_string()),
+        ("closed", close),
+        ("half", half),
+        ("status", refusing),
+        ("silent", silent().await.0),
+    ] {
+        let secret = up.replace("http://", &format!("http://u:{MARK}@"));
+        let mut st = broker(&format!("{secret}/mcp?key={MARK}"));
+        let events = dir.join(format!("{tag}.ndjson"));
+        let _ = std::fs::remove_file(&events);
+        let exporter = tokenfuse_core::agent_event::Exporter::open(events.to_str().unwrap());
+        st.events = Arc::new(exporter.unwrap());
+        let mut ctx = caller();
+        ctx.event_agent_id = ctx.agent_id.clone();
+        let out = within("the broker's answer", process_call(&st, call(), &ctx)).await;
+        assert!(out.reply.get("error").is_some(), "{tag}: {}", out.reply);
+        assert!(
+            !out.reply.to_string().contains(MARK),
+            "{tag}: {}",
+            out.reply
+        );
+        let bus = std::fs::read_to_string(&events).unwrap_or_default();
+        assert!(
+            bus.contains(&format!("{up}/mcp\"")),
+            "{tag}: the record names the server: {bus:?}"
+        );
+        assert!(!bus.contains(MARK), "{tag}: {bus}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -502,6 +603,22 @@ async fn feed_server(
         }
     });
     (url, hits, first_asked)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revocation_answer_is_read_no_further_than_its_cap() {
+    // Five MiB and then silence, so reading past the four it may have ends in a timeout.
+    let much = head("application/json") + &" ".repeat(5 << 20);
+    let (url, _) = peer(vec![(Duration::ZERO, much)], After::Hold).await;
+    let fetched = within(
+        "the fetch",
+        fetch(&upstream_client(), &url, Duration::from_secs(3)),
+    )
+    .await;
+    assert_eq!(
+        fetched.err(),
+        Some(format!("{url}: the answer is over the 4194304-byte cap"))
+    );
 }
 
 /// A fail-closed cache that may be sixty seconds old, holding an empty list fetched

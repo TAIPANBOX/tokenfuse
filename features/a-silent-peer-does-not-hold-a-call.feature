@@ -66,9 +66,29 @@ Feature: A peer that says nothing does not hold a call
     Then a call is let through or refused by the failmode the operator chose
     And an answer withheld for its label says that the call has run
 
-  # @test:an_unreadable_upstream_timeout_stops_the_broker_before_it_serves
+  # @test:an_unreadable_upstream_limit_stops_the_broker_before_it_serves
   # @test:the_upstream_timeout_an_operator_sets_ends_a_silent_call
   Scenario: The operator sets the time
     Given a timeout the broker cannot read, or one of a second
     When the broker starts
     Then the first stops it and the second is the time a silent tool server gets
+
+  # @test:an_upstream_that_drips_for_ever_is_cut_at_the_total_limit
+  # @test:an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not
+  # @test:a_revocation_answer_is_read_no_further_than_its_cap
+  # @test:a_key_set_is_read_no_further_than_its_cap
+  Scenario: A peer that never stops sending is cut too
+    Given a tool server that sends a byte now and then without end, and a peer whose answer is larger than its cap
+    When the total time has passed or the cap is reached
+    Then the reading ends
+    And a call that may have run is said to
+
+  # @test:no_failure_shows_the_key_in_an_upstreams_url
+  # @test:a_key_in_an_upstreams_url_reaches_no_log_answer_or_record
+  # @test:a_failed_key_poll_logs_no_credential_of_its_url
+  # @test:a_failed_revocation_poll_logs_no_credential_of_its_url
+  Scenario: A key in a peer's URL stays out of what is written
+    Given a tool server, a key server or a revocation server whose URL holds a key
+    When a call or a poll of it fails
+    Then the log line, the agent's answer and the record name the server
+    And none of them holds the key

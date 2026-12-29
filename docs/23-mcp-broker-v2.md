@@ -355,6 +355,10 @@ The broker gives a connection 10 s, the name lookup included, and gives an upstr
 that sends nothing `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` seconds, 600 by default. The
 second is a limit on silence and not on the whole answer: a tool that runs longer keeps
 its call by sending anything, for example the keep-alive comments of an event stream.
+Two more limits hold however steadily it sends: `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS`
+(4 hours) for the whole request, and `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES` (64 MiB) for
+the answer. An event stream is read up to the event that answers the request; what comes
+after it was never relayed, so a server may leave the stream open.
 
 A `tools/call` that got no answer may still have run. The agent is told so:
 
@@ -364,11 +368,15 @@ A `tools/call` that got no answer may still have run. The agent is told so:
  "data": {"kind": "outcome_unknown", "may_have_run": true}}
 ```
 
-A connection that broke after the call was sent gets the same words after its own
-reason. A connection that was never made does not: nothing was sent. The error never
+A connection that broke after the call was sent, an answer that was not whole in time and
+one over the byte cap get the same words after their own reason. A connection that was never made does not: nothing was sent. The error never
 asks for a repeat, also when the call was let through by a person's approval, because
 that approval is spent. The `tool_call` record says the call was brokered, as it always
 did; how it ended is in the broker's log.
+
+An upstream's URL may hold a key. The log names the upstream by its configured name, or by
+host and port. The `upstream` of a `tool_call` record is the URL without its user info, its
+query and its fragment, and no error text carries a URL.
 
 Set the limit below the time your agent's MCP client waits, or the client gives up first
 and never reads this. See CLAUDE.md invariant 187.
