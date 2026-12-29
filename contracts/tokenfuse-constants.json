@@ -200,7 +200,13 @@
       "x_cache_write_tokens",
       "x_cache_write_1h_tokens",
       "x_reasoning_tokens",
-      "x_reasoning_basis"
+      "x_reasoning_basis",
+      "x_step",
+      "x_cost_only",
+      "x_price_mode",
+      "x_tool_result_tokens_est",
+      "x_tool_result_new_tokens_est",
+      "x_tool_result_count"
     ],
     "spec_1_5": {
       "columns": [
@@ -17395,10 +17401,33 @@
     ],
     "units": "microusd_per_mtok"
   },
+  "price_modes": [
+    "standard",
+    "fast",
+    "ultrafast",
+    "standard+resident",
+    "fast+resident",
+    "ultrafast+resident"
+  ],
   "regenerate_with": "./scripts/constants.sh --write",
   "schema": "taipanbox.dev/tokenfuse-constants/v1",
   "schema_version": 1,
   "source_repo": "TAIPANBOX/tokenfuse",
+  "tool_result_tokens": {
+    "chars_per_token": 4,
+    "columns": [
+      "x_tool_result_tokens_est",
+      "x_tool_result_new_tokens_est",
+      "x_tool_result_count"
+    ],
+    "default": "off",
+    "env": "TOKENFUSE_TOOL_RESULT_TOKENS",
+    "null_means": "not measured; 0 means measured and none",
+    "values": [
+      "off",
+      "estimate"
+    ]
+  },
   "trace_parquet": {
     "read_schema": [
       {
@@ -17543,6 +17572,26 @@
       },
       {
         "name": "invoice_issuer_name",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "tool_result_tokens_est",
+        "nullable": true,
+        "type": "UInt64"
+      },
+      {
+        "name": "tool_result_new_tokens_est",
+        "nullable": true,
+        "type": "UInt64"
+      },
+      {
+        "name": "tool_result_count",
+        "nullable": true,
+        "type": "UInt32"
+      },
+      {
+        "name": "price_mode",
         "nullable": true,
         "type": "Utf8"
       }
@@ -17690,6 +17739,26 @@
       },
       {
         "name": "invoice_issuer_name",
+        "nullable": true,
+        "type": "Utf8"
+      },
+      {
+        "name": "tool_result_tokens_est",
+        "nullable": true,
+        "type": "UInt64"
+      },
+      {
+        "name": "tool_result_new_tokens_est",
+        "nullable": true,
+        "type": "UInt64"
+      },
+      {
+        "name": "tool_result_count",
+        "nullable": true,
+        "type": "UInt32"
+      },
+      {
+        "name": "price_mode",
         "nullable": true,
         "type": "Utf8"
       }

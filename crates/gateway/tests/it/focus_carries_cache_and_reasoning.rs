@@ -212,7 +212,7 @@ async fn the_export_carries_the_cache_and_reasoning_counts_each_call_was_priced_
 
     let (header, rows) = export(&traces, &dir.join("focus.csv"), None);
     assert_eq!(
-        &header[header.len() - 5..header.len() - 1],
+        &header[31..35],
         [
             "x_cache_read_tokens",
             "x_cache_write_tokens",

@@ -217,6 +217,25 @@ pub struct CallRecord {
     /// nullable, kept off the Cloud wire.
     #[serde(skip_serializing)]
     pub invoice_issuer_name: Option<String>,
+    /// Invariant 176: what the tool results in the request's input come to, by
+    /// an estimate from their characters. Never part of `input_tokens` and
+    /// never priced. `None` = not measured (the switch is off, or the row is
+    /// not a call that was sent); `Some(0)` = measured, there were none.
+    /// Appended with the three below, nullable, kept off the Cloud wire.
+    #[serde(skip_serializing)]
+    pub tool_result_tokens_est: Option<u64>,
+    /// Of those, the results after the last assistant turn: the ones this step
+    /// sends for the first time.
+    #[serde(skip_serializing)]
+    pub tool_result_new_tokens_est: Option<u64>,
+    /// How many tool results the request carried.
+    #[serde(skip_serializing)]
+    pub tool_result_count: Option<u32>,
+    /// Invariant 177: the price mode the row was priced in, one of
+    /// `crate::pricemode::MODE_NAMES`. `None` on a row that is no call of a
+    /// request (a guardrail's cost, a run's closure) and on an older row.
+    #[serde(skip_serializing)]
+    pub price_mode: Option<String>,
 }
 
 /// Current wall-clock time in epoch millis (0 if the clock is before the epoch).
@@ -414,6 +433,12 @@ impl ParquetSink {
             Field::new("reasoning_basis", DataType::Utf8, true),
             Field::new("provider_name", DataType::Utf8, true),
             Field::new("invoice_issuer_name", DataType::Utf8, true),
+            // Invariants 176 and 177: the same treatment once more. NULL reads
+            // back as "not measured" and "not recorded".
+            Field::new("tool_result_tokens_est", DataType::UInt64, true),
+            Field::new("tool_result_new_tokens_est", DataType::UInt64, true),
+            Field::new("tool_result_count", DataType::UInt32, true),
+            Field::new("price_mode", DataType::Utf8, true),
         ]))
     }
 
@@ -488,6 +513,12 @@ impl ParquetSink {
             Field::new("reasoning_basis", DataType::Utf8, true),
             Field::new("provider_name", DataType::Utf8, true),
             Field::new("invoice_issuer_name", DataType::Utf8, true),
+            // Invariants 176 and 177: the same treatment once more. NULL reads
+            // back as "not measured" and "not recorded".
+            Field::new("tool_result_tokens_est", DataType::UInt64, true),
+            Field::new("tool_result_new_tokens_est", DataType::UInt64, true),
+            Field::new("tool_result_count", DataType::UInt32, true),
+            Field::new("price_mode", DataType::Utf8, true),
         ]))
     }
 
@@ -647,6 +678,30 @@ impl ParquetSink {
                         .map(|r| r.invoice_issuer_name.clone())
                         .collect::<Vec<Option<String>>>(),
                 )),
+                Arc::new(UInt64Array::from(
+                    records
+                        .iter()
+                        .map(|r| r.tool_result_tokens_est)
+                        .collect::<Vec<_>>(),
+                )),
+                Arc::new(UInt64Array::from(
+                    records
+                        .iter()
+                        .map(|r| r.tool_result_new_tokens_est)
+                        .collect::<Vec<_>>(),
+                )),
+                Arc::new(UInt32Array::from(
+                    records
+                        .iter()
+                        .map(|r| r.tool_result_count)
+                        .collect::<Vec<_>>(),
+                )),
+                Arc::new(StringArray::from(
+                    records
+                        .iter()
+                        .map(|r| r.price_mode.clone())
+                        .collect::<Vec<Option<String>>>(),
+                )),
             ],
         )?;
 
@@ -756,6 +811,10 @@ mod tests {
             reasoning_basis: None,
             provider_name: None,
             invoice_issuer_name: None,
+            tool_result_tokens_est: None,
+            tool_result_new_tokens_est: None,
+            tool_result_count: None,
+            price_mode: None,
         }
     }
 

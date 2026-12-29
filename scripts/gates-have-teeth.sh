@@ -2705,6 +2705,34 @@ run_case "focus-cache: the 1.5 split drops the rounding remainder" fail \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "    parts[heaviest] += rest;", "    parts[heaviest] += rest - rest;")')" \
 	"the_split_always_sums_to_the_recorded_cost ... FAILED"
 
+# Invariants 176 and 177: the tool-result estimate is off until asked, is named
+# an estimate, is never part of the billed tokens, and a row says its price mode.
+
+run_case "tool-results: measured without being asked" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact defaults::tests::tool_results_are_measured_only_when_asked" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "None | Some(\"\") | Some(\"off\") => ToolResultTokensMode::Off,", "None => ToolResultTokensMode::Estimate, Some(\"\") | Some(\"off\") => ToolResultTokensMode::Off,")')" \
+	"tool_results_are_measured_only_when_asked ... FAILED"
+
+run_case "tool-results: the estimate exported under a name that does not say estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_call_says_how_much_of_its_input_was_tool_results_only_when_asked" \
+	"$(py 'edit_all("crates/gateway/src/focusexport.rs", "    \"x_tool_result_tokens_est\",\n", "    \"x_tool_result_tokens\",\n")')" \
+	"a_call_says_how_much_of_its_input_was_tool_results_only_when_asked ... FAILED"
+
+run_case "tool-results: the estimate added to the billed input" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_call_says_how_much_of_its_input_was_tool_results_only_when_asked" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "input_tokens: usage.input_tokens,", "input_tokens: usage.input_tokens + a.tool_results.map_or(0, |t| t.total),")')" \
+	"a_call_says_how_much_of_its_input_was_tool_results_only_when_asked ... FAILED"
+
+run_case "price-mode column: the settled row names no mode" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_row_says_the_price_mode_it_was_priced_in" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "row.price_mode = Some(mode.label(&self.prices, &a.model).to_string());", "let _ = mode;")')" \
+	"a_row_says_the_price_mode_it_was_priced_in ... FAILED"
+
+run_case "tool-results: the guardrail cost row repeats the call's estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "row.tool_result_tokens_est = None;", "")')" \
+	"a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode ... FAILED"
+
 # --- invariant 110: IBANs, and decimals are not cards -------------------------
 run_case "pii-iban: the checksum skipped" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_wrong_checksum_length_or_country_is_not_an_iban" \

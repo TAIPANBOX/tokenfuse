@@ -157,6 +157,10 @@ mod tests {
                     reasoning_basis: None,
                     provider_name: None,
                     invoice_issuer_name: None,
+                    tool_result_tokens_est: None,
+                    tool_result_new_tokens_est: None,
+                    tool_result_count: None,
+                    price_mode: None,
                 });
             }
         }
@@ -280,6 +284,10 @@ mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             });
         }
 
@@ -434,6 +442,10 @@ mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             });
         }
 
@@ -563,6 +575,10 @@ mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             });
         }
 
@@ -693,6 +709,10 @@ mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             });
         }
 
@@ -826,6 +846,10 @@ mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             });
         }
 

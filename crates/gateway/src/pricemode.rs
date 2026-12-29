@@ -35,6 +35,16 @@ pub enum Speed {
     Ultrafast,
 }
 
+/// Every word [`PriceMode::label`] answers, published in the constants.
+pub const MODE_NAMES: [&str; 6] = [
+    "standard",
+    "fast",
+    "ultrafast",
+    "standard+resident",
+    "fast+resident",
+    "ultrafast+resident",
+];
+
 /// What a request asks for beyond its model id.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PriceMode {
@@ -264,6 +274,22 @@ impl PriceMode {
         ModePrices { book, mode: self }
     }
 
+    /// The mode a row says it was priced in (invariant 177).
+    pub fn label(self, book: &PriceBook, model: &str) -> &'static str {
+        let resident = self.raised_for_residency(book, model);
+        let at = match self.speed {
+            Speed::List => 0,
+            Speed::Fast => 1,
+            Speed::Ultrafast => 2,
+        };
+        MODE_NAMES[at + if resident { 3 } else { 0 }]
+    }
+
+    /// Whether this mode's price carries the residency uplift on `model`'s row.
+    fn raised_for_residency(self, book: &PriceBook, model: &str) -> bool {
+        self.resident && (self.resident_asked || !book.is_operator_row(model))
+    }
+
     /// Thousandths of the row's price `model` costs in this mode.
     ///
     /// An operator's row (`TOKENFUSE_PRICE_BOOK`) is raised by whatever the
@@ -272,7 +298,7 @@ impl PriceMode {
     /// default, which the operator knew when writing the row (invariant 99).
     fn permille(self, book: &PriceBook, model: &str, at_millis: i64) -> i128 {
         let speed = speed_permille(self.speed, model, at_millis);
-        if self.resident && (self.resident_asked || !book.is_operator_row(model)) {
+        if self.raised_for_residency(book, model) {
             (speed * 11 + 9) / 10
         } else {
             speed
@@ -410,6 +436,37 @@ mod tests {
 
     /// Anthropic's fast table, by hand: Opus 5.6, 5.5 at 8 / 40, Opus 5 at
     /// 10 / 50, Fable 5.2 at 16 / 80. With US residency, 1.1 times that.
+    #[test]
+    fn a_mode_is_named_by_what_it_is_priced_at() {
+        let book = crate::pricebook::default_price_book();
+        let mut own = PriceBook::new();
+        own.insert_operator_row("m", ModelPrice::per_mtok_usd(1.0, 2.0, 0.0, 0.0));
+        let asked = |body: Value| asks(Wire::Anthropic, body);
+        for (body, name) in [
+            (json!({}), "standard"),
+            (json!({"speed": "fast"}), "fast"),
+            (json!({"inference_geo": "us"}), "standard+resident"),
+            (
+                json!({"speed": "fast", "inference_geo": "us"}),
+                "fast+resident",
+            ),
+        ] {
+            assert_eq!(asked(body).label(&book, "claude-opus-5-6"), name);
+        }
+        let ultra = asks(Wire::OpenAi, json!({"service_tier": "ultrafast"}));
+        assert_eq!(ultra.label(&book, "gpt-5.5"), "ultrafast");
+        // A residency only the answer showed raises no operator row, so the row
+        // does not say it did.
+        let stated = asked(json!({})).settled(StatedMode {
+            speed: None,
+            resident: Some(true),
+        });
+        assert_eq!(stated.label(&book, "claude-opus-5-6"), "standard+resident");
+        assert_eq!(stated.label(&own, "m"), "standard");
+        let asked_for = asked(json!({"inference_geo": "us"}));
+        assert_eq!(asked_for.label(&own, "m"), "standard+resident");
+    }
+
     #[test]
     fn a_fast_claude_call_costs_the_vendors_fast_rate() {
         let fast = asks(Wire::Anthropic, json!({"speed": "fast"}));

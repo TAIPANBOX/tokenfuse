@@ -363,6 +363,23 @@ fn focus_export() -> serde_json::Value {
     })
 }
 
+/// Invariant 176: the switch and the arithmetic behind the trace's
+/// tool-result estimate, so a reader can name the figure for what it is.
+fn tool_result_tokens() -> serde_json::Value {
+    json!({
+        "env": crate::defaults::TOOL_RESULT_TOKENS_ENV,
+        "values": ["off", "estimate"],
+        "default": "off",
+        "chars_per_token": crate::estimate::CHARS_PER_TOKEN,
+        "columns": [
+            "x_tool_result_tokens_est",
+            "x_tool_result_new_tokens_est",
+            "x_tool_result_count",
+        ],
+        "null_means": "not measured; 0 means measured and none",
+    })
+}
+
 /// The whole published document.
 pub fn document() -> serde_json::Value {
     json!({
@@ -377,6 +394,9 @@ pub fn document() -> serde_json::Value {
         "trace_parquet": trace_parquet(),
         "price_book": price_book(),
         "focus_export": focus_export(),
+        "tool_result_tokens": tool_result_tokens(),
+        // Invariant 177, additive: every word the `price_mode` column takes.
+        "price_modes": crate::pricemode::MODE_NAMES,
     })
 }
 
@@ -813,6 +833,12 @@ mod tests {
                 "x_cache_write_1h_tokens",
                 "x_reasoning_tokens",
                 "x_reasoning_basis",
+                "x_step",
+                "x_cost_only",
+                "x_price_mode",
+                "x_tool_result_tokens_est",
+                "x_tool_result_new_tokens_est",
+                "x_tool_result_count",
             ]
         );
     }

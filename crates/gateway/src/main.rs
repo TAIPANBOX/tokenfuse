@@ -1704,6 +1704,14 @@ async fn serve() {
     tracing::info!(?tools_prune, "shadow tool-pruning measurement");
     state = state.with_tools_prune(tools_prune);
 
+    // Invariant 176: whether a call's tool results are estimated into its
+    // trace row (`TOKENFUSE_TOOL_RESULT_TOKENS`), off unless asked.
+    // process-local: applies to the model request path only; the MCP broker
+    // writes no call row.
+    let tool_result_tokens = tokenfuse_gateway::defaults::tool_result_tokens_mode_from_env();
+    tracing::info!(?tool_result_tokens, "tool-result token estimate");
+    state = state.with_tool_result_tokens(tool_result_tokens);
+
     // The operator's ceiling on a run budget the caller or a default chose
     // (`TOKENFUSE_MAX_RUN_BUDGET_USD`, invariant 73). Unset is no ceiling, the
     // behaviour before the variable existed; a value that cannot be read exits

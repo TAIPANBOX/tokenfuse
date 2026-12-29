@@ -7,6 +7,7 @@
 //! only needs to be a safe upper-ish bound, not exact.
 
 use crate::pricemode::PriceMode;
+use crate::settle::ToolResultTokens;
 use tokenfuse_core::{Microusd, PriceBook, Usage};
 
 /// Conservative margin applied to the raw estimate (ADR-6: +15%).
@@ -95,6 +96,23 @@ pub fn estimate_usage(body_len: usize, max_tokens: Option<u64>, completions: u64
         output_tokens: output_cap_tokens(max_tokens, completions),
         ..Default::default()
     }
+}
+
+/// Invariant 176: what the tool results of `request` come to, each result's
+/// characters over [`CHARS_PER_TOKEN`], rounded up per result, so that the
+/// new ones and the resent ones add up to the total exactly. An estimate that
+/// is recorded and never priced.
+pub fn tool_result_tokens(request: &serde_json::Value) -> ToolResultTokens {
+    let mut out = ToolResultTokens::default();
+    for result in tokenfuse_core::injection::tool_result_sizes(request) {
+        let tokens = result.chars.div_ceil(CHARS_PER_TOKEN);
+        out.total = out.total.saturating_add(tokens);
+        if result.after_last_assistant {
+            out.new = out.new.saturating_add(tokens);
+        }
+        out.count = out.count.saturating_add(1);
+    }
+    out
 }
 
 /// A raw estimate with the conservative margin applied.
