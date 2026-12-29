@@ -209,6 +209,10 @@
       "x_tool_result_count"
     ],
     "spec_1_5": {
+      "account_env": {
+        "id": "TOKENFUSE_BILLING_ACCOUNT_ID",
+        "name": "TOKENFUSE_BILLING_ACCOUNT_NAME"
+      },
       "columns": [
         "BilledCost",
         "BillingAccountId",
@@ -254,6 +258,7 @@
         "x_call_parts",
         "x_cost_basis",
         "x_cost_only",
+        "x_cost_source",
         "x_identity_reason",
         "x_model",
         "x_model_publisher",
@@ -272,7 +277,9 @@
         "x_tool_result_tokens_est",
         "x_unit"
       ],
+      "cost_source": "gateway-ledger",
       "flag": "--spec 1.5",
+      "recorded_cost_column": "EffectiveCost",
       "requires": [
         "--billing-account-id"
       ],

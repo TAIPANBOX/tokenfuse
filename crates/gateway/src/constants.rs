@@ -358,6 +358,13 @@ fn focus_export() -> serde_json::Value {
             "flag": "--spec 1.5",
             // Without it the export is refused: FOCUS allows no empty BillingAccountId.
             "requires": ["--billing-account-id"],
+            "account_env": {
+                "id": crate::focusexport::BILLING_ACCOUNT_ID_ENV,
+                "name": crate::focusexport::BILLING_ACCOUNT_NAME_ENV,
+            },
+            // The gateway does not invoice: BilledCost is 0 on every row.
+            "recorded_cost_column": "EffectiveCost",
+            "cost_source": crate::focusexport::COST_SOURCE,
             "status": "FOCUS 1.5 (the specification repository's v1.5 tag, commit 09d09ab, read 2026-12-29)",
             "rows": "one per token kind of a call: input uncached, input cache read, input cache write (5m), input cache write (1h), output; one with zero quantity for a call never sent; one with no SKU and no quantity for a charge the trace holds no count for",
             "columns": crate::focusexport::columns_1_5(),
@@ -903,6 +910,7 @@ mod tests {
                 "x_call_parts",
                 "x_cost_basis",
                 "x_cost_only",
+                "x_cost_source",
                 "x_identity_reason",
                 "x_model",
                 "x_model_publisher",
@@ -926,6 +934,10 @@ mod tests {
         assert_eq!(
             doc["focus_export"]["spec_1_5"]["requires"],
             serde_json::json!(["--billing-account-id"])
+        );
+        assert_eq!(
+            doc["focus_export"]["spec_1_5"]["cost_source"],
+            "gateway-ledger"
         );
     }
 

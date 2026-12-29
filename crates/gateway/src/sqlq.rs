@@ -8,7 +8,8 @@
 use datafusion::arrow::array::{Array, Int64Array, StringArray, StringViewArray};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::util::pretty::pretty_format_batches;
-use datafusion::prelude::{ParquetReadOptions, SessionContext};
+use datafusion::physical_plan::SendableRecordBatchStream;
+use datafusion::prelude::{DataFrame, ParquetReadOptions, SessionContext};
 use tokenfuse_core::savings::Call;
 
 use crate::sink::ParquetSink;
@@ -26,12 +27,25 @@ use crate::sink::ParquetSink;
 /// `COALESCE` the NULLs to defaults (`''` / `0`). See `sqlq::tests` for the
 /// mixed-schema proof.
 pub async fn query(sql: &str, dir: &str) -> Result<Vec<RecordBatch>, Box<dyn std::error::Error>> {
+    Ok(calls(sql, dir).await?.collect().await?)
+}
+
+/// `sql` over the trace in `dir`, not run yet.
+async fn calls(sql: &str, dir: &str) -> Result<DataFrame, Box<dyn std::error::Error>> {
     let ctx = SessionContext::new();
     let schema = ParquetSink::read_schema();
     let opts = ParquetReadOptions::default().schema(&schema);
     ctx.register_parquet("calls", dir, opts).await?;
-    let df = ctx.sql(sql).await?;
-    Ok(df.collect().await?)
+    Ok(ctx.sql(sql).await?)
+}
+
+/// [`query`], one batch at a time: for a reader that must not hold the whole
+/// answer at once.
+pub async fn query_stream(
+    sql: &str,
+    dir: &str,
+) -> Result<SendableRecordBatchStream, Box<dyn std::error::Error>> {
+    Ok(calls(sql, dir).await?.execute_stream().await?)
 }
 
 /// Run `query` and print the result as a table (used by the CLI).

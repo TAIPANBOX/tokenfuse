@@ -99,8 +99,19 @@ fn run_with(dir: &std::path::Path, flags: &[&str]) -> Output {
         .arg(dir.join("focus.csv"))
         .args(flags)
         .env_remove("TOKENFUSE_PRICE_BOOK")
+        .env_remove("TOKENFUSE_BILLING_ACCOUNT_ID")
+        .env_remove("TOKENFUSE_BILLING_ACCOUNT_NAME")
         .output()
         .expect("the export runs")
+}
+
+/// The rows of a file, by column name.
+fn rows_in(csv: &str) -> Vec<Row> {
+    let mut lines = csv.lines();
+    let header = fields(lines.next().expect("a header"));
+    lines
+        .map(|l| header.iter().cloned().zip(fields(l)).collect())
+        .collect()
 }
 
 /// One call of every kind the trace holds.
@@ -155,13 +166,16 @@ fn every_kind_of_row() -> Vec<CallRecord> {
             [100_001, 0, 0, 0, 10],
             50_026,
         ),
-        sent(
-            "run-odd",
-            "a-model-nobody-lists",
-            "standard",
-            [100, 0, 0, 0, 10],
-            2_250,
-        ),
+        CallRecord {
+            price_basis: Some("fallback".into()),
+            ..sent(
+                "run-odd",
+                "a-model-nobody-lists",
+                "standard",
+                [100, 0, 0, 0, 10],
+                2_250,
+            )
+        },
         sent("run-nomode", haiku, "", [10, 0, 0, 0, 20], 110),
         CallRecord {
             ts_millis: LATER,
@@ -291,6 +305,8 @@ fn every_row_keeps_the_rules_the_text_sets() {
         ] {
             assert_ne!(at(name), "", "{name} may not be empty: {r:?}");
         }
+        // Not the party that invoices: nothing here is a billed figure.
+        assert_eq!(atto(at("BilledCost")), 0, "{r:?}");
         assert_eq!(at("ChargeCategory"), "Usage");
         assert_eq!(at("ChargeClass"), "", "no row corrects a closed period");
         assert_eq!(at("ChargeFrequency"), "Usage-Based");
@@ -321,7 +337,7 @@ fn every_row_keeps_the_rules_the_text_sets() {
                 assert_eq!(at(name), "", "{name} without a SkuPriceId: {r:?}");
             }
             for name in ["ListCost", "ContractedCost"] {
-                assert_eq!(atto(at(name)), atto(at("BilledCost")), "{name}: {r:?}");
+                assert_eq!(atto(at(name)), atto(at("EffectiveCost")), "{name}: {r:?}");
             }
             continue;
         }
@@ -348,6 +364,15 @@ fn every_row_keeps_the_rules_the_text_sets() {
             .or_insert_with(|| details.clone());
         assert_eq!(*first, details, "one SkuPriceId, one set of details");
         assert!(at("SkuPriceId").starts_with(at("SkuId")), "one parent SKU");
+    }
+}
+
+/// The file says on every row where its figure comes from, a row at zero too.
+#[test]
+fn every_row_says_its_figure_is_the_gateways() {
+    let (_, rows) = ratified("source", every_kind_of_row());
+    for r in &rows {
+        assert_eq!(col(r, "x_cost_source"), "gateway-ledger", "{r:?}");
     }
 }
 
@@ -406,7 +431,7 @@ fn a_one_hour_write_is_its_own_row_and_every_figure_is_the_list() {
             [
                 col(r, "SkuPriceId"),
                 col(r, "ConsumedQuantity"),
-                col(r, "BilledCost"),
+                col(r, "EffectiveCost"),
                 col(r, "PricingQuantity"),
                 col(r, "ListUnitPrice"),
                 col(r, "ListCost"),
@@ -544,19 +569,89 @@ fn a_unit_price_carries_the_mode_the_tier_and_the_date() {
     // call after it are 3300 and 4125 and no longer two equal halves.
     let shares: Vec<i64> = of(&rows, "run-dated")
         .iter()
-        .map(|r| micro(col(r, "BilledCost")))
+        .map(|r| micro(col(r, "EffectiveCost")))
         .collect();
     assert_eq!(shares, [3_300, 4_125]);
     // What is left of a share after whole microdollars goes to the heaviest.
     let shares: Vec<i64> = of(&rows, "run-mini")
         .iter()
-        .map(|r| micro(col(r, "BilledCost")))
+        .map(|r| micro(col(r, "EffectiveCost")))
         .collect();
     assert_eq!(shares, [251, 100]);
 }
 
-/// The rows of a call are its cost, whatever it was billed for: 400 seeded calls
-/// over models, modes and counts, beside the same trace's default export.
+/// A price id says what a call was charged at, and a book that changes later does
+/// not change it: gpt-4o is listed today at 2.50 / 10.00, and a call made before it
+/// was listed is still one at the fallback's 15 / 75, its shares too. The other way
+/// round, a call from before a dated step keeps the list price of its own day.
+#[test]
+fn a_later_price_book_does_not_rewrite_an_old_row() {
+    let early = CallRecord {
+        price_basis: Some("fallback".into()),
+        ..sent("run-early", "gpt-4o", "fast", [1_000, 0, 0, 0, 100], 22_500)
+    };
+    let neon = "google/gemini-4-neon";
+    let counts = [1_000, 0, 1_000, 0, 0];
+    let (_, rows) = ratified(
+        "rewritten",
+        vec![
+            early,
+            sent(
+                "run-now",
+                "gpt-4o",
+                "standard",
+                [1_000, 0, 0, 0, 100],
+                3_500,
+            ),
+            sent("run-before", neon, "standard", counts, 6_600),
+            CallRecord {
+                ts_millis: LATER,
+                ..sent("run-after", neon, "standard", counts, 7_425)
+            },
+            // Never sent, so charged at nothing: its row names no basis.
+            unsent("run-stopped", "a-model-nobody-lists", "killed"),
+        ],
+    );
+    let got = |run: &str| -> Vec<(&str, &str)> {
+        of(&rows, run)
+            .into_iter()
+            .map(|r| (col(r, "SkuPriceId"), col(r, "EffectiveCost")))
+            .collect()
+    };
+    assert_eq!(
+        got("run-early"),
+        [
+            ("gpt-4o/input/fallback/fast", "0.015000"),
+            ("gpt-4o/output/fallback/fast", "0.007500")
+        ]
+    );
+    assert_eq!(
+        got("run-now"),
+        [
+            ("gpt-4o/input/standard", "0.002500"),
+            ("gpt-4o/output/standard", "0.001000")
+        ]
+    );
+    // The fast tier of gpt-4o is 1.7 times the row the call was priced from.
+    let unit = |run: &str| -> Vec<&str> {
+        of(&rows, run)
+            .into_iter()
+            .map(|r| col(r, "ListUnitPrice"))
+            .collect()
+    };
+    assert_eq!(unit("run-early"), ["25.5", "127.5"]);
+    assert_eq!(sku(of(&rows, "run-early")[0])["x_RateBasis"], "Fallback");
+    assert_eq!(unit("run-before"), ["3.3", "3.3"]);
+    assert_eq!(unit("run-after"), ["3.3", "4.125"]);
+    assert_eq!(
+        got("run-stopped"),
+        [("a-model-nobody-lists/input/mode-unrecorded", "0.000000")]
+    );
+}
+
+/// The rows of a call are the cost and the tokens this test put in the trace: 400
+/// seeded calls over models, modes and counts, and a cost of nothing and one below
+/// it beside them. Compared with what was recorded, not with another export.
 #[test]
 fn the_rows_of_a_call_add_up_to_its_cost_in_every_mode() {
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -604,37 +699,46 @@ fn the_rows_of_a_call_add_up_to_its_cost_in_every_mode() {
         r.ts_millis = TS + i;
         records.push(r);
     }
-    let dir = traced("sums", records);
-    let traces = dir.join("traces");
-    let (_, default) = export(&traces, &dir.join("default.csv"), None);
-    let (_, rows) = export(&traces, &dir.join("focus.csv"), Some("1.5"));
-    let _ = std::fs::remove_dir_all(&dir);
+    let haiku = "claude-haiku-4-5";
+    let counts = [1_000, 300, 1_000, 600, 200];
+    records.push(sent("run-free", haiku, "standard", counts, 0));
+    records.push(sent("run-credit", haiku, "standard", counts, -1_234_567));
+    records.push(sent("run-one-less", "gpt-4o", "", [7, 0, 0, 0, 3], -1));
+    // A refused call holds a reservation that was never charged.
+    let refused = ["budget_exceeded", "killed", "identity_mismatch"];
+    let recorded: Vec<(String, i64, u64)> = records
+        .iter()
+        .map(|r| {
+            (
+                r.run_id.clone(),
+                if refused.contains(&r.decision.as_str()) {
+                    0
+                } else {
+                    r.cost_microusd
+                },
+                r.input_tokens
+                    + r.output_tokens
+                    + r.cache_read_tokens.unwrap_or(0)
+                    + r.cache_write_tokens.unwrap_or(0),
+            )
+        })
+        .collect();
+    let (_, rows) = ratified("sums", records);
     let mut calls: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
     for r in &rows {
         calls.entry(col(r, "x_run_id")).or_default().push(r);
     }
-    assert_eq!(calls.len(), default.len());
-    for whole in &default {
-        let run = col(whole, "x_run_id");
-        let parts = &calls[run];
-        for name in ["BilledCost", "EffectiveCost"] {
-            let sum: i64 = parts.iter().map(|r| micro(col(r, name))).sum();
-            assert_eq!(sum, micro(col(whole, name)), "{run} {name}");
-        }
+    assert_eq!(calls.len(), recorded.len());
+    for (run, cost, billed_tokens) in &recorded {
+        let parts = &calls[run.as_str()];
+        let sum: i64 = parts.iter().map(|r| micro(col(r, "EffectiveCost"))).sum();
+        assert_eq!(sum, *cost, "{run}");
         // And the tokens are the call's: every billed one, and no estimate.
-        let count = |n: &str| col(whole, n).parse::<u64>().unwrap_or(0);
         let tokens: u64 = parts
             .iter()
             .map(|r| col(r, "ConsumedQuantity").parse::<u64>().unwrap_or(0))
             .sum();
-        assert_eq!(
-            tokens,
-            count("x_tokens_in")
-                + count("x_cache_read_tokens")
-                + count("x_cache_write_tokens")
-                + count("x_tokens_out"),
-            "{run}"
-        );
+        assert_eq!(tokens, *billed_tokens, "{run}");
     }
 }
 
@@ -649,12 +753,15 @@ fn unknown_is_empty_and_a_call_never_sent_consumed_a_known_zero() {
         assert_eq!(col(r[0], "ConsumedQuantity"), "", "{run}");
         assert_eq!(col(r[0], "PricingQuantity"), "", "{run}");
     }
-    assert_eq!(col(of(&rows, "run-estimated")[0], "BilledCost"), "0.000700");
+    assert_eq!(
+        col(of(&rows, "run-estimated")[0], "EffectiveCost"),
+        "0.000700"
+    );
     assert_eq!(
         col(of(&rows, "run-estimated")[0], "x_cost_basis"),
         "estimated"
     );
-    assert_eq!(col(of(&rows, "run-guard")[0], "BilledCost"), "0.000300");
+    assert_eq!(col(of(&rows, "run-guard")[0], "EffectiveCost"), "0.000300");
     assert_eq!(col(of(&rows, "run-guard")[0], "x_cost_only"), "true");
     for run in [
         "run-cache_hit",
@@ -674,7 +781,7 @@ fn unknown_is_empty_and_a_call_never_sent_consumed_a_known_zero() {
         ] {
             assert_eq!(col(r[0], name), "0", "{run} {name}");
         }
-        assert_eq!(col(r[0], "BilledCost"), "0.000000", "{run}");
+        assert_eq!(col(r[0], "EffectiveCost"), "0.000000", "{run}");
     }
     // A row that names no price mode does not say it was standard, anywhere.
     for r in of(&rows, "run-nomode") {
@@ -881,6 +988,149 @@ fn the_billing_account_is_asked_for_and_filed_under_its_issuer() {
     }
 }
 
+/// The account from the environment, for a job that runs the same export every
+/// night: the flag wins, and a blank value is one that is not set.
+#[test]
+fn the_account_comes_from_the_environment_when_no_flag_names_it() {
+    let dir = traced(
+        "account-env",
+        vec![sent("run-1", "gpt-4o", "standard", [10, 0, 0, 0, 0], 25)],
+    );
+    let out = dir.join("focus.csv");
+    let with = |id: &str, name: &str, flags: &[&str]| -> Option<(String, String)> {
+        let _ = std::fs::remove_file(&out);
+        let done = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
+            .args(["focus-export", "--spec", "1.5", "--traces"])
+            .arg(dir.join("traces"))
+            .arg("--out")
+            .arg(&out)
+            .args(flags)
+            .env_remove("TOKENFUSE_PRICE_BOOK")
+            .env("TOKENFUSE_BILLING_ACCOUNT_ID", id)
+            .env("TOKENFUSE_BILLING_ACCOUNT_NAME", name)
+            .output()
+            .unwrap();
+        done.status.success().then(|| {
+            let rows = rows_in(&std::fs::read_to_string(&out).unwrap());
+            let at = |n: &str| col(&rows[0], n).to_string();
+            (at("BillingAccountId"), at("BillingAccountName"))
+        })
+    };
+    let is = |id: &str, name: &str| Some((id.to_string(), name.to_string()));
+    assert_eq!(with("acct-env", "Nightly", &[]), is("acct-env", "Nightly"));
+    assert_eq!(
+        with("Seller=acct-env", " ", &[]),
+        is("acct-env", ""),
+        "the flag's own form"
+    );
+    assert_eq!(
+        with("acct-env", "", &["--billing-account-id", "acct-flag"]),
+        is("acct-flag", "")
+    );
+    assert_eq!(with(" ", "", &[]), None, "blank is not set");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two adjacent windows hold every call exactly once, the one that settled on the
+/// bound too, whether the bound is a whole second or not. The default export still
+/// takes the call on its `--to`.
+#[test]
+fn two_adjacent_windows_hold_every_call_once() {
+    // 2026-12-24T12:00:00Z, and a call every millisecond around it: more than a
+    // batch of the reader on each side.
+    let noon = TS - 250;
+    let calls: Vec<CallRecord> = (0..20_000)
+        .map(|i| CallRecord {
+            ts_millis: noon - 9_000 + i,
+            ..sent(
+                &format!("call-{i:05}"),
+                "gpt-4o",
+                "standard",
+                [1, 0, 0, 0, 0],
+                3,
+            )
+        })
+        .collect();
+    let all: Vec<String> = calls.iter().map(|r| r.run_id.clone()).collect();
+    let dir = traced("windows", calls);
+    let out = dir.join("focus.csv");
+    let runs = |flags: &[&str]| -> Vec<String> {
+        let done = run_with(&dir, flags);
+        assert!(done.status.success(), "{flags:?}: {done:?}");
+        rows_in(&std::fs::read_to_string(&out).unwrap())
+            .iter()
+            .map(|r| col(r, "x_run_id").to_string())
+            .collect()
+    };
+    let account = ["--spec", "1.5", "--billing-account-id", "a"];
+    for bound in [
+        "2026-12-24T12:00:00Z",
+        "2026-12-24T12:00:00.250Z",
+        "2026-12-24T12:00:00.2505Z",
+    ] {
+        let mut both = runs(&[&account[..], &["--to", bound]].concat());
+        both.extend(runs(&[&account[..], &["--from", bound]].concat()));
+        assert!(both == all, "{bound}: {} of {}", both.len(), all.len());
+    }
+    let whole = runs(&["--to", "2026-12-24T12:00:00Z"]);
+    assert_eq!(whole.last().map(String::as_str), Some("call-09000"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a person has to know about the file is said beside it: the cells that were
+/// marked, an account that was not used, a price row that is missing. On standard
+/// output there is the file and nothing else.
+#[test]
+fn the_export_says_what_the_file_does_not() {
+    let mut marked = sent("=1", "gpt-4o", "standard", [10, 0, 0, 0, 5], 75);
+    marked.unit = "+2".into();
+    let gone = sent("run-gone", "a-house-model", "standard", [10, 0, 0, 0, 0], 9);
+    let dir = traced("said", vec![marked, gone]);
+    let flags = [
+        "--spec",
+        "1.5",
+        "--billing-account-id",
+        "Seller=1",
+        "--billing-account-id",
+        "Sellar=2",
+    ];
+    let done = run_with(&dir, &flags);
+    assert!(done.status.success(), "{done:?}");
+    let said = String::from_utf8_lossy(&done.stderr).to_string();
+    for part in [
+        "4 text cell(s)",
+        "x_run_id 2, x_unit 2",
+        "docs/focus-export.md",
+        "'Sellar' is not used",
+        "1 call(s) were priced from a price-book row this book does not have",
+    ] {
+        assert!(said.contains(part), "no {part:?} in {said}");
+    }
+    let written = std::fs::read_to_string(dir.join("focus.csv")).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n != "traces" && n != "focus.csv")
+        .collect();
+    assert!(left.is_empty(), "left behind: {left:?}");
+
+    // A column that is not written has no cell to speak of.
+    let some = run_with(&dir, &[&flags[..], &["--columns", "SkuId,x_unit"]].concat());
+    let said = String::from_utf8_lossy(&some.stderr).to_string();
+    assert!(said.contains("2 text cell(s)"), "{said}");
+
+    let piped = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
+        .args(["focus-export", "--out", "/dev/stdout", "--traces"])
+        .arg(dir.join("traces"))
+        .args(flags)
+        .env_remove("TOKENFUSE_PRICE_BOOK")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(piped.status.success(), "{piped:?}");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), written);
+}
+
 /// The text's dataset configuration: a file of the columns that were asked for,
 /// their order kept, and a name that is no column refused.
 #[test]
@@ -899,14 +1149,14 @@ fn a_column_selection_writes_those_columns_and_refuses_a_wrong_name() {
     }
     let done = run_with(
         &dir,
-        &[&account[..], &["x_run_id,SkuId, BilledCost"]].concat(),
+        &[&account[..], &["x_run_id,SkuId, EffectiveCost"]].concat(),
     );
     assert!(done.status.success(), "{done:?}");
     let csv = std::fs::read_to_string(&out).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         csv,
-        "BilledCost,SkuId,x_run_id\n0.000025,gpt-4o/input,run-1\n"
+        "EffectiveCost,SkuId,x_run_id\n0.000025,gpt-4o/input,run-1\n"
     );
 }
 

@@ -183,7 +183,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 164 `--spec 1.5` writes the party columns FOCUS 1.5 defines, and the default export keeps the 1.2 ones.
 - 176 A call's row says what part of its input was tool results, as an estimate named an estimate, off until asked and never part of the billed tokens.
 - 177 A call's row says the price mode it was priced in.
-- 178 `--spec 1.5` writes a file that keeps the rules of the ratified FOCUS 1.5 text, and says by name where it cannot.
+- 178 `--spec 1.5` writes the FOCUS 1.5 columns, and every rule of the text it does not keep is listed.
 
 ### Control plane, telemetry and the fleet view
 

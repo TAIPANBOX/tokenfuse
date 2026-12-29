@@ -179,11 +179,15 @@ fn rows_of<'a>(rows: &'a [Row], run: &str) -> Vec<&'a Row> {
     rows.iter().filter(|r| col(r, "x_run_id") == run).collect()
 }
 
-/// A `BilledCost` string as whole micro-USD.
-pub(crate) fn micro(usd: &str) -> i64 {
+/// A six-decimal cost as whole micro-USD.
+pub(crate) fn micro(cost: &str) -> i64 {
+    let (sign, usd) = match cost.strip_prefix('-') {
+        Some(usd) => (-1, usd),
+        None => (1, cost),
+    };
     let (whole, frac) = usd.split_once('.').expect("a fixed-point cost");
     assert_eq!(frac.len(), 6, "six decimals: {usd}");
-    whole.parse::<i64>().unwrap() * 1_000_000 + frac.parse::<i64>().unwrap()
+    sign * (whole.parse::<i64>().unwrap() * 1_000_000 + frac.parse::<i64>().unwrap())
 }
 
 pub(crate) fn sku(row: &Row) -> Value {
@@ -328,7 +332,7 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
     for run in ["run-anthropic", "run-openai", "run-vertex"] {
         let parts: i64 = rows_of(&rows, run)
             .iter()
-            .map(|r| micro(col(r, "BilledCost")))
+            .map(|r| micro(col(r, "EffectiveCost")))
             .sum();
         let whole = micro(col(rows_of(&default_rows, run)[0], "BilledCost"));
         assert_eq!(parts, whole, "{run}: the split adds or loses nothing");
@@ -344,7 +348,7 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
                 s["TokenDirection"].as_str().unwrap_or("").to_string(),
                 s["TokenCacheAction"].as_str().unwrap_or("").to_string(),
                 col(r, "ConsumedQuantity").to_string(),
-                col(r, "BilledCost").to_string(),
+                col(r, "EffectiveCost").to_string(),
             )
         })
         .collect();
@@ -537,7 +541,10 @@ async fn a_trace_written_before_the_columns_existed_still_reads_everywhere() {
         input.get("TokenCacheAction").is_none(),
         "the cache state of an older row's input is unknown, so none is named: {input}"
     );
-    let parts: i64 = old_rows.iter().map(|r| micro(col(r, "BilledCost"))).sum();
+    let parts: i64 = old_rows
+        .iter()
+        .map(|r| micro(col(r, "EffectiveCost")))
+        .sum();
     assert_eq!(parts, 110, "the recorded cost, split and not changed");
     let _ = std::fs::remove_dir_all(&dir);
 }

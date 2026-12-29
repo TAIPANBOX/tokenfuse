@@ -1969,7 +1969,7 @@ run_case "dated: the dropped schedule's note names no rerouted id" fail \
 # review: the 1.5 export dropping the basis, and a <think> tag not read.
 run_case "seller: ProviderName read off the model again" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
-	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let seller = if rec.provider_name.is_empty() {", "    let seller = if true {")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let seller = if provider.is_empty() {", "    let seller = if true {")')" \
 	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
 
 run_case "seller: a Bedrock host is not recognized" fail \
@@ -2014,7 +2014,7 @@ run_case "seller: an unrecognized upstream is said only at info" fail \
 
 run_case "seller: the invoice issuer named apart is ignored" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai" \
-	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let issuer = if rec.invoice_issuer_name.is_empty() {", "    let issuer = if rec.invoice_issuer_name.len() < usize::MAX {")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let issuer = if invoice_issuer.is_empty() {", "    let issuer = if invoice_issuer.len() < usize::MAX {")')" \
 	"a_bedrock_row_is_sold_and_invoiced_by_aws_and_published_by_openai ... FAILED"
 
 run_case "seller: serve never wraps the sink" fail \
@@ -4014,7 +4014,7 @@ run_case "focus 1.5: a charge period that ends when it starts" fail \
 
 run_case "focus 1.5: the split weighed at the undated rate" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::a_unit_price_carries_the_mode_the_tier_and_the_date" \
-	"$(py 'edit("crates/gateway/src/focusexport.rs", "book.rate_at(&rec.model, &usage_of(rec), rec.ts_millis)", "book.price_for(&rec.model, &usage_of(rec))")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "book.rate_at(priced_as(rec), &usage_of(rec), rec.ts_millis)", "book.price_for(priced_as(rec), &usage_of(rec))")')" \
 	"a_unit_price_carries_the_mode_the_tier_and_the_date ... FAILED"
 
 run_case "focus 1.5: the price mode left out of the unit price" fail \
@@ -4104,7 +4104,7 @@ run_case "focus 1.5: a number treated as text by a look at its value" fail \
 
 run_case "focus 1.5: the text rule left out of the file" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::no_cell_a_caller_writes_opens_as_a_formula" \
-	"$(py 'edit("crates/gateway/src/focusexport.rs", "quoted_1_5(&cell_1_5(row[*c].0, &row[*c].1))", "quoted_1_5(&cell_1_5(NUMBERS_1_5[0], &row[*c].1))")')" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "let cell = cell_1_5(name, value);", "let cell = cell_1_5(NUMBERS_1_5[0], value);")')" \
 	"no_cell_a_caller_writes_opens_as_a_formula ... FAILED"
 
 run_case "focus 1.5: a formula behind a separator inside a text" fail \
@@ -4121,6 +4121,81 @@ run_case "focus 1.5: an apostrophe written into a JSON string" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_json_cell_has_no_separator_and_the_same_value" \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "} else if JSON_1_5.contains(&name) {", "} else if false && JSON_1_5.contains(&name) {")')" \
 	"a_json_cell_has_no_separator_and_the_same_value ... FAILED"
+
+run_case "focus 1.5: a billed figure from a party that does not invoice" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::every_row_keeps_the_rules_the_text_sets" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"BilledCost\", \"0\".to_string()),", "(\"BilledCost\", usd_string(part.cost)),")')" \
+	"every_row_keeps_the_rules_the_text_sets ... FAILED"
+
+run_case "focus 1.5: a row that does not say where its figure comes from" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::every_row_says_its_figure_is_the_gateways" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"x_cost_source\", COST_SOURCE.to_string()),", "(\"x_cost_source\", String::new()),")')" \
+	"every_row_says_its_figure_is_the_gateways ... FAILED"
+
+run_case "focus 1.5: a half file under the final name" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::an_unfinished_file_never_takes_the_name" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "        if device {\n", "        if device || path.len() < usize::MAX {\n")')" \
+	"an_unfinished_file_never_takes_the_name ... FAILED"
+
+run_case "focus 1.5: a failed export that leaves its temporary file" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::an_unfinished_file_never_takes_the_name" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "            let _ = std::fs::remove_file(temporary);", "            let _ = temporary;")')" \
+	"an_unfinished_file_never_takes_the_name ... FAILED"
+
+run_case "focus 1.5: the sign of a decimal inside its fraction" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::a_decimal_is_exact_and_plain" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "let sign = if value < 0 { \"-\" } else { \"\" };", "let sign = if value <= -(10i128.pow(scale)) { \"-\" } else { \"\" };")')" \
+	"a_decimal_is_exact_and_plain ... FAILED"
+
+run_case "focus 1.5: the fallback asked of the book of today" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::a_later_price_book_does_not_rewrite_an_old_row" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    let fallback = rec.price_basis == \"fallback\";", "    let fallback = !book.is_known(model);")')" \
+	"a_later_price_book_does_not_rewrite_an_old_row ... FAILED"
+
+run_case "focus 1.5: an old fallback call priced at a row listed since" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::a_later_price_book_does_not_rewrite_an_old_row" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    if rec.price_basis == \"fallback\" {\n        \"\"", "    if rec.price_basis == \"fallback!\" {\n        \"\"")')" \
+	"a_later_price_book_does_not_rewrite_an_old_row ... FAILED"
+
+run_case "focus 1.5: a list price of today on an older call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::a_later_price_book_does_not_rewrite_an_old_row" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "book.list_rate_at(listed_as, usage, at)\n", "book.list_rate_at(listed_as, usage, 4_102_444_800_000)\n")')" \
+	"a_later_price_book_does_not_rewrite_an_old_row ... FAILED"
+
+run_case "focus 1.5: a call on the bound of two windows in both" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::two_adjacent_windows_hold_every_call_once" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "takes_its_end: spec == Spec::Default,", "takes_its_end: spec == Spec::Default || spec == Spec::Focus15,")')" \
+	"two_adjacent_windows_hold_every_call_once ... FAILED"
+
+run_case "focus 1.5: a window bound with its fraction dropped" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::two_adjacent_windows_hold_every_call_once" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "Spec::Focus15 => parse_rfc3339_millis_up,", "Spec::Focus15 => |s: &str| parse_rfc3339_millis_up(s).and(parse_rfc3339_millis(s)),")')" \
+	"two_adjacent_windows_hold_every_call_once ... FAILED"
+
+run_case "focus 1.5: marked cells not counted" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::the_export_says_what_the_file_does_not" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "*marked.entry(*name).or_default() += 1", "*marked.entry(*name).or_default() = 1")')" \
+	"the_export_says_what_the_file_does_not ... FAILED"
+
+run_case "focus 1.5: an unused account dropped in silence" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::the_export_says_what_the_file_does_not" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "!issuer.is_empty() && !issuers.contains(*issuer)", "issuer.is_empty() && !issuers.contains(*issuer)")')" \
+	"the_export_says_what_the_file_does_not ... FAILED"
+
+run_case "focus 1.5: a status line inside a file on standard output" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::the_export_says_what_the_file_does_not" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    if direct {\n", "    if !direct {\n")')" \
+	"the_export_says_what_the_file_does_not ... FAILED"
+
+run_case "focus 1.5: the account in the environment over the flag" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::the_account_comes_from_the_environment_when_no_flag_names_it" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    if !flag.is_empty() {\n        return flag.to_vec();", "    if !flag.is_empty() && std::env::var(variable).is_err() {\n        return flag.to_vec();")')" \
+	"the_account_comes_from_the_environment_when_no_flag_names_it ... FAILED"
+
+run_case "focus 1.5: a cost below zero recorded as none" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact focus_1_5_is_the_ratified_shape::the_rows_of_a_call_add_up_to_its_cost_in_every_mode" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "    (rec.cost_microusd, basis)", "    (rec.cost_microusd.max(0), basis)")')" \
+	"the_rows_of_a_call_add_up_to_its_cost_in_every_mode ... FAILED"
 
 # Invariant 165: a repeat is a loop when it brings nothing new. Nine product
 # mutants: six in the rules, and three in the thresholds the binary ships, each

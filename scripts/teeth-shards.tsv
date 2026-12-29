@@ -584,6 +584,21 @@
 4	25	focus 1.5: a formula behind a separator inside a text
 6	25	focus 1.5: a formula behind a separator and a quote
 7	25	focus 1.5: an apostrophe written into a JSON string
+1	25	focus 1.5: a billed figure from a party that does not invoice
+2	25	focus 1.5: a row that does not say where its figure comes from
+3	25	focus 1.5: a half file under the final name
+4	25	focus 1.5: a failed export that leaves its temporary file
+5	25	focus 1.5: the sign of a decimal inside its fraction
+6	25	focus 1.5: the fallback asked of the book of today
+7	25	focus 1.5: an old fallback call priced at a row listed since
+8	25	focus 1.5: a list price of today on an older call
+9	25	focus 1.5: a call on the bound of two windows in both
+10	25	focus 1.5: a window bound with its fraction dropped
+11	25	focus 1.5: marked cells not counted
+12	25	focus 1.5: an unused account dropped in silence
+1	25	focus 1.5: a status line inside a file on standard output
+2	25	focus 1.5: the account in the environment over the flag
+3	25	focus 1.5: a cost below zero recorded as none
 12	25	focus 1.5: a caller text that opens as a formula written as it is
 1	25	focus 1.5: two values in one cell, an apostrophe of its own not marked
 2	25	focus 1.5: a number treated as text by a look at its value

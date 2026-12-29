@@ -84,6 +84,13 @@ A `deny` returns `403` with `x-fuse-wardryx: deny`. A `hold` returns `403` with 
 
 Shipped in the same change as replay: the Cloud **regulator evidence pack** (`/v1/compliance/evidence`: EU AI Act / SR 11-7 / SOC 2 sections, each control graded from this org's live decision + incident data, not the replay file itself). Full picture, including the hash-chained audit trail and the free CLI: [What's inside](features.md).
 
+**The FOCUS 1.5 export** (`tokenfuse focus-export --spec 1.5`, [its page](focus-export.md)):
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `TOKENFUSE_BILLING_ACCOUNT_ID` | unset ⇒ `--billing-account-id` is required | The account the provider bills, as `<id>` or `<invoice issuer>=<id>`. Read when no `--billing-account-id` is given. |
+| `TOKENFUSE_BILLING_ACCOUNT_NAME` | unset ⇒ an empty name | Its name, in the same form. Read when no `--billing-account-name` is given. |
+
 **Trace + unit-economics** (already present, documented here for completeness): set `TOKENFUSE_DATA_DIR` to write Parquet trace segments (read back by `focus-export` / `outcomes` / `sql`). A segment reaches disk at 256 buffered calls, on a two-second flush tick, or on shutdown (SIGINT or SIGTERM), whichever comes first, so it is safe to look in the directory a few seconds after any call. Request header `x-fuse-outcome` tags a call's result with an **opaque** string, captured verbatim and never validated against a fixed vocabulary; the illustrative values TokenFuse and [Verdryx](https://github.com/TAIPANBOX/verdryx) both use are `case_resolved`, `escalated`, `abandoned`.
 
 **Other gateway settings:**

@@ -100,7 +100,8 @@
 //!
 //! The rest of the `--spec 1.5` shape is the ratified text's (invariant 178):
 //! every column, the rule it answers and what this export writes there are in
-//! `docs/focus-export.md`.
+//! `docs/focus-export.md`. There the recorded cost is the `EffectiveCost` and
+//! `BilledCost` is 0, because the gateway does not invoice.
 //!
 //! `x_reasoning_basis` (invariant 158) says where `x_reasoning_tokens` came
 //! from: `reported` by the provider, or `estimated` by the gateway from the
@@ -137,8 +138,13 @@
 //! of its final event is written in the same shape on purpose, because its
 //! output side is the request's cap and not a figure (invariant 43).
 
-use crate::sqlq::{query, str_at};
+use crate::sqlq::{query, query_stream, str_at};
 use datafusion::arrow::array::{Array, Int64Array};
+use datafusion::arrow::record_batch::RecordBatch;
+use futures::StreamExt;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::PathBuf;
 use tokenfuse_core::outcomes::{
     is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED,
 };
@@ -158,9 +164,11 @@ pub struct Args {
     pub spec: Option<String>,
     /// `--billing-account-id [<invoice issuer>=]<id>`, repeatable, required by
     /// `--spec 1.5`: the account the provider bills, which no trace holds and
-    /// FOCUS does not allow to be empty.
+    /// FOCUS does not allow to be empty. With no such flag,
+    /// [`BILLING_ACCOUNT_ID_ENV`] is read.
     pub billing_account_ids: Vec<String>,
-    /// `--billing-account-name [<invoice issuer>=]<name>`, repeatable.
+    /// `--billing-account-name [<invoice issuer>=]<name>`, repeatable. With no
+    /// such flag, [`BILLING_ACCOUNT_NAME_ENV`] is read.
     pub billing_account_names: Vec<String>,
     /// `--columns <A,B,C>`: only these columns of the 1.5 shape (FOCUS's
     /// dataset configuration), in the export's own order.
@@ -337,8 +345,8 @@ const HEADER: [&str; 42] = [
 /// introduced and 1.5 keeps: `ServiceProviderName`, `HostProviderName` and
 /// `InvoiceIssuerName`; `ProviderName` and `PublisherName` are not columns of
 /// 1.5 (invariant 164), and the model's maker stays in `x_model_publisher`. The
-/// `x_` columns keep the default export's names, so one reader reads both.
-const HEADER_1_5: [&str; 61] = [
+/// `x_` columns the two shapes share keep the default export's names.
+const HEADER_1_5: [&str; 62] = [
     "BilledCost",
     "BillingAccountId",
     "BillingAccountName",
@@ -383,6 +391,7 @@ const HEADER_1_5: [&str; 61] = [
     "x_call_parts",
     "x_cost_basis",
     "x_cost_only",
+    "x_cost_source",
     "x_identity_reason",
     "x_model",
     "x_model_publisher",
@@ -401,6 +410,27 @@ const HEADER_1_5: [&str; 61] = [
     "x_tool_result_tokens_est",
     "x_unit",
 ];
+
+/// `x_cost_source`, on every 1.5 row: the figure is what this gateway charged its
+/// ledger for the call, priced from its price book, and not an invoiced one.
+pub(crate) const COST_SOURCE: &str = "gateway-ledger";
+
+/// The billing account where no `--billing-account-id` is given, in the flag's
+/// own form; and its name. A blank value is an unset one (invariant 98).
+pub(crate) const BILLING_ACCOUNT_ID_ENV: &str = "TOKENFUSE_BILLING_ACCOUNT_ID";
+pub(crate) const BILLING_ACCOUNT_NAME_ENV: &str = "TOKENFUSE_BILLING_ACCOUNT_NAME";
+
+/// The flag's values, or the variable's where the flag was not given.
+fn given_or_env(flag: &[String], variable: &str) -> Vec<String> {
+    if !flag.is_empty() {
+        return flag.to_vec();
+    }
+    std::env::var(variable)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .into_iter()
+        .collect()
+}
 
 /// The prefix a row refused for identity is filed under, ahead of the key id
 /// (invariant 81). It cannot be mistaken for an agent id, so a key named like
@@ -441,48 +471,197 @@ pub async fn run(args: &Args) -> Result<(), String> {
             None
         }
         Spec::Focus15 => Some((
-            AccountFlags::parse(&args.billing_account_ids, &args.billing_account_names)?,
+            AccountFlags::parse(
+                &given_or_env(&args.billing_account_ids, BILLING_ACCOUNT_ID_ENV),
+                &given_or_env(&args.billing_account_names, BILLING_ACCOUNT_NAME_ENV),
+            )?,
             chosen_columns(args.columns.as_deref())?,
         )),
     };
 
-    let from_ms = match &args.from {
-        Some(s) => Some(parse_rfc3339_millis(s).map_err(|e| format!("bad --from: {e}"))?),
-        None => None,
+    // The default export reads whole seconds and takes the call that settled on
+    // `--to`; the 1.5 window ends before it (invariant 178).
+    let instant: fn(&str) -> Result<i64, String> = match spec {
+        Spec::Default => parse_rfc3339_millis,
+        Spec::Focus15 => parse_rfc3339_millis_up,
     };
-    let to_ms = match &args.to {
-        Some(s) => Some(parse_rfc3339_millis(s).map_err(|e| format!("bad --to: {e}"))?),
-        None => None,
+    let bound = |flag: &str, given: &Option<String>| match given {
+        Some(s) => instant(s).map(Some).map_err(|e| format!("bad {flag}: {e}")),
+        None => Ok(None),
     };
-
-    let records = load_records(&traces, from_ms, to_ms)
-        .await
-        .map_err(|e| format!("could not read traces at '{traces}': {e}"))?;
-
-    if records.is_empty() {
-        let window = if from_ms.is_some() || to_ms.is_some() {
+    let window = Window {
+        from: bound("--from", &args.from)?,
+        to: bound("--to", &args.to)?,
+        takes_its_end: spec == Spec::Default,
+    };
+    let unread = |e| format!("could not read traces at '{traces}': {e}");
+    let nothing = || {
+        let window = if window.from.is_some() || window.to.is_some() {
             " in the given --from/--to window"
         } else {
             ""
         };
-        return Err(format!(
-            "no calls found in the trace at '{traces}'{window} — nothing to export"
-        ));
+        format!("no calls found in the trace at '{traces}'{window} — nothing to export")
+    };
+
+    if let Some((flags, columns)) = shape {
+        // Two passes: who invoices is known, and every account checked, before
+        // the first row is written.
+        let issuers = invoice_issuers(&traces, &window).await.map_err(unread)?;
+        if issuers.is_empty() {
+            return Err(nothing());
+        }
+        for line in flags.unused(&issuers) {
+            eprintln!("tokenfuse focus-export: {line}");
+        }
+        let accounts = flags.for_issuers(&issuers)?;
+        return write_1_5(&traces, &window, &accounts, &columns, &out_path).await;
     }
 
-    let (csv, wrote) = match shape {
-        None => (render_csv(&records), format!("{} row(s)", records.len())),
-        Some((flags, columns)) => {
-            let accounts = flags.for_issuers(&records)?;
-            let rows = rows_1_5(&records, &ExportPrices::load()?, &accounts);
-            let wrote = format!("{} row(s) for {} trace row(s)", rows.len(), records.len());
-            (render_csv_1_5(&rows, &columns), wrote)
-        }
-    };
-    std::fs::write(&out_path, &csv).map_err(|e| format!("could not write '{out_path}': {e}"))?;
-
-    println!("tokenfuse focus-export: wrote {wrote} to {out_path}");
+    let records = load_records(&traces, &window).await.map_err(unread)?;
+    if records.is_empty() {
+        return Err(nothing());
+    }
+    std::fs::write(&out_path, render_csv(&records))
+        .map_err(|e| format!("could not write '{out_path}': {e}"))?;
+    println!(
+        "tokenfuse focus-export: wrote {} row(s) to {out_path}",
+        records.len()
+    );
     Ok(())
+}
+
+/// Write the 1.5 rows of the trace, one trace row in hand at a time.
+async fn write_1_5(
+    traces: &str,
+    window: &Window,
+    accounts: &Accounts,
+    columns: &[usize],
+    out_path: &str,
+) -> Result<(), String> {
+    let unread = |e: String| format!("could not read traces at '{traces}': {e}");
+    let unwritten = |e: std::io::Error| format!("could not write '{out_path}': {e}");
+    let prices = ExportPrices::load()?;
+    let mut stream = query_stream(&window.records_sql(), traces)
+        .await
+        .map_err(|e| unread(e.to_string()))?;
+    let mut out = OutFile::create(out_path).map_err(unwritten)?;
+    let header: Vec<&str> = columns.iter().map(|c| HEADER_1_5[*c]).collect();
+    writeln!(out.file, "{}", csv_row(&header)).map_err(unwritten)?;
+    let (mut read, mut wrote, mut unlisted) = (0u64, 0u64, 0u64);
+    let mut marked = Marked::new();
+    while let Some(batch) = stream.next().await {
+        let batch = batch.map_err(|e| unread(e.to_string()))?;
+        for rec in records_in(&batch).map_err(|e| unread(e.to_string()))? {
+            read += 1;
+            unlisted += u64::from(prices.lost_the_row_of(&rec));
+            for row in to_rows_1_5(&rec, &prices, accounts)? {
+                writeln!(out.file, "{}", line_1_5(&row, columns, &mut marked))
+                    .map_err(unwritten)?;
+                wrote += 1;
+            }
+        }
+    }
+    let direct = out.finish().map_err(unwritten)?;
+
+    if !marked.is_empty() {
+        let cells: u64 = marked.values().sum();
+        let list: Vec<String> = marked.iter().map(|(c, n)| format!("{c} {n}")).collect();
+        eprintln!(
+            "tokenfuse focus-export: {cells} text cell(s) carry an added apostrophe, so that no \
+             spreadsheet runs them as a formula ({}); undo it before joining on them: \
+             docs/focus-export.md, \"Text cells\"",
+            list.join(", ")
+        );
+    }
+    if unlisted > 0 {
+        eprintln!(
+            "tokenfuse focus-export: {unlisted} call(s) were priced from a price-book row this \
+             book does not have; their unit prices are the fallback's. Run the export with the \
+             gateway's TOKENFUSE_PRICE_BOOK"
+        );
+    }
+    let said = format!(
+        "tokenfuse focus-export: wrote {wrote} row(s) for {read} trace row(s) to {out_path}"
+    );
+    // A file written to standard output is a file, and nothing follows it there.
+    if direct {
+        eprintln!("{said}");
+    } else {
+        println!("{said}");
+    }
+    Ok(())
+}
+
+/// The file an export is written to. A regular file is written under a temporary
+/// name beside its own and takes that name when it is whole, so an export that
+/// fails leaves what was there; a device or a pipe (`/dev/stdout`) is written
+/// directly.
+struct OutFile {
+    file: std::io::BufWriter<std::fs::File>,
+    /// `(temporary, final)`, until the file is whole.
+    unfinished: Option<(PathBuf, PathBuf)>,
+}
+
+impl OutFile {
+    fn create(path: &str) -> std::io::Result<OutFile> {
+        let already = std::fs::metadata(path).ok();
+        let device = path.starts_with("/dev/")
+            || path.starts_with("/proc/")
+            || already.as_ref().is_some_and(|m| !m.is_file());
+        if device {
+            return Ok(OutFile {
+                file: std::io::BufWriter::new(std::fs::File::create(path)?),
+                unfinished: None,
+            });
+        }
+        // Through a link, to the file it names.
+        let target = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        if already.is_some() {
+            // A file that may not be written is not replaced either.
+            std::fs::OpenOptions::new().write(true).open(&target)?;
+        }
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        // A killed export leaves its temporary file, and in a container the next
+        // one has the same process id: take the first free name.
+        let mut n = 0;
+        let (temporary, file) = loop {
+            let at = target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
+            match std::fs::File::create_new(&at) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                made => break (at, made?),
+            }
+        };
+        let out = OutFile {
+            file: std::io::BufWriter::new(file),
+            unfinished: Some((temporary, target)),
+        };
+        if let Some(m) = already {
+            out.file.get_ref().set_permissions(m.permissions())?;
+        }
+        Ok(out)
+    }
+
+    /// Everything written: give the file its name. Whether it was written to a
+    /// device.
+    fn finish(mut self) -> std::io::Result<bool> {
+        self.file.flush()?;
+        let Some((temporary, target)) = &self.unfinished else {
+            return Ok(true);
+        };
+        self.file.get_ref().sync_all()?;
+        std::fs::rename(temporary, target)?;
+        self.unfinished = None;
+        Ok(false)
+    }
+}
+
+impl Drop for OutFile {
+    fn drop(&mut self) {
+        if let Some((temporary, _)) = &self.unfinished {
+            let _ = std::fs::remove_file(temporary);
+        }
+    }
 }
 
 /// The first flag given that only the 1.5 shape reads.
@@ -525,13 +704,13 @@ struct AccountFlags {
 }
 
 /// The billing account of each invoice issuer in an export, `(id, name)`.
-type Accounts = std::collections::BTreeMap<String, (String, String)>;
+type Accounts = BTreeMap<String, (String, String)>;
 
 impl AccountFlags {
     fn parse(ids: &[String], names: &[String]) -> Result<AccountFlags, String> {
         if ids.is_empty() {
             return Err(
-                "--spec 1.5 needs --billing-account-id <id>: FOCUS 1.5 does not allow an empty \
+                "--spec 1.5 needs --billing-account-id <id> (or TOKENFUSE_BILLING_ACCOUNT_ID): FOCUS 1.5 does not allow an empty \
                  BillingAccountId, and the trace does not hold the account the provider bills"
                     .to_string(),
             );
@@ -570,12 +749,25 @@ impl AccountFlags {
         })
     }
 
-    /// One account per invoice issuer of `records`. A bare value stands for the
+    /// What was given for an invoice issuer that no row in the export has.
+    fn unused(&self, issuers: &BTreeSet<String>) -> Vec<String> {
+        [
+            ("--billing-account-id", &self.ids),
+            ("--billing-account-name", &self.names),
+        ]
+        .into_iter()
+        .flat_map(|(flag, given)| given.iter().map(move |(issuer, _)| (flag, issuer)))
+        .filter(|(_, issuer)| !issuer.is_empty() && !issuers.contains(*issuer))
+        .map(|(flag, issuer)| {
+            format!("{flag} for '{issuer}' is not used: no row has that invoice issuer")
+        })
+        .collect()
+    }
+
+    /// One account for each of `issuers`. A bare value stands for the
     /// one issuer there is: an account id is unique within its issuer only, so
     /// with two of them it would file one provider's bill under the other's.
-    fn for_issuers(&self, records: &[FocusRecord]) -> Result<Accounts, String> {
-        let issuers: std::collections::BTreeSet<String> =
-            records.iter().map(|r| parties(r).2).collect();
+    fn for_issuers(&self, issuers: &BTreeSet<String>) -> Result<Accounts, String> {
         let list = issuers.iter().cloned().collect::<Vec<_>>().join(", ");
         let find = |flag: &str, given: &[(String, String)], issuer: &str| {
             if let Some((_, v)) = given.iter().find(|(i, _)| i == issuer) {
@@ -591,7 +783,7 @@ impl AccountFlags {
             }
         };
         let mut out = Accounts::new();
-        for issuer in &issuers {
+        for issuer in issuers {
             let id = find("--billing-account-id", &self.ids, issuer)?.ok_or_else(|| {
                 format!(
                     "--billing-account-id: none given for the invoice issuer '{issuer}' \
@@ -605,15 +797,66 @@ impl AccountFlags {
     }
 }
 
-/// Load the trace rows FOCUS needs, oldest first (ties broken by `run_id` —
-/// the trace has no per-row sequence number to break ties further).
-async fn load_records(
+/// The calls an export is of: those that settled from `from` on, and up to `to`.
+struct Window {
+    from: Option<i64>,
+    to: Option<i64>,
+    /// Whether a call that settled exactly at `to` is in it. The default export
+    /// always took it. The 1.5 window ends before it, as a charge period does, so
+    /// that two adjacent windows hold every call once.
+    takes_its_end: bool,
+}
+
+/// Every invoice issuer of the calls in `window`; none when there are no calls.
+async fn invoice_issuers(
     dir: &str,
-    from_ms: Option<i64>,
-    to_ms: Option<i64>,
-) -> Result<Vec<FocusRecord>, Box<dyn std::error::Error>> {
-    let mut sql = String::from(
-        "select ts_millis, run_id, model, decision, \
+    window: &Window,
+) -> Result<BTreeSet<String>, Box<dyn std::error::Error>> {
+    let sql = format!(
+        "select distinct model, coalesce(provider_name, '') as provider_name, \
+         coalesce(invoice_issuer_name, '') as invoice_issuer_name from calls{}",
+        window.condition()
+    );
+    let mut stream = query_stream(&sql, dir).await?;
+    let mut out = BTreeSet::new();
+    while let Some(batch) = stream.next().await {
+        let b = batch?;
+        let at = |c: usize, i: usize| str_at(b.column(c).as_ref(), i);
+        out.extend((0..b.num_rows()).map(|i| parties_of(&at(0, i), &at(1, i), &at(2, i)).2));
+    }
+    Ok(out)
+}
+
+impl Window {
+    /// ` where ...`, or nothing.
+    fn condition(&self) -> String {
+        let mut conds: Vec<String> = Vec::new();
+        if let Some(f) = self.from {
+            conds.push(format!("ts_millis >= {f}"));
+        }
+        if let Some(t) = self.to {
+            let until = if self.takes_its_end { "<=" } else { "<" };
+            conds.push(format!("ts_millis {until} {t}"));
+        }
+        if conds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", conds.join(" and "))
+        }
+    }
+
+    /// The columns [`records_in`] reads, oldest first (ties broken by `run_id`,
+    /// as the trace has no per-row sequence number to break ties further).
+    fn records_sql(&self) -> String {
+        format!(
+            "{SELECT_RECORDS}{} order by ts_millis, run_id",
+            self.condition()
+        )
+    }
+}
+
+/// What [`records_in`] reads of a call, in the order it reads it.
+const SELECT_RECORDS: &str = "select ts_millis, run_id, model, decision, \
          cast(input_tokens as bigint) as input_tokens, \
          cast(output_tokens as bigint) as output_tokens, \
          cast(cost_microusd as bigint) as cost_microusd, \
@@ -638,118 +881,116 @@ async fn load_records(
          cast(tool_result_tokens_est as bigint) as tool_result_tokens_est, \
          cast(tool_result_new_tokens_est as bigint) as tool_result_new_tokens_est, \
          cast(tool_result_count as bigint) as tool_result_count \
-         from calls",
-    );
-    let mut conds: Vec<String> = Vec::new();
-    if let Some(f) = from_ms {
-        conds.push(format!("ts_millis >= {f}"));
-    }
-    if let Some(t) = to_ms {
-        conds.push(format!("ts_millis <= {t}"));
-    }
-    if !conds.is_empty() {
-        sql.push_str(" where ");
-        sql.push_str(&conds.join(" and "));
-    }
-    sql.push_str(" order by ts_millis, run_id");
+         from calls";
 
-    let batches = query(&sql, dir).await?;
+/// Load the trace rows FOCUS needs, oldest first.
+async fn load_records(
+    dir: &str,
+    window: &Window,
+) -> Result<Vec<FocusRecord>, Box<dyn std::error::Error>> {
     let mut out = Vec::new();
-    for b in &batches {
-        let ts = b
-            .column(0)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("ts_millis column type")?;
-        let input_tokens = b
-            .column(4)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("input_tokens column type")?;
-        let output_tokens = b
-            .column(5)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("output_tokens column type")?;
-        let cost = b
-            .column(6)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("cost_microusd column type")?;
-        let tool_calls = b
-            .column(11)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("tool_calls column type")?;
-        // Invariant 148: genuinely nullable, like `tool_calls`.
-        let counts: Vec<&Int64Array> = (16..20)
-            .map(|c| {
-                b.column(c)
-                    .as_any()
-                    .downcast_ref::<Int64Array>()
-                    .ok_or("cache/reasoning column type")
-            })
-            .collect::<Result<_, _>>()?;
-        let count_at = |c: usize, i: usize| -> Option<u64> {
-            (!counts[c].is_null(i)).then(|| counts[c].value(i).max(0) as u64)
-        };
-        let step = b
-            .column(23)
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or("step column type")?;
-        // Invariant 176: genuinely nullable, like the counts above.
-        let estimates: Vec<&Int64Array> = (25..28)
-            .map(|c| {
-                b.column(c)
-                    .as_any()
-                    .downcast_ref::<Int64Array>()
-                    .ok_or("tool-result column type")
-            })
-            .collect::<Result<_, _>>()?;
-        let estimate_at = |c: usize, i: usize| -> Option<u64> {
-            (!estimates[c].is_null(i)).then(|| estimates[c].value(i).max(0) as u64)
-        };
-        for i in 0..b.num_rows() {
-            out.push(FocusRecord {
-                ts_millis: ts.value(i),
-                run_id: str_at(b.column(1).as_ref(), i),
-                model: str_at(b.column(2).as_ref(), i),
-                decision: str_at(b.column(3).as_ref(), i),
-                input_tokens: input_tokens.value(i).max(0) as u64,
-                output_tokens: output_tokens.value(i).max(0) as u64,
-                cost_microusd: cost.value(i),
-                agent_id: str_at(b.column(7).as_ref(), i),
-                parent_run_id: str_at(b.column(8).as_ref(), i),
-                outcome: str_at(b.column(9).as_ref(), i),
-                unit: str_at(b.column(10).as_ref(), i),
-                // Genuinely nullable (unlike the coalesced string columns
-                // above): NULL means "pre-I1 file or unparseable response",
-                // a real 0 means "observed, no tool calls" - see
-                // `FocusRecord::tool_calls`'s doc.
-                tool_calls: if tool_calls.is_null(i) {
-                    None
-                } else {
-                    Some(tool_calls.value(i).max(0) as u32)
-                },
-                key_id: str_at(b.column(12).as_ref(), i),
-                identity_reason: str_at(b.column(13).as_ref(), i),
-                price_basis: str_at(b.column(14).as_ref(), i),
-                pii_findings: str_at(b.column(15).as_ref(), i),
-                cache_read_tokens: count_at(0, i),
-                cache_write_tokens: count_at(1, i),
-                cache_write_1h_tokens: count_at(2, i),
-                reasoning_tokens: count_at(3, i),
-                reasoning_basis: str_at(b.column(20).as_ref(), i),
-                provider_name: str_at(b.column(21).as_ref(), i),
-                invoice_issuer_name: str_at(b.column(22).as_ref(), i),
-                step: step.value(i).max(0) as u32,
-                price_mode: str_at(b.column(24).as_ref(), i),
-                tool_result_tokens_est: estimate_at(0, i),
-                tool_result_new_tokens_est: estimate_at(1, i),
-                tool_result_count: estimate_at(2, i),
-            });
-        }
+    for b in &query(&window.records_sql(), dir).await? {
+        out.append(&mut records_in(b)?);
+    }
+    Ok(out)
+}
+
+/// The trace rows of one batch of [`SELECT_RECORDS`].
+fn records_in(b: &RecordBatch) -> Result<Vec<FocusRecord>, Box<dyn std::error::Error>> {
+    let mut out = Vec::new();
+    let ts = b
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("ts_millis column type")?;
+    let input_tokens = b
+        .column(4)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("input_tokens column type")?;
+    let output_tokens = b
+        .column(5)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("output_tokens column type")?;
+    let cost = b
+        .column(6)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("cost_microusd column type")?;
+    let tool_calls = b
+        .column(11)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("tool_calls column type")?;
+    // Invariant 148: genuinely nullable, like `tool_calls`.
+    let counts: Vec<&Int64Array> = (16..20)
+        .map(|c| {
+            b.column(c)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .ok_or("cache/reasoning column type")
+        })
+        .collect::<Result<_, _>>()?;
+    let count_at = |c: usize, i: usize| -> Option<u64> {
+        (!counts[c].is_null(i)).then(|| counts[c].value(i).max(0) as u64)
+    };
+    let step = b
+        .column(23)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("step column type")?;
+    // Invariant 176: genuinely nullable, like the counts above.
+    let estimates: Vec<&Int64Array> = (25..28)
+        .map(|c| {
+            b.column(c)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .ok_or("tool-result column type")
+        })
+        .collect::<Result<_, _>>()?;
+    let estimate_at = |c: usize, i: usize| -> Option<u64> {
+        (!estimates[c].is_null(i)).then(|| estimates[c].value(i).max(0) as u64)
+    };
+    for i in 0..b.num_rows() {
+        out.push(FocusRecord {
+            ts_millis: ts.value(i),
+            run_id: str_at(b.column(1).as_ref(), i),
+            model: str_at(b.column(2).as_ref(), i),
+            decision: str_at(b.column(3).as_ref(), i),
+            input_tokens: input_tokens.value(i).max(0) as u64,
+            output_tokens: output_tokens.value(i).max(0) as u64,
+            cost_microusd: cost.value(i),
+            agent_id: str_at(b.column(7).as_ref(), i),
+            parent_run_id: str_at(b.column(8).as_ref(), i),
+            outcome: str_at(b.column(9).as_ref(), i),
+            unit: str_at(b.column(10).as_ref(), i),
+            // Genuinely nullable (unlike the coalesced string columns
+            // above): NULL means "pre-I1 file or unparseable response",
+            // a real 0 means "observed, no tool calls" - see
+            // `FocusRecord::tool_calls`'s doc.
+            tool_calls: if tool_calls.is_null(i) {
+                None
+            } else {
+                Some(tool_calls.value(i).max(0) as u32)
+            },
+            key_id: str_at(b.column(12).as_ref(), i),
+            identity_reason: str_at(b.column(13).as_ref(), i),
+            price_basis: str_at(b.column(14).as_ref(), i),
+            pii_findings: str_at(b.column(15).as_ref(), i),
+            cache_read_tokens: count_at(0, i),
+            cache_write_tokens: count_at(1, i),
+            cache_write_1h_tokens: count_at(2, i),
+            reasoning_tokens: count_at(3, i),
+            reasoning_basis: str_at(b.column(20).as_ref(), i),
+            provider_name: str_at(b.column(21).as_ref(), i),
+            invoice_issuer_name: str_at(b.column(22).as_ref(), i),
+            step: step.value(i).max(0) as u32,
+            price_mode: str_at(b.column(24).as_ref(), i),
+            tool_result_tokens_est: estimate_at(0, i),
+            tool_result_new_tokens_est: estimate_at(1, i),
+            tool_result_count: estimate_at(2, i),
+        });
     }
     Ok(out)
 }
@@ -782,16 +1023,21 @@ pub(crate) fn is_blocked_decision(decision: &str) -> bool {
 /// An invoice issuer the operator named apart (`invoice_issuer_name`) is the
 /// `InvoiceIssuerName` instead of the seller.
 fn parties(rec: &FocusRecord) -> (String, String, String) {
-    let publisher = crate::billingparty::publisher_from_model(&rec.model).to_string();
-    let seller = if rec.provider_name.is_empty() {
+    parties_of(&rec.model, &rec.provider_name, &rec.invoice_issuer_name)
+}
+
+/// [`parties`], of what a row says of its model, seller and invoice issuer.
+fn parties_of(model: &str, provider: &str, invoice_issuer: &str) -> (String, String, String) {
+    let publisher = crate::billingparty::publisher_from_model(model).to_string();
+    let seller = if provider.is_empty() {
         publisher.clone()
     } else {
-        rec.provider_name.clone()
+        provider.to_string()
     };
-    let issuer = if rec.invoice_issuer_name.is_empty() {
+    let issuer = if invoice_issuer.is_empty() {
         seller.clone()
     } else {
-        rec.invoice_issuer_name.clone()
+        invoice_issuer.to_string()
     };
     (seller, publisher, issuer)
 }
@@ -995,6 +1241,24 @@ impl ExportPrices {
             &self.built_in
         }
     }
+
+    /// A call sent and priced from a row of the gateway's book that neither book
+    /// here has: an operator's file that this export was not given.
+    fn lost_the_row_of(&self, rec: &FocusRecord) -> bool {
+        rec.price_basis == "known" && !self.listing(&rec.model).is_known(&rec.model)
+    }
+}
+
+/// The id a row is looked up in a book by. A call charged at the fallback rate
+/// was, whatever a later book lists: its shares, its unit prices and its
+/// `SkuPriceId` stay what they were when that model gets a row. The empty id is
+/// one no book lists.
+fn priced_as(rec: &FocusRecord) -> &str {
+    if rec.price_basis == "fallback" {
+        ""
+    } else {
+        &rec.model
+    }
 }
 
 /// One token kind of a call: one SKU, as the price lists sell them.
@@ -1132,7 +1396,7 @@ fn kind_weights(
     book: &tokenfuse_core::PriceBook,
 ) -> Vec<u128> {
     let by_count = || kinds.iter().map(|(_, n)| *n as u128).collect();
-    let Some(p) = book.rate_at(&rec.model, &usage_of(rec), rec.ts_millis) else {
+    let Some(p) = book.rate_at(priced_as(rec), &usage_of(rec), rec.ts_millis) else {
         return by_count();
     };
     let weights: Vec<u128> = kinds
@@ -1286,21 +1550,24 @@ fn unit_price(rate: Microusd, (num, den): (i128, i128)) -> i128 {
 /// `value` times 10^-`scale` as a plain decimal with no trailing zeros, the
 /// form FOCUS's numeric format takes. No float, so nothing is rounded.
 fn decimal(value: i128, scale: u32) -> String {
-    let one = 10i128.pow(scale);
+    let sign = if value < 0 { "-" } else { "" };
+    let value = value.unsigned_abs();
+    let one = 10u128.pow(scale);
     let whole = value / one;
     let rest = format!("{:0width$}", value % one, width = scale as usize);
     let rest = rest.trim_end_matches('0');
     if rest.is_empty() {
-        whole.to_string()
+        format!("{sign}{whole}")
     } else {
-        format!("{whole}.{rest}")
+        format!("{sign}{whole}.{rest}")
     }
 }
 
 /// The SKU a token kind of this call was bought as, and its two unit prices.
 ///
-/// `SkuId` is `<model>/<kind>`. `SkuPriceId` adds what else moves the price: a
-/// rate the book does not hold for the id (`/fallback`), the long-prompt tier
+/// `SkuId` is `<model>/<kind>`. `SkuPriceId` adds what else moves the price: the
+/// fallback rate, where the row says it was charged at it (`/fallback`, never
+/// asked of today's book, see [`priced_as`]), the long-prompt tier
 /// (`/long`) and the price mode, `/mode-unrecorded` where the row names none:
 /// such a row is priced at the Standard row, because a unit price may not be
 /// empty, and says that its mode is unknown rather than that it was standard.
@@ -1308,14 +1575,15 @@ fn decimal(value: i128, scale: u32) -> String {
 fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPrice {
     let (model, at) = (rec.model.as_str(), rec.ts_millis);
     let usage = usage_of(rec);
-    let book = prices.listing(model);
+    let listed_as = priced_as(rec);
+    let book = prices.listing(listed_as);
     let rate = |book: &tokenfuse_core::PriceBook, usage: &tokenfuse_core::Usage| {
-        book.list_rate_at(model, usage, at)
+        book.list_rate_at(listed_as, usage, at)
             .map_or(Microusd::ZERO, |p| kind.rate(&p))
     };
-    let known = book.is_known(model);
-    let long = book.list_rate_at(model, &usage, at)
-        != book.list_rate_at(model, &tokenfuse_core::Usage::default(), at);
+    let fallback = rec.price_basis == "fallback";
+    let long = book.list_rate_at(listed_as, &usage, at)
+        != book.list_rate_at(listed_as, &tokenfuse_core::Usage::default(), at);
     let multiple = crate::pricemode::list_multiple(&rec.price_mode, model, at);
 
     let sku_id = format!(
@@ -1324,7 +1592,7 @@ fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPr
         kind.sku()
     );
     let mut price_id = sku_id.clone();
-    if !known {
+    if fallback {
         price_id.push_str("/fallback");
     }
     if long {
@@ -1367,7 +1635,7 @@ fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPr
     if !rec.price_mode.is_empty() {
         put("x_PriceMode", &rec.price_mode);
     }
-    if !known {
+    if fallback {
         put("x_RateBasis", "Fallback");
     }
 
@@ -1459,14 +1727,22 @@ fn parts_of(rec: &FocusRecord, cost: i64, prices: &ExportPrices) -> Vec<Part> {
 
 /// A `--spec 1.5` row, each value beside the name of its column, in
 /// [`HEADER_1_5`] order.
-type Row15 = [(&'static str, String); 61];
+type Row15 = [(&'static str, String); 62];
 
 /// Project one trace row into its `--spec 1.5` rows. The parts of a call are
 /// consecutive, numbered by `x_call_part` out of `x_call_parts`. What belongs to
 /// the call and not to a kind would double if summed, so it stands on one row:
 /// `x_tool_calls` and the reasoning on the output's (reasoning tokens are
 /// output, and inside its count), the tool-result estimates on the first.
-fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) -> Vec<Row15> {
+///
+/// The recorded cost is the `EffectiveCost`. `BilledCost` is 0: FOCUS has it only
+/// from the party that invoices, which the gateway is not, so a file joined to
+/// the provider's own does not double what was billed.
+fn to_rows_1_5(
+    rec: &FocusRecord,
+    prices: &ExportPrices,
+    accounts: &Accounts,
+) -> Result<Vec<Row15>, String> {
     let blocked = is_blocked_decision(&rec.decision);
     let block_reason = if blocked {
         rec.decision.clone()
@@ -1485,7 +1761,11 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
     let start = ts_millis_to_rfc3339(rec.ts_millis);
     let end = ts_millis_to_rfc3339(rec.ts_millis + 1_000);
     let (provider, publisher, issuer) = parties(rec);
-    let (account_id, account_name) = accounts.get(&issuer).cloned().unwrap_or_default();
+    // The trace of a running gateway grows: a call that settled since the issuers
+    // were read may name another.
+    let (account_id, account_name) = accounts.get(&issuer).cloned().ok_or_else(|| {
+        format!("a call of the invoice issuer '{issuer}' was added while this ran; run it again")
+    })?;
     let requester = requester_details(&agent, &rec.key_id, &rec.unit);
     let parts = parts_of(rec, cost_microusd, prices);
     let count = parts.len();
@@ -1494,11 +1774,10 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
         .position(|p| matches!(p.sold, Some((TokenKind::Output, _))))
         .unwrap_or(count - 1);
 
-    parts
+    let rows = parts
         .into_iter()
         .enumerate()
         .map(|(i, part)| {
-            let billed = usd_string(part.cost);
             let on_output = i == output_at;
             let once = |n: Option<u64>| count_field(n.filter(|_| i == 0));
             let priced = part.sold.map(|(k, n)| (sku_price(rec, k, prices), k, n));
@@ -1520,7 +1799,7 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
                 _ => description_of(rec),
             };
             [
-                ("BilledCost", billed.clone()),
+                ("BilledCost", "0".to_string()),
                 ("BillingAccountId", account_id.clone()),
                 ("BillingAccountName", account_name.clone()),
                 ("BillingCurrency", "USD".to_string()),
@@ -1540,7 +1819,7 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
                     sold(&|p, _, _| decimal(p.contracted, PRICE_SCALE)),
                 ),
                 ("CredentialId", rec.key_id.clone()),
-                ("EffectiveCost", billed),
+                ("EffectiveCost", usd_string(part.cost)),
                 ("HostProviderName", provider.clone()),
                 ("InvoiceIssuerName", issuer.clone()),
                 ("ListCost", cost_at(|p| p.list)),
@@ -1580,6 +1859,7 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
                     "x_cost_only",
                     is_cost_only_decision(&rec.decision).to_string(),
                 ),
+                ("x_cost_source", COST_SOURCE.to_string()),
                 ("x_identity_reason", rec.identity_reason.clone()),
                 ("x_model", rec.model.clone()),
                 ("x_model_publisher", publisher.clone()),
@@ -1615,14 +1895,8 @@ fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) ->
                 ("x_unit", rec.unit.clone()),
             ]
         })
-        .collect()
-}
-
-fn rows_1_5(records: &[FocusRecord], prices: &ExportPrices, accounts: &Accounts) -> Vec<Row15> {
-    records
-        .iter()
-        .flat_map(|rec| to_rows_1_5(rec, prices, accounts))
-        .collect()
+        .collect();
+    Ok(rows)
 }
 
 /// The 1.5 columns that hold a number. Every other column is text, a column
@@ -1730,21 +2004,23 @@ fn quoted_1_5(cell: &str) -> String {
     }
 }
 
-/// The chosen `columns` of `rows`, under their names.
-fn render_csv_1_5(rows: &[Row15], columns: &[usize]) -> String {
-    let mut out = String::new();
-    let header: Vec<&str> = columns.iter().map(|c| HEADER_1_5[*c]).collect();
-    out.push_str(&csv_row(&header));
-    out.push('\n');
-    for row in rows {
-        let cells: Vec<String> = columns
-            .iter()
-            .map(|c| quoted_1_5(&cell_1_5(row[*c].0, &row[*c].1)))
-            .collect();
-        out.push_str(&cells.join(","));
-        out.push('\n');
-    }
-    out
+/// How many cells of each column were written with a [`MARK`] they did not have.
+type Marked = BTreeMap<&'static str, u64>;
+
+/// The chosen `columns` of a row as a line of the file.
+fn line_1_5(row: &Row15, columns: &[usize], marked: &mut Marked) -> String {
+    let cells: Vec<String> = columns
+        .iter()
+        .map(|c| {
+            let (name, value) = &row[*c];
+            let cell = cell_1_5(name, value);
+            if !JSON_1_5.contains(name) && cell != *value {
+                *marked.entry(*name).or_default() += 1;
+            }
+            quoted_1_5(&cell)
+        })
+        .collect();
+    cells.join(",")
 }
 
 /// Parse a minimal RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SS[.fff]Z`) into
@@ -1784,6 +2060,25 @@ pub(crate) fn parse_rfc3339_millis(s: &str) -> Result<i64, String> {
 
     let days = days_from_civil(y, m, d);
     Ok(days * 86_400_000 + hh * 3_600_000 + mm * 60_000 + ss * 1000)
+}
+
+/// [`parse_rfc3339_millis`] with the fraction of a second kept, up to the
+/// millisecond it ends in: a call's instant is in whole milliseconds, so it is
+/// before the bound exactly when it is before that millisecond.
+fn parse_rfc3339_millis_up(s: &str) -> Result<i64, String> {
+    let whole = parse_rfc3339_millis(s)?;
+    let Some((_, fraction)) = s.trim().trim_end_matches('Z').split_once('.') else {
+        return Ok(whole);
+    };
+    if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "expected RFC3339 like 2026-01-02T15:04:05.678Z, got '{s}'"
+        ));
+    }
+    let digit = |i: usize| i64::from(fraction.as_bytes().get(i).map_or(0, |b| b - b'0'));
+    let millis = digit(0) * 100 + digit(1) * 10 + digit(2);
+    let more = fraction.bytes().skip(3).any(|b| b != b'0');
+    Ok(whole + millis + i64::from(more))
 }
 
 /// One exported row, keyed by header name. Test-only: a consumer reads the
@@ -2760,9 +3055,9 @@ mod tests {
         };
         let accounts = AccountFlags::parse(&["acct-1".to_string()], &[])
             .unwrap()
-            .for_issuers(std::slice::from_ref(rec))
+            .for_issuers(&BTreeSet::from([parties(rec).2]))
             .unwrap();
-        to_rows_1_5(rec, &prices, &accounts)
+        to_rows_1_5(rec, &prices, &accounts).unwrap()
     }
 
     fn cell<'a>(row: &'a Row15, name: &str) -> &'a str {
@@ -2790,6 +3085,9 @@ mod tests {
             (1_500_000, 6, "1.5"),
             (3_000_000, 6, "3"),
             (12_345_678_901_234_567_890, 18, "12.34567890123456789"),
+            (-5, 6, "-0.000005"),
+            (-1_500_000, 6, "-1.5"),
+            (-3_000_000, 6, "-3"),
         ] {
             assert_eq!(decimal(value, scale), want);
         }
@@ -2868,13 +3166,14 @@ mod tests {
         for at in instants {
             for model in &models {
                 let mut seen = std::collections::BTreeMap::new();
-                for mode in ["", "fast"] {
+                for (mode, basis) in [("", "known"), ("fast", "known"), ("fast", "fallback")] {
                     for (input, output) in [(1_000, 0), (1_000, 90_000), (900_000, 90_000)] {
                         let mut rec = focus_record(model, "allow");
                         rec.ts_millis = at;
                         rec.input_tokens = input;
                         rec.output_tokens = output;
                         rec.price_mode = mode.into();
+                        rec.price_basis = basis.into();
                         for kind in kinds {
                             let p = sku_price(&rec, kind, &prices);
                             assert_eq!(p.contracted, p.list, "{}", p.price_id);
@@ -2894,6 +3193,57 @@ mod tests {
             }
         }
         assert!(checked > 10_000, "the sweep reached {checked}");
+    }
+
+    /// A bound keeps its fraction, up to the millisecond that ends it.
+    #[test]
+    fn a_window_bound_keeps_its_fraction_of_a_second() {
+        let whole = parse_rfc3339_millis("2027-01-01T00:00:00Z").unwrap();
+        for (s, millis) in [
+            ("2027-01-01T00:00:00Z", 0),
+            ("2027-01-01T00:00:00.5Z", 500),
+            ("2027-01-01T00:00:00.007Z", 7),
+            ("2027-01-01T00:00:00.0070001Z", 8),
+            ("2027-01-01T00:00:00.999000Z", 999),
+        ] {
+            assert_eq!(parse_rfc3339_millis_up(s), Ok(whole + millis), "{s}");
+        }
+        for s in ["2027-01-01T00:00:00.Z", "2027-01-01T00:00:00.5xZ", "noon"] {
+            assert!(parse_rfc3339_millis_up(s).is_err(), "{s}");
+        }
+    }
+
+    /// The file has its name only when it is whole, and an export that ends
+    /// before that leaves what was there and nothing beside it.
+    #[test]
+    fn an_unfinished_file_never_takes_the_name() {
+        let dir = std::env::temp_dir().join(format!("tf-focus-outfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("focus.csv");
+        let name = path.to_str().unwrap();
+        let there = || std::fs::read_dir(&dir).unwrap().count();
+        let now = || std::fs::read_to_string(&path).unwrap_or_default();
+
+        let mut out = OutFile::create(name).unwrap();
+        out.file.write_all(b"half").unwrap();
+        out.file.flush().unwrap();
+        assert!(!path.exists(), "no half file under the name");
+        drop(out);
+        assert_eq!(there(), 0, "nothing is left behind");
+
+        std::fs::write(&path, "before").unwrap();
+        // What a killed export left does not stop the next one.
+        let stale = dir.join(format!(".focus.csv.{}-0.tmp", std::process::id()));
+        std::fs::write(&stale, "stale").unwrap();
+        let mut out = OutFile::create(name).unwrap();
+        out.file.write_all(b"after").unwrap();
+        out.file.flush().unwrap();
+        assert_eq!(now(), "before", "still the file that was there");
+        assert!(!out.finish().unwrap(), "not a device");
+        assert_eq!((now().as_str(), there()), ("after", 2));
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "stale");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a reader of the file does to a text cell to have the value back.
@@ -3066,7 +3416,9 @@ mod tests {
     fn an_account_belongs_to_one_invoice_issuer() {
         let mut aws = focus_record("amazon.nova-micro-v1:0", "allow");
         aws.provider_name = "AWS".into();
-        let both = [aws, focus_record("gpt-4o", "allow")];
+        let aws = parties(&aws).2;
+        let both = BTreeSet::from([aws.clone(), "OpenAI".to_string()]);
+        let only_aws = BTreeSet::from([aws]);
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(AccountFlags::parse(&[], &[])
             .unwrap_err()
@@ -3086,7 +3438,7 @@ mod tests {
         }
         let one = AccountFlags::parse(&v(&["1"]), &v(&["Team"])).unwrap();
         assert_eq!(
-            one.for_issuers(&both[..1]).unwrap()["AWS"],
+            one.for_issuers(&only_aws).unwrap()["AWS"],
             ("1".to_string(), "Team".to_string())
         );
         let refused = one.for_issuers(&both).unwrap_err();
@@ -3097,6 +3449,11 @@ mod tests {
         let accounts = each.for_issuers(&both).unwrap();
         assert_eq!(accounts["AWS"].0, "1");
         assert_eq!(accounts["OpenAI"].0, "org-2");
+        // An account of an issuer the export does not have is said, not dropped.
+        assert_eq!(each.unused(&both), Vec::<String>::new());
+        let unused = each.unused(&only_aws);
+        assert_eq!(unused.len(), 1);
+        assert!(unused[0].contains("'OpenAI'"), "{unused:?}");
     }
 
     /// The parts always sum to the whole, whatever the weights, over 200
@@ -3224,7 +3581,7 @@ mod tests {
             "no Principal entry beside an empty PrincipalId"
         );
         assert_eq!(cell(r, "ConsumedQuantity"), "0", "never sent: a known zero");
-        assert_eq!(cell(r, "BilledCost"), "0.000000");
+        assert_eq!(cell(r, "EffectiveCost"), "0.000000");
         assert!(
             !r.iter().any(|(_, v)| v.contains("victim")),
             "the claimed agent appears nowhere: {r:?}"
