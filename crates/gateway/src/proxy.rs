@@ -9965,9 +9965,7 @@ pub(crate) mod tests {
         crate::focusexport::run(&crate::focusexport::Args {
             traces: Some(dir.to_str().unwrap().to_string()),
             out: Some(out.to_str().unwrap().to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         })
         .await
         .expect("the trace the gateway wrote exports");
@@ -10010,9 +10008,7 @@ pub(crate) mod tests {
         crate::focusexport::run(&crate::focusexport::Args {
             traces: Some(dir.to_str().unwrap().to_string()),
             out: Some(out.to_str().unwrap().to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         })
         .await
         .expect("the trace the gateway wrote exports");

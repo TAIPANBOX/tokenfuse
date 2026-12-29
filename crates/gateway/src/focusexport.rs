@@ -98,6 +98,10 @@
 //! and `PublisherName` are deprecated in FOCUS 1.3 and are not columns there;
 //! the model's vendor stays on the row as `x_model_publisher`.
 //!
+//! The rest of the `--spec 1.5` shape is the ratified text's (invariant 178):
+//! every column, the rule it answers and what this export writes there are in
+//! `docs/focus-export.md`.
+//!
 //! `x_reasoning_basis` (invariant 158) says where `x_reasoning_tokens` came
 //! from: `reported` by the provider, or `estimated` by the gateway from the
 //! share of the answer's text that was reasoning, which is the only source
@@ -138,7 +142,7 @@ use datafusion::arrow::array::{Array, Int64Array};
 use tokenfuse_core::outcomes::{
     is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED,
 };
-use tokenfuse_core::timefmt::{days_from_civil, ts_millis_to_rfc3339};
+use tokenfuse_core::timefmt::{civil_from_days, days_from_civil, ts_millis_to_rfc3339};
 use tokenfuse_core::{BreakerReason, Microusd};
 
 /// Parsed `tokenfuse focus-export` flags.
@@ -152,10 +156,21 @@ pub struct Args {
     /// per call, unchanged; `1.5` is the shape under FOCUS 1.5 names
     /// (ratified 2026-12-03), one row per token kind (see [`HEADER_1_5`]). Anything else is refused.
     pub spec: Option<String>,
+    /// `--billing-account-id [<invoice issuer>=]<id>`, repeatable, required by
+    /// `--spec 1.5`: the account the provider bills, which no trace holds and
+    /// FOCUS does not allow to be empty.
+    pub billing_account_ids: Vec<String>,
+    /// `--billing-account-name [<invoice issuer>=]<name>`, repeatable.
+    pub billing_account_names: Vec<String>,
+    /// `--columns <A,B,C>`: only these columns of the 1.5 shape (FOCUS's
+    /// dataset configuration), in the export's own order.
+    pub columns: Option<String>,
 }
 
 /// Parse `--traces <dir-or-glob>`, `--out <file.csv>`, `--from <rfc3339>`,
-/// `--to <rfc3339>`, `--spec <version>`.
+/// `--to <rfc3339>`, `--spec <version>`, `--billing-account-id <id>`,
+/// `--billing-account-name <name>`, `--columns <A,B,C>`. The last three with no
+/// value are kept as empty ones, which [`run`] refuses by name.
 pub fn parse_args(args: &[String]) -> Args {
     let mut out = Args::default();
     let mut it = args.iter();
@@ -166,6 +181,13 @@ pub fn parse_args(args: &[String]) -> Args {
             "--from" => out.from = it.next().cloned(),
             "--to" => out.to = it.next().cloned(),
             "--spec" => out.spec = it.next().cloned(),
+            "--billing-account-id" => out
+                .billing_account_ids
+                .push(it.next().cloned().unwrap_or_default()),
+            "--billing-account-name" => out
+                .billing_account_names
+                .push(it.next().cloned().unwrap_or_default()),
+            "--columns" => out.columns = Some(it.next().cloned().unwrap_or_default()),
             _ => {}
         }
     }
@@ -309,53 +331,75 @@ const HEADER: [&str; 42] = [
 ];
 
 /// The `--spec 1.5` header: FOCUS 1.5 names, one row per token kind of a call.
-/// The parties of a call are the columns FOCUS 1.3 introduced and 1.5 keeps:
-/// `ServiceProviderName` (the entity that provides the service, replacing
-/// `ProviderName`), `HostProviderName` (the entity whose infrastructure it
-/// runs on) and `InvoiceIssuerName`; `ProviderName` and `PublisherName` are
-/// deprecated in 1.3 and are not columns of 1.5 (invariant 164, read from the
-/// specification repository's `v1.5` tag on 2026-12-10). The model's maker, the
-/// entity `PublisherName` named, stays on the row in `x_model_publisher`. The
-/// `x_` columns are this gateway's own, as in the default export.
-const HEADER_1_5: [&str; 38] = [
+/// FOCUS columns first in alphabetical order, then this gateway's own, as the
+/// specification's FOCUS column handling asks (invariant 178, read at the `v1.5`
+/// tag, commit 09d09ab). The parties of a call are the columns FOCUS 1.3
+/// introduced and 1.5 keeps: `ServiceProviderName`, `HostProviderName` and
+/// `InvoiceIssuerName`; `ProviderName` and `PublisherName` are not columns of
+/// 1.5 (invariant 164), and the model's maker stays in `x_model_publisher`. The
+/// `x_` columns keep the default export's names, so one reader reads both.
+const HEADER_1_5: [&str; 61] = [
     "BilledCost",
-    "EffectiveCost",
+    "BillingAccountId",
+    "BillingAccountName",
     "BillingCurrency",
-    "ChargePeriodStart",
-    "ChargePeriodEnd",
+    "BillingPeriodEnd",
+    "BillingPeriodStart",
     "ChargeCategory",
+    "ChargeClass",
     "ChargeDescription",
-    "ServiceProviderName",
-    "HostProviderName",
-    "InvoiceIssuerName",
-    "ServiceName",
-    "ServiceCategory",
-    "ResourceId",
-    "ResourceName",
-    "SubAccountId",
-    "SubAccountName",
+    "ChargeFrequency",
+    "ChargePeriodEnd",
+    "ChargePeriodStart",
     "ConsumedQuantity",
     "ConsumedUnit",
-    "SkuPriceDetails",
-    "PrincipalId",
+    "ContractedCost",
+    "ContractedUnitPrice",
     "CredentialId",
+    "EffectiveCost",
+    "HostProviderName",
+    "InvoiceIssuerName",
+    "ListCost",
+    "ListUnitPrice",
+    "PricingCategory",
+    "PricingQuantity",
+    "PricingUnit",
+    "PrincipalId",
     "RequesterDetails",
-    "x_run_id",
-    "x_parent_run_id",
-    "x_model",
-    "x_blocked",
-    "x_cost_basis",
+    "ResourceId",
+    "ResourceName",
+    "ResourceType",
+    "ServiceCategory",
+    "ServiceName",
+    "ServiceProviderName",
+    "ServiceSubcategory",
+    "SkuId",
+    "SkuMeter",
+    "SkuPriceDetails",
+    "SkuPriceId",
     "x_block_reason",
-    "x_outcome",
-    "x_unit",
-    "x_tool_calls",
+    "x_blocked",
+    "x_call_part",
+    "x_call_parts",
+    "x_cost_basis",
+    "x_cost_only",
     "x_identity_reason",
-    "x_price_basis",
-    "x_pii_findings",
-    "x_reasoning_tokens",
-    "x_cache_write_1h_tokens",
-    "x_reasoning_basis",
+    "x_model",
     "x_model_publisher",
+    "x_outcome",
+    "x_parent_run_id",
+    "x_pii_findings",
+    "x_price_basis",
+    "x_price_mode",
+    "x_reasoning_basis",
+    "x_reasoning_tokens",
+    "x_run_id",
+    "x_step",
+    "x_tool_calls",
+    "x_tool_result_count",
+    "x_tool_result_new_tokens_est",
+    "x_tool_result_tokens_est",
+    "x_unit",
 ];
 
 /// The prefix a row refused for identity is filed under, ahead of the key id
@@ -387,6 +431,20 @@ pub async fn run(args: &Args) -> Result<(), String> {
         .clone()
         .ok_or_else(|| "missing --out <file.csv>".to_string())?;
     let spec = spec_of(args.spec.as_deref())?;
+    // Refused before the trace is read: a flag that could not be used is said
+    // at once, and never dropped in silence.
+    let shape = match spec {
+        Spec::Default => {
+            if let Some(flag) = only_1_5_flag(args) {
+                return Err(format!("{flag} needs --spec 1.5"));
+            }
+            None
+        }
+        Spec::Focus15 => Some((
+            AccountFlags::parse(&args.billing_account_ids, &args.billing_account_names)?,
+            chosen_columns(args.columns.as_deref())?,
+        )),
+    };
 
     let from_ms = match &args.from {
         Some(s) => Some(parse_rfc3339_millis(s).map_err(|e| format!("bad --from: {e}"))?),
@@ -412,17 +470,139 @@ pub async fn run(args: &Args) -> Result<(), String> {
         ));
     }
 
-    let csv = match spec {
-        Spec::Default => render_csv(&records),
-        Spec::Focus15 => render_csv_1_5(&records, &export_price_book()?),
+    let (csv, wrote) = match shape {
+        None => (render_csv(&records), format!("{} row(s)", records.len())),
+        Some((flags, columns)) => {
+            let accounts = flags.for_issuers(&records)?;
+            let rows = rows_1_5(&records, &ExportPrices::load()?, &accounts);
+            let wrote = format!("{} row(s) for {} trace row(s)", rows.len(), records.len());
+            (render_csv_1_5(&rows, &columns), wrote)
+        }
     };
     std::fs::write(&out_path, &csv).map_err(|e| format!("could not write '{out_path}': {e}"))?;
 
-    println!(
-        "tokenfuse focus-export: wrote {} row(s) to {out_path}",
-        records.len()
-    );
+    println!("tokenfuse focus-export: wrote {wrote} to {out_path}");
     Ok(())
+}
+
+/// The first flag given that only the 1.5 shape reads.
+fn only_1_5_flag(args: &Args) -> Option<&'static str> {
+    if !args.billing_account_ids.is_empty() {
+        Some("--billing-account-id")
+    } else if !args.billing_account_names.is_empty() {
+        Some("--billing-account-name")
+    } else {
+        args.columns.as_ref().map(|_| "--columns")
+    }
+}
+
+/// The positions in [`HEADER_1_5`] `--columns` asked for, every one without it.
+/// A name that is not a column, or none at all, is refused.
+fn chosen_columns(arg: Option<&str>) -> Result<Vec<usize>, String> {
+    let Some(arg) = arg else {
+        return Ok((0..HEADER_1_5.len()).collect());
+    };
+    let mut at = Vec::new();
+    for name in arg.split(',').map(str::trim) {
+        let Some(i) = HEADER_1_5.iter().position(|h| *h == name) else {
+            return Err(format!(
+                "--columns names '{name}', which is not a column of --spec 1.5"
+            ));
+        };
+        at.push(i);
+    }
+    at.sort_unstable();
+    at.dedup();
+    Ok(at)
+}
+
+/// `--billing-account-id` and `--billing-account-name` as given: the invoice
+/// issuer each is for, `""` for the bare form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AccountFlags {
+    ids: Vec<(String, String)>,
+    names: Vec<(String, String)>,
+}
+
+/// The billing account of each invoice issuer in an export, `(id, name)`.
+type Accounts = std::collections::BTreeMap<String, (String, String)>;
+
+impl AccountFlags {
+    fn parse(ids: &[String], names: &[String]) -> Result<AccountFlags, String> {
+        if ids.is_empty() {
+            return Err(
+                "--spec 1.5 needs --billing-account-id <id>: FOCUS 1.5 does not allow an empty \
+                 BillingAccountId, and the trace does not hold the account the provider bills"
+                    .to_string(),
+            );
+        }
+        let read = |flag: &str, given: &[String]| -> Result<Vec<(String, String)>, String> {
+            let mut out: Vec<(String, String)> = Vec::new();
+            for g in given {
+                let (issuer, value) = match g.split_once('=') {
+                    Some((issuer, value)) => (issuer.trim(), value.trim()),
+                    None => ("", g.trim()),
+                };
+                if value.is_empty() || (issuer.is_empty() && g.contains('=')) {
+                    return Err(format!(
+                        "{flag} '{g}': expected <value> or <invoice issuer>=<value>"
+                    ));
+                }
+                if out.iter().any(|(i, _)| i == issuer) {
+                    return Err(format!("{flag} '{g}': given twice for one invoice issuer"));
+                }
+                out.push((issuer.to_string(), value.to_string()));
+            }
+            Ok(out)
+        };
+        let ids = read("--billing-account-id", ids)?;
+        // An account id has to equal the provider's, so it is never written
+        // changed; one that a spreadsheet would run is refused instead.
+        if let Some((_, id)) = ids.iter().find(|(_, id)| text_cell(id) != *id) {
+            return Err(format!(
+                "--billing-account-id '{id}': an id a spreadsheet would read as a formula, or \
+                 that begins with an apostrophe, is not written"
+            ));
+        }
+        Ok(AccountFlags {
+            ids,
+            names: read("--billing-account-name", names)?,
+        })
+    }
+
+    /// One account per invoice issuer of `records`. A bare value stands for the
+    /// one issuer there is: an account id is unique within its issuer only, so
+    /// with two of them it would file one provider's bill under the other's.
+    fn for_issuers(&self, records: &[FocusRecord]) -> Result<Accounts, String> {
+        let issuers: std::collections::BTreeSet<String> =
+            records.iter().map(|r| parties(r).2).collect();
+        let list = issuers.iter().cloned().collect::<Vec<_>>().join(", ");
+        let find = |flag: &str, given: &[(String, String)], issuer: &str| {
+            if let Some((_, v)) = given.iter().find(|(i, _)| i == issuer) {
+                return Ok(Some(v.clone()));
+            }
+            match given.iter().find(|(i, _)| i.is_empty()) {
+                Some(_) if issuers.len() > 1 => Err(format!(
+                    "{flag}: this export has {} invoice issuers ({list}); give one \
+                     {flag} <invoice issuer>=<value> for each",
+                    issuers.len()
+                )),
+                bare => Ok(bare.map(|(_, v)| v.clone())),
+            }
+        };
+        let mut out = Accounts::new();
+        for issuer in &issuers {
+            let id = find("--billing-account-id", &self.ids, issuer)?.ok_or_else(|| {
+                format!(
+                    "--billing-account-id: none given for the invoice issuer '{issuer}' \
+                     (this export has: {list})"
+                )
+            })?;
+            let name = find("--billing-account-name", &self.names, issuer)?.unwrap_or_default();
+            out.insert(issuer.clone(), (id, name));
+        }
+        Ok(out)
+    }
 }
 
 /// Load the trace rows FOCUS needs, oldest first (ties broken by `run_id` —
@@ -783,27 +963,52 @@ fn render_csv(records: &[FocusRecord]) -> String {
 
 // -- FOCUS 1.5 (ratified 2026-12-03): one row per token kind -------------------
 
-/// The price book the `--spec 1.5` split weighs a call's cost with: the built-in
-/// book with `TOKENFUSE_PRICE_BOOK` applied, as `tokenfuse serve` builds it, so a
-/// gateway and its export on one host weigh with the same rates. A set but
-/// unusable file is an error here, as it is at the gateway's start.
-fn export_price_book() -> Result<tokenfuse_core::PriceBook, String> {
-    let mut book = crate::pricebook::default_price_book();
-    if let Some(file) = crate::pricefile::from_env()? {
-        let _ = file.apply(&mut book);
-    }
-    Ok(book)
+/// The two books a 1.5 row's prices come from.
+struct ExportPrices {
+    /// The vendors' own rates, for `ListUnitPrice`.
+    built_in: tokenfuse_core::PriceBook,
+    /// What calls are charged at: the built-in book with `TOKENFUSE_PRICE_BOOK`
+    /// applied, as `tokenfuse serve` builds it.
+    charged: tokenfuse_core::PriceBook,
 }
 
-/// One token kind of a call, as FOCUS 1.5 names it in `SkuPriceDetails`.
+impl ExportPrices {
+    /// A set but unusable price-book file is an error here, as it is at the
+    /// gateway's start.
+    fn load() -> Result<ExportPrices, String> {
+        let mut charged = crate::pricebook::default_price_book();
+        if let Some(file) = crate::pricefile::from_env()? {
+            let _ = file.apply(&mut charged);
+        }
+        Ok(ExportPrices {
+            built_in: crate::pricebook::default_price_book(),
+            charged,
+        })
+    }
+
+    /// The book that lists `model`: the built-in one, or the operator's file for
+    /// an id only that file prices.
+    fn listing(&self, model: &str) -> &tokenfuse_core::PriceBook {
+        if !self.built_in.is_known(model) && self.charged.is_known(model) {
+            &self.charged
+        } else {
+            &self.built_in
+        }
+    }
+}
+
+/// One token kind of a call: one SKU, as the price lists sell them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TokenKind {
-    /// Input the provider read fresh. On a row written before invariant 150
-    /// the trace cannot say whether any of the call's input was cached, so the
-    /// input row of such a call names no cache action at all (`Unknown`).
+    /// Input the provider read fresh.
     InputUncached,
     InputRead,
-    InputWrite,
+    /// A prompt-cache write that lives five minutes, and one that lives an hour:
+    /// two prices, so two SKUs.
+    InputWrite5m,
+    InputWrite1h,
+    /// The input of a row written before invariant 150: the trace cannot say
+    /// whether any of it was cached, so the row names no cache action.
     InputUnknown,
     Output,
 }
@@ -823,8 +1028,38 @@ impl TokenKind {
         match self {
             TokenKind::InputUncached => Some("Uncached"),
             TokenKind::InputRead => Some("Read"),
-            TokenKind::InputWrite => Some("Write"),
+            TokenKind::InputWrite5m | TokenKind::InputWrite1h => Some("Write"),
             TokenKind::InputUnknown | TokenKind::Output => None,
+        }
+    }
+
+    fn cache_ttl(self) -> Option<&'static str> {
+        match self {
+            TokenKind::InputWrite5m => Some("5m"),
+            TokenKind::InputWrite1h => Some("1h"),
+            _ => None,
+        }
+    }
+
+    /// The kind's part of `SkuId`.
+    fn sku(self) -> &'static str {
+        match self {
+            TokenKind::InputUncached => "input",
+            TokenKind::InputRead => "cache-read",
+            TokenKind::InputWrite5m => "cache-write-5m",
+            TokenKind::InputWrite1h => "cache-write-1h",
+            TokenKind::InputUnknown => "input-cache-unknown",
+            TokenKind::Output => "output",
+        }
+    }
+
+    /// `SkuMeter`: what is metered, whatever its price.
+    fn meter(self) -> &'static str {
+        match self {
+            TokenKind::InputUncached | TokenKind::InputUnknown => "Input Tokens",
+            TokenKind::InputRead => "Cache Read Input Tokens",
+            TokenKind::InputWrite5m | TokenKind::InputWrite1h => "Cache Write Input Tokens",
+            TokenKind::Output => "Output Tokens",
         }
     }
 
@@ -832,16 +1067,29 @@ impl TokenKind {
         match self {
             TokenKind::InputUncached | TokenKind::InputUnknown => "input",
             TokenKind::InputRead => "input cache read",
-            TokenKind::InputWrite => "input cache write",
+            TokenKind::InputWrite5m => "input cache write 5m",
+            TokenKind::InputWrite1h => "input cache write 1h",
             TokenKind::Output => "output",
+        }
+    }
+
+    /// This kind's column of a price-book row.
+    fn rate(self, p: &tokenfuse_core::ModelPrice) -> Microusd {
+        match self {
+            TokenKind::InputUncached | TokenKind::InputUnknown => p.input_per_mtok,
+            TokenKind::InputRead => p.cache_read_per_mtok,
+            TokenKind::InputWrite5m => p.cache_write_per_mtok,
+            TokenKind::InputWrite1h => p.cache_write_1h_per_mtok,
+            TokenKind::Output => p.output_per_mtok,
         }
     }
 }
 
 /// The token kinds of one call with their counts, zero counts left out, in a
-/// fixed order: input uncached, cache read, cache write, output. A row written
-/// before invariant 150 (cache columns NULL) gives an input row of unknown
-/// cache state and an output row.
+/// fixed order. The one-hour writes are a subset of the writes, and the two
+/// rows part them exactly as the charge does. A row written before invariant
+/// 150 (cache columns NULL) gives an input row of unknown cache state and an
+/// output row.
 fn token_kinds(rec: &FocusRecord) -> Vec<(TokenKind, u64)> {
     let cached_known = rec.cache_read_tokens.is_some() || rec.cache_write_tokens.is_some();
     let input = if cached_known {
@@ -849,10 +1097,13 @@ fn token_kinds(rec: &FocusRecord) -> Vec<(TokenKind, u64)> {
     } else {
         TokenKind::InputUnknown
     };
+    let written = rec.cache_write_tokens.unwrap_or(0);
+    let one_hour = rec.cache_write_1h_tokens.unwrap_or(0);
     [
         (input, rec.input_tokens),
         (TokenKind::InputRead, rec.cache_read_tokens.unwrap_or(0)),
-        (TokenKind::InputWrite, rec.cache_write_tokens.unwrap_or(0)),
+        (TokenKind::InputWrite5m, written.saturating_sub(one_hour)),
+        (TokenKind::InputWrite1h, one_hour),
         (TokenKind::Output, rec.output_tokens),
     ]
     .into_iter()
@@ -860,44 +1111,36 @@ fn token_kinds(rec: &FocusRecord) -> Vec<(TokenKind, u64)> {
     .collect()
 }
 
-/// What each kind costs at the book's rate for this call (the prompt-length
-/// tier chosen exactly as settlement chooses it), in microdollar-tokens per
-/// Mtok: only the ratios matter. A 1-hour write is weighed at its own rate.
-fn kind_weights(
-    rec: &FocusRecord,
-    kinds: &[(TokenKind, u64)],
-    book: &tokenfuse_core::PriceBook,
-) -> Vec<u128> {
-    let usage = tokenfuse_core::Usage {
+/// The counts a row was priced with, as the price book reads them.
+fn usage_of(rec: &FocusRecord) -> tokenfuse_core::Usage {
+    tokenfuse_core::Usage {
         input_tokens: rec.input_tokens,
         output_tokens: rec.output_tokens,
         cache_read_tokens: rec.cache_read_tokens.unwrap_or(0),
         cache_write_tokens: rec.cache_write_tokens.unwrap_or(0),
         cache_write_1h_tokens: rec.cache_write_1h_tokens.unwrap_or(0),
         ..Default::default()
+    }
+}
+
+/// What each kind costs at the rate the call was charged at (its own date's,
+/// its prompt length's), in microdollar-tokens per Mtok: only the ratios
+/// matter, so the price mode, which raises every kind alike, is not asked.
+fn kind_weights(
+    rec: &FocusRecord,
+    kinds: &[(TokenKind, u64)],
+    book: &tokenfuse_core::PriceBook,
+) -> Vec<u128> {
+    let by_count = || kinds.iter().map(|(_, n)| *n as u128).collect();
+    let Some(p) = book.rate_at(&rec.model, &usage_of(rec), rec.ts_millis) else {
+        return by_count();
     };
-    let Some(p) = book.price_for(&rec.model, &usage) else {
-        return kinds.iter().map(|(_, n)| *n as u128).collect();
-    };
-    let rate = |m: Microusd| m.0.max(0) as u128;
     let weights: Vec<u128> = kinds
         .iter()
-        .map(|(kind, n)| {
-            let n = *n as u128;
-            match kind {
-                TokenKind::InputUncached | TokenKind::InputUnknown => n * rate(p.input_per_mtok),
-                TokenKind::InputRead => n * rate(p.cache_read_per_mtok),
-                TokenKind::InputWrite => {
-                    let one_hour = (usage.cache_write_1h_tokens as u128).min(n);
-                    (n - one_hour) * rate(p.cache_write_per_mtok)
-                        + one_hour * rate(p.cache_write_1h_per_mtok)
-                }
-                TokenKind::Output => n * rate(p.output_per_mtok),
-            }
-        })
+        .map(|(kind, n)| *n as u128 * kind.rate(&p).0.max(0) as u128)
         .collect();
     if weights.iter().all(|w| *w == 0) {
-        kinds.iter().map(|(_, n)| *n as u128).collect()
+        by_count()
     } else {
         weights
     }
@@ -913,11 +1156,18 @@ fn allocate(cost: i64, weights: &[u128]) -> Vec<i64> {
     if weights.is_empty() {
         return Vec::new();
     }
-    let total: u128 = weights.iter().sum();
+    // Only ratios matter: weights past 63 bits are scaled down together, so
+    // that a cost times a weight always fits.
+    let widest = weights.iter().max().map_or(0, |w| 128 - w.leading_zeros());
+    let scaled: Vec<u128> = weights
+        .iter()
+        .map(|w| w >> widest.saturating_sub(63))
+        .collect();
+    let total: u128 = scaled.iter().sum();
     let mut parts: Vec<i64> = if total == 0 {
         vec![0; weights.len()]
     } else {
-        weights
+        scaled
             .iter()
             .map(|w| ((cost as i128) * (*w as i128) / (total as i128)) as i64)
             .collect()
@@ -1009,74 +1259,214 @@ fn model_meta(model: &str) -> (Option<&'static str>, Option<String>, Option<Stri
     (developer, family, version)
 }
 
-/// `SkuPriceDetails` for one row: `ModelId` always (the id as the trace holds
-/// it, which is the id the call was billed under), `ModelDeveloper`,
-/// `ModelFamily`, `ModelVersion` when [`model_meta`] can read them, and the
-/// token kind when the row is one.
-fn sku_price_details(model: &str, kind: Option<TokenKind>) -> String {
-    let mut m = serde_json::Map::new();
-    m.insert("ModelId".into(), serde_json::Value::from(model));
-    let (developer, family, version) = model_meta(model);
-    if let Some(d) = developer {
-        m.insert("ModelDeveloper".into(), serde_json::Value::from(d));
-    }
-    if let Some(f) = family {
-        m.insert("ModelFamily".into(), serde_json::Value::from(f));
-    }
-    if let Some(v) = version {
-        m.insert("ModelVersion".into(), serde_json::Value::from(v));
-    }
-    if let Some(k) = kind {
-        m.insert(
-            "TokenDirection".into(),
-            serde_json::Value::from(k.direction()),
-        );
-        if let Some(a) = k.cache_action() {
-            m.insert("TokenCacheAction".into(), serde_json::Value::from(a));
-        }
-    }
-    serde_json::Value::Object(m).to_string()
+/// One SKU of a call and its prices (invariant 178).
+struct SkuPrice {
+    sku_id: String,
+    price_id: String,
+    details: String,
+    /// USD per million tokens, in units of 10^-[`PRICE_SCALE`].
+    list: i128,
+    contracted: i128,
 }
 
-/// `RequesterDetails`: a JSON array of the attributes this gateway records for
-/// the principal and the credential, `{"Name", "Value"}` pairs, empty when
-/// neither is known. The names are this gateway's own: FOCUS 1.5
-/// fixes the column and its JSON-array shape, not the keys inside it. The
-/// credential is named by its key id, never by anything that authenticates.
-fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
-    if principal.is_empty() && credential.is_empty() {
-        return String::new();
+/// Decimal places a unit price is held at: a book rate has six, and a mode
+/// multiplies it by at most a few more.
+const PRICE_SCALE: u32 = 12;
+
+/// The tokens one `PricingUnit` counts, as a power of ten.
+const PRICING_UNIT_SCALE: u32 = 6;
+
+/// `rate` times a mode's multiple, in units of 10^-[`PRICE_SCALE`] USD per
+/// million tokens, exact unless the multiple has no finite decimal.
+fn unit_price(rate: Microusd, (num, den): (i128, i128)) -> i128 {
+    let scaled = i128::from(rate.0.max(0)) * 1_000_000 * num;
+    (scaled + den / 2) / den
+}
+
+/// `value` times 10^-`scale` as a plain decimal with no trailing zeros, the
+/// form FOCUS's numeric format takes. No float, so nothing is rounded.
+fn decimal(value: i128, scale: u32) -> String {
+    let one = 10i128.pow(scale);
+    let whole = value / one;
+    let rest = format!("{:0width$}", value % one, width = scale as usize);
+    let rest = rest.trim_end_matches('0');
+    if rest.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{rest}")
     }
-    let pair = |n: &str, v: &str| serde_json::json!({"Name": n, "Value": v});
+}
+
+/// The SKU a token kind of this call was bought as, and its two unit prices.
+///
+/// `SkuId` is `<model>/<kind>`. `SkuPriceId` adds what else moves the price: a
+/// rate the book does not hold for the id (`/fallback`), the long-prompt tier
+/// (`/long`) and the price mode, `/mode-unrecorded` where the row names none:
+/// such a row is priced at the Standard row, because a unit price may not be
+/// empty, and says that its mode is unknown rather than that it was standard.
+/// So one `SkuPriceId` has one list price at any instant, as FOCUS requires.
+fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPrice {
+    let (model, at) = (rec.model.as_str(), rec.ts_millis);
+    let usage = usage_of(rec);
+    let book = prices.listing(model);
+    let rate = |book: &tokenfuse_core::PriceBook, usage: &tokenfuse_core::Usage| {
+        book.list_rate_at(model, usage, at)
+            .map_or(Microusd::ZERO, |p| kind.rate(&p))
+    };
+    let known = book.is_known(model);
+    let long = book.list_rate_at(model, &usage, at)
+        != book.list_rate_at(model, &tokenfuse_core::Usage::default(), at);
+    let multiple = crate::pricemode::list_multiple(&rec.price_mode, model, at);
+
+    let sku_id = format!(
+        "{}/{}",
+        if model.is_empty() { "unknown" } else { model },
+        kind.sku()
+    );
+    let mut price_id = sku_id.clone();
+    if !known {
+        price_id.push_str("/fallback");
+    }
+    if long {
+        price_id.push_str("/long");
+    }
+    price_id.push('/');
+    price_id.push_str(if rec.price_mode.is_empty() {
+        "mode-unrecorded"
+    } else {
+        &rec.price_mode
+    });
+
+    let mut m = serde_json::Map::new();
+    let mut put = |key: &str, value: &str| {
+        m.insert(key.to_string(), serde_json::Value::from(value));
+    };
+    if !model.is_empty() {
+        put("ModelId", model);
+    }
+    let (developer, family, version) = model_meta(model);
+    if let Some(d) = developer {
+        put("ModelDeveloper", d);
+    }
+    if let Some(f) = family {
+        put("ModelFamily", &f);
+    }
+    if let Some(v) = version {
+        put("ModelVersion", &v);
+    }
+    put("TokenDirection", kind.direction());
+    if let Some(a) = kind.cache_action() {
+        put("TokenCacheAction", a);
+    }
+    if let Some(ttl) = kind.cache_ttl() {
+        put("x_CacheTtl", ttl);
+    }
+    if long {
+        put("x_ContextTier", "Long");
+    }
+    if !rec.price_mode.is_empty() {
+        put("x_PriceMode", &rec.price_mode);
+    }
+    if !known {
+        put("x_RateBasis", "Fallback");
+    }
+
+    SkuPrice {
+        list: unit_price(rate(book, &usage), multiple),
+        contracted: unit_price(rate(&prices.charged, &usage), multiple),
+        details: serde_json::Value::Object(m).to_string(),
+        sku_id,
+        price_id,
+    }
+}
+
+/// `RequesterDetails`: the entries FOCUS 1.5 defines for the principal and the
+/// credential, `{"key", "value"}` with the kind of entity in `Type`; empty when
+/// the row names neither. An entry stands only beside its id column. `Name` is a
+/// display name and the gateway holds none, so it is left out. The credential
+/// is named by its key id, never by anything that authenticates.
+fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
     let mut out = Vec::new();
     if !principal.is_empty() {
-        out.push(pair("PrincipalType", "Agent"));
-        out.push(pair("AgentId", principal));
+        let mut value = serde_json::json!({"Type": "Agent"});
+        if !unit.is_empty() {
+            value["x_Unit"] = serde_json::Value::from(unit);
+        }
+        out.push(serde_json::json!({"key": "Principal", "value": value}));
     }
     if !credential.is_empty() {
-        out.push(pair("CredentialType", "ClientKey"));
-        out.push(pair("KeyId", credential));
+        out.push(serde_json::json!({"key": "Credential", "value": {"Type": "API Key"}}));
     }
-    if !unit.is_empty() {
-        out.push(pair("Unit", unit));
+    if out.is_empty() {
+        return String::new();
     }
     serde_json::Value::Array(out).to_string()
 }
 
-/// Project one trace row into its `--spec 1.5` rows, in [`HEADER_1_5`] order.
+/// The first instant of the UTC calendar month of `ts_millis`, `months` later.
+fn month_start(ts_millis: i64, months: i64) -> String {
+    let (y, m, _) = civil_from_days(ts_millis.div_euclid(86_400_000));
+    let at = y * 12 + i64::from(m) - 1 + months;
+    format!(
+        "{:04}-{:02}-01T00:00:00Z",
+        at.div_euclid(12),
+        at.rem_euclid(12) + 1
+    )
+}
+
+/// One row to be of a call: its token kind and count, and its share of the
+/// call's cost. No kind is a charge the trace gives no quantity for.
+struct Part {
+    sold: Option<(TokenKind, u64)>,
+    cost: i64,
+}
+
+/// What a trace row is split into.
 ///
-/// An admitted call with token counts becomes one row per token kind: input
-/// uncached, input cache read, input cache write, output, each with its count
-/// in `ConsumedQuantity` (`ConsumedUnit` `Token`) and its share of the call's
-/// recorded cost, weighed at the book's rates for that kind ([`allocate`]: the
-/// shares sum to the recorded cost exactly). Reasoning tokens are output and
-/// stay inside the output row's count, as FOCUS 1.5 says separately metered
-/// reasoning is `Output`; `x_reasoning_tokens` names them there. Per-call
-/// figures that would double if summed (`x_tool_calls`, `x_reasoning_tokens`)
-/// ride the output row alone, `x_cache_write_1h_tokens` the write row alone.
-/// Any other row (a refusal, a cache hit, a call settled on the estimate with
-/// no counts) is one row with no quantity.
-fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[String; 38]> {
+/// An admitted call with token counts is one part per kind, the shares summing
+/// to its recorded cost exactly ([`allocate`]). A call that was never sent
+/// (refused, held, or answered from the cache) consumed nothing, which is a
+/// known zero: one part of zero input tokens. A guardrail's charge and a call
+/// settled on the estimate have a cost and no count, so their quantity is
+/// unknown: one part with no SKU, never a zero.
+fn parts_of(rec: &FocusRecord, cost: i64, prices: &ExportPrices) -> Vec<Part> {
+    let unmetered = is_cost_only_decision(&rec.decision);
+    let sent = rec.decision == "allow";
+    if !unmetered && !sent && cost == 0 {
+        return vec![Part {
+            sold: Some((TokenKind::InputUncached, 0)),
+            cost,
+        }];
+    }
+    let kinds = if unmetered {
+        Vec::new()
+    } else {
+        token_kinds(rec)
+    };
+    if kinds.is_empty() {
+        return vec![Part { sold: None, cost }];
+    }
+    let shares = allocate(cost, &kind_weights(rec, &kinds, &prices.charged));
+    kinds
+        .into_iter()
+        .zip(shares)
+        .map(|(sold, cost)| Part {
+            sold: Some(sold),
+            cost,
+        })
+        .collect()
+}
+
+/// A `--spec 1.5` row, each value beside the name of its column, in
+/// [`HEADER_1_5`] order.
+type Row15 = [(&'static str, String); 61];
+
+/// Project one trace row into its `--spec 1.5` rows. The parts of a call are
+/// consecutive, numbered by `x_call_part` out of `x_call_parts`. What belongs to
+/// the call and not to a kind would double if summed, so it stands on one row:
+/// `x_tool_calls` and the reasoning on the output's (reasoning tokens are
+/// output, and inside its count), the tool-result estimates on the first.
+fn to_rows_1_5(rec: &FocusRecord, prices: &ExportPrices, accounts: &Accounts) -> Vec<Row15> {
     let blocked = is_blocked_decision(&rec.decision);
     let block_reason = if blocked {
         rec.decision.clone()
@@ -1084,106 +1474,275 @@ fn to_rows_1_5(rec: &FocusRecord, book: &tokenfuse_core::PriceBook) -> Vec<[Stri
         String::new()
     };
     let (resource, agent) = filed_under(rec);
-    let (cost_microusd, cost_basis) = cost_and_basis(rec, blocked);
-    let ts = ts_millis_to_rfc3339(rec.ts_millis);
-    let (provider, publisher, issuer) = parties(rec);
-    let requester = requester_details(&agent, &rec.key_id, &rec.unit);
-
-    // A guardrail row bills text units, not tokens.
-    let kinds = if blocked || is_cost_only_decision(&rec.decision) {
-        Vec::new()
-    } else {
-        token_kinds(rec)
+    let resource_type = match (resource.is_empty(), agent.is_empty()) {
+        (true, _) => "",
+        (false, true) => "Client Key",
+        (false, false) => "AI Agent",
     };
-    let shares = allocate(cost_microusd, &kind_weights(rec, &kinds, book));
-    let mut slots: Vec<(Option<TokenKind>, Option<u64>, i64)> = kinds
+    let (cost_microusd, cost_basis) = cost_and_basis(rec, blocked);
+    // FOCUS bounds are inclusive at the start and exclusive at the end, and the
+    // trace holds one instant: the call is charged in the second it settled.
+    let start = ts_millis_to_rfc3339(rec.ts_millis);
+    let end = ts_millis_to_rfc3339(rec.ts_millis + 1_000);
+    let (provider, publisher, issuer) = parties(rec);
+    let (account_id, account_name) = accounts.get(&issuer).cloned().unwrap_or_default();
+    let requester = requester_details(&agent, &rec.key_id, &rec.unit);
+    let parts = parts_of(rec, cost_microusd, prices);
+    let count = parts.len();
+    let output_at = parts
         .iter()
-        .zip(shares)
-        .map(|((k, n), c)| (Some(*k), Some(*n), c))
-        .collect();
-    if slots.is_empty() {
-        slots.push((None, None, cost_microusd));
-    }
-    let single = slots.len() == 1 && slots[0].0.is_none();
+        .position(|p| matches!(p.sold, Some((TokenKind::Output, _))))
+        .unwrap_or(count - 1);
 
-    slots
+    parts
         .into_iter()
-        .map(|(kind, quantity, cost)| {
-            let billed = usd_string(cost);
-            let on_output = single || kind == Some(TokenKind::Output);
-            let description = match kind {
-                Some(k) => format!("LLM call model={} {}", rec.model, k.label()),
-                None => description_of(rec),
+        .enumerate()
+        .map(|(i, part)| {
+            let billed = usd_string(part.cost);
+            let on_output = i == output_at;
+            let once = |n: Option<u64>| count_field(n.filter(|_| i == 0));
+            let priced = part.sold.map(|(k, n)| (sku_price(rec, k, prices), k, n));
+            // Each empty exactly when the row has no SKU, as FOCUS ties them.
+            let sold = |f: &dyn Fn(&SkuPrice, TokenKind, u64) -> String| {
+                priced
+                    .as_ref()
+                    .map(|(p, k, n)| f(p, *k, *n))
+                    .unwrap_or_default()
+            };
+            let cost_at = |unit: fn(&SkuPrice) -> i128| match &priced {
+                Some((p, _, n)) => {
+                    decimal(unit(p) * i128::from(*n), PRICE_SCALE + PRICING_UNIT_SCALE)
+                }
+                None => decimal(i128::from(part.cost), 6),
+            };
+            let description = match part.sold {
+                Some((k, n)) if n > 0 => format!("LLM call model={} {}", rec.model, k.label()),
+                _ => description_of(rec),
             };
             [
-                billed.clone(),                                            // BilledCost
-                billed,                                                    // EffectiveCost
-                "USD".to_string(),                                         // BillingCurrency
-                ts.clone(),                                                // ChargePeriodStart
-                ts.clone(),                                                // ChargePeriodEnd
-                "Usage".to_string(),                                       // ChargeCategory
-                description,                                               // ChargeDescription
-                provider.clone(),                                          // ServiceProviderName
-                provider.clone(),                                          // HostProviderName
-                issuer.clone(),                                            // InvoiceIssuerName
-                service_of(rec).to_string(),                               // ServiceName
-                "AI and Machine Learning".to_string(),                     // ServiceCategory
-                resource.clone(),                                          // ResourceId
-                resource.clone(),                                          // ResourceName
-                rec.run_id.clone(),                                        // SubAccountId
-                rec.run_id.clone(),                                        // SubAccountName
-                count_field(quantity),                                     // ConsumedQuantity
-                quantity.map(|_| "Token".to_string()).unwrap_or_default(), // ConsumedUnit
-                sku_price_details(&rec.model, kind),                       // SkuPriceDetails
-                agent.clone(),                                             // PrincipalId
-                rec.key_id.clone(),                                        // CredentialId
-                requester.clone(),                                         // RequesterDetails
-                rec.run_id.clone(),                                        // x_run_id
-                rec.parent_run_id.clone(),                                 // x_parent_run_id
-                rec.model.clone(),                                         // x_model
-                blocked.to_string(),                                       // x_blocked
-                cost_basis.to_string(),                                    // x_cost_basis
-                block_reason.clone(),                                      // x_block_reason
-                rec.outcome.clone(),                                       // x_outcome
-                rec.unit.clone(),                                          // x_unit
-                if on_output {
-                    rec.tool_calls.map(|n| n.to_string()).unwrap_or_default()
-                } else {
-                    String::new()
-                }, // x_tool_calls
-                rec.identity_reason.clone(),                               // x_identity_reason
-                rec.price_basis.clone(),                                   // x_price_basis
-                rec.pii_findings.clone(),                                  // x_pii_findings
-                if on_output {
-                    count_field(rec.reasoning_tokens)
-                } else {
-                    String::new()
-                }, // x_reasoning_tokens
-                if kind == Some(TokenKind::InputWrite) {
-                    count_field(rec.cache_write_1h_tokens)
-                } else {
-                    String::new()
-                }, // x_cache_write_1h_tokens
-                if on_output {
-                    rec.reasoning_basis.clone()
-                } else {
-                    String::new()
-                }, // x_reasoning_basis
-                publisher.clone(),                                         // x_model_publisher
+                ("BilledCost", billed.clone()),
+                ("BillingAccountId", account_id.clone()),
+                ("BillingAccountName", account_name.clone()),
+                ("BillingCurrency", "USD".to_string()),
+                ("BillingPeriodEnd", month_start(rec.ts_millis, 1)),
+                ("BillingPeriodStart", month_start(rec.ts_millis, 0)),
+                ("ChargeCategory", "Usage".to_string()),
+                ("ChargeClass", String::new()),
+                ("ChargeDescription", description),
+                ("ChargeFrequency", "Usage-Based".to_string()),
+                ("ChargePeriodEnd", end.clone()),
+                ("ChargePeriodStart", start.clone()),
+                ("ConsumedQuantity", sold(&|_, _, n| n.to_string())),
+                ("ConsumedUnit", sold(&|_, _, _| "Tokens".to_string())),
+                ("ContractedCost", cost_at(|p| p.contracted)),
+                (
+                    "ContractedUnitPrice",
+                    sold(&|p, _, _| decimal(p.contracted, PRICE_SCALE)),
+                ),
+                ("CredentialId", rec.key_id.clone()),
+                ("EffectiveCost", billed),
+                ("HostProviderName", provider.clone()),
+                ("InvoiceIssuerName", issuer.clone()),
+                ("ListCost", cost_at(|p| p.list)),
+                (
+                    "ListUnitPrice",
+                    sold(&|p, _, _| decimal(p.list, PRICE_SCALE)),
+                ),
+                ("PricingCategory", sold(&|_, _, _| "Standard".to_string())),
+                (
+                    "PricingQuantity",
+                    sold(&|_, _, n| decimal(i128::from(n), PRICING_UNIT_SCALE)),
+                ),
+                (
+                    "PricingUnit",
+                    sold(&|_, _, _| format!("{} Tokens", 10u64.pow(PRICING_UNIT_SCALE))),
+                ),
+                ("PrincipalId", agent.clone()),
+                ("RequesterDetails", requester.clone()),
+                ("ResourceId", resource.clone()),
+                // A display name, which must not repeat the id; the trace has none.
+                ("ResourceName", String::new()),
+                ("ResourceType", resource_type.to_string()),
+                ("ServiceCategory", "AI and Machine Learning".to_string()),
+                ("ServiceName", service_of(rec).to_string()),
+                ("ServiceProviderName", provider.clone()),
+                ("ServiceSubcategory", "Generative AI".to_string()),
+                ("SkuId", sold(&|p, _, _| p.sku_id.clone())),
+                ("SkuMeter", sold(&|_, k, _| k.meter().to_string())),
+                ("SkuPriceDetails", sold(&|p, _, _| p.details.clone())),
+                ("SkuPriceId", sold(&|p, _, _| p.price_id.clone())),
+                ("x_block_reason", block_reason.clone()),
+                ("x_blocked", blocked.to_string()),
+                ("x_call_part", (i + 1).to_string()),
+                ("x_call_parts", count.to_string()),
+                ("x_cost_basis", cost_basis.to_string()),
+                (
+                    "x_cost_only",
+                    is_cost_only_decision(&rec.decision).to_string(),
+                ),
+                ("x_identity_reason", rec.identity_reason.clone()),
+                ("x_model", rec.model.clone()),
+                ("x_model_publisher", publisher.clone()),
+                ("x_outcome", rec.outcome.clone()),
+                ("x_parent_run_id", rec.parent_run_id.clone()),
+                ("x_pii_findings", rec.pii_findings.clone()),
+                ("x_price_basis", rec.price_basis.clone()),
+                ("x_price_mode", rec.price_mode.clone()),
+                (
+                    "x_reasoning_basis",
+                    if on_output {
+                        rec.reasoning_basis.clone()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "x_reasoning_tokens",
+                    count_field(rec.reasoning_tokens.filter(|_| on_output)),
+                ),
+                ("x_run_id", rec.run_id.clone()),
+                ("x_step", rec.step.to_string()),
+                (
+                    "x_tool_calls",
+                    count_field(rec.tool_calls.filter(|_| on_output).map(u64::from)),
+                ),
+                ("x_tool_result_count", once(rec.tool_result_count)),
+                (
+                    "x_tool_result_new_tokens_est",
+                    once(rec.tool_result_new_tokens_est),
+                ),
+                ("x_tool_result_tokens_est", once(rec.tool_result_tokens_est)),
+                ("x_unit", rec.unit.clone()),
             ]
         })
         .collect()
 }
 
-fn render_csv_1_5(records: &[FocusRecord], book: &tokenfuse_core::PriceBook) -> String {
-    let mut out = String::new();
-    out.push_str(&csv_row(&HEADER_1_5));
-    out.push('\n');
-    for rec in records {
-        for row in to_rows_1_5(rec, book) {
-            out.push_str(&csv_row(&row));
-            out.push('\n');
+fn rows_1_5(records: &[FocusRecord], prices: &ExportPrices, accounts: &Accounts) -> Vec<Row15> {
+    records
+        .iter()
+        .flat_map(|rec| to_rows_1_5(rec, prices, accounts))
+        .collect()
+}
+
+/// The 1.5 columns that hold a number. Every other column is text, a column
+/// added tomorrow included, so forgetting to name one here keeps it safe.
+const NUMBERS_1_5: [&str; 16] = [
+    "BilledCost",
+    "ConsumedQuantity",
+    "ContractedCost",
+    "ContractedUnitPrice",
+    "EffectiveCost",
+    "ListCost",
+    "ListUnitPrice",
+    "PricingQuantity",
+    "x_call_part",
+    "x_call_parts",
+    "x_reasoning_tokens",
+    "x_step",
+    "x_tool_calls",
+    "x_tool_result_count",
+    "x_tool_result_new_tokens_est",
+    "x_tool_result_tokens_est",
+];
+
+/// Whether a spreadsheet could read `text` as a formula: its first character
+/// that is seen is `=`, `+`, `-` or `@`, full-width forms included, or it opens
+/// with a tab or a line break. Blanks and invisible characters before the first
+/// seen one are looked past, because what a program strips on import differs. So
+/// is a double quote: read at a separator, it opens a field and is not shown.
+fn opens_as_formula(text: &str) -> bool {
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || c == '"'
+            || matches!(
+                c,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{feff}'
+            )
+    };
+    text.starts_with(['\t', '\r', '\n'])
+        || text.trim_start_matches(unseen).starts_with([
+            '=', '+', '-', '@', '\u{ff1d}', '\u{ff0b}', '\u{ff0d}', '\u{ff20}',
+        ])
+}
+
+/// What a spreadsheet may split a text at when it does not split at commas: its
+/// list separator (`;` in much of Europe), `|`, a tab, a line break. A comma is
+/// not one: a program that splits at commas honours the quotes of a cell with one.
+const SEPARATORS: [char; 5] = [';', '|', '\t', '\r', '\n'];
+
+/// The mark that makes a cell text.
+const MARK: char = '\'';
+
+/// A text cell of the 1.5 file. Run ids, agent ids, outcomes and model names are
+/// written by whoever calls the gateway, and a spreadsheet runs a cell that
+/// begins as a formula. So at the start of the text and after every separator in
+/// it, a [`MARK`] goes in where a formula or a mark of its own would stand.
+///
+/// A mark in one of those places is then always an added one or stands behind an
+/// added one: a reader drops one mark in each such place that has it, and two
+/// values never become one cell.
+fn text_cell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    let mut starts = true;
+    for (i, c) in text.char_indices() {
+        let rest = &text[i..];
+        if starts && (rest.starts_with(MARK) || opens_as_formula(rest)) {
+            out.push(MARK);
         }
+        out.push(c);
+        starts = SEPARATORS.contains(&c);
+    }
+    out
+}
+
+/// The 1.5 columns that hold JSON.
+const JSON_1_5: [&str; 2] = ["RequesterDetails", "SkuPriceDetails"];
+
+/// A cell as the file holds it, by the type of its column and never by a look at
+/// the value: a negative amount stays a number. In JSON a mark would change a
+/// string, so a separator is written as its JSON escape and there is nothing to
+/// split at; a tab and a line break are escaped in JSON already.
+fn cell_1_5(name: &str, value: &str) -> String {
+    if NUMBERS_1_5.contains(&name) {
+        value.to_string()
+    } else if JSON_1_5.contains(&name) {
+        value.replace(';', "\\u003b").replace('|', "\\u007c")
+    } else {
+        text_cell(value)
+    }
+}
+
+/// [`csv_quote`], and a cell with any other separator in it is quoted too.
+fn quoted_1_5(cell: &str) -> String {
+    let quoted = csv_quote(cell);
+    if quoted.len() == cell.len() && cell.contains(SEPARATORS) {
+        format!("\"{cell}\"")
+    } else {
+        quoted
+    }
+}
+
+/// The chosen `columns` of `rows`, under their names.
+fn render_csv_1_5(rows: &[Row15], columns: &[usize]) -> String {
+    let mut out = String::new();
+    let header: Vec<&str> = columns.iter().map(|c| HEADER_1_5[*c]).collect();
+    out.push_str(&csv_row(&header));
+    out.push('\n');
+    for row in rows {
+        let cells: Vec<String> = columns
+            .iter()
+            .map(|c| quoted_1_5(&cell_1_5(row[*c].0, &row[*c].1)))
+            .collect();
+        out.push_str(&cells.join(","));
+        out.push('\n');
     }
     out
 }
@@ -1556,9 +2115,7 @@ mod tests {
         let args = Args {
             traces: Some(dir.to_str().unwrap().to_string()),
             out: Some(out.to_str().unwrap().to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         };
         run(&args).await.expect("export should succeed");
 
@@ -1612,7 +2169,7 @@ mod tests {
             out: Some(out.to_str().unwrap().to_string()),
             from: Some("1970-01-01T00:00:05Z".to_string()),
             to: None,
-            spec: None,
+            ..Default::default()
         };
         run(&args).await.expect("export should succeed");
         let got = std::fs::read_to_string(&out).unwrap();
@@ -1628,9 +2185,7 @@ mod tests {
         let args = Args {
             traces: Some("/nonexistent/tf-focus-export-dir-xyz".to_string()),
             out: Some("/tmp/should-not-be-written.csv".to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         };
         let err = run(&args).await.unwrap_err();
         assert!(err.contains("nonexistent"), "{err}");
@@ -1683,9 +2238,7 @@ mod tests {
         let args = Args {
             traces: Some(dir.to_str().unwrap().to_string()),
             out: Some(out.to_str().unwrap().to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         };
         run(&args).await.expect("export should succeed");
         let text = std::fs::read_to_string(&out).unwrap();
@@ -1927,9 +2480,7 @@ mod tests {
         let args = Args {
             traces: Some(dir.to_str().unwrap().to_string()),
             out: Some(out.to_str().unwrap().to_string()),
-            from: None,
-            to: None,
-            spec: None,
+            ..Default::default()
         };
         run(&args)
             .await
@@ -2087,17 +2638,15 @@ mod tests {
         assert_eq!(parties_of(&row, &HEADER), want);
         assert_eq!(row[34], "96", "x_reasoning_tokens");
         assert_eq!(row[35], "estimated", "x_reasoning_basis");
-        let book = crate::pricebook::default_price_book();
-        for r in to_rows_1_5(&bedrock, &book) {
+        for r in rows_of(&bedrock) {
             // 1.5 names the seller as ServiceProviderName and has no PublisherName.
-            let at = |n: &str| r[header_index(n)].clone();
-            assert_eq!(at("ServiceProviderName"), want.0);
-            assert_eq!(at("InvoiceIssuerName"), want.2);
+            assert_eq!(cell(&r, "ServiceProviderName"), want.0);
+            assert_eq!(cell(&r, "InvoiceIssuerName"), want.2);
         }
         // In the 1.5 shape the count and its basis ride the output row alone.
-        let bases: Vec<String> = to_rows_1_5(&bedrock, &book)
+        let bases: Vec<String> = rows_of(&bedrock)
             .iter()
-            .map(|r| r[header_index("x_reasoning_basis")].clone())
+            .map(|r| cell(r, "x_reasoning_basis").to_string())
             .collect();
         assert_eq!(
             bases.iter().filter(|b| *b == "estimated").count(),
@@ -2172,43 +2721,382 @@ mod tests {
     /// OpenAI in `x_model_publisher`. A row with no seller names the vendor.
     #[test]
     fn a_1_5_bedrock_row_names_aws_as_service_host_and_invoice_issuer_and_keeps_the_maker() {
-        let book = crate::pricebook::default_price_book();
-        let at = |r: &[String], n: &str| r[header_index(n)].clone();
+        let at = |r: &Row15, n: &str| cell(r, n).to_string();
         let mut bedrock = focus_record("openai.gpt-oss-20b-1:0", "allow");
         bedrock.input_tokens = 74;
         bedrock.output_tokens = 97;
         bedrock.cost_microusd = 46;
         bedrock.provider_name = "AWS".into();
-        for r in to_rows_1_5(&bedrock, &book) {
+        for r in rows_of(&bedrock) {
             assert_eq!(at(&r, "ServiceProviderName"), "AWS");
             assert_eq!(at(&r, "HostProviderName"), "AWS");
             assert_eq!(at(&r, "InvoiceIssuerName"), "AWS");
             assert_eq!(at(&r, "x_model_publisher"), "OpenAI");
         }
         bedrock.invoice_issuer_name = "Amazon Web Services EMEA SARL".into();
-        for r in to_rows_1_5(&bedrock, &book) {
+        for r in rows_of(&bedrock) {
             assert_eq!(at(&r, "ServiceProviderName"), "AWS");
             assert_eq!(at(&r, "InvoiceIssuerName"), "Amazon Web Services EMEA SARL");
         }
         let old = focus_record("gpt-4o", "allow");
-        for r in to_rows_1_5(&old, &book) {
+        for r in rows_of(&old) {
             assert_eq!(at(&r, "ServiceProviderName"), "OpenAI");
             assert_eq!(at(&r, "HostProviderName"), "OpenAI");
             assert_eq!(at(&r, "x_model_publisher"), "OpenAI");
         }
         // A blocked row has no token rows but is still one row with the parties.
         let blocked = focus_record("openai.gpt-oss-20b-1:0", "budget_exceeded");
-        for r in to_rows_1_5(&blocked, &book) {
+        for r in rows_of(&blocked) {
             assert!(!at(&r, "ServiceProviderName").is_empty());
             assert!(!at(&r, "HostProviderName").is_empty());
         }
     }
 
-    fn header_index(name: &str) -> usize {
-        HEADER_1_5
+    /// The 1.5 rows of `rec` at the built-in book, billed to `acct-1`.
+    fn rows_of(rec: &FocusRecord) -> Vec<Row15> {
+        let prices = ExportPrices {
+            built_in: crate::pricebook::default_price_book(),
+            charged: crate::pricebook::default_price_book(),
+        };
+        let accounts = AccountFlags::parse(&["acct-1".to_string()], &[])
+            .unwrap()
+            .for_issuers(std::slice::from_ref(rec))
+            .unwrap();
+        to_rows_1_5(rec, &prices, &accounts)
+    }
+
+    fn cell<'a>(row: &'a Row15, name: &str) -> &'a str {
+        row.iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_else(|| panic!("no {name} in a 1.5 row"))
+    }
+
+    /// The header is published and the rows are built apart: a value under
+    /// another column's name would be a wrong figure nobody sees.
+    #[test]
+    fn every_1_5_value_stands_under_its_own_name() {
+        for r in rows_of(&focus_record("gpt-4o", "allow")) {
+            assert_eq!(r.map(|(name, _)| name), HEADER_1_5);
+        }
+    }
+
+    /// No float and no rounding: what a unit price times a quantity is.
+    #[test]
+    fn a_decimal_is_exact_and_plain() {
+        for (value, scale, want) in [
+            (0, 12, "0"),
+            (5, 6, "0.000005"),
+            (1_500_000, 6, "1.5"),
+            (3_000_000, 6, "3"),
+            (12_345_678_901_234_567_890, 18, "12.34567890123456789"),
+        ] {
+            assert_eq!(decimal(value, scale), want);
+        }
+        // 0.15 USD at five thirds is 0.25, which 1.667 is not.
+        let mini = unit_price(Microusd(150_000), (5, 3));
+        assert_eq!(decimal(mini, PRICE_SCALE), "0.25");
+    }
+
+    /// A billing period is a calendar month, its end the start of the next.
+    #[test]
+    fn a_billing_period_is_the_month_the_call_settled_in() {
+        let at = |s: &str| parse_rfc3339_millis(s).unwrap();
+        for (t, start, end) in [
+            (
+                "2026-12-31T23:59:59Z",
+                "2026-12-01T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+            ),
+            (
+                "2027-01-01T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+                "2027-02-01T00:00:00Z",
+            ),
+            (
+                "2028-02-29T12:00:00Z",
+                "2028-02-01T00:00:00Z",
+                "2028-03-01T00:00:00Z",
+            ),
+        ] {
+            assert_eq!(month_start(at(t), 0), start, "{t}");
+            assert_eq!(month_start(at(t), 1), end, "{t}");
+        }
+    }
+
+    /// FOCUS: one ListUnitPrice for a SkuPriceId at a charge period's start.
+    /// Every id the book ships, every kind, both prompt lengths and two
+    /// opposite mixes of tokens, at the edges of every dated change.
+    #[test]
+    fn a_sku_price_id_has_one_list_price_at_any_instant() {
+        let prices = ExportPrices {
+            built_in: crate::pricebook::default_price_book(),
+            charged: crate::pricebook::default_price_book(),
+        };
+        let kinds = [
+            TokenKind::InputUncached,
+            TokenKind::InputRead,
+            TokenKind::InputWrite5m,
+            TokenKind::InputWrite1h,
+            TokenKind::Output,
+        ];
+        let mut days = vec![tokenfuse_core::Day::new(2027, 3, 1)];
+        for (_, schedule) in prices.built_in.schedule_entries() {
+            if let tokenfuse_core::Schedule::Steps(steps) = schedule {
+                days.extend(steps.iter().map(|s| s.from));
+            }
+        }
+        for (_, lifecycle) in prices.built_in.lifecycle_entries() {
+            if let tokenfuse_core::Lifecycle::Retires(r) = lifecycle {
+                days.extend(r.on);
+            }
+        }
+        days.sort_by_key(|d| d.days_since_epoch());
+        days.dedup();
+        let mut instants = vec![0];
+        for d in &days {
+            instants.extend([d.earliest_millis(), d.latest_millis()]);
+        }
+        let mut models: Vec<String> = prices
+            .built_in
+            .entries()
             .iter()
-            .position(|h| *h == name)
-            .unwrap_or_else(|| panic!("no {name} in HEADER_1_5"))
+            .map(|(m, _)| m.to_string())
+            .collect();
+        models.push("a-model-nobody-lists".into());
+        let mut checked = 0;
+        for at in instants {
+            for model in &models {
+                let mut seen = std::collections::BTreeMap::new();
+                for mode in ["", "fast"] {
+                    for (input, output) in [(1_000, 0), (1_000, 90_000), (900_000, 90_000)] {
+                        let mut rec = focus_record(model, "allow");
+                        rec.ts_millis = at;
+                        rec.input_tokens = input;
+                        rec.output_tokens = output;
+                        rec.price_mode = mode.into();
+                        for kind in kinds {
+                            let p = sku_price(&rec, kind, &prices);
+                            assert_eq!(p.contracted, p.list, "{}", p.price_id);
+                            let first = seen
+                                .entry(p.price_id.clone())
+                                .or_insert_with(|| (p.list, p.details.clone(), p.sku_id.clone()));
+                            assert_eq!(
+                                *first,
+                                (p.list, p.details, p.sku_id),
+                                "{} at {at}",
+                                p.price_id
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "the sweep reached {checked}");
+    }
+
+    /// What a reader of the file does to a text cell to have the value back.
+    fn read_back(cell: &str) -> String {
+        let mut out = String::new();
+        let mut starts = true;
+        for c in cell.chars() {
+            if !(starts && c == MARK) {
+                out.push(c);
+            }
+            starts = SEPARATORS.contains(&c);
+        }
+        out
+    }
+
+    /// Every field of `doc` as a program that splits at `separators` shows it: a
+    /// quote opens a field only at its start, a doubled one inside is one, and
+    /// what follows the closing one is kept as it stands.
+    fn fields_split_at(doc: &str, separators: &[char]) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut field = String::new();
+        let (mut starts, mut quoted) = (true, false);
+        let mut chars = doc.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' if quoted && chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                '"' if quoted => quoted = false,
+                '"' if starts => quoted = true,
+                _ if !quoted && (separators.contains(&c) || c == '\n' || c == '\r') => {
+                    out.push(std::mem::take(&mut field));
+                    starts = true;
+                    continue;
+                }
+                _ => field.push(c),
+            }
+            starts = false;
+        }
+        out.push(field);
+        out
+    }
+
+    /// Invariant 178: a text cell never opens as a formula, wherever a program
+    /// splits the file, the change is undone by dropping one apostrophe in each
+    /// place it can stand, and two values are never one cell. Every text of up to
+    /// five of the characters that matter, and the triggers behind each blank.
+    #[test]
+    fn a_text_cell_never_opens_as_a_formula_and_gives_its_value_back() {
+        let triggers = [
+            "=", "+", "-", "@", "\t", "\r", "\n", "\u{ff1d}", "\u{ff0b}", "\u{ff0d}", "\u{ff20}",
+        ];
+        let mut values = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..5 {
+            let to = values.len();
+            for i in from..to {
+                for c in ['=', ';', '\t', '\n', '\'', '"', ' ', ',', 'a'] {
+                    values.push(format!("{}{c}", values[i]));
+                }
+            }
+            from = to;
+        }
+        for t in triggers {
+            for before in [
+                "\u{a0}",
+                "\u{feff}",
+                "\u{200b}",
+                "\u{0}",
+                "''",
+                "a;",
+                "a|",
+                "a\t",
+                "a\r",
+                "a\n",
+                "a;\"",
+                "a;\"\"",
+                "a|' ",
+                "a;\u{a0}\"",
+            ] {
+                values.push(format!("{before}{t}1+1&\"\";b"));
+            }
+        }
+        let shown = |field: &str| {
+            let seen = field.trim_start_matches(|c: char| {
+                c.is_whitespace() || c.is_control() || matches!(c, '\u{200b}' | '\u{feff}')
+            });
+            !seen.starts_with([
+                '=', '+', '-', '@', '\u{ff1d}', '\u{ff0b}', '\u{ff0d}', '\u{ff20}',
+            ])
+        };
+        let mut cells = std::collections::HashSet::new();
+        for v in &values {
+            let cell = text_cell(v);
+            assert_eq!(&read_back(&cell), v, "{cell:?} read back");
+            let q = quoted_1_5(&cell);
+            let doc = format!("{q},1,{q}\n1,{q}\n");
+            assert_eq!(
+                fields_split_at(&doc, &[',']),
+                [cell.as_str(), "1", &cell, "1", &cell, ""],
+                "{v:?}: a program that splits at commas reads the cell whole"
+            );
+            for at in [&[';'][..], &['|'], &['\t'], &[',', ';', '|', '\t']] {
+                for field in fields_split_at(&doc, at) {
+                    assert!(shown(&field), "{v:?} split at {at:?} shows {field:?}");
+                }
+            }
+            assert!(cells.insert(cell), "{v:?} shares a cell");
+        }
+        for t in triggers {
+            assert_eq!(text_cell(&format!("{t}x")), format!("'{t}x"));
+        }
+        assert_eq!(text_cell("a;=1+1;b"), "a;'=1+1;b");
+        assert_eq!(text_cell("a|=1+1"), "a|'=1+1");
+        assert_eq!(text_cell("a;\"=1+1\";b"), "a;'\"=1+1\";b");
+        assert_eq!(quoted_1_5("a;b"), "\"a;b\"");
+        for plain in [
+            "",
+            "run-1",
+            "a=b",
+            "a;b",
+            "a, -1",
+            "{\"a\":1}",
+            "agent://acme/a",
+        ] {
+            assert_eq!(text_cell(plain), plain);
+        }
+    }
+
+    /// A JSON cell has nothing to split at and still parses to the same value.
+    #[test]
+    fn a_json_cell_has_no_separator_and_the_same_value() {
+        for name in JSON_1_5 {
+            assert!(HEADER_1_5.contains(&name), "{name} is no 1.5 column");
+            for v in [
+                "a;=1+1;b",
+                "a|=1",
+                "a\\;=1",
+                "a\t=1\r\n=1",
+                "'=1",
+                "a;\"=1\"",
+                ";|",
+            ] {
+                let value = serde_json::json!({ "ModelId": v, "x": [v] });
+                let cell = cell_1_5(name, &value.to_string());
+                assert!(!cell.contains(SEPARATORS), "{cell}");
+                let back: serde_json::Value = serde_json::from_str(&cell).expect("JSON");
+                assert_eq!(back, value, "{cell}");
+            }
+        }
+    }
+
+    /// The column decides, not the value: a negative amount stays a number, and
+    /// every column that is not named a number is text.
+    #[test]
+    fn a_number_is_never_quoted_as_text_and_every_other_column_is_text() {
+        for name in NUMBERS_1_5 {
+            assert!(HEADER_1_5.contains(&name), "{name} is no 1.5 column");
+            assert_eq!(cell_1_5(name, "-1.5"), "-1.5", "{name}");
+        }
+        let text = |n: &&&str| !NUMBERS_1_5.contains(n) && !JSON_1_5.contains(n);
+        for name in HEADER_1_5.iter().filter(text) {
+            assert_eq!(cell_1_5(name, "-1.5"), "'-1.5", "{name}");
+        }
+    }
+
+    /// The account flags: one per invoice issuer, never one filed under another.
+    #[test]
+    fn an_account_belongs_to_one_invoice_issuer() {
+        let mut aws = focus_record("amazon.nova-micro-v1:0", "allow");
+        aws.provider_name = "AWS".into();
+        let both = [aws, focus_record("gpt-4o", "allow")];
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(AccountFlags::parse(&[], &[])
+            .unwrap_err()
+            .contains("--billing-account-id"));
+        for bad in [
+            &[""][..],
+            &["AWS="],
+            &["=1"],
+            &["AWS=1", "AWS=2"],
+            &["1", "2"],
+            &["=1+1=2"],
+            &["AWS=-1"],
+            &["'1"],
+            &["1;=2"],
+        ] {
+            assert!(AccountFlags::parse(&v(bad), &[]).is_err(), "{bad:?}");
+        }
+        let one = AccountFlags::parse(&v(&["1"]), &v(&["Team"])).unwrap();
+        assert_eq!(
+            one.for_issuers(&both[..1]).unwrap()["AWS"],
+            ("1".to_string(), "Team".to_string())
+        );
+        let refused = one.for_issuers(&both).unwrap_err();
+        assert!(refused.contains("AWS, OpenAI"), "{refused}");
+        let missing = AccountFlags::parse(&v(&["AWS=1"]), &[]).unwrap();
+        assert!(missing.for_issuers(&both).unwrap_err().contains("'OpenAI'"));
+        let each = AccountFlags::parse(&v(&["AWS=1", "OpenAI=org-2"]), &[]).unwrap();
+        let accounts = each.for_issuers(&both).unwrap();
+        assert_eq!(accounts["AWS"].0, "1");
+        assert_eq!(accounts["OpenAI"].0, "org-2");
     }
 
     /// The parts always sum to the whole, whatever the weights, over 200
@@ -2221,6 +3109,12 @@ mod tests {
         assert_eq!(allocate(7, &[0, 0]), vec![7, 0]);
         assert_eq!(allocate(0, &[5, 9]), vec![0, 0]);
         assert!(allocate(5, &[]).is_empty());
+        // Counts no provider sends still split without a wrap.
+        let huge = u128::from(u64::MAX) * 1_000_000_000;
+        assert_eq!(
+            allocate(i64::MAX, &[huge, huge]).iter().sum::<i64>(),
+            i64::MAX
+        );
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = move || {
             state ^= state << 13;
@@ -2282,10 +3176,9 @@ mod tests {
 
     /// A row refused for identity names its credential and no principal, and
     /// the credential is the key id the trace holds, never anything that
-    /// authenticates. A blocked row is one row with no quantity.
+    /// authenticates. A blocked row is one row of zero tokens.
     #[test]
     fn principal_and_credential_come_from_the_agent_and_the_key_id() {
-        let book = crate::pricebook::default_price_book();
         let mut honest = focus_record("claude-haiku-4-5", "allow");
         honest.agent_id = "agent://acme/a".into();
         honest.key_id = "key-a".into();
@@ -2296,25 +3189,22 @@ mod tests {
         honest.cache_read_tokens = Some(0);
         honest.cache_write_tokens = Some(0);
         honest.cache_write_1h_tokens = Some(0);
-        let rows = to_rows_1_5(&honest, &book);
+        let rows = rows_of(&honest);
         assert_eq!(
             rows.len(),
             2,
             "input and output; zero cache counts make no rows"
         );
         for r in &rows {
-            assert_eq!(r[header_index("PrincipalId")], "agent://acme/a");
-            assert_eq!(r[header_index("CredentialId")], "key-a");
+            assert_eq!(cell(r, "PrincipalId"), "agent://acme/a");
+            assert_eq!(cell(r, "CredentialId"), "key-a");
             let details: serde_json::Value =
-                serde_json::from_str(&r[header_index("RequesterDetails")]).unwrap();
+                serde_json::from_str(cell(r, "RequesterDetails")).unwrap();
             assert_eq!(
                 details,
                 serde_json::json!([
-                    {"Name": "PrincipalType", "Value": "Agent"},
-                    {"Name": "AgentId", "Value": "agent://acme/a"},
-                    {"Name": "CredentialType", "Value": "ClientKey"},
-                    {"Name": "KeyId", "Value": "key-a"},
-                    {"Name": "Unit", "Value": "treasury"},
+                    {"key": "Principal", "value": {"Type": "Agent", "x_Unit": "treasury"}},
+                    {"key": "Credential", "value": {"Type": "API Key"}},
                 ])
             );
         }
@@ -2322,24 +3212,26 @@ mod tests {
         let mut refused = focus_record("claude-haiku-4-5", "identity_mismatch");
         refused.agent_id = "agent://acme/victim".into();
         refused.key_id = "key-imposter".into();
-        let rows = to_rows_1_5(&refused, &book);
+        let rows = rows_of(&refused);
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
-        assert_eq!(r[header_index("PrincipalId")], "");
-        assert_eq!(r[header_index("CredentialId")], "key-imposter");
-        assert_eq!(r[header_index("ConsumedQuantity")], "");
-        assert_eq!(r[header_index("ConsumedUnit")], "");
-        assert_eq!(r[header_index("BilledCost")], "0.000000");
+        assert_eq!(cell(r, "PrincipalId"), "");
+        assert_eq!(cell(r, "CredentialId"), "key-imposter");
+        assert_eq!(cell(r, "ResourceType"), "Client Key");
+        assert_eq!(
+            cell(r, "RequesterDetails"),
+            r#"[{"key":"Credential","value":{"Type":"API Key"}}]"#,
+            "no Principal entry beside an empty PrincipalId"
+        );
+        assert_eq!(cell(r, "ConsumedQuantity"), "0", "never sent: a known zero");
+        assert_eq!(cell(r, "BilledCost"), "0.000000");
         assert!(
-            !r.iter().any(|v| v.contains("victim")),
+            !r.iter().any(|(_, v)| v.contains("victim")),
             "the claimed agent appears nowhere: {r:?}"
         );
 
         let nobody = focus_record("claude-haiku-4-5", "allow");
-        assert_eq!(
-            to_rows_1_5(&nobody, &book)[0][header_index("RequesterDetails")],
-            ""
-        );
+        assert_eq!(cell(&rows_of(&nobody)[0], "RequesterDetails"), "");
     }
 
     #[test]
