@@ -299,6 +299,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 108 A brokered call's `tool_call` record names the run the caller named.
 - 142 A message the MCP broker cannot judge is refused whole and never forwarded: a JSON-RPC batch, anything that is not one JSON object, and an object whose `method` is not a string.
 - 146 The MCP broker's `tools/list` leaves out the tools wardryx refuses the calling agent outright, under `deny_tool` or outside an `allow_tool` list, and nothing else.
+- 179 A held tool call says to repeat it only when the policy plane said a repeat opens it, and the model path never does.
 - 154 An operator's pin acknowledges the declared-tools scan's findings on one exact text, and never hidden text or a credential.
 
 ### Provider doors, TLS and defaults
