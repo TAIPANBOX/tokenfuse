@@ -8,7 +8,7 @@ Feature: The trace and the FOCUS export carry cache and reasoning tokens
 
   @decided 2026-11-19: the trace gains nullable per-call cache and reasoning
   columns filled from what the provider returned, the default export carries
-  them as x_ columns, and --spec 1.5 writes the release-candidate names with
+  them as x_ columns, and --spec 1.5 writes the FOCUS 1.5 names with
   one row per token kind. Old trace files keep reading. Invariant 148.
 
   # @test:the_export_carries_the_cache_and_reasoning_counts_each_call_was_priced_with

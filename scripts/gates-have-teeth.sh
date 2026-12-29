@@ -543,6 +543,36 @@ run_case "honest-claims: README stops stating a limitation" fail \
 	"$(py 'edit_all("README.md", "fail-open", "resilient-mode"); edit_all("README.md", "Fail-open", "Resilient-mode")')" \
 	"no longer states"
 
+# 2026-12-29: FOCUS 1.5 was ratified on 2026-12-03, and a file that names it no
+# longer calls it a candidate. Each of the three spellings, a candidate of
+# something else that must not fire it, and the subject taken away.
+run_case "honest-claims: FOCUS 1.5 called a release candidate again" fail \
+	"./scripts/honest-claims.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "// -- FOCUS 1.5 (ratified 2026-12-03)", "// -- FOCUS 1.5 (release candidate)")')" \
+	"release candidate"
+
+run_case "honest-claims: the hyphenated spelling in the --spec refusal" fail \
+	"./scripts/honest-claims.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "or FOCUS 1.5 names (--spec 1.5)", "or FOCUS 1.5 release-candidate names (--spec 1.5)")')" \
+	"release candidate"
+
+run_case "honest-claims: 1.5 RC in the subcommand help" fail \
+	"./scripts/honest-claims.sh" \
+	"$(py 'edit("crates/gateway/src/main.rs", "(--spec 1.5: FOCUS 1.5 names)", "(--spec 1.5: FOCUS 1.5 RC)")')" \
+	"release candidate"
+
+run_case "honest-claims: a release candidate of something that is not FOCUS" pass \
+	"./scripts/honest-claims.sh" \
+	"$(py 'edit("docs/invariants/1.md", "`tokenfuse-core`", "`tokenfuse-core` (never pin a release candidate here)")')"
+
+run_case "honest-claims: nothing names FOCUS 1.5, so the wording rule measured nothing" fail \
+	"./scripts/honest-claims.sh" \
+	"$(py 'import subprocess
+for p in subprocess.run(["git", "grep", "-lE", "FOCUS 1[.]5|--spec 1[.]5", "--", "README.md", "crates", "docs", "features", "compat", "contracts"], capture_output=True, text=True, check=True).stdout.split():
+    s = open(p).read().replace("FOCUS 1.5", "FOCUS next").replace("--spec 1.5", "--spec next")
+    open(p, "w").write(s)')" \
+	"measured nothing"
+
 run_case "honest-claims: the catalog parse broke, so it measured nothing" fail \
 	"./scripts/honest-claims.sh" \
 	"$(py 'edit_all("crates/core/src/compliance.rs", "control_id:", "control_ident:")')" \
