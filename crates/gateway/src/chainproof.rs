@@ -663,7 +663,8 @@ pub async fn from_env(client: &reqwest::Client) -> ChainProof {
         crate::keysfeed::Wanted::On { url, interval_ms } => {
             let issuer = std::env::var("TOKENFUSE_DELEGATION_ISSUER").unwrap_or_default();
             match crate::keysfeed::start(client, &url, interval_ms, crate::keysfeed::FETCH_LIMIT)
-                .await {
+                .await
+            {
                 Ok(live) => DelegationConfig {
                     jwks: KeySource::Live(live),
                     issuer: issuer.trim().to_string(),

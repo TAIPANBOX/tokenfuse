@@ -1533,12 +1533,7 @@ async fn poll_once(
     key: &str,
     limit: Duration,
 ) -> reqwest::Result<reqwest::Response> {
-    client
-        .get(url)
-        .bearer_auth(key)
-        .timeout(limit)
-        .send()
-        .await
+    client.get(url).bearer_auth(key).timeout(limit).send().await
 }
 
 /// Poll the control plane's per-run budget overrides and hand them to `apply`

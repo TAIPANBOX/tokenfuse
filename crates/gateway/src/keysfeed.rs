@@ -424,7 +424,9 @@ mod tests {
         );
 
         *current.lock().unwrap_or_else(|p| p.into_inner()) = Some(set_of(&second, "v-1"));
-        poll_once(&client, &url, &live, FETCH_LIMIT).await.expect("the poll");
+        poll_once(&client, &url, &live, FETCH_LIMIT)
+            .await
+            .expect("the poll");
         assert!(
             verifies(&live, &second, &holder),
             "after a poll the key the server now serves must verify"
@@ -452,7 +454,9 @@ mod tests {
 
         let successor = Key::default();
         *current.lock().unwrap_or_else(|p| p.into_inner()) = Some(set_of(&successor, "v-2"));
-        poll_once(&client, &url, &live, FETCH_LIMIT).await.expect("the poll");
+        poll_once(&client, &url, &live, FETCH_LIMIT)
+            .await
+            .expect("the poll");
         assert!(
             !verifies(&live, &gone, &holder),
             "a key the polled set no longer names must stop verifying"
@@ -477,9 +481,7 @@ mod tests {
         // The server now answers 500 to every request.
         *current.lock().unwrap_or_else(|p| p.into_inner()) = None;
         assert!(
-            poll_once(&client, &url, &live, FETCH_LIMIT)
-                .await
-                .is_err(),
+            poll_once(&client, &url, &live, FETCH_LIMIT).await.is_err(),
             "a 500 is a failed poll"
         );
         assert!(

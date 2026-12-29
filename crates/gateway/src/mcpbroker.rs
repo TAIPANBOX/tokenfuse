@@ -3230,11 +3230,7 @@ async fn process_into(
         if out.notification {
             out.status = axum::http::StatusCode::from_u16(status.as_u16()).ok();
         }
-        return rpc_error(
-            &id,
-            -32000,
-            &format!("upstream error: {}", e.without_url()),
-        );
+        return rpc_error(&id, -32000, &format!("upstream error: {}", e.without_url()));
     }
     if out.notification {
         // Accepted, and answered with nothing: the upstream's 202 has no body
@@ -4323,7 +4319,11 @@ mod tests {
                             found = found.or(reply);
                         }
                     }
-                    assert_eq!(found.as_ref(), Some(&whole), "{end:?} cut at {cut}: {stream}");
+                    assert_eq!(
+                        found.as_ref(),
+                        Some(&whole),
+                        "{end:?} cut at {cut}: {stream}"
+                    );
                 }
             }
         }

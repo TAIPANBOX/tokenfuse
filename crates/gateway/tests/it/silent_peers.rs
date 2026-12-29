@@ -303,9 +303,7 @@ async fn an_upstream_that_drips_for_ever_is_cut_at_the_total_limit() {
     let out = ask(&st, call()).await;
     assert_eq!(
         out.reply["error"],
-        unknown_outcome(
-            "the upstream did not finish in time: its answer was not whole after 2.5s"
-        ),
+        unknown_outcome("the upstream did not finish in time: its answer was not whole after 2.5s"),
         "{}",
         out.reply
     );
@@ -342,14 +340,13 @@ const MARK: &str = "MARKED-SECRET";
 async fn no_failure_shows_the_key_in_an_upstreams_url() {
     let close = peer(Vec::new(), After::Close).await.0;
     let half = head("application/json").replace("connection: close", "content-length: 999");
-    let half = peer(vec![(Duration::ZERO, half + "{")], After::Close).await.0;
+    let half = peer(vec![(Duration::ZERO, half + "{")], After::Close)
+        .await
+        .0;
     let refusal = "HTTP/1.1 500 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-    let refusing = peer(
-        vec![(Duration::ZERO, refusal.to_string())],
-        After::Close,
-    )
-    .await
-    .0;
+    let refusing = peer(vec![(Duration::ZERO, refusal.to_string())], After::Close)
+        .await
+        .0;
     let dir = std::env::temp_dir().join(format!("tf-silent-peers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (tag, up) in [
@@ -531,11 +528,8 @@ async fn a_name_that_never_resolves_ends_the_call_at_the_connect_limit() {
     st.limits = Limits::default();
     let began = tokio::time::Instant::now();
     let ctx = caller();
-    let answered = tokio::time::timeout(
-        Duration::from_secs(3600),
-        process_call(&st, call(), &ctx),
-    )
-    .await;
+    let answered =
+        tokio::time::timeout(Duration::from_secs(3600), process_call(&st, call(), &ctx)).await;
     let Ok(out) = answered else {
         panic!("the name lookup held the call for an hour");
     };
@@ -559,7 +553,11 @@ async fn a_name_that_never_resolves_ends_a_poll_at_its_limit() {
     let began = tokio::time::Instant::now();
     let fetched = tokio::time::timeout(
         Duration::from_secs(3600),
-        fetch(&client, "http://vouchryx.example/v1/revocations", FETCH_LIMIT),
+        fetch(
+            &client,
+            "http://vouchryx.example/v1/revocations",
+            FETCH_LIMIT,
+        ),
     )
     .await;
     assert!(
@@ -665,7 +663,13 @@ async fn a_silent_feed_is_refused_from_the_same_second_as_no_feed_at_all() {
     let cache = held_since(fetched);
     let polled: Feed = Some(Arc::clone(&cache));
     let untouched: Feed = Some(held_since(fetched));
-    spawn_poller(cache, upstream_client(), url, 50, Duration::from_millis(100));
+    spawn_poller(
+        cache,
+        upstream_client(),
+        url,
+        50,
+        Duration::from_millis(100),
+    );
     eventually("three polls of a server that answers none", || {
         hits.load(Ordering::SeqCst) >= 3
     })
@@ -695,10 +699,7 @@ async fn a_slow_answer_is_as_old_as_the_question() {
         50,
         Duration::from_secs(4),
     );
-    eventually("the slow answer", || {
-        refuses(&feed, "tok-dead", now_secs())
-    })
-    .await;
+    eventually("the slow answer", || refuses(&feed, "tok-dead", now_secs())).await;
     let age_when_asked = cache
         .read()
         .unwrap()
@@ -713,8 +714,7 @@ async fn a_slow_answer_is_as_old_as_the_question() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn polls_missed_while_one_hung_are_not_made_up_for() {
-    let (url, hits, _) =
-        feed_server(1, Duration::ZERO, list_with_one_dead_token(now_secs())).await;
+    let (url, hits, _) = feed_server(1, Duration::ZERO, list_with_one_dead_token(now_secs())).await;
     // One hung poll of 600 ms at an interval of 10 ms leaves sixty behind.
     spawn_poller(
         held_since(now_secs()),
