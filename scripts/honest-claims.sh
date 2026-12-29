@@ -46,7 +46,15 @@
 #    invariant and the same file, and this estate has been bitten twice by a
 #    check living in two copies.
 #
-# Scope is README.md, the front door, not every file under docs/. Requiring
+# 4. A RATIFIED TEXT IS NOT CALLED A CANDIDATE. FOCUS 1.5 was ratified on
+#    2026-12-03 (the specification repository's v1.5 release). A file that names
+#    FOCUS 1.5 or `--spec 1.5` and still says "release candidate",
+#    "release-candidate" or "1.5 RC" understates what the export is written
+#    against and tells a reader the shape is waiting on a text that has landed.
+#    The words are held per file, so a release candidate of something else, in a
+#    file that names neither, is not this rule's business.
+#
+# Scope of 1 to 3 is README.md, the front door, not every file under docs/. Requiring
 # these sentences in documents that are not about budgets would make the check
 # noise, and noise is how a check stops being read.
 
@@ -56,6 +64,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 
 python3 - "$@" <<'PY'
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -333,6 +342,39 @@ for what, patterns in DISCLOSURES:
             "add the new phrasing to DISCLOSURES in this script."
         )
 
+# --- 4: a ratified text is not called a candidate --------------------------
+
+tracked = subprocess.run(
+    ["git", "ls-files", "-z", "--", "README.md", "crates", "docs", "features", "compat", "contracts"],
+    capture_output=True,
+    check=True,
+).stdout.decode().split("\0")
+
+names_1_5 = 0
+for path in filter(None, tracked):
+    try:
+        body = Path(path).read_text()
+    except (UnicodeDecodeError, FileNotFoundError):
+        continue
+    if not re.search(r"FOCUS 1\.5|--spec 1\.5", body):
+        continue
+    names_1_5 += 1
+    # Matched over the whole file, not line by line: prose and doc comments
+    # wrap, so the two words can sit on two lines with a comment marker between.
+    gap = r"(?:-|(?:\s|//[/!]?|#)+)"
+    for match in re.finditer(rf"release{gap}candidate|\b1\.5{gap}RC\b", body, re.I):
+        number = body.count("\n", 0, match.start()) + 1
+        note(
+            f"{path}:{number} still calls FOCUS 1.5 a release candidate. It was ratified "
+            "on 2026-12-03: name the ratified text."
+        )
+
+if not names_1_5:
+    measured_nothing(
+        "no file under README.md, crates, docs, features, compat or contracts names "
+        "FOCUS 1.5 or --spec 1.5, so the ratified-wording rule had nothing to read."
+    )
+
 # --- verdict ---------------------------------------------------------------
 
 if problems:
@@ -345,6 +387,6 @@ if problems:
 print(
     f"{len(GRADES)} control grades unchanged, {len(ENFORCED_FRAMEWORKS)} frameworks still "
     f"enforced and {len(RELEVANT_ONLY)} still only relevant, and {len(DISCLOSURES)} stated "
-    "limitations still stated."
+    f"limitations still stated, and {names_1_5} files naming FOCUS 1.5 call it what it is."
 )
 PY

@@ -349,9 +349,8 @@ fn guardrail_prices() -> serde_json::Value {
 /// prefix keeps reading it.
 ///
 /// `spec_1_5` is the `--spec 1.5` shape beside it (invariant 150): FOCUS 1.5
-/// release-candidate names, one row per token kind. Additive: a reader of
-/// `columns` is untouched, and the names follow the release candidate until
-/// the ratified text says otherwise.
+/// names (ratified 2026-12-03), one row per token kind. Additive: a reader of
+/// `columns` is untouched.
 fn focus_export() -> serde_json::Value {
     json!({
         "columns": crate::focusexport::columns(),

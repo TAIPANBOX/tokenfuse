@@ -1,7 +1,7 @@
 //! Invariant 148: the trace carries the cache and reasoning counts a call was
 //! priced with, the FOCUS export carries them as `x_` columns, and
 //! `--spec 1.5` writes one row per token kind under the FOCUS 1.5
-//! release-candidate names, its parts summing to the call's recorded cost.
+//! names, its parts summing to the call's recorded cost.
 //!
 //! The real path end to end: real provider bodies (Anthropic with a 1-hour
 //! cache split, OpenAI with a cached prefix and a reported zero reasoning

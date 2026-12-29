@@ -149,8 +149,8 @@ pub struct Args {
     pub from: Option<String>,
     pub to: Option<String>,
     /// `--spec <version>`: `None` (or `1.2`) is the default export, one row
-    /// per call, unchanged; `1.5` is the FOCUS 1.5 release-candidate shape,
-    /// one row per token kind (see [`HEADER_1_5`]). Anything else is refused.
+    /// per call, unchanged; `1.5` is the shape under FOCUS 1.5 names
+    /// (ratified 2026-12-03), one row per token kind (see [`HEADER_1_5`]). Anything else is refused.
     pub spec: Option<String>,
 }
 
@@ -177,7 +177,7 @@ pub fn parse_args(args: &[String]) -> Args {
 enum Spec {
     /// The default export: one row per call, [`HEADER`].
     Default,
-    /// FOCUS 1.5 release-candidate names: one row per token kind,
+    /// FOCUS 1.5 (ratified 2026-12-03) names: one row per token kind,
     /// [`HEADER_1_5`].
     Focus15,
 }
@@ -188,7 +188,7 @@ fn spec_of(arg: Option<&str>) -> Result<Spec, String> {
         Some("1.5") => Ok(Spec::Focus15),
         Some(other) => Err(format!(
             "unknown --spec '{other}': this export writes the default shape (no --spec, or 1.2) \
-             or FOCUS 1.5 release-candidate names (--spec 1.5)"
+             or FOCUS 1.5 names (--spec 1.5)"
         )),
     }
 }
@@ -732,7 +732,7 @@ fn render_csv(records: &[FocusRecord]) -> String {
     out
 }
 
-// -- FOCUS 1.5 (release candidate): one row per token kind ---------------------
+// -- FOCUS 1.5 (ratified 2026-12-03): one row per token kind -------------------
 
 /// The price book the `--spec 1.5` split weighs a call's cost with: the built-in
 /// book with `TOKENFUSE_PRICE_BOOK` applied, as `tokenfuse serve` builds it, so a
@@ -991,7 +991,7 @@ fn sku_price_details(model: &str, kind: Option<TokenKind>) -> String {
 
 /// `RequesterDetails`: a JSON array of the attributes this gateway records for
 /// the principal and the credential, `{"Name", "Value"}` pairs, empty when
-/// neither is known. The names are this gateway's own: the release candidate
+/// neither is known. The names are this gateway's own: FOCUS 1.5
 /// fixes the column and its JSON-array shape, not the keys inside it. The
 /// credential is named by its key id, never by anything that authenticates.
 fn requester_details(principal: &str, credential: &str, unit: &str) -> String {
