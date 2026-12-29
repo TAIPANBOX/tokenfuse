@@ -1631,7 +1631,13 @@ mod otlp_semconv_tests {
     /// the word `latest` moves to the current ones (invariant 181).
     #[test]
     fn only_the_word_latest_changes_the_span_names() {
-        for unchanged in [None, Some(""), Some("  "), Some("transition"), Some("lattest")] {
+        for unchanged in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("transition"),
+            Some("lattest"),
+        ] {
             assert_eq!(
                 otlp_semconv_from(unchanged),
                 OtlpSemconv::Transition,

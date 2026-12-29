@@ -436,11 +436,13 @@ mod tests {
         a.step = 1;
         let mut b = rec();
         b.step = 2;
-        let ta = otlp_json(&a, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+        let ta = otlp_json(&a, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]
+            ["spans"][0]["traceId"]
             .as_str()
             .unwrap()
             .to_string();
-        let tb = otlp_json(&b, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+        let tb = otlp_json(&b, "s", OtlpSemconv::Transition)["resourceSpans"][0]["scopeSpans"][0]
+            ["spans"][0]["traceId"]
             .as_str()
             .unwrap()
             .to_string();
@@ -505,12 +507,25 @@ mod tests {
         let new = |k: &str| attr(&s, k);
         assert_eq!(new("gen_ai.agent.id").as_deref(), Some(AGENT));
         assert_eq!(new("gen_ai.provider.name").as_deref(), Some("anthropic"));
-        assert_eq!(new("gen_ai.usage.cache_read.input_tokens").as_deref(), Some("4000"));
-        assert_eq!(new("gen_ai.usage.cache_write.input_tokens").as_deref(), Some("200"));
-        assert_eq!(new("tokenfuse.usage.input_tokens_total").as_deref(), Some("5200"));
+        assert_eq!(
+            new("gen_ai.usage.cache_read.input_tokens").as_deref(),
+            Some("4000")
+        );
+        assert_eq!(
+            new("gen_ai.usage.cache_write.input_tokens").as_deref(),
+            Some("200")
+        );
+        assert_eq!(
+            new("tokenfuse.usage.input_tokens_total").as_deref(),
+            Some("5200")
+        );
         assert_eq!(new("tokenfuse.semconv").as_deref(), Some("transition"));
         assert_eq!(new("tokenfuse.usage.input_tokens_uncached"), None);
-        assert_eq!(new("tokenfuse.key_id"), None, "only a refused identity names the key");
+        assert_eq!(
+            new("tokenfuse.key_id"),
+            None,
+            "only a refused identity names the key"
+        );
         assert_eq!(new("error.type"), None);
     }
 
@@ -520,8 +535,14 @@ mod tests {
         assert_eq!(s["name"], "chat claude-sonnet");
         let a = |k: &str| attr(&s, k);
         assert_eq!(a("gen_ai.usage.input_tokens").as_deref(), Some("5200"));
-        assert_eq!(a("tokenfuse.usage.input_tokens_uncached").as_deref(), Some("1000"));
-        assert_eq!(a("tokenfuse.usage.input_tokens_total").as_deref(), Some("5200"));
+        assert_eq!(
+            a("tokenfuse.usage.input_tokens_uncached").as_deref(),
+            Some("1000")
+        );
+        assert_eq!(
+            a("tokenfuse.usage.input_tokens_total").as_deref(),
+            Some("5200")
+        );
         assert_eq!(a("gen_ai.usage.output_tokens").as_deref(), Some("500"));
         assert_eq!(a("gen_ai.system"), None);
         assert_eq!(a("gen_ai.provider.name").as_deref(), Some("anthropic"));
@@ -538,7 +559,10 @@ mod tests {
             assert_eq!(attr(&s, "gen_ai.usage.cache_read.input_tokens"), None);
             assert_eq!(attr(&s, "gen_ai.usage.cache_write.input_tokens"), None);
             assert_eq!(attr(&s, "gen_ai.usage.reasoning.output_tokens"), None);
-            assert_eq!(attr(&s, "gen_ai.usage.input_tokens").as_deref(), Some("1000"));
+            assert_eq!(
+                attr(&s, "gen_ai.usage.input_tokens").as_deref(),
+                Some("1000")
+            );
             let mut r = rec();
             r.cache_read_tokens = Some(0);
             r.reasoning_tokens = Some(0);
@@ -562,7 +586,10 @@ mod tests {
             let s = span(&r, semconv);
             assert_eq!(attr(&s, "gen_ai.agent.id"), None);
             assert!(!s.to_string().contains("support/triage"), "{s}");
-            assert_eq!(attr(&s, "tokenfuse.key_id").as_deref(), Some("forge-imposter"));
+            assert_eq!(
+                attr(&s, "tokenfuse.key_id").as_deref(),
+                Some("forge-imposter")
+            );
             assert_eq!(attr(&s, "error.type").as_deref(), Some("identity_mismatch"));
             assert_eq!(
                 attr(&s, "tokenfuse.identity_reason").as_deref(),
@@ -594,10 +621,30 @@ mod tests {
     fn the_provider_name_uses_the_current_values() {
         for (seller, model, name, system) in [
             (None, "mistral-large", Some("mistral"), Some("mistral_ai")),
-            (Some("Microsoft"), "gpt-5", Some("azure.ai.inference"), Some("az.ai.inference")),
-            (Some("AWS"), "openai.gpt-oss-20b-1:0", Some("aws.bedrock"), Some("aws.bedrock")),
-            (Some("Google Cloud"), "gemini-3.6-flash", Some("gcp.vertex_ai"), Some("gcp.vertex_ai")),
-            (None, "gemini-3.6-flash", Some("gcp.gemini"), Some("gcp.gemini")),
+            (
+                Some("Microsoft"),
+                "gpt-5",
+                Some("azure.ai.inference"),
+                Some("az.ai.inference"),
+            ),
+            (
+                Some("AWS"),
+                "openai.gpt-oss-20b-1:0",
+                Some("aws.bedrock"),
+                Some("aws.bedrock"),
+            ),
+            (
+                Some("Google Cloud"),
+                "gemini-3.6-flash",
+                Some("gcp.vertex_ai"),
+                Some("gcp.vertex_ai"),
+            ),
+            (
+                None,
+                "gemini-3.6-flash",
+                Some("gcp.gemini"),
+                Some("gcp.gemini"),
+            ),
             (None, "gpt-4o", Some("openai"), Some("openai")),
             (None, "my-private-finetune-v3", None, None),
         ] {
@@ -605,10 +652,18 @@ mod tests {
             r.model = model.into();
             r.provider_name = seller.map(str::to_string);
             let old = span(&r, OtlpSemconv::Transition);
-            assert_eq!(attr(&old, "gen_ai.provider.name").as_deref(), name, "{model}");
+            assert_eq!(
+                attr(&old, "gen_ai.provider.name").as_deref(),
+                name,
+                "{model}"
+            );
             assert_eq!(attr(&old, "gen_ai.system").as_deref(), system, "{model}");
             let new = span(&r, OtlpSemconv::Latest);
-            assert_eq!(attr(&new, "gen_ai.provider.name").as_deref(), name, "{model}");
+            assert_eq!(
+                attr(&new, "gen_ai.provider.name").as_deref(),
+                name,
+                "{model}"
+            );
             assert_eq!(attr(&new, "gen_ai.system"), None, "{model}");
         }
     }
@@ -646,7 +701,11 @@ mod tests {
             r.reasoning_basis = Some("estimated".into());
             let s = span(&r, OtlpSemconv::Latest);
             assert_eq!(attr(&s, "tokenfuse.price_mode").as_deref(), Some(mode));
-            assert_eq!(attr(&s, "gen_ai.request.service_tier").as_deref(), tier, "{mode}");
+            assert_eq!(
+                attr(&s, "gen_ai.request.service_tier").as_deref(),
+                tier,
+                "{mode}"
+            );
             assert_eq!(
                 attr(&s, "gen_ai.usage.reasoning.output_tokens").as_deref(),
                 Some("96")
