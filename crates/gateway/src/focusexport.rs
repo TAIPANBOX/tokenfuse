@@ -3080,7 +3080,7 @@ mod tests {
             &["=1+1=2"],
             &["AWS=-1"],
             &["'1"],
-            &["1;=2"],
+            &["AWS=1;=2"],
         ] {
             assert!(AccountFlags::parse(&v(bad), &[]).is_err(), "{bad:?}");
         }
