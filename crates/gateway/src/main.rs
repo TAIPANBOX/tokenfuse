@@ -402,7 +402,8 @@ async fn mcp_broker() {
     let upstream = std::env::var("TOKENFUSE_MCP_UPSTREAM").unwrap_or_default();
     // Additional named upstreams: `TOKENFUSE_MCP_UPSTREAMS="name=url,name2=url2"`.
     // A request picks one by its `X-Fuse-Mcp-Upstream` header; an entry missing
-    // its `=` is skipped with a warning rather than silently mis-parsed.
+    // its `=`, or with a URL where its name belongs, is skipped with a warning
+    // rather than silently mis-parsed. A name is shown to callers (invariant 188).
     let mut named_upstreams = std::collections::BTreeMap::new();
     for (nth, entry) in std::env::var("TOKENFUSE_MCP_UPSTREAMS")
         .unwrap_or_default()
@@ -412,7 +413,9 @@ async fn mcp_broker() {
         .enumerate()
     {
         match entry.split_once('=') {
-            Some((name, url)) if !name.trim().is_empty() && !url.trim().is_empty() => {
+            Some((name, url))
+                if !name.trim().is_empty() && !name.contains("://") && !url.trim().is_empty() =>
+            {
                 named_upstreams.insert(name.trim().to_string(), url.trim().to_string());
             }
             // By its place and not by its text, which may be a URL with a key in it.
@@ -429,17 +432,20 @@ async fn mcp_broker() {
         );
         return;
     }
-    // If only named upstreams are configured, the first is the default an
-    // un-named request forwards to, so the broker always has a fallback.
-    let upstream = if upstream.is_empty() {
-        named_upstreams
-            .values()
-            .next()
-            .cloned()
-            .expect("named_upstreams is non-empty here")
-    } else {
-        upstream
+    // One named upstream and no other is the default. Several and no default
+    // is no default: a call that names none is refused (invariant 188) rather
+    // than sent to whichever name sorts first, so `upstream` stays empty.
+    let upstream = match named_upstreams.values().next() {
+        Some(only) if upstream.is_empty() && named_upstreams.len() == 1 => only.clone(),
+        _ => upstream,
     };
+    if upstream.is_empty() {
+        let names = tokenfuse_gateway::mcpbroker::upstream_names(&named_upstreams);
+        tracing::warn!(
+            "mcp broker: no default mcp upstream, so a call must name one of {names} in \
+             X-Fuse-Mcp-Upstream; set TOKENFUSE_MCP_UPSTREAM to make one the default"
+        );
+    }
     // The second PEP: the broker reuses the SAME Wardryx config the gateway
     // reads (TOKENFUSE_WARDRYX_*), so configuring Wardryx once gates both the
     // LLM path and MCP tool calls. Off unless TOKENFUSE_WARDRYX_MODE+URL are set.

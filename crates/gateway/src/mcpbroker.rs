@@ -23,7 +23,9 @@
 //!
 //! A request selects one of several **named upstreams** with `X-Fuse-Mcp-Upstream`
 //! (`TOKENFUSE_MCP_UPSTREAMS="name=url,…"`); no header uses the default
-//! `TOKENFUSE_MCP_UPSTREAM`. An unknown name is refused, never re-routed.
+//! `TOKENFUSE_MCP_UPSTREAM`, or the only named one, and is refused with the list
+//! of names when there are several and no default. An unknown name is refused,
+//! never re-routed.
 //!
 //! Two transports share [`process`]: HTTP (`app`, default `127.0.0.1:4200`) and
 //! **stdio** (`run_stdio`, for MCP clients that launch a server as a subprocess).
@@ -85,7 +87,8 @@ pub enum ScanMode {
 }
 
 pub struct BrokerState {
-    /// The default upstream MCP server: used when a request names no upstream
+    /// The default upstream MCP server, or empty when there is none (invariant
+    /// 188). Used when a request names no upstream
     /// (via `X-Fuse-Mcp-Upstream`), and the only upstream on the stdio
     /// transport (which has no per-message header channel). Kept as its own
     /// field, distinct from [`named_upstreams`](Self::named_upstreams), so the
@@ -356,7 +359,9 @@ pub fn upstream_labels_from(
         let name = name.trim();
         let url = match named.get(name) {
             Some(url) => url.as_str(),
-            None if name == DEFAULT_UPSTREAM_NAME => default_upstream,
+            None if name == DEFAULT_UPSTREAM_NAME && !default_upstream.is_empty() => {
+                default_upstream
+            }
             None => {
                 return Err(format!(
                     "{UPSTREAM_LABELS_VAR}: {name:?} names no configured upstream \
@@ -438,7 +443,9 @@ pub fn upstream_credentials_from(
         }
         let url = match named.get(name) {
             Some(url) => url.as_str(),
-            None if name == DEFAULT_UPSTREAM_NAME => default_upstream,
+            None if name == DEFAULT_UPSTREAM_NAME && !default_upstream.is_empty() => {
+                default_upstream
+            }
             None => {
                 return Err(format!(
                     "{UPSTREAM_CREDENTIALS_VAR}: {name:?} names no configured upstream \
@@ -2183,18 +2190,41 @@ async fn handle(
     finish(&st, req, ctx).await
 }
 
+/// The names a caller may put in `X-Fuse-Mcp-Upstream`, quoted and sorted. Names
+/// only, never a URL. Every caller the door admits may name every configured
+/// upstream, so the list holds nothing from it.
+pub fn upstream_names(named: &BTreeMap<String, String>) -> String {
+    let quoted: Vec<String> = named.keys().map(|n| format!("{n:?}")).collect();
+    quoted.join(", ")
+}
+
 /// Resolve which upstream URL this request forwards to. A named upstream
 /// (`X-Fuse-Mcp-Upstream`) must exist in [`BrokerState::named_upstreams`];
 /// an unknown name is refused (returned as `Err(rpc_error)`) rather than
 /// falling back to the default, so a request and its injected secrets can
 /// never be forwarded to a server the operator did not configure. No header
-/// -> the default upstream.
+/// -> the default upstream, and with no default (several named upstreams and no
+/// `TOKENFUSE_MCP_UPSTREAM`, an empty [`BrokerState::upstream`]) a refusal that
+/// lists the names, before any upstream or secret is touched (invariant 188).
 fn resolve_upstream<'a>(
     st: &'a BrokerState,
     ctx: &CallContext,
     id: &Value,
 ) -> Result<&'a str, Value> {
     match ctx.upstream.as_deref() {
+        None if st.upstream.is_empty() => {
+            let names = upstream_names(&st.named_upstreams);
+            tracing::warn!("mcp broker: refused a call that names no upstream, of {names}");
+            Err(rpc_error(
+                id,
+                -32005,
+                &format!(
+                    "no mcp upstream named and there is no default: name one of {names} in the \
+                     X-Fuse-Mcp-Upstream header (or the operator sets TOKENFUSE_MCP_UPSTREAM \
+                     to make one the default)"
+                ),
+            ))
+        }
         None => Ok(&st.upstream),
         Some(name) => st
             .named_upstreams

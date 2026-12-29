@@ -17,12 +17,29 @@ TOKENFUSE_MCP_UPSTREAMS="github=https://mcp.github.example, files=http://127.0.0
 ```
 
 A request selects one with the `X-Fuse-Mcp-Upstream` header; with no header it
-goes to the default `TOKENFUSE_MCP_UPSTREAM` (or, if only named upstreams are
-configured, the first of them). An unknown name is **refused** with JSON-RPC
+goes to the default `TOKENFUSE_MCP_UPSTREAM` (or, with no default and exactly
+one named upstream, to that one). An unknown name is **refused** with JSON-RPC
 error `-32005`, never silently re-routed: forwarding a request, and the
 secrets the broker is about to inject, to a server the operator did not name
 is exactly the mistake the refusal prevents. The stdio transport has no
 per-message header channel, so it always uses the default upstream.
+
+### A call that names none, with no default
+
+With several named upstreams and no `TOKENFUSE_MCP_UPSTREAM` there is no
+default. A call with no `X-Fuse-Mcp-Upstream` header is refused with `-32005`
+before any upstream is contacted and before any secret is read, and the message
+lists the names, never a URL. Over stdio no name can be given, so such a broker
+needs `TOKENFUSE_MCP_UPSTREAM` set. The broker says at start that it has no
+default, with the same names. Every caller the door admits may name every
+configured upstream, so the list tells nobody about a server it could not use.
+In a credential or label list, `default` names nothing while there is no
+default, and the broker refuses to start on it. An entry of
+`TOKENFUSE_MCP_UPSTREAMS` whose name holds `://` is a URL written without its
+name; it is skipped and counted by its place (invariant 188).
+
+Before 1.39.0 such a call went to the name that sorts first. To keep that, set
+`TOKENFUSE_MCP_UPSTREAM` to that upstream's URL.
 
 ### An upstream's own credential
 
@@ -406,7 +423,7 @@ See CLAUDE.md invariant 187.
 - `-32002` raw secret in tool arguments (existing)
 - `-32003` rug-pull: tool definition changed (existing); also a `tools/call` of a tool seen to have changed (section 5)
 - `-32004` Wardryx denied or held the tool call (new)
-- `-32005` unknown named upstream (new)
+- `-32005` unknown named upstream (new), or a call that names none when several are named and none is the default
 - `-32006` pii in tool arguments or response (`TOKENFUSE_MCP_DLP_PII=block`)
 - `-32007` the call named no agent, so an enforcing gate could not judge it.
   Distinct from `-32004` on purpose: a refusal because the gate could not RUN
