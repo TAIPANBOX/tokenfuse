@@ -2733,6 +2733,16 @@ run_case "tool-results: the guardrail cost row repeats the call's estimate" fail
 	"$(py 'edit("crates/gateway/src/settle.rs", "row.tool_result_tokens_est = None;", "")')" \
 	"a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode ... FAILED"
 
+run_case "tool-results: a server-side result dropped from the measurement" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_server_side_result_is_measured_by_its_readable_text_and_is_never_new" \
+	"$(py 'edit("crates/core/src/injection.rs", "    \"mcp_tool_result\",\n    \"advisor_tool_result\",", "    \"advisor_tool_result\",\n    \"advisor_tool_result\",")')" \
+	"a_server_side_result_is_measured_by_its_readable_text_and_is_never_new ... FAILED"
+
+run_case "tool-results: an encrypted payload measured as text" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_server_side_result_is_measured_by_its_readable_text_and_is_never_new" \
+	"$(py 'edit("crates/core/src/injection.rs", "&& !k.starts_with(\"encrypted_\")", "")')" \
+	"a_server_side_result_is_measured_by_its_readable_text_and_is_never_new ... FAILED"
+
 # --- invariant 110: IBANs, and decimals are not cards -------------------------
 run_case "pii-iban: the checksum skipped" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_wrong_checksum_length_or_country_is_not_an_iban" \

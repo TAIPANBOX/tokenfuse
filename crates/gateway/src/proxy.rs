@@ -1026,9 +1026,6 @@ async fn handle_call(
     // the book's on this date, and the settlement guard keeps it.
     let admitted_at = now_millis();
     *retired = crate::modelwatch::retired_header(&st.prices, &parsed.model, admitted_at);
-    // Invariant 176: measured on the request as it arrived, only when asked.
-    let tool_results = (st.tool_result_tokens == ToolResultTokensMode::Estimate)
-        .then(|| crate::estimate::tool_result_tokens(&request));
 
     // No run id → unmanaged pass-through (drop-in safe), unless the operator
     // has said that a call which cannot be metered is not a call this gateway
@@ -2628,7 +2625,10 @@ async fn handle_call(
             // Invariant 109: the same word `x-fuse-price` carries, from the
             // pure function behind it, onto the `allow` row.
             price_basis: Some(crate::pricebook::basis(&st.prices, &parsed.model).to_string()),
-            tool_results,
+            // Invariant 176: measured on the request as it arrived, only when
+            // asked, and only for a call that reaches the point of being sent.
+            tool_results: (st.tool_result_tokens == ToolResultTokensMode::Estimate)
+                .then(|| crate::estimate::tool_result_tokens(&request)),
         },
         unit_reservation,
     )

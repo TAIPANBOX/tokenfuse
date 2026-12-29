@@ -25,6 +25,24 @@ const ANTHROPIC: &str = r#"{"id":"msg_1","type":"message","role":"assistant","mo
 const ANTHROPIC_STANDARD: &str = r#"{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20,"speed":"standard"}}"#;
 const OPENAI: &str = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":950,"completion_tokens":120,"total_tokens":1070}}"#;
 
+/// A streamed answer: the input counted on `message_start`, the output on the
+/// closing `message_delta`.
+const ANTHROPIC_STREAM: &str = concat!(
+    "event: message_start\n",
+    r#"data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}"#,
+    "\n\nevent: content_block_start\n",
+    r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+    "\n\nevent: content_block_delta\n",
+    r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}"#,
+    "\n\nevent: content_block_stop\n",
+    r#"data: {"type":"content_block_stop","index":0}"#,
+    "\n\nevent: message_delta\n",
+    r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}"#,
+    "\n\nevent: message_stop\n",
+    r#"data: {"type":"message_stop"}"#,
+    "\n\n",
+);
+
 const ESTIMATES: [&str; 3] = [
     "x_tool_result_tokens_est",
     "x_tool_result_new_tokens_est",
@@ -43,7 +61,12 @@ async fn upstream(body: &'static str) -> std::net::SocketAddr {
         #[allow(clippy::unused_io_amount)]
         socket.read(&mut request).await.unwrap();
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            if body.starts_with("event:") {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
             body.len()
         );
         socket.write_all(head.as_bytes()).await.unwrap();
@@ -371,6 +394,33 @@ async fn a_row_says_the_price_mode_it_was_priced_in() {
         estimates(refused),
         ["", "", ""],
         "a call that was never sent carries no estimate"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The streamed path settles in a different place; its row says the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_call_carries_the_estimate_and_the_price_mode() {
+    let dir = scratch("stream");
+    let traces = dir.join("traces");
+    let sink = sink_in(&traces);
+    let mut body = two_results();
+    body["stream"] = json!(true);
+    body["speed"] = json!("fast");
+    let mut sent = anthropic("run-stream", Some(ToolResultTokensMode::Estimate), body);
+    sent.answer = ANTHROPIC_STREAM;
+    assert_eq!(call(sink.clone(), sent).await, StatusCode::OK);
+    sink.flush();
+
+    let (_, rows) = export(&traces, &dir.join("focus.csv"));
+    let row = one(&rows, "run-stream");
+    assert_eq!(estimates(row), ["7", "4", "2"]);
+    assert_eq!(col(row, "x_price_mode"), "fast");
+    assert_eq!(col(row, "x_tokens_in"), "10");
+    assert_eq!(
+        col(row, "x_tokens_out"),
+        "20",
+        "the stream settled on its usage"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -28,6 +28,17 @@ Feature: A call says how much of its input was tool results, and its price mode
     Then the call's row estimates both
     And the guardrail's cost row carries neither an estimate nor a mode
 
+  # @test:a_server_side_result_is_measured_by_its_readable_text_and_is_never_new
+  Scenario: A result the provider's own tool produced is counted and is not new
+    Given a request that sends back the results of server-side tools
+    Then each is counted by its readable text, an encrypted payload adding nothing
+    And none of them is new
+
+  # @test:a_streamed_call_carries_the_estimate_and_the_price_mode
+  Scenario: A streamed call says the same
+    Given a streamed call with two tool results that asks for the fast speed
+    Then its row carries the estimate and names the fast mode
+
   # @test:a_row_says_the_price_mode_it_was_priced_in
   Scenario: A row says the mode it was priced in
     Given calls that ask for the fast speed and for US inference

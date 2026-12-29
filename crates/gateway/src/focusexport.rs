@@ -689,7 +689,7 @@ fn service_of(rec: &FocusRecord) -> &'static str {
     }
 }
 
-/// Project one trace row into the 36 FOCUS column values, in [`HEADER`] order.
+/// Project one trace row into the 42 FOCUS column values, in [`HEADER`] order.
 fn to_row(rec: &FocusRecord) -> [String; 42] {
     let blocked = is_blocked_decision(&rec.decision);
     // Non-empty exactly when `x_blocked` is true: the Breaker reason's own
