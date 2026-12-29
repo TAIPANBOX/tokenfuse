@@ -348,6 +348,32 @@ fn speed_permille(speed: Speed, model: &str, at_millis: i64) -> i128 {
     }
 }
 
+/// What a vendor's list multiplies the Standard row by in the mode a trace row
+/// names ([`MODE_NAMES`]), as `(numerator, denominator)` (invariant 178). It
+/// is [`PriceMode::permille`] without its rounding: gpt-4o-mini's fast tier is
+/// charged at 1.667 times the row and listed at 0.25 on 0.15, which is 5/3. A
+/// row that names no mode, or a word a later gateway wrote, is at the row.
+pub(crate) fn list_multiple(label: &str, model: &str, at_millis: i64) -> (i128, i128) {
+    let (speed, resident) = match label.split_once('+') {
+        Some((speed, _)) => (speed, true),
+        None => (label, false),
+    };
+    let speed = match speed {
+        "fast" => Speed::Fast,
+        "ultrafast" => Speed::Ultrafast,
+        _ => Speed::List,
+    };
+    let (num, den) = match speed_permille(speed, model, at_millis) {
+        1_667 => (5, 3),
+        permille => (permille, 1_000),
+    };
+    if resident {
+        (num * 11, den * 10)
+    } else {
+        (num, den)
+    }
+}
+
 /// The first day the introductory Ultrafast rate no longer applies.
 const ULTRAFAST_STANDARD_FROM: Day = Day::new(2027, 3, 1);
 
@@ -465,6 +491,41 @@ mod tests {
         assert_eq!(stated.label(&own, "m"), "standard");
         let asked_for = asked(json!({"inference_geo": "us"}));
         assert_eq!(asked_for.label(&own, "m"), "standard+resident");
+    }
+
+    /// The published multiple of every mode is the charged one, but for the
+    /// charge's rounding, which is up and under a thousandth.
+    #[test]
+    fn the_listed_multiple_of_a_mode_is_the_charged_one_unrounded() {
+        let book = crate::pricebook::default_price_book();
+        for model in ["claude-opus-5-6", "gpt-5.5", "gpt-4o-mini", "gpt-6.2-sol"] {
+            for (label, speed, resident) in [
+                ("standard", Speed::List, false),
+                ("fast", Speed::Fast, false),
+                ("ultrafast", Speed::Ultrafast, false),
+                ("standard+resident", Speed::List, true),
+                ("fast+resident", Speed::Fast, true),
+                ("ultrafast+resident", Speed::Ultrafast, true),
+            ] {
+                assert!(MODE_NAMES.contains(&label));
+                let mode = PriceMode {
+                    speed,
+                    resident,
+                    resident_asked: resident,
+                    ..PriceMode::default()
+                };
+                let charged = mode.permille(&book, model, NOW);
+                let (num, den) = list_multiple(label, model, NOW);
+                let over = charged * den - num * 1_000;
+                assert!(
+                    (0..den).contains(&over),
+                    "{model} {label}: charged {charged} permille, listed {num}/{den}"
+                );
+            }
+        }
+        assert_eq!(list_multiple("fast", "gpt-4o-mini", NOW), (5, 3));
+        assert_eq!(list_multiple("", "claude-opus-5-6", NOW), (1_000, 1_000));
+        assert_eq!(list_multiple("someday", "gpt-5.5", NOW), (1_000, 1_000));
     }
 
     #[test]

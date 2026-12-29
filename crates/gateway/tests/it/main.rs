@@ -38,6 +38,7 @@ mod delegation_htu_matches_wire;
 mod dlp_shadow_on_the_bus;
 mod event_checkpoints;
 mod firewall_mode_startup;
+mod focus_1_5_is_the_ratified_shape;
 mod focus_carries_cache_and_reasoning;
 mod focus_names_price_basis_and_pii;
 mod governed_profile;

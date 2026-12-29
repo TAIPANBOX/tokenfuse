@@ -26,10 +26,10 @@ Feature: The trace and the FOCUS export carry cache and reasoning tokens
   Scenario: FOCUS 1.5 names write one row per token kind
     Given the same three calls in the trace
     When the export runs with --spec 1.5
-    Then the Anthropic call is four rows: input uncached, cache read, cache write and output
+    Then the Anthropic call is five rows: input uncached, cache read, five-minute write, one-hour write and output
     And each row names its token direction and cache action in SkuPriceDetails, with the model's id, developer, family and version
-    And each row's cost is its kind's share at the price book's rate
-    And every call's rows sum to the cost the default export records for it
+    And each row's cost is its kind's share at the price book's rate on the call's date
+    And the EffectiveCost of every call's rows sums to the cost the default export records for it
     And the reasoning tokens stay inside the output row and are named there
 
   # @test:a_trace_written_before_the_columns_existed_still_reads_everywhere
@@ -70,7 +70,7 @@ Feature: The trace and the FOCUS export carry cache and reasoning tokens
   # @test:principal_and_credential_come_from_the_agent_and_the_key_id
   Scenario: The principal is the agent and the credential is the key id
     When a call names its agent and was made with a client key
-    Then PrincipalId is the agent, CredentialId the key id, and RequesterDetails a JSON array naming both
+    Then PrincipalId is the agent, CredentialId the key id, and RequesterDetails a JSON array with an entry for each
     And a row refused for identity names its credential and no principal
 
   # @test:the_focus_1_5_columns_are_published_beside_the_default_ones
