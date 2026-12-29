@@ -68,6 +68,7 @@ mod refused_raise_on_the_wire;
 mod open_bind_without_client_keys;
 mod openai_wire_tool_output_is_tainted;
 mod openrouter_openai_ids_are_priced;
+mod outcome_fixture;
 mod policy_hook_fails_closed_by_default;
 mod policy_plane;
 mod price_book_startup;
