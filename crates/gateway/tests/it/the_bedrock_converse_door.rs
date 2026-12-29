@@ -3551,3 +3551,52 @@ fn the_guardrail_prices_say_the_day_they_were_read() {
         tokenfuse_gateway::guardrail::PRICES_AS_OF
     );
 }
+
+/// Invariants 176 and 177 on this door: a `toolResult` is a tool result (its
+/// `json` member as its text), the call's row says both, and the guardrail's own
+/// cost row, which is no call, says neither.
+#[tokio::test]
+async fn a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode() {
+    let rows = Rows::default();
+    let sink = Arc::new(rows.clone());
+    let d = door_with("tool-results", move |st| {
+        st.with_sink(sink)
+            .with_tool_result_tokens(tokenfuse_gateway::defaults::ToolResultTokensMode::Estimate)
+            .with_converse(ConverseSettings {
+                default_max_tokens: 4096,
+                upstream_region: Some("eu-central-1".to_string()),
+                guardrail: Some(Arc::new(Guardrail::new(GR, "3"))),
+                request_metadata: false,
+            })
+    })
+    .await;
+    d.up.push(json_answer(200, &[], &answered_body()));
+    let body = json!({"messages": [
+        {"role": "user", "content": [{"text": "go"}]},
+        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "t1", "name": "get", "input": {}}}]},
+        {"role": "user", "content": [{"toolResult": {"toolUseId": "t1", "content": [{"text": "xxxxxxxxxx"}]}}]},
+        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "t2", "name": "read", "input": {}}}]},
+        {"role": "user", "content": [{"toolResult": {"toolUseId": "t2", "content": [{"json": {"a": 1}}]}}]}
+    ], "inferenceConfig": {"maxTokens": 40}})
+    .to_string();
+    let a = send(&d.st, call(&converse_path(), &body).run("tr-1")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+
+    let all = rows.all();
+    let call_row = all
+        .iter()
+        .find(|r| r.decision == "allow")
+        .unwrap_or_else(|| panic!("an allow row: {all:?}"));
+    // ceil(10/4) = 3 for the old result; `{"a":1}` is 7 characters, 2 tokens.
+    assert_eq!(call_row.tool_result_tokens_est, Some(5));
+    assert_eq!(call_row.tool_result_new_tokens_est, Some(2));
+    assert_eq!(call_row.tool_result_count, Some(2));
+    assert_eq!(call_row.price_mode.as_deref(), Some("standard"));
+    assert_eq!(call_row.input_tokens, 52, "the billed input is Bedrock's");
+
+    let guard = rows.guard();
+    assert_eq!(guard.len(), 1, "{all:?}");
+    assert_eq!(guard[0].price_mode, None);
+    assert_eq!(guard[0].tool_result_tokens_est, None);
+    assert_eq!(guard[0].tool_result_count, None);
+}

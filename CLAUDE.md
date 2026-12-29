@@ -181,6 +181,8 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 150 The cache and reasoning tokens a call was priced with reach the trace and the FOCUS export, and the FOCUS 1.5 split always sums to the recorded cost.
 - 158 A FOCUS row names the party that sells and invoices the call, and the model's maker apart from it; and a reasoning count the provider does not report is estimated and says so.
 - 164 `--spec 1.5` writes the party columns FOCUS 1.5 defines, and the default export keeps the 1.2 ones.
+- 176 A call's row says what part of its input was tool results, as an estimate named an estimate, off until asked and never part of the billed tokens.
+- 177 A call's row says the price mode it was priced in.
 
 ### Control plane, telemetry and the fleet view
 

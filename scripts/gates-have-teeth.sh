@@ -2155,7 +2155,7 @@ run_case "openai-wire: a nameless entry skipped" fail \
 
 run_case "openai-wire: a role function answer not scanned" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_legacy_function_message_is_a_tool_result" \
-	"$(py 'edit("crates/core/src/injection.rs", "        if role == Some(\"function\") {", "        if role == Some(\"function_off\") {")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "            Some(\"function\") => out.push(Found {", "            Some(\"function_off\") => out.push(Found {")')" \
 	"a_legacy_function_message_is_a_tool_result ... FAILED"
 
 run_case "openai-wire: non-text tool content dropped" fail \
@@ -2704,6 +2704,44 @@ run_case "focus-cache: the 1.5 split drops the rounding remainder" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact focusexport::tests::the_split_always_sums_to_the_recorded_cost" \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "    parts[heaviest] += rest;", "    parts[heaviest] += rest - rest;")')" \
 	"the_split_always_sums_to_the_recorded_cost ... FAILED"
+
+# Invariants 176 and 177: the tool-result estimate is off until asked, is named
+# an estimate, is never part of the billed tokens, and a row says its price mode.
+
+run_case "tool-results: measured without being asked" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact defaults::tests::tool_results_are_measured_only_when_asked" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "None | Some(\"\") | Some(\"off\") => ToolResultTokensMode::Off,", "None => ToolResultTokensMode::Estimate, Some(\"\") | Some(\"off\") => ToolResultTokensMode::Off,")')" \
+	"tool_results_are_measured_only_when_asked ... FAILED"
+
+run_case "tool-results: the estimate exported under a name that does not say estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_call_says_how_much_of_its_input_was_tool_results_only_when_asked" \
+	"$(py 'edit_all("crates/gateway/src/focusexport.rs", "    \"x_tool_result_tokens_est\",\n", "    \"x_tool_result_tokens\",\n")')" \
+	"a_call_says_how_much_of_its_input_was_tool_results_only_when_asked ... FAILED"
+
+run_case "tool-results: the estimate added to the billed input" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_call_says_how_much_of_its_input_was_tool_results_only_when_asked" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "input_tokens: usage.input_tokens,", "input_tokens: usage.input_tokens + a.tool_results.map_or(0, |t| t.total),")')" \
+	"a_call_says_how_much_of_its_input_was_tool_results_only_when_asked ... FAILED"
+
+run_case "price-mode column: the settled row names no mode" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact tool_result_tokens_are_an_estimate::a_row_says_the_price_mode_it_was_priced_in" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "row.price_mode = Some(mode.label(&self.prices, &a.model).to_string());", "let _ = mode;\n        row.price_mode = None;")')" \
+	"a_row_says_the_price_mode_it_was_priced_in ... FAILED"
+
+run_case "tool-results: the guardrail cost row repeats the call's estimate" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode" \
+	"$(py 'edit("crates/gateway/src/settle.rs", "row.tool_result_tokens_est = None;", "")')" \
+	"a_converse_tool_result_is_estimated_and_the_guardrail_row_names_no_mode ... FAILED"
+
+run_case "tool-results: a server-side result dropped from the measurement" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_server_side_result_is_measured_by_its_readable_text_and_is_never_new" \
+	"$(py 'edit("crates/core/src/injection.rs", "    \"mcp_tool_result\",\n    \"advisor_tool_result\",", "    \"advisor_tool_result\",\n    \"advisor_tool_result\",")')" \
+	"a_server_side_result_is_measured_by_its_readable_text_and_is_never_new ... FAILED"
+
+run_case "tool-results: an encrypted payload measured as text" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_server_side_result_is_measured_by_its_readable_text_and_is_never_new" \
+	"$(py 'edit("crates/core/src/injection.rs", "&& !k.starts_with(\"encrypted_\")", "")')" \
+	"a_server_side_result_is_measured_by_its_readable_text_and_is_never_new ... FAILED"
 
 # --- invariant 110: IBANs, and decimals are not cards -------------------------
 run_case "pii-iban: the checksum skipped" fail \
