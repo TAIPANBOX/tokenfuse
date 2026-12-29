@@ -58,14 +58,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// An admitted call that settled on counted tokens: run, step, seconds after
 /// [`START`], model, microdollars, outcome label.
-fn row(
-    run: &str,
-    step: u32,
-    second: i64,
-    model: &str,
-    cost: i64,
-    label: &str,
-) -> CallRecord {
+fn row(run: &str, step: u32, second: i64, model: &str, cost: i64, label: &str) -> CallRecord {
     CallRecord {
         ts_millis: START + second * 1_000,
         run_id: run.into(),
@@ -166,7 +159,14 @@ fn records() -> Vec<CallRecord> {
             cache_read_tokens: Some(900),
             reasoning_tokens: Some(64),
             reasoning_basis: Some("reported".into()),
-            ..row("run-cached-reasoning", 2, 85, GEMINI, 1_115, "case_resolved")
+            ..row(
+                "run-cached-reasoning",
+                2,
+                85,
+                GEMINI,
+                1_115,
+                "case_resolved",
+            )
         },
     ]
 }
@@ -242,7 +242,11 @@ fn outcomes_of(traces: &Path) -> String {
 
 /// The export of `traces`: the default shape, or `--spec 1.5`.
 fn export_of(traces: &Path, ratified: bool) -> String {
-    let dir = scratch(if ratified { "export-15" } else { "export-default" });
+    let dir = scratch(if ratified {
+        "export-15"
+    } else {
+        "export-default"
+    });
     let out = dir.join("focus.csv");
     let mut args = vec![
         "focus-export",
@@ -303,7 +307,12 @@ fn the_ndjson_holds_the_rows_of_the_parquet_file() {
         "calls.ndjson and calls.parquet differ in rows"
     );
     for (i, (line, row)) in lines.iter().zip(&rows).enumerate() {
-        assert_eq!(line, row, "calls.ndjson line {} is not the parquet row", i + 1);
+        assert_eq!(
+            line,
+            row,
+            "calls.ndjson line {} is not the parquet row",
+            i + 1
+        );
     }
 }
 
@@ -399,12 +408,19 @@ fn by_outcome(csv: &str, cost: &str) -> BTreeMap<Option<String>, i64> {
 
 #[test]
 fn each_outcomes_cost_in_both_exports_sums_to_the_expected_figure() {
-    let want: BTreeMap<Option<String>, i64> =
-        expected().into_iter().map(|r| (r.0, r.4)).collect();
+    let want: BTreeMap<Option<String>, i64> = expected().into_iter().map(|r| (r.0, r.4)).collect();
     let default = std::fs::read_to_string(file("export-default.csv")).unwrap();
-    assert_eq!(by_outcome(&default, "BilledCost"), want, "export-default.csv");
+    assert_eq!(
+        by_outcome(&default, "BilledCost"),
+        want,
+        "export-default.csv"
+    );
     let ratified = std::fs::read_to_string(file("export-1.5.csv")).unwrap();
-    assert_eq!(by_outcome(&ratified, "EffectiveCost"), want, "export-1.5.csv");
+    assert_eq!(
+        by_outcome(&ratified, "EffectiveCost"),
+        want,
+        "export-1.5.csv"
+    );
 }
 
 /// Writes the published files. Never part of the plain run.

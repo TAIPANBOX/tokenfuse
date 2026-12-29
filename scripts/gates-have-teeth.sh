@@ -4887,6 +4887,32 @@ for f in files:
     os.remove(f)')" \
 	"so this check measured nothing"
 
+# --- the published outcome fixture, contracts/fixtures/outcomes --------------
+#
+# verdryx and costcrew hold byte copies of it, so it is what keeps the three of
+# them on one cost per outcome. Held by cargo test, not by a script.
+outcome_gate="cargo test -p tokenfuse-gateway --test it -- --exact outcome_fixture::the_published_outcome_fixture_is_what_the_binary_prints"
+
+run_case "outcome-fixture: a changed cost in expected.json" fail \
+	"$outcome_gate" \
+	"$(py 'edit("contracts/fixtures/outcomes/expected.json", "410007", "410008")')" \
+	"expected.json is not what the binary prints"
+
+run_case "outcome-fixture: the first label of a run wins instead of the last" fail \
+	"$outcome_gate" \
+	"$(py 'edit("crates/core/src/outcomes.rs", "winner.insert(c.run_id.as_str(), c.outcome.as_str());", "winner.entry(c.run_id.as_str()).or_insert(c.outcome.as_str());")')" \
+	"expected.json is not what the binary prints"
+
+run_case "outcome-fixture: a changed row in calls.ndjson" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact outcome_fixture::the_ndjson_holds_the_rows_of_the_parquet_file" \
+	"$(py 'edit("contracts/fixtures/outcomes/calls.ndjson", "410007", "410008")')" \
+	"is not the parquet row"
+
+run_case "outcome-fixture: expected.json gone, so it measured nothing" fail \
+	"$outcome_gate" \
+	"$(py 'import os; os.remove("contracts/fixtures/outcomes/expected.json")')" \
+	"expected.json is missing"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi
