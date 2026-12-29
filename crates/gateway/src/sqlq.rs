@@ -27,7 +27,10 @@ use crate::sink::ParquetSink;
 /// `COALESCE` the NULLs to defaults (`''` / `0`). See `sqlq::tests` for the
 /// mixed-schema proof.
 pub async fn query(sql: &str, dir: &str) -> Result<Vec<RecordBatch>, Box<dyn std::error::Error>> {
-    Ok(calls(sql, dir).await?.collect().await?)
+    // Two statements: an error held over the second await would make this future
+    // one that no HTTP handler may await.
+    let df = calls(sql, dir).await?;
+    Ok(df.collect().await?)
 }
 
 /// `sql` over the trace in `dir`, not run yet.
@@ -45,7 +48,8 @@ pub async fn query_stream(
     sql: &str,
     dir: &str,
 ) -> Result<SendableRecordBatchStream, Box<dyn std::error::Error>> {
-    Ok(calls(sql, dir).await?.execute_stream().await?)
+    let df = calls(sql, dir).await?;
+    Ok(df.execute_stream().await?)
 }
 
 /// Run `query` and print the result as a table (used by the CLI).
