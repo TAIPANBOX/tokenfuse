@@ -5182,6 +5182,67 @@ run_case "outcome-fixture: expected.json gone, so it measured nothing" fail \
 	"$(py 'import os; os.remove("contracts/fixtures/outcomes/expected.json")')" \
 	"expected.json is missing"
 
+# --- invariant 182: what a run cost, by component ----------------------------
+#
+# genaryx and costcrew read these figures. Held by cargo test, not by a script.
+run_cost_sums="cargo test -p tokenfuse-core --lib -- runcost::tests"
+run_cost_it="cargo test -p tokenfuse-gateway --test it -- --exact"
+
+run_case "run-cost: the estimate of tool results is added to the cost" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "                self.tool_results_estimate.add(row)?;\n", "                self.tool_results_estimate.add(row)?;\n                self.cost.0 += self.tool_results_estimate.cost.0.unwrap_or(0);\n")')" \
+	"the blocked row costs 0"
+
+run_case "run-cost: a blocked call costs its estimate" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "        if is_blocked_decision(&row.decision) {\n            self.calls += 1;", "        if false && is_blocked_decision(&row.decision) {\n            self.calls += 1;")')" \
+	"the blocked row costs 0"
+
+run_case "run-cost: parts that do not add up to the cost pass" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "if parts != row.cost_microusd {", "if false && parts != row.cost_microusd {")')" \
+	"thread 'runcost::tests::a_row_whose_parts_do_not_add_up_to_its_cost_is_refused'"
+
+run_case "run-cost: an estimate above the whole input is taken as it is" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "i128::from(tokens).min(count) / count", "i128::from(tokens) / count")')" \
+	"thread 'runcost::tests::an_estimate_is_never_more_than_the_whole_input'"
+
+run_case "run-cost: a call that was not measured reads as a zero" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "        let Some(t) = row.tool_results else {\n            return Some(());\n        };", "        let t = row.tool_results.unwrap_or(ToolResults { tokens_est: 0, new_tokens_est: 0, count: 0 });")')" \
+	"thread 'runcost::tests::a_run_with_no_estimate_covers_none_of_its_calls_and_states_no_figure'"
+
+run_case "run-cost: a call at the fallback rate is not said" fail \
+	"$run_cost_sums" \
+	"$(py 'edit("crates/core/src/runcost.rs", "u64::from(row.fallback_priced)", "u64::from(row.fallback_priced && row.step == 0)")')" \
+	"thread 'runcost::tests::a_call_is_counted_by_how_it_ended'"
+
+run_case "run-cost: a one-hour cache write is told as a five-minute one" fail \
+	"$run_cost_it run_cost::a_run_is_split_exactly_as_the_1_5_export_splits_it" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "TokenKind::InputWrite1h => Component::CacheWrite1h", "TokenKind::InputWrite1h => Component::CacheWrite5m")')" \
+	"cache_write_1h"
+
+run_case "run-cost: the run id is pasted into the SQL" fail \
+	"$run_cost_it run_cost::a_run_id_is_a_value_and_never_sql_or_a_terminal_command" \
+	"$(py 'edit("crates/gateway/src/runcostcli.rs", "where run_id = $1\"),\n        vec![ScalarValue::from(args.run.as_str())],", "where run_id = \x27{}\x27\", args.run),\n        Vec::<ScalarValue>::new(),")')" \
+	"or '1'='1"
+
+run_case "run-cost: a run the trace does not hold costs nothing" fail \
+	"$run_cost_it run_cost::a_run_the_trace_does_not_hold_is_an_error_that_names_it" \
+	"$(py 'edit("crates/gateway/src/runcostcli.rs", "if cost.is_empty() {", "if false && cost.is_empty() {")')" \
+	"left: Some(0)"
+
+run_case "run-cost: a changed cost in expected.json" fail \
+	"$run_cost_it run_cost::the_published_run_cost_fixture_is_what_the_binary_prints" \
+	"$(py 'edit("contracts/fixtures/run-cost/expected.json", "31539", "31540")')" \
+	"expected.json is not what the binary prints"
+
+run_case "run-cost: expected.json gone, so it measured nothing" fail \
+	"$run_cost_it run_cost::the_published_run_cost_fixture_is_what_the_binary_prints" \
+	"$(py 'import os; os.remove("contracts/fixtures/run-cost/expected.json")')" \
+	"expected.json is missing"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

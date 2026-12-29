@@ -86,6 +86,7 @@ mod retired_models;
 mod router;
 mod run_belongs_to_its_principal;
 mod run_budget_ceiling_startup;
+mod run_cost;
 mod run_owners_survive_restart;
 mod security_switches_startup;
 mod seed_before_admit;

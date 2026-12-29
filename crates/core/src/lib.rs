@@ -22,6 +22,7 @@ pub mod money;
 pub mod outcomes;
 pub mod policy;
 pub mod pricing;
+pub mod runcost;
 pub mod savings;
 pub mod secretbroker;
 pub mod taint;

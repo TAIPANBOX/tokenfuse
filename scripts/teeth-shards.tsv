@@ -790,3 +790,14 @@
 8	120	outcome-fixture: the first label of a run wins instead of the last
 9	45	outcome-fixture: a changed row in calls.ndjson
 10	45	outcome-fixture: expected.json gone, so it measured nothing
+4	5	run-cost: the estimate of tool results is added to the cost
+11	4	run-cost: a blocked call costs its estimate
+12	4	run-cost: parts that do not add up to the cost pass
+1	5	run-cost: an estimate above the whole input is taken as it is
+2	4	run-cost: a call that was not measured reads as a zero
+3	4	run-cost: a call at the fallback rate is not said
+4	24	run-cost: a one-hour cache write is told as a five-minute one
+11	23	run-cost: the run id is pasted into the SQL
+12	23	run-cost: a run the trace does not hold costs nothing
+6	21	run-cost: a changed cost in expected.json
+7	1	run-cost: expected.json gone, so it measured nothing

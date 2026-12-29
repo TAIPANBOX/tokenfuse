@@ -389,6 +389,22 @@ fn tool_result_tokens() -> serde_json::Value {
     })
 }
 
+/// Invariant 182: the shape of `tokenfuse run-cost --json`, which other
+/// products read. Its keys are in `docs/run-cost.md`, an answer to match in
+/// `contracts/fixtures/run-cost/`.
+fn run_cost() -> serde_json::Value {
+    use tokenfuse_core::runcost;
+    json!({
+        "command": "tokenfuse run-cost --traces <dir-or-glob> --run <id> --json",
+        "schema": runcost::SCHEMA,
+        "schema_version": runcost::SCHEMA_VERSION,
+        // Together they are `cost_microusd`, on the run and on each step.
+        "components": runcost::Component::ALL.map(|c| c.name()),
+        // A share of the input components, so never added to them.
+        "estimate": "tool_results_estimate",
+    })
+}
+
 /// The whole published document.
 pub fn document() -> serde_json::Value {
     json!({
@@ -406,6 +422,7 @@ pub fn document() -> serde_json::Value {
         "tool_result_tokens": tool_result_tokens(),
         // Invariant 177, additive: every word the `price_mode` column takes.
         "price_modes": crate::pricemode::MODE_NAMES,
+        "run_cost": run_cost(),
     })
 }
 

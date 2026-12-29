@@ -148,6 +148,7 @@ use std::path::PathBuf;
 use tokenfuse_core::outcomes::{
     is_cost_only_decision, GUARDRAIL, GUARDRAIL_ESTIMATED, GUARDRAIL_INTERVENED,
 };
+use tokenfuse_core::runcost::{self, Component};
 use tokenfuse_core::timefmt::{civil_from_days, days_from_civil, ts_millis_to_rfc3339};
 use tokenfuse_core::{BreakerReason, Microusd};
 
@@ -225,7 +226,7 @@ fn spec_of(arg: Option<&str>) -> Result<Spec, String> {
 
 /// One `calls` row as loaded from the trace, before FOCUS projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FocusRecord {
+pub(crate) struct FocusRecord {
     ts_millis: i64,
     run_id: String,
     model: String,
@@ -856,7 +857,7 @@ impl Window {
 }
 
 /// What [`records_in`] reads of a call, in the order it reads it.
-const SELECT_RECORDS: &str = "select ts_millis, run_id, model, decision, \
+pub(crate) const SELECT_RECORDS: &str = "select ts_millis, run_id, model, decision, \
          cast(input_tokens as bigint) as input_tokens, \
          cast(output_tokens as bigint) as output_tokens, \
          cast(cost_microusd as bigint) as cost_microusd, \
@@ -896,7 +897,7 @@ async fn load_records(
 }
 
 /// The trace rows of one batch of [`SELECT_RECORDS`].
-fn records_in(b: &RecordBatch) -> Result<Vec<FocusRecord>, Box<dyn std::error::Error>> {
+pub(crate) fn records_in(b: &RecordBatch) -> Result<Vec<FocusRecord>, Box<dyn std::error::Error>> {
     let mut out = Vec::new();
     let ts = b
         .column(0)
@@ -1210,7 +1211,7 @@ fn render_csv(records: &[FocusRecord]) -> String {
 // -- FOCUS 1.5 (ratified 2026-12-03): one row per token kind -------------------
 
 /// The two books a 1.5 row's prices come from.
-struct ExportPrices {
+pub(crate) struct ExportPrices {
     /// The vendors' own rates, for `ListUnitPrice`.
     built_in: tokenfuse_core::PriceBook,
     /// What calls are charged at: the built-in book with `TOKENFUSE_PRICE_BOOK`
@@ -1221,7 +1222,7 @@ struct ExportPrices {
 impl ExportPrices {
     /// A set but unusable price-book file is an error here, as it is at the
     /// gateway's start.
-    fn load() -> Result<ExportPrices, String> {
+    pub(crate) fn load() -> Result<ExportPrices, String> {
         let mut charged = crate::pricebook::default_price_book();
         if let Some(file) = crate::pricefile::from_env()? {
             let _ = file.apply(&mut charged);
@@ -1334,6 +1335,18 @@ impl TokenKind {
             TokenKind::InputWrite5m => "input cache write 5m",
             TokenKind::InputWrite1h => "input cache write 1h",
             TokenKind::Output => "output",
+        }
+    }
+
+    /// The kind's component in `tokenfuse run-cost`.
+    fn component(self) -> Component {
+        match self {
+            TokenKind::InputUncached => Component::Input,
+            TokenKind::InputRead => Component::CacheRead,
+            TokenKind::InputWrite5m => Component::CacheWrite5m,
+            TokenKind::InputWrite1h => Component::CacheWrite1h,
+            TokenKind::InputUnknown => Component::InputCacheUnknown,
+            TokenKind::Output => Component::Output,
         }
     }
 
@@ -1723,6 +1736,45 @@ fn parts_of(rec: &FocusRecord, cost: i64, prices: &ExportPrices) -> Vec<Part> {
             cost,
         })
         .collect()
+}
+
+/// One trace row as `tokenfuse run-cost` adds it up, its cost split by the same
+/// [`parts_of`] the 1.5 rows are (invariant 182). A blocked row has no parts: its
+/// recorded cost was never charged.
+pub(crate) fn run_cost_row(rec: &FocusRecord, prices: &ExportPrices) -> runcost::Row {
+    let parts = if is_blocked_decision(&rec.decision) {
+        Vec::new()
+    } else {
+        parts_of(rec, rec.cost_microusd, prices)
+    };
+    let unsold = if is_cost_only_decision(&rec.decision) {
+        Component::Guardrail
+    } else {
+        Component::Unmetered
+    };
+    runcost::Row {
+        step: rec.step,
+        decision: rec.decision.clone(),
+        model: rec.model.clone(),
+        cost_microusd: rec.cost_microusd,
+        parts: parts
+            .into_iter()
+            .map(|part| runcost::Part {
+                component: part.sold.map_or(unsold, |(kind, _)| kind.component()),
+                tokens: part.sold.map_or(0, |(_, n)| n),
+                cost_microusd: part.cost,
+            })
+            .collect(),
+        fallback_priced: rec.price_basis == "fallback",
+        price_row_missing: prices.lost_the_row_of(rec),
+        tool_results: rec
+            .tool_result_tokens_est
+            .map(|tokens_est| runcost::ToolResults {
+                tokens_est,
+                new_tokens_est: rec.tool_result_new_tokens_est.unwrap_or(0),
+                count: rec.tool_result_count.unwrap_or(0),
+            }),
+    }
 }
 
 /// A `--spec 1.5` row, each value beside the name of its column, in

@@ -757,15 +757,19 @@ pub async fn run(dir: &str, args: &[String]) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// The report as JSON, with every character that can hide or reorder text
+/// The report as JSON, safe on a terminal ([`escaped_json`]).
+pub fn to_json(report: &Report) -> Result<String, serde_json::Error> {
+    Ok(escaped_json(&serde_json::to_string_pretty(report)?))
+}
+
+/// A JSON document with every character that can hide or reorder text
 /// on a terminal escaped as `\uXXXX`: serde escapes only U+0000..U+001F, so
 /// a C1 control (U+009B opens an escape sequence on many terminals) or a
 /// bidirectional override in an agent id or a model name would otherwise
 /// reach the operator's terminal raw. Such characters occur only inside JSON
 /// strings (the structure is ASCII), so escaping them keeps the document
 /// valid and the ids it carries unchanged.
-pub fn to_json(report: &Report) -> Result<String, serde_json::Error> {
-    let raw = serde_json::to_string_pretty(report)?;
+pub(crate) fn escaped_json(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
         if is_hiding(c) && !c.is_ascii() {
@@ -778,7 +782,7 @@ pub fn to_json(report: &Report) -> Result<String, serde_json::Error> {
             out.push(c);
         }
     }
-    Ok(out)
+    out
 }
 
 /// A control character, a line separator, or one a reader cannot see or that
@@ -797,7 +801,7 @@ const MAX_SHOWN: usize = 128;
 /// write escape sequences to the operator's terminal, and a long one is cut
 /// at [`MAX_SHOWN`] characters and marked. The JSON form carries the id as
 /// sent, escaped by the encoder.
-fn shown(id: &str) -> String {
+pub(crate) fn shown(id: &str) -> String {
     let hidden = |c: char| is_hiding(c) || c.is_whitespace();
     let mut out: String = id
         .chars()

@@ -119,6 +119,7 @@ fn help_exits_0_and_lists_the_real_subcommands() {
         "focus-export",
         "firewall",
         "outcomes",
+        "run-cost",
         "constants",
         "mcp-broker",
     ] {

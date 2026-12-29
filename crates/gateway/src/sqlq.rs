@@ -8,6 +8,7 @@
 use datafusion::arrow::array::{Array, Int64Array, StringArray, StringViewArray};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::util::pretty::pretty_format_batches;
+use datafusion::common::ScalarValue;
 use datafusion::physical_plan::SendableRecordBatchStream;
 use datafusion::prelude::{DataFrame, ParquetReadOptions, SessionContext};
 use tokenfuse_core::savings::Call;
@@ -29,17 +30,26 @@ use crate::sink::ParquetSink;
 pub async fn query(sql: &str, dir: &str) -> Result<Vec<RecordBatch>, Box<dyn std::error::Error>> {
     // Two statements: an error held over the second await would make this future
     // one that no HTTP handler may await.
-    let df = calls(sql, dir).await?;
+    let df = calls(sql, Vec::new(), dir).await?;
     Ok(df.collect().await?)
 }
 
-/// `sql` over the trace in `dir`, not run yet.
-async fn calls(sql: &str, dir: &str) -> Result<DataFrame, Box<dyn std::error::Error>> {
+/// `sql` over the trace in `dir`, not run yet, its `$1`, `$2`, ... standing for
+/// `values`.
+async fn calls(
+    sql: &str,
+    values: Vec<ScalarValue>,
+    dir: &str,
+) -> Result<DataFrame, Box<dyn std::error::Error>> {
     let ctx = SessionContext::new();
     let schema = ParquetSink::read_schema();
     let opts = ParquetReadOptions::default().schema(&schema);
     ctx.register_parquet("calls", dir, opts).await?;
-    Ok(ctx.sql(sql).await?)
+    let df = ctx.sql(sql).await?;
+    if values.is_empty() {
+        return Ok(df);
+    }
+    Ok(df.with_param_values(values)?)
 }
 
 /// [`query`], one batch at a time: for a reader that must not hold the whole
@@ -48,7 +58,17 @@ pub async fn query_stream(
     sql: &str,
     dir: &str,
 ) -> Result<SendableRecordBatchStream, Box<dyn std::error::Error>> {
-    let df = calls(sql, dir).await?;
+    query_stream_with(sql, Vec::new(), dir).await
+}
+
+/// [`query_stream`] of a query with parameters: a text somebody else wrote is
+/// handed over as a value and is never part of the SQL.
+pub async fn query_stream_with(
+    sql: &str,
+    values: Vec<ScalarValue>,
+    dir: &str,
+) -> Result<SendableRecordBatchStream, Box<dyn std::error::Error>> {
+    let df = calls(sql, values, dir).await?;
     Ok(df.execute_stream().await?)
 }
 
