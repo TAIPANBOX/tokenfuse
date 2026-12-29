@@ -266,6 +266,12 @@ pub struct WardryxOutcome {
     /// Whether resubmission requires `x-fuse-approval-token`. Defaults to
     /// `true` (the safer assumption) when the PDP response omits it.
     pub approval_token_required: bool,
+    /// The policy plane said `approval_delivery: "retry"` on a hold of a tool
+    /// call: once a person grants it, the same call repeated with no approval
+    /// token is allowed, once. Every other answer, an older plane's included,
+    /// reads false, which is "present the token" (invariant 179). Never set
+    /// for a model call: that path can promise no repeat.
+    pub retry_same_call: bool,
 }
 
 /// Everything `Wardryx::decide` needs: the caller (`proxy::messages`)
@@ -625,6 +631,7 @@ impl WardryxClient {
             reason: wire.reason,
             approval_id: wire.approval_id,
             approval_token_required: wire.approval_token_required.unwrap_or(true),
+            retry_same_call: false,
             // A plane that answered. This is the value that makes the flag
             // worth having: without a decode path that sets it false, an
             // "unreachable" flag is a constant.
@@ -927,6 +934,7 @@ impl Cache {
             // here to be reported twice.
             unreachable: false,
             approval_token_required: true,
+            retry_same_call: false,
         })
     }
 
@@ -1460,6 +1468,7 @@ impl Wardryx {
             approval_id: None,
             approval_token_required: true,
             unreachable: true,
+            retry_same_call: false,
         }
     }
 }
@@ -1528,6 +1537,7 @@ mod tests {
             reason: Some("no".to_string()),
             approval_id: None,
             approval_token_required: true,
+            retry_same_call: false,
             unreachable: false,
         };
         cache.put(
@@ -1555,6 +1565,7 @@ mod tests {
             reason: None,
             approval_id: Some("appr-1".to_string()),
             approval_token_required: true,
+            retry_same_call: false,
             unreachable: false,
         };
         // cacheable: true here on purpose -- proves the hold guard fires on
@@ -1586,6 +1597,7 @@ mod tests {
             reason: Some("allowed for now".to_string()),
             approval_id: None,
             approval_token_required: true,
+            retry_same_call: false,
             unreachable: false,
         };
         cache.put(
@@ -1611,6 +1623,7 @@ mod tests {
             reason: None,
             approval_id: None,
             approval_token_required: true,
+            retry_same_call: false,
             unreachable: false,
         };
         cache.put(
@@ -2210,6 +2223,21 @@ mod tests {
                 assert!(c.arguments_truncated, "round {round}, {len} bytes");
             }
         }
+    }
+
+    /// Invariant 179: only a hold of a tool call reads `approval_delivery`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn approval_delivery_is_read_for_a_held_tool_call_and_never_for_a_model_call() {
+        let held = serde_json::json!({
+            "decision": "hold", "approval_id": "appr-1", "approval_delivery": "retry"
+        });
+        let (url, _) = answering_pdp(200, held.to_string()).await;
+        let w = hook(url, FailMode::Closed, Duration::from_secs(0));
+
+        let call = w.decide(ctx_with_call(ToolCall::new("t", None, "s"))).await;
+        assert!(call.retry_same_call, "a held tool call: {call:?}");
+        let model = w.decide(ctx_for("agent://t/a")).await;
+        assert!(!model.retry_same_call, "a model call: {model:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -294,6 +294,44 @@ async fn approval_token_header_is_forwarded_to_decide_call() {
     assert_eq!(sent["approval_token"], json!("tok-abc123"));
 }
 
+/// Invariant 179: the model path never promises that a repeat will pass, even
+/// when the policy plane says so: its hold answer is what it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_model_call_promises_no_retry_of_a_call() {
+    let stub = WardryxStub::new(json!({
+        "decision": "hold",
+        "approval_id": "appr-9",
+        "approval_delivery": "retry",
+    }));
+    let url = spawn_server(wardryx_router(stub)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let wardryx = Wardryx::new(
+        WardryxMode::Enforce,
+        FailMode::Open,
+        url,
+        None,
+        Duration::from_millis(500),
+        Duration::from_secs(2),
+    );
+
+    let resp = tokenfuse_gateway::app(state(wardryx))
+        .oneshot(request(&body()))
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        answer["error"]["detail"],
+        "resubmit this request with header x-fuse-approval-token after approval",
+        "{answer}"
+    );
+    assert!(answer["error"].get("retry").is_none(), "{answer}");
+}
+
 /// A request whose `tools` array declares one URL-bearing tool, so
 /// `referenced_domains` has something to extract.
 fn body_with_tool_url() -> String {
