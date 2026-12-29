@@ -1063,12 +1063,13 @@ fn two_adjacent_windows_hold_every_call_once() {
             .collect()
     };
     let account = ["--spec", "1.5", "--billing-account-id", "a"];
-    for bound in [
-        "2026-12-24T12:00:00Z",
-        "2026-12-24T12:00:00.250Z",
-        "2026-12-24T12:00:00.2505Z",
+    for (bound, before) in [
+        ("2026-12-24T12:00:00Z", 9_000),
+        ("2026-12-24T12:00:00.250Z", 9_250),
+        ("2026-12-24T12:00:00.2505Z", 9_251),
     ] {
         let mut both = runs(&[&account[..], &["--to", bound]].concat());
+        assert_eq!(both.len(), before, "the calls before {bound}");
         both.extend(runs(&[&account[..], &["--from", bound]].concat()));
         assert!(both == all, "{bound}: {} of {}", both.len(), all.len());
     }
