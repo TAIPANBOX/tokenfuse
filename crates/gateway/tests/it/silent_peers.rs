@@ -426,12 +426,7 @@ async fn what_a_stream_says_before_its_answer_does_not_count_towards_the_cap() {
     st.limits.upstream_body = largest - 1;
     let out = ask(&st, call()).await;
     let what = format!("the upstream's answer is over the {}-byte cap", largest - 1);
-    assert_eq!(
-        out.reply["error"],
-        unknown_outcome(&what),
-        "{}",
-        out.reply
-    );
+    assert_eq!(out.reply["error"], unknown_outcome(&what), "{}", out.reply);
 }
 
 /// A key as it may stand in an upstream's URL.
@@ -673,8 +668,9 @@ async fn an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run() {
     ctx.event_agent_id = ctx.agent_id.clone();
     let out = within("the broker's answer", process_call(&st, call(), &ctx)).await;
     let failed = on_bus(&events, "dependency_failed");
-    assert_eq!(failed.len(), 1, "{failed:?}");
-    let detail = failed[0]["data"]["detail"].as_str().unwrap_or_default();
+    // The gate before the call was silent as well, and let it through.
+    assert_eq!(failed.len(), 2, "{failed:?}");
+    let detail = failed[1]["data"]["detail"].as_str().unwrap_or_default();
     assert!(
         detail.starts_with(&format!("mcp broker: the label gateway at {gateway}/")),
         "{detail}"
