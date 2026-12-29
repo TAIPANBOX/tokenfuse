@@ -369,9 +369,9 @@ A `tools/call` that got no answer may still have run. The agent is told so:
 ```
 
 A connection that broke after the call was sent, an answer that was not whole in time and
-one over the byte cap get the same words after their own reason. A connection that was never made does not: nothing was sent. The error never
-asks for a repeat, also when the call was let through by a person's approval, because
-that approval is spent. The `tool_call` record says the call was brokered, as it always
+one over the byte cap get the same words after their own reason. A connection that was
+never made does not: nothing was sent. The error never asks for a repeat, also when the
+call was let through by a person's approval, because that approval is spent. The `tool_call` record says the call was brokered, as it always
 did; how it ended is in the broker's log.
 
 An upstream's URL may hold a key. The log names the upstream by its configured name, or by

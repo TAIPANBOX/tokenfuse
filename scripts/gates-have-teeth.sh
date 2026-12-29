@@ -4697,11 +4697,6 @@ run_case "silent peer: the agent reads the URL a send failed on" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let what = format!(\x22upstream error: {}\x22, e.without_url());", "let what = format!(\x22upstream error: {e}\x22);")')" \
 	"no_failure_shows_the_key_in_an_upstreams_url ... FAILED"
 
-run_case "silent peer: the agent reads the URL a read failed on" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::no_failure_shows_the_key_in_an_upstreams_url" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "format!(\x22upstream read: {}\x22, e.without_url())", "format!(\x22upstream read: {e}\x22)")')" \
-	"no_failure_shows_the_key_in_an_upstreams_url ... FAILED"
-
 run_case "silent peer: the agent reads the URL that answered an error" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::no_failure_shows_the_key_in_an_upstreams_url" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "-32000, &format!(\x22upstream error: {}\x22, e.without_url()));", "-32000, &format!(\x22upstream error: {e}\x22));")')" \

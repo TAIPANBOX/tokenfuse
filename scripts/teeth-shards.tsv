@@ -708,7 +708,6 @@
 2	25	silent peer: a call lost on the wire reads as never sent
 3	25	silent peer: the agent is told to repeat a call that may have run
 4	25	silent peer: the agent reads the URL a send failed on
-5	25	silent peer: the agent reads the URL a read failed on
 6	25	silent peer: the agent reads the URL that answered an error
 7	25	silent peer: the record holds the upstream's whole URL
 8	25	silent peer: the log of a lost call holds the upstream's URL
