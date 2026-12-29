@@ -4956,12 +4956,12 @@ run_case "silent peer: a peer's answer is read past its cap" fail \
 
 run_case "silent peer: a key set of any size is read" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact keysfeed::tests::a_key_set_is_read_no_further_than_its_cap" \
-	"$(py 'edit("crates/gateway/src/keysfeed.rs", "read_capped(res, MAX_KEYSET_BYTES)", "read_capped(res, MAX_KEYSET_BYTES * 8)")')" \
+	"$(py 'edit("crates/gateway/src/keysfeed.rs", "read_capped(res, MAX_KEYSET_BYTES, limit)", "read_capped(res, MAX_KEYSET_BYTES * 8, limit)")')" \
 	"a_key_set_is_read_no_further_than_its_cap ... FAILED"
 
 run_case "silent peer: a revocation answer of any size is read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_revocation_answer_is_read_no_further_than_its_cap" \
-	"$(py 'edit("crates/gateway/src/revocations.rs", "read_capped(res, MAX_SNAPSHOT_BYTES)", "read_capped(res, MAX_SNAPSHOT_BYTES * 8)")')" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "read_capped(res, MAX_SNAPSHOT_BYTES, limit)", "read_capped(res, MAX_SNAPSHOT_BYTES * 8, limit)")')" \
 	"a_revocation_answer_is_read_no_further_than_its_cap ... FAILED"
 
 run_case "silent peer: the taint gateway waited for without end" fail \
