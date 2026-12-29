@@ -50,6 +50,25 @@ pub const DEFAULT_INTERVAL_MS: u64 = 3_000;
 /// and this runs for the life of the process.
 pub const MAX_SNAPSHOT_BYTES: usize = 4 << 20;
 
+/// The longest one fetch of the list may take, from the name lookup to the last
+/// byte of the body (invariant 187). A twelfth of [`DEFAULT_MAX_AGE_SECS`]: with
+/// the defaults a server that takes the connection and stays silent costs one
+/// hung fetch and several more tries before a miss stops being answered from the
+/// list. Without a limit one silent answer ended the polling for good.
+pub const FETCH_LIMIT: Duration = Duration::from_secs(5);
+
+/// The limit on one fetch for a list that may be `max_age_secs` old:
+/// [`FETCH_LIMIT`], and never more than half the maximum age, so a hung fetch
+/// always leaves time for another before the list is stale. A maximum of zero or
+/// less has no such time (every list is stale as it lands and only a hit
+/// counts), so it takes the limit as it is.
+pub fn fetch_limit(max_age_secs: i64) -> Duration {
+    match u64::try_from(max_age_secs) {
+        Ok(secs) if secs > 0 => FETCH_LIMIT.min(Duration::from_secs(secs) / 2),
+        _ => FETCH_LIMIT,
+    }
+}
+
 /// The handle both doors hold. `None` is the check being off, not a degraded
 /// mode: nothing is polled, so nothing is refused.
 pub type Feed = Option<Arc<RwLock<Revocations>>>;
@@ -146,10 +165,16 @@ pub fn wanted(get: impl Fn(&str) -> Option<String>, door_on: bool) -> Wanted {
 
 /// One fetch. Separate so the startup fetch and the poll are the same code:
 /// a startup that accepted a body the poller would refuse is a door whose
-/// first list is the only one it ever trusts.
-pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<Snapshot, String> {
+/// first list is the only one it ever trusts. `limit` covers the whole of it,
+/// the body included.
+pub async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    limit: Duration,
+) -> Result<Snapshot, String> {
     let res = client
         .get(url)
+        .timeout(limit)
         .send()
         .await
         .map_err(|e| format!("fetching {url}: {e}"))?;
@@ -188,7 +213,8 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
             fail_mode,
         } => {
             let mut cache = Revocations::new(max_age_secs, fail_mode);
-            match fetch(client, &url).await {
+            let limit = fetch_limit(max_age_secs);
+            match fetch(client, &url, limit).await {
                 Ok(snapshot) => {
                     let entries = snapshot.revocations.len();
                     match cache.install(snapshot, now) {
@@ -223,7 +249,7 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
                 }
             }
             let feed = Arc::new(RwLock::new(cache));
-            spawn_poller(feed.clone(), client.clone(), url, interval_ms);
+            spawn_poller(feed.clone(), client.clone(), url, interval_ms, limit);
             Some(feed)
         }
     }
@@ -231,19 +257,28 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
 
 /// The background poll. A failed poll leaves the held list ageing, which is the
 /// whole point of the age: it is not an empty list and it is not a fresh one.
+///
+/// A fetch that got no answer within `limit` is a failed poll like any other,
+/// and the next one follows it (invariant 187). Polls missed meanwhile are
+/// skipped, not made up for, so a server that comes back is asked at the
+/// interval and not once for every second it was away.
 pub fn spawn_poller(
     feed: Arc<RwLock<Revocations>>,
     client: reqwest::Client,
     url: String,
     interval_ms: u64,
+    limit: Duration,
 ) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker.tick().await; // fires immediately; the startup fetch already ran
         loop {
             ticker.tick().await;
+            // Read before the fetch: the list is as old as the question, however
+            // long the answer took.
             let now = crate::sink::now_millis() / 1000;
-            match fetch(&client, &url).await {
+            match fetch(&client, &url, limit).await {
                 Ok(snapshot) => {
                     let mut guard = feed.write().unwrap_or_else(|p| p.into_inner());
                     match guard.install(snapshot, now) {
@@ -364,6 +399,25 @@ mod tests {
             panic!("a URL alone must turn the poller on: {w:?}");
         };
         assert_eq!(interval_ms, 3_000);
+    }
+
+    #[test]
+    fn a_fetch_ends_before_the_list_it_replaces_is_stale() {
+        assert_eq!(fetch_limit(DEFAULT_MAX_AGE_SECS), FETCH_LIMIT);
+        for max_age in 1..=600 {
+            let limit = fetch_limit(max_age);
+            assert!(
+                limit * 2 <= Duration::from_secs(max_age as u64),
+                "a list that may be {max_age} s old: a hung fetch of {limit:?} leaves no time \
+                 for another"
+            );
+            assert!(limit > Duration::ZERO && limit <= FETCH_LIMIT);
+        }
+        // "Only a hit counts": nothing to stay under, and the fetch still ends.
+        for policy in [0, -1, i64::MIN] {
+            assert_eq!(fetch_limit(policy), FETCH_LIMIT);
+        }
+        assert_eq!(fetch_limit(i64::MAX), FETCH_LIMIT);
     }
 
     #[test]

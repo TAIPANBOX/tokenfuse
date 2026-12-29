@@ -34,6 +34,12 @@ pub const DEFAULT_INTERVAL_MS: u64 = 60_000;
 /// A body bigger than this is refused, as the revocation poller refuses its own.
 pub const MAX_KEYSET_BYTES: usize = 4 << 20;
 
+/// The longest one fetch of the set may take, from the name lookup to the last
+/// byte of the body (invariant 187). A held set has no maximum age for it to stay
+/// under; it is a sixth of [`DEFAULT_INTERVAL_MS`], so a server that stays silent
+/// costs one poll and not the polling.
+pub const FETCH_LIMIT: Duration = Duration::from_secs(10);
+
 /// The set a door holds, shared with the poller that replaces it.
 pub type Live = Arc<RwLock<KeySet>>;
 
@@ -99,9 +105,14 @@ pub fn accept(body: &str) -> Result<KeySet, String> {
     parse_key_set(body, MAX_KEYSET_BYTES)
 }
 
-async fn fetch_body(client: &reqwest::Client, url: &str) -> Result<String, String> {
+async fn fetch_body(
+    client: &reqwest::Client,
+    url: &str,
+    limit: Duration,
+) -> Result<String, String> {
     let res = client
         .get(url)
+        .timeout(limit)
         .send()
         .await
         .map_err(|e| format!("fetching {url}: {e}"))?;
@@ -122,22 +133,39 @@ async fn fetch_body(client: &reqwest::Client, url: &str) -> Result<String, Strin
 }
 
 /// One fetch, and the same acceptance rule for the first fetch and every poll.
-pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<KeySet, String> {
-    accept(&fetch_body(client, url).await?).map_err(|why| format!("{url}: {why}"))
+/// `limit` covers the whole of it, the body included.
+pub async fn fetch(client: &reqwest::Client, url: &str, limit: Duration) -> Result<KeySet, String> {
+    accept(&fetch_body(client, url, limit).await?).map_err(|why| format!("{url}: {why}"))
 }
 
 /// The first fetch, which must succeed. Only then does the poller start, so a
 /// door never holds a set nobody has read.
-pub async fn start(client: &reqwest::Client, url: &str, interval_ms: u64) -> Result<Live, String> {
-    let live: Live = Arc::new(RwLock::new(fetch(client, url).await?));
-    spawn_poller(live.clone(), client.clone(), url.to_string(), interval_ms);
+pub async fn start(
+    client: &reqwest::Client,
+    url: &str,
+    interval_ms: u64,
+    limit: Duration,
+) -> Result<Live, String> {
+    let live: Live = Arc::new(RwLock::new(fetch(client, url, limit).await?));
+    spawn_poller(
+        live.clone(),
+        client.clone(),
+        url.to_string(),
+        interval_ms,
+        limit,
+    );
     Ok(live)
 }
 
 /// One poll: fetch, and replace the held set only if the body was accepted.
 /// A refused or failed poll leaves the held set exactly as it was.
-pub async fn poll_once(client: &reqwest::Client, url: &str, live: &Live) -> Result<(), String> {
-    let set = fetch(client, url).await?;
+pub async fn poll_once(
+    client: &reqwest::Client,
+    url: &str,
+    live: &Live,
+    limit: Duration,
+) -> Result<(), String> {
+    let set = fetch(client, url, limit).await?;
     install(live, set);
     Ok(())
 }
@@ -149,14 +177,22 @@ fn install(live: &Live, set: KeySet) {
 }
 
 /// The background poll, one task per process. A failed poll is logged and the
-/// held set is kept.
-pub fn spawn_poller(live: Live, client: reqwest::Client, url: String, interval_ms: u64) {
+/// held set is kept. A fetch that got no answer within `limit` is a failed poll,
+/// and the next one follows it; polls missed meanwhile are skipped (invariant 187).
+pub fn spawn_poller(
+    live: Live,
+    client: reqwest::Client,
+    url: String,
+    interval_ms: u64,
+    limit: Duration,
+) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker.tick().await; // fires at once; the first fetch has already run
         loop {
             ticker.tick().await;
-            if let Err(why) = poll_once(&client, &url, &live).await {
+            if let Err(why) = poll_once(&client, &url, &live, limit).await {
                 tracing::warn!(
                     url = %url,
                     "key set poll failed, holding the keys already held: {why}"
@@ -359,7 +395,13 @@ mod tests {
     async fn a_first_fetch_that_fails_refuses_to_start() {
         let client = reqwest::Client::new();
         // Port 1 refuses every connection on the machines this runs on.
-        let res = start(&client, "http://127.0.0.1:1/jwks.json", DEFAULT_INTERVAL_MS).await;
+        let res = start(
+            &client,
+            "http://127.0.0.1:1/jwks.json",
+            DEFAULT_INTERVAL_MS,
+            FETCH_LIMIT,
+        )
+        .await;
         assert!(
             res.is_err(),
             "a door that never fetched its key set started anyway"
@@ -374,7 +416,7 @@ mod tests {
         let current = Arc::new(Mutex::new(Some(set_of(&first, "v-1"))));
         let url = key_server(current.clone()).await;
         let client = reqwest::Client::new();
-        let live = start(&client, &url, DEFAULT_INTERVAL_MS)
+        let live = start(&client, &url, DEFAULT_INTERVAL_MS, FETCH_LIMIT)
             .await
             .expect("the first fetch");
         assert!(
@@ -383,7 +425,7 @@ mod tests {
         );
 
         *current.lock().unwrap_or_else(|p| p.into_inner()) = Some(set_of(&second, "v-1"));
-        poll_once(&client, &url, &live).await.expect("the poll");
+        poll_once(&client, &url, &live, FETCH_LIMIT).await.expect("the poll");
         assert!(
             verifies(&live, &second, &holder),
             "after a poll the key the server now serves must verify"
@@ -401,7 +443,7 @@ mod tests {
         let current = Arc::new(Mutex::new(Some(set_of(&gone, "v-1"))));
         let url = key_server(current.clone()).await;
         let client = reqwest::Client::new();
-        let live = start(&client, &url, DEFAULT_INTERVAL_MS)
+        let live = start(&client, &url, DEFAULT_INTERVAL_MS, FETCH_LIMIT)
             .await
             .expect("the first fetch");
         assert!(
@@ -411,7 +453,7 @@ mod tests {
 
         let successor = Key::default();
         *current.lock().unwrap_or_else(|p| p.into_inner()) = Some(set_of(&successor, "v-2"));
-        poll_once(&client, &url, &live).await.expect("the poll");
+        poll_once(&client, &url, &live, FETCH_LIMIT).await.expect("the poll");
         assert!(
             !verifies(&live, &gone, &holder),
             "a key the polled set no longer names must stop verifying"
@@ -425,7 +467,7 @@ mod tests {
         let current = Arc::new(Mutex::new(Some(set_of(&issuer, "v-1"))));
         let url = key_server(current.clone()).await;
         let client = reqwest::Client::new();
-        let live = start(&client, &url, DEFAULT_INTERVAL_MS)
+        let live = start(&client, &url, DEFAULT_INTERVAL_MS, FETCH_LIMIT)
             .await
             .expect("the first fetch");
         assert!(
@@ -436,12 +478,85 @@ mod tests {
         // The server now answers 500 to every request.
         *current.lock().unwrap_or_else(|p| p.into_inner()) = None;
         assert!(
-            poll_once(&client, &url, &live).await.is_err(),
+            poll_once(&client, &url, &live, FETCH_LIMIT)
+                .await
+                .is_err(),
             "a 500 is a failed poll"
         );
         assert!(
             verifies(&live, &issuer, &holder),
             "a failed poll must keep the keys already held, not empty the set"
+        );
+    }
+
+    /// A key server that answers its first connection with `first`, says nothing on
+    /// the second, and answers every later one with `then`. With no `first` it says
+    /// nothing at all.
+    async fn hanging_key_server(first: Option<String>, then: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let mut seen = 0;
+            while let Ok((mut sock, _)) = listener.accept().await {
+                seen += 1;
+                let body = match (&first, seen) {
+                    (None, _) | (_, 2) => None,
+                    (Some(first), 1) => Some(first.clone()),
+                    _ => Some(then.clone()),
+                };
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = sock.read(&mut request).await;
+                    let Some(body) = body else {
+                        return std::future::pending::<()>().await;
+                    };
+                    let reply = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}");
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}/jwks.json")
+    }
+
+    #[tokio::test]
+    async fn a_hung_poll_does_not_stop_the_key_polling() {
+        let first = Key::default();
+        let second = Key::default();
+        let holder = Key::default();
+        let url = hanging_key_server(Some(set_of(&first, "v-1")), set_of(&second, "v-1")).await;
+        let client = reqwest::Client::new();
+        let live = start(&client, &url, 50, Duration::from_millis(300))
+            .await
+            .expect("the first fetch");
+        assert!(verifies(&live, &first, &holder));
+        let rotated = tokio::time::timeout(Duration::from_secs(5), async {
+            while !verifies(&live, &second, &holder) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            rotated.is_ok(),
+            "one hung answer stopped the polling, so the rotated key never arrived"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_first_fetch_that_hangs_refuses_to_start() {
+        let url = hanging_key_server(None, String::new()).await;
+        let client = reqwest::Client::new();
+        let started = tokio::time::timeout(
+            Duration::from_secs(5),
+            start(&client, &url, 50, Duration::from_millis(300)),
+        )
+        .await;
+        assert!(
+            matches!(started, Ok(Err(_))),
+            "a key server that says nothing must end the start, not hold it"
         );
     }
 }

@@ -452,6 +452,32 @@ pub fn mcp_taint_failclosed_from_env() -> bool {
     ))
 }
 
+/// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` (invariant 187): how long the broker waits
+/// while an upstream sends nothing. Unset or blank is
+/// [`crate::mcpbroker::DEFAULT_UPSTREAM_SILENCE`]. A value that is not a positive
+/// whole number of seconds is refused, zero included: there is no "no limit".
+pub fn mcp_upstream_timeout_from(value: Option<&str>) -> Result<std::time::Duration, String> {
+    let Some(set) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(crate::mcpbroker::DEFAULT_UPSTREAM_SILENCE);
+    };
+    match set.parse::<u64>() {
+        Ok(secs) if secs > 0 => Ok(std::time::Duration::from_secs(secs)),
+        _ => Err(format!(
+            "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS ({set}) is not a positive whole number of \
+             seconds."
+        )),
+    }
+}
+
+/// [`mcp_upstream_timeout_from`] against the process environment.
+pub fn mcp_upstream_timeout_from_env() -> std::time::Duration {
+    exit_on_refusal(mcp_upstream_timeout_from(
+        std::env::var("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    ))
+}
+
 /// [`required_switch_from`] against the process environment, for the named
 /// variable.
 pub fn required_switch_from_env(name: &str) -> bool {
@@ -1458,6 +1484,32 @@ mod tests {
         assert_eq!(cache_shadow_sample_from(Some("1000000")), 1_000_000);
         for bad in ["0", "-3", "ten", "1.5", "1000001"] {
             assert_eq!(cache_shadow_sample_from(Some(bad)), 10, "{bad}");
+        }
+    }
+
+    #[test]
+    fn mcp_upstream_timeout_refuses_what_is_not_a_positive_number_of_seconds() {
+        use std::time::Duration;
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                mcp_upstream_timeout_from(unset),
+                Ok(Duration::from_secs(600)),
+                "{unset:?}"
+            );
+        }
+        assert_eq!(
+            mcp_upstream_timeout_from(Some(" 45 ")),
+            Ok(Duration::from_secs(45))
+        );
+        for bad in ["0", "-5", "1.5", "10m", "soon"] {
+            let refused = mcp_upstream_timeout_from(Some(bad));
+            let Err(why) = refused else {
+                panic!("{bad} was read as {refused:?}");
+            };
+            assert!(
+                why.contains("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS") && why.contains(bad),
+                "{why}"
+            );
         }
     }
 }

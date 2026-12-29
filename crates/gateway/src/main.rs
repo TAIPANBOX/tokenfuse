@@ -510,6 +510,11 @@ async fn mcp_broker() {
     // Shadow: PII masking is new, and every existing mcp-broker deployment
     // must see zero behavior change until it explicitly opts in.
     let dlp_pii = tokenfuse_gateway::defaults::mcp_dlp_pii_mode_from_env();
+    // How long the broker waits on an upstream that sends nothing (invariant 187).
+    let limits = tokenfuse_gateway::mcpbroker::Limits {
+        upstream_silence: tokenfuse_gateway::defaults::mcp_upstream_timeout_from_env(),
+        ..Default::default()
+    };
     // Optional rug-pull baseline: a JSON lockfile of pinned tool fingerprints.
     let lock = std::env::var("TOKENFUSE_MCP_LOCK").ok().and_then(|p| {
         std::fs::read_to_string(&p)
@@ -787,6 +792,7 @@ async fn mcp_broker() {
         clients,
         require_proof,
         client: broker_client,
+        limits,
         events,
         taint_gateway,
         upstream_labels,

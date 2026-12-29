@@ -1520,6 +1520,27 @@ pub async fn retry_seed_until_read(base: &str, key: &str, state: &AppState, mut 
     }
 }
 
+/// The longest one poll of the control plane may take, the body included
+/// (invariant 187): what a telemetry push gets. A poll with no limit was ended for
+/// good by one answer that never came, and a kill or a budget set in the Cloud then
+/// never reached this gateway.
+const POLL_LIMIT: Duration = PUSH_TIMEOUT;
+
+/// One question of the three pollers below.
+async fn poll_once(
+    client: &reqwest::Client,
+    url: &str,
+    key: &str,
+    limit: Duration,
+) -> reqwest::Result<reqwest::Response> {
+    client
+        .get(url)
+        .bearer_auth(key)
+        .timeout(limit)
+        .send()
+        .await
+}
+
 /// Poll the control plane's per-run budget overrides and hand them to `apply`
 /// (run id → µUSD), so an operator can set/tighten budgets centrally and every
 /// gateway of the org enforces them. Best-effort; runs until the process exits.
@@ -1539,10 +1560,12 @@ where
     let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        // Polls missed while one hung are skipped, never made up for in a burst.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut plan_warned = false;
         loop {
             tick.tick().await;
-            let resp = match client.get(&url).bearer_auth(&key).send().await {
+            let resp = match poll_once(&client, &url, &key, POLL_LIMIT).await {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::debug!("cloud budget poll failed: {e}");
@@ -1588,9 +1611,11 @@ where
     let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        // Polls missed while one hung are skipped, never made up for in a burst.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            let resp = match client.get(&url).bearer_auth(&key).send().await {
+            let resp = match poll_once(&client, &url, &key, POLL_LIMIT).await {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::debug!("cloud unit-budget poll failed: {e}");
@@ -1639,10 +1664,12 @@ where
     let client = crate::tls::client();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        // Polls missed while one hung are skipped, never made up for in a burst.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut plan_warned = false;
         loop {
             tick.tick().await;
-            let resp = match client.get(&url).bearer_auth(&key).send().await {
+            let resp = match poll_once(&client, &url, &key, POLL_LIMIT).await {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::debug!("cloud kill poll failed: {e}");
@@ -4005,5 +4032,29 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(toggle.received_run_ids().is_empty());
         assert_eq!(sink.queued(), 1);
+    }
+
+    /// Invariant 187: the budget, unit-budget and kill pollers ask through this. One
+    /// control plane that takes the connection and stays silent used to end them.
+    #[tokio::test]
+    async fn a_poll_of_a_silent_control_plane_ends_at_its_limit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/kills", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                held.push(sock);
+            }
+        });
+        let client = crate::tls::client();
+        let polled = tokio::time::timeout(
+            Duration::from_secs(5),
+            poll_once(&client, &url, "k", Duration::from_millis(300)),
+        )
+        .await;
+        assert!(
+            matches!(&polled, Ok(Err(e)) if e.is_timeout()),
+            "the poll must end so the next one can ask: {polled:?}"
+        );
     }
 }

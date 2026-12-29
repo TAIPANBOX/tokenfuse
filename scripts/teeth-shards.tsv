@@ -692,3 +692,25 @@
 10	0	invariants-are-indexed: a title wrapped in its file passes
 11	0	invariants-are-indexed: the list gone from CLAUDE.md, so it measured nothing
 12	0	invariants-are-indexed: every invariant file gone, so it measured nothing
+1	25	silent peer: a name lookup with no limit
+2	25	silent peer: an upstream waited for without end
+3	25	silent peer: a body waited for without end
+4	25	silent peer: the limit is on the whole answer and not on silence
+5	25	silent peer: an answer on a stream left open is thrown away
+6	25	silent peer: a silent tool call is not said to have an unknown outcome
+7	25	silent peer: a silent listing is said to have run a tool
+8	25	silent peer: a call that never left is said to have run
+9	25	silent peer: a call lost on the wire reads as never sent
+10	25	silent peer: the agent is told to repeat a call that may have run
+11	25	silent peer: the taint gateway waited for without end
+12	25	silent peer: a withheld answer reads as a call that never ran
+1	25	silent peer: a revocation fetch with no limit
+2	25	silent peer: the revocation polling ends at a failed poll
+3	25	silent peer: a failed poll makes the held list young again
+4	25	silent peer: a slow list is dated when it arrives
+5	25	silent peer: missed polls are made up for in a burst
+6	25	silent peer: a fetch may take as long as the list may be old
+7	25	silent peer: a key fetch with no limit
+8	25	silent peer: a control plane poll with no limit
+9	25	silent peer: a timeout of zero is accepted
+10	25	silent peer: the operator's timeout never reaches the broker

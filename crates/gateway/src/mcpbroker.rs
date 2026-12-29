@@ -33,7 +33,8 @@
 //! `tokenfuse_core::dlp`'s module doc), `_LOCK` (rug-pull baseline), `_ADDR`,
 //! `_KEYS` (the broker's own client credentials, off unless set), `_STDIO`,
 //! `_ALLOW_OPEN_BIND` (opt out of the refusal below, off unless set),
-//! `_UPSTREAM_LABELS` (what an upstream's output carries, invariant 143),
+//! `_UPSTREAM_TIMEOUT_SECS` (how long an upstream may send nothing, 600 unless set,
+//! invariant 187), `_UPSTREAM_LABELS` (what an upstream's output carries, invariant 143),
 //! `_SECRET_SCOPES` (which agent ids and/or tool names may resolve which
 //! secret, off unless set, see [`BrokerState::vault`] and
 //! `docs/23-mcp-broker-v2.md` section 4), `_REQUIRE_SECRET_SCOPES` (refuse to
@@ -56,6 +57,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::header::WWW_AUTHENTICATE;
@@ -172,6 +174,8 @@ pub struct BrokerState {
     /// whole life of the cache: they passed a literal `false`.
     pub revocations: crate::revocations::Feed,
     pub client: reqwest::Client,
+    /// How long this broker waits for a peer that says nothing (invariant 187).
+    pub limits: Limits,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled by
     /// default; see `crate::events::from_env`. Emits `mcp_drift` (rug-pull) and
     /// `tool_call` (one per Wardryx-gated `tools/call`) -- see [`process`].
@@ -214,6 +218,38 @@ pub struct BrokerState {
     /// operator mounted (`TOKENFUSE_MCP_UPSTREAM_CREDENTIALS`, tokenfuse#364).
     /// Empty by default, and then the broker sends no credential, as before.
     pub upstream_credentials: UpstreamCredentials,
+}
+
+/// How long the broker waits while an upstream sends nothing, when
+/// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` names no other time. Ten minutes, what the
+/// model vendors' own clients allow a call: a tool may run long and say nothing until
+/// it is done, and cutting one off leaves its outcome unknown.
+pub const DEFAULT_UPSTREAM_SILENCE: Duration = Duration::from_secs(600);
+
+/// How long the taint gateway may take over one question. It answers from its own
+/// memory, so this is long already; past it the gate's failmode decides.
+pub const DEFAULT_GATEWAY_ANSWER: Duration = Duration::from_secs(5);
+
+/// The broker's waits on its peers (invariant 187). Wardryx has its own
+/// ([`Wardryx`]), and the connection itself is [`crate::tls::CONNECT_LIMIT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The longest an upstream may send NOTHING: until its answer begins, and then
+    /// between two pieces of its body. It is not a limit on the whole answer, so an
+    /// upstream that keeps sending, an event stream with progress or keep-alive
+    /// comments included, is never cut by it.
+    pub upstream_silence: Duration,
+    /// The longest one question to the taint gateway may take, its answer included.
+    pub gateway_answer: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            upstream_silence: DEFAULT_UPSTREAM_SILENCE,
+            gateway_answer: DEFAULT_GATEWAY_ANSWER,
+        }
+    }
 }
 
 /// The name a classification uses for the default upstream, which has no other.
@@ -928,6 +964,102 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
         "id": id,
         "error": { "code": code, "message": message },
     })
+}
+
+/// How a request to an upstream ended without a whole answer.
+enum Lost {
+    /// No connection was made, so the upstream received nothing.
+    Unreached(String),
+    /// Nothing came for this long. The upstream may have the request.
+    Silent(Duration),
+    /// The exchange broke after it may have begun.
+    Broken(String),
+}
+
+impl Lost {
+    /// What a failed send means. A connect error is proof that no byte of the request
+    /// left this process, because the client follows no redirect; so is one from
+    /// building the request.
+    fn from_send(e: &reqwest::Error) -> Lost {
+        let what = format!("upstream error: {e}");
+        if e.is_connect() || e.is_builder() {
+            Lost::Unreached(what)
+        } else {
+            Lost::Broken(what)
+        }
+    }
+
+    /// Whether the upstream may have run a tool for this request. Only a `tools/call`
+    /// runs one, and only an upstream that was reached.
+    fn may_have_run(&self, method: &str) -> bool {
+        method == "tools/call" && !matches!(self, Lost::Unreached(_))
+    }
+
+    fn words(&self) -> String {
+        match self {
+            Lost::Unreached(what) | Lost::Broken(what) => what.clone(),
+            Lost::Silent(limit) => {
+                format!("the upstream did not answer in time: it sent nothing for {limit:?}")
+            }
+        }
+    }
+}
+
+/// The words a lost `tools/call` ends with. They never ask for a repeat, and no
+/// `retry` member goes with them (invariant 179): a second call may be a second run,
+/// and an approval this call used is spent.
+const MAY_HAVE_RUN: &str =
+    "this call may have run, so do not repeat it before checking whether it did";
+
+/// The answer to a request whose upstream gave none (invariant 187). A `tools/call`
+/// the upstream may have received is said to have an unknown outcome; one it cannot
+/// have received, and any other method, is not.
+fn lost_answer(id: &Value, method: &str, lost: &Lost) -> Value {
+    let what = lost.words();
+    if !lost.may_have_run(method) {
+        return rpc_error(id, -32000, &what);
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32000,
+            "message": format!("{what}; {MAY_HAVE_RUN}"),
+            "data": { "kind": "outcome_unknown", "may_have_run": true },
+        },
+    })
+}
+
+/// A lost answer in the broker's own log. The `tool_call` record on the bus is written
+/// before the request goes out and has no member for how the call ended, so this line is
+/// where an operator reads it.
+fn log_lost(tool: &str, method: &str, upstream: &str, lost: &Lost) {
+    tracing::warn!(
+        tool = %tool,
+        method = %method,
+        upstream = %upstream,
+        may_have_run = lost.may_have_run(method),
+        "mcp broker: no answer from the upstream: {}",
+        lost.words()
+    );
+}
+
+/// Collect an upstream's body, giving up when it sends nothing for `silence`. The
+/// clock starts again with every piece, so a long answer that keeps coming is read to
+/// its end. `Err` carries what had come.
+async fn collect_body(
+    mut upstream: reqwest::Response,
+    silence: Duration,
+) -> Result<Vec<u8>, (Vec<u8>, Lost)> {
+    let mut body = Vec::new();
+    loop {
+        match tokio::time::timeout(silence, upstream.chunk()).await {
+            Ok(Ok(Some(piece))) => body.extend_from_slice(&piece),
+            Ok(Ok(None)) => return Ok(body),
+            Ok(Err(e)) => return Err((body, Lost::Broken(format!("upstream read: {e}")))),
+            Err(_) => return Err((body, Lost::Silent(silence))),
+        }
+    }
 }
 
 /// The wait a held call suggests before it is repeated, in seconds. A person
@@ -2034,8 +2166,26 @@ async fn taint_gate(
 }
 
 /// One question to the gateway's firewall, under the caller's own credential.
-/// `Err` says how there was no answer.
+/// `Err` says how there was no answer, one later than [`Limits::gateway_answer`]
+/// included (invariant 187): the agent's call waits on this.
 async fn ask_gateway(
+    st: &BrokerState,
+    ctx: &CallContext,
+    url: &str,
+    payload: &Value,
+) -> Result<Value, String> {
+    match tokio::time::timeout(
+        st.limits.gateway_answer,
+        ask_gateway_unbounded(st, ctx, url, payload),
+    )
+    .await
+    {
+        Ok(answer) => answer,
+        Err(_) => Err("did not answer in time".to_string()),
+    }
+}
+
+async fn ask_gateway_unbounded(
     st: &BrokerState,
     ctx: &CallContext,
     url: &str,
@@ -2897,13 +3047,20 @@ async fn process_into(
             forward = forward.header("x-fuse-run-id", run);
         }
     }
-    let upstream = match forward.body(payload).send().await {
+    let silence = st.limits.upstream_silence;
+    let sent = match tokio::time::timeout(silence, forward.body(payload).send()).await {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => Err(Lost::from_send(&e)),
+        Err(_) => Err(Lost::Silent(silence)),
+    };
+    let upstream = match sent {
         Ok(r) => r,
-        Err(e) => {
+        Err(lost) => {
+            log_lost(&tool, &method, &upstream_url, &lost);
             if out.notification {
                 out.status = Some(axum::http::StatusCode::BAD_GATEWAY);
             }
-            return rpc_error(&id, -32000, &format!("upstream error: {e}"));
+            return lost_answer(&id, &method, &lost);
         }
     };
     // Relayed whenever the upstream names one, which the SDK does on every
@@ -2965,9 +3122,20 @@ async fn process_into(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let bytes = match upstream.bytes().await {
+    let bytes = match collect_body(upstream, silence).await {
         Ok(b) => b,
-        Err(e) => return rpc_error(&id, -32000, &format!("upstream read: {e}")),
+        // A server may leave its event stream open after the answer. One that is
+        // already here whole is the answer, and the call's outcome is known.
+        Err((came, _))
+            if crate::mcpclient::content_type_matches(&content_type, "text/event-stream")
+                && upstream_reply(&content_type, &came, &id).is_ok() =>
+        {
+            came
+        }
+        Err((_, lost)) => {
+            log_lost(&tool, &method, &upstream_url, &lost);
+            return lost_answer(&id, &method, &lost);
+        }
     };
     let mut out: Value = match upstream_reply(&content_type, &bytes, &id) {
         Ok(v) => v,
@@ -2982,7 +3150,12 @@ async fn process_into(
     if let Some(up) = observed {
         if let Err(msg) = report_observed_act(st, ctx, up).await {
             tracing::warn!(tool = %tool, "mcp broker: withheld an answer whose label could not be recorded");
-            return rpc_error(&id, -32004, &msg);
+            // Said, because every other `blocked:` refuses a call before it runs.
+            return rpc_error(
+                &id,
+                -32004,
+                &format!("{msg}; the call has run and its answer is withheld"),
+            );
         }
     }
 

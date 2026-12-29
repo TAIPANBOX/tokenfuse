@@ -4613,6 +4613,120 @@ run_case "converse: a SigV4A signature is not refused" fail \
 	"$(py 'edit("crates/gateway/src/converse.rs", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)\n            || scheme.eq_ignore_ascii_case(\x22AWS4-ECDSA-P256-SHA256\x22)", "        scheme.eq_ignore_ascii_case(\x22AWS4-HMAC-SHA256\x22)")')" \
 	"sigv4_and_sigv4a_signatures_are_both_recognised ... FAILED"
 
+# --- a silent peer: invariant 187 ----------------------------------------------
+#
+# A wait taken away is planted as one a thousand times longer: the parameter stays used,
+# so the plant compiles, and every one of these tests bounds its own wait.
+run_case "silent peer: a name lookup with no limit" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_name_that_never_resolves_ends_the_call_at_the_connect_limit" \
+	"$(py 'edit("crates/gateway/src/tls.rs", "\n        .connect_timeout(CONNECT_LIMIT)\n", "\n")')" \
+	"a_name_that_never_resolves_ends_the_call_at_the_connect_limit ... FAILED"
+
+run_case "silent peer: an upstream waited for without end" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_tool_call_the_upstream_never_answers_says_it_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "tokio::time::timeout(silence, forward.body(payload).send())", "tokio::time::timeout(silence * 1000, forward.body(payload).send())")')" \
+	"a_tool_call_the_upstream_never_answers_says_it_may_have_run ... FAILED"
+
+run_case "silent peer: a body waited for without end" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_upstream_that_goes_silent_inside_its_answer_is_given_up_on" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "tokio::time::timeout(silence, upstream.chunk())", "tokio::time::timeout(silence * 1000, upstream.chunk())")')" \
+	"an_upstream_that_goes_silent_inside_its_answer_is_given_up_on ... FAILED"
+
+run_case "silent peer: the limit is on the whole answer and not on silence" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_upstream_that_keeps_sending_is_not_cut" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let mut body = Vec::new();\n    loop {\n        match tokio::time::timeout(silence, upstream.chunk())", "    let mut body = Vec::new();\n    let began = std::time::Instant::now();\n    loop {\n        match tokio::time::timeout(silence.saturating_sub(began.elapsed()), upstream.chunk())")')" \
+	"an_upstream_that_keeps_sending_is_not_cut ... FAILED"
+
+run_case "silent peer: an answer on a stream left open is thrown away" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_that_is_here_is_the_answer_though_its_stream_stays_open" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                && upstream_reply(&content_type, &came, &id).is_ok() =>", "                && false\n                && upstream_reply(&content_type, &came, &id).is_ok() =>")')" \
+	"an_answer_that_is_here_is_the_answer_though_its_stream_stays_open ... FAILED"
+
+run_case "silent peer: a silent tool call is not said to have an unknown outcome" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_tool_call_the_upstream_never_answers_says_it_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if !lost.may_have_run(method) {", "    if true || !lost.may_have_run(method) {")')" \
+	"a_tool_call_the_upstream_never_answers_says_it_may_have_run ... FAILED"
+
+run_case "silent peer: a silent listing is said to have run a tool" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_listing_the_upstream_never_answers_does_not_say_something_ran" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        method == \x22tools/call\x22 && !matches!", "        (true || method == \x22tools/call\x22) && !matches!")')" \
+	"a_listing_the_upstream_never_answers_does_not_say_something_ran ... FAILED"
+
+run_case "silent peer: a call that never left is said to have run" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_call_that_never_left_does_not_say_it_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "!matches!(self, Lost::Unreached(_))", "(true || !matches!(self, Lost::Unreached(_)))")')" \
+	"a_call_that_never_left_does_not_say_it_may_have_run ... FAILED"
+
+run_case "silent peer: a call lost on the wire reads as never sent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_call_lost_after_it_was_sent_says_it_may_have_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if e.is_connect() || e.is_builder() {", "if true || e.is_connect() || e.is_builder() {")')" \
+	"a_call_lost_after_it_was_sent_says_it_may_have_run ... FAILED"
+
+run_case "silent peer: the agent is told to repeat a call that may have run" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_approved_call_that_got_no_answer_is_not_told_to_repeat" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "\x22kind\x22: \x22outcome_unknown\x22, \x22may_have_run\x22: true }", "\x22kind\x22: \x22outcome_unknown\x22, \x22may_have_run\x22: true, \x22retry\x22: \x22same_call\x22 }")')" \
+	"an_approved_call_that_got_no_answer_is_not_told_to_repeat ... FAILED"
+
+run_case "silent peer: the taint gateway waited for without end" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_silent_taint_gateway_leaves_the_call_to_the_failmode" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        st.limits.gateway_answer,", "        st.limits.gateway_answer * 1000,")')" \
+	"a_silent_taint_gateway_leaves_the_call_to_the_failmode ... FAILED"
+
+run_case "silent peer: a withheld answer reads as a call that never ran" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "&format!(\x22{msg}; the call has run and its answer is withheld\x22)", "&msg")')" \
+	"an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run ... FAILED"
+
+run_case "silent peer: a revocation fetch with no limit" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", ".timeout(limit)", ".timeout(limit * 1000)")')" \
+	"the_list_is_fresh_again_after_one_hung_answer ... FAILED"
+
+run_case "silent peer: the revocation polling ends at a failed poll" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "held list ageing: {why}\x22);", "held list ageing: {why}\x22);\n                    return;")')" \
+	"the_list_is_fresh_again_after_one_hung_answer ... FAILED"
+
+run_case "silent peer: a failed poll makes the held list young again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_silent_feed_is_refused_from_the_same_second_as_no_feed_at_all" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "                Err(why) => {\n                    let age", "                Err(why) => {\n                    let same = Snapshot { revocations: Vec::new(), as_of: now };\n                    let _ = feed.write().unwrap_or_else(|p| p.into_inner()).install(same, now);\n                    let age")')" \
+	"a_silent_feed_is_refused_from_the_same_second_as_no_feed_at_all ... FAILED"
+
+run_case "silent peer: a slow list is dated when it arrives" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_slow_answer_is_as_old_as_the_question" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "            let now = crate::sink::now_millis() / 1000;\n            match fetch(&client, &url, limit).await {", "            let answer = fetch(&client, &url, limit).await;\n            let now = crate::sink::now_millis() / 1000;\n            match answer {")')" \
+	"a_slow_answer_is_as_old_as_the_question ... FAILED"
+
+run_case "silent peer: missed polls are made up for in a burst" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::polls_missed_while_one_hung_are_not_made_up_for" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "MissedTickBehavior::Skip", "MissedTickBehavior::Burst")')" \
+	"polls_missed_while_one_hung_are_not_made_up_for ... FAILED"
+
+run_case "silent peer: a fetch may take as long as the list may be old" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact revocations::tests::a_fetch_ends_before_the_list_it_replaces_is_stale" \
+	"$(py 'edit("crates/gateway/src/revocations.rs", "Duration::from_secs(secs) / 2", "Duration::from_secs(secs)")')" \
+	"a_fetch_ends_before_the_list_it_replaces_is_stale ... FAILED"
+
+run_case "silent peer: a key fetch with no limit" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact keysfeed::tests::a_hung_poll_does_not_stop_the_key_polling" \
+	"$(py 'edit("crates/gateway/src/keysfeed.rs", ".timeout(limit)", ".timeout(limit * 1000)")')" \
+	"a_hung_poll_does_not_stop_the_key_polling ... FAILED"
+
+run_case "silent peer: a control plane poll with no limit" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::a_poll_of_a_silent_control_plane_ends_at_its_limit" \
+	"$(py 'edit("crates/gateway/src/cloudsink.rs", ".timeout(limit)", ".timeout(limit * 1000)")')" \
+	"a_poll_of_a_silent_control_plane_ends_at_its_limit ... FAILED"
+
+run_case "silent peer: a timeout of zero is accepted" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact defaults::tests::mcp_upstream_timeout_refuses_what_is_not_a_positive_number_of_seconds" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "        Ok(secs) if secs > 0 => Ok(std::time::Duration::from_secs(secs)),", "        Ok(secs) => Ok(std::time::Duration::from_secs(secs)),")')" \
+	"mcp_upstream_timeout_refuses_what_is_not_a_positive_number_of_seconds ... FAILED"
+
+run_case "silent peer: the operator's timeout never reaches the broker" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact security_switches_startup::the_upstream_timeout_an_operator_sets_ends_a_silent_call" \
+	"$(py 'edit("crates/gateway/src/main.rs", "upstream_silence: tokenfuse_gateway::defaults::mcp_upstream_timeout_from_env(),", "upstream_silence: {\n            let _ = tokenfuse_gateway::defaults::mcp_upstream_timeout_from_env();\n            tokenfuse_gateway::mcpbroker::DEFAULT_UPSTREAM_SILENCE\n        },")')" \
+	"the_upstream_timeout_an_operator_sets_ends_a_silent_call ... FAILED"
+
 # --- CLAUDE.md is an index, and the text of a rule is in its own file ----------
 #
 # Invariant 175. CLAUDE.md reached 849 KB because nothing measured it, so the list

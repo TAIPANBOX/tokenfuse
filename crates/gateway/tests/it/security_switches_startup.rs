@@ -172,3 +172,55 @@ fn an_empty_mcp_scan_still_starts_the_broker() {
         "an empty TOKENFUSE_MCP_SCAN must still start the broker"
     );
 }
+
+/// Invariant 187. The broker's one wait an operator sets: a value it cannot read
+/// stops it, zero included, because there is no "no limit".
+#[test]
+fn an_unreadable_upstream_timeout_stops_the_broker_before_it_serves() {
+    const VAR: &str = "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS";
+    for bad in ["soon", "0"] {
+        let child = spawn(broker(&[(VAR, bad)]));
+        assert_refused(child, VAR, bad, "a positive whole number of seconds");
+    }
+}
+
+/// The wiring `main.rs` does: the value reaches the call. Without it this waits for the
+/// default ten minutes, so the read below is bounded.
+#[test]
+fn the_upstream_timeout_an_operator_sets_ends_a_silent_call() {
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream_url = format!("http://{}", upstream.local_addr().unwrap());
+    thread::spawn(move || {
+        // Every connection is kept and never answered.
+        let _held: Vec<_> = upstream.incoming().collect();
+    });
+    let addr = free_addr();
+    let mut child = spawn(broker(&[
+        ("TOKENFUSE_MCP_UPSTREAM", upstream_url.as_str()),
+        ("TOKENFUSE_MCP_ADDR", addr.as_str()),
+        ("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS", "1"),
+    ]));
+    let seen = listens_within(&mut child, BROKER_LISTENING);
+    let mut reply = Vec::new();
+    if seen {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"deploy"}}"#;
+        let mut sock = std::net::TcpStream::connect(&addr).unwrap();
+        sock.set_read_timeout(Some(CEILING)).unwrap();
+        let request = format!(
+            "POST / HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::io::Write::write_all(&mut sock, request.as_bytes()).unwrap();
+        // What came before the read timed out stays in `reply`.
+        sock.read_to_end(&mut reply).ok();
+    }
+    child.kill().ok();
+    child.wait().ok();
+    assert!(seen, "the broker did not start");
+    let reply = String::from_utf8_lossy(&reply);
+    assert!(
+        reply.contains("it sent nothing for 1s; this call may have run"),
+        "the answer was: {reply:?}"
+    );
+}

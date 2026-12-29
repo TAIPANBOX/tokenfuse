@@ -349,8 +349,33 @@ re-listed is not seen; only a changed definition counts, not an added or
 removed tool; and a server that changes behaviour without changing its listing
 is not detected.
 
+## 6. An upstream that does not answer
+
+The broker gives a connection 10 s, the name lookup included, and gives an upstream
+that sends nothing `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` seconds, 600 by default. The
+second is a limit on silence and not on the whole answer: a tool that runs longer keeps
+its call by sending anything, for example the keep-alive comments of an event stream.
+
+A `tools/call` that got no answer may still have run. The agent is told so:
+
+```json
+{"code": -32000,
+ "message": "the upstream did not answer in time: it sent nothing for 600s; this call may have run, so do not repeat it before checking whether it did",
+ "data": {"kind": "outcome_unknown", "may_have_run": true}}
+```
+
+A connection that broke after the call was sent gets the same words after its own
+reason. A connection that was never made does not: nothing was sent. The error never
+asks for a repeat, also when the call was let through by a person's approval, because
+that approval is spent. The `tool_call` record says the call was brokered, as it always
+did; how it ended is in the broker's log.
+
+Set the limit below the time your agent's MCP client waits, or the client gives up first
+and never reads this. See CLAUDE.md invariant 187.
+
 ## Wire error codes (broker JSON-RPC)
 
+- `-32000` the upstream could not be reached, answered an error, or did not answer (existing); `error.data.kind` `outcome_unknown` marks a call that may have run (section 6)
 - `-32001` poisoned tool description (existing)
 - `-32002` raw secret in tool arguments (existing)
 - `-32003` rug-pull: tool definition changed (existing); also a `tools/call` of a tool seen to have changed (section 5)

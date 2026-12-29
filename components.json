@@ -340,6 +340,10 @@
           "TOKENFUSE_MCP_UPSTREAM_LABELS": {
             "required": false
           },
+          "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS": {
+            "required": false,
+            "default": "600"
+          },
           "TOKENFUSE_MCP_UPSTREAMS": {
             "required": false
           },
