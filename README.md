@@ -444,6 +444,7 @@ carries and how to consume it: [docs/contracts.md](docs/contracts.md).
 | [contracts/tokenfuse-constants.json](contracts/tokenfuse-constants.json) | The generated, versioned constants ([docs/contracts.md](docs/contracts.md)): wire strings, event severities, trace columns, prices. Read this instead of retyping them |
 | [docs/releases](docs/releases/README.md) | Current status and history: the release index, newest first, with every release's notes |
 | [PROGRESS.md](PROGRESS.md) | Component-by-component build status & tests, dated |
+| [OpenTelemetry spans](docs/otel.md) | What each OTLP span holds, and the GenAI names `TOKENFUSE_OTLP_SEMCONV` chooses |
 | [Configuration](docs/configuration.md) | Every environment variable: router, policy hook, incidents, gateway settings, client and admin keys, identity map |
 | [Contracts](docs/contracts.md) | The constants other repositories read, and how to consume them |
 | [What's inside](docs/features.md) | Every capability in full, and the Agent Passport headers |

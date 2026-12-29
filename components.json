@@ -371,6 +371,10 @@
           "TOKENFUSE_OTLP_ENDPOINT": {
             "required": false
           },
+          "TOKENFUSE_OTLP_SEMCONV": {
+            "required": false,
+            "default": "transition"
+          },
           "TOKENFUSE_PROFILE": {
             "required": false,
             "default": "governed"

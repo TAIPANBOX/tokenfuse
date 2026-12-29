@@ -671,8 +671,17 @@ pub const OTLP_SEMCONV_ENV: &str = "TOKENFUSE_OTLP_SEMCONV";
 /// `transition` when unset, and for a value nobody wrote (said in a warning):
 /// the reading that takes nothing away from a collector.
 pub fn otlp_semconv_from(value: Option<&str>) -> OtlpSemconv {
-    let _ = value;
-    OtlpSemconv::Transition
+    match value.map(str::trim) {
+        Some("latest") => OtlpSemconv::Latest,
+        None | Some("") | Some("transition") => OtlpSemconv::Transition,
+        Some(other) => {
+            tracing::warn!(
+                value = %other,
+                "TOKENFUSE_OTLP_SEMCONV must be transition or latest; treating this value as transition"
+            );
+            OtlpSemconv::Transition
+        }
+    }
 }
 
 /// [`otlp_semconv_from`] against the process environment.

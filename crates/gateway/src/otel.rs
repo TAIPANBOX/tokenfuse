@@ -5,6 +5,10 @@
 //! (`gen_ai.*`) plus TokenFuse's own (`tokenfuse.*`); all calls of a run share a
 //! trace id, so a run shows up as one trace in Grafana/Datadog/Honeycomb.
 //!
+//! The GenAI names are still in Development and one of them changed meaning, so
+//! which reading a span is written in is the operator's word
+//! (`TOKENFUSE_OTLP_SEMCONV`, invariant 181, `docs/otel.md`).
+//!
 //! Implemented directly against the OTLP/HTTP JSON endpoint (`/v1/traces`) using
 //! the HTTP client we already have - no heavy OTel crate tree, and it's a no-op
 //! unless `TOKENFUSE_OTLP_ENDPOINT` is set.
@@ -101,9 +105,24 @@ fn hash64(parts: &[&str]) -> u64 {
     }
 }
 
+/// [`gen_ai_system`]'s and [`gen_ai_platform`]'s word as
+/// `gen_ai.provider.name` spells it today: two values were renamed.
+fn gen_ai_provider(system: &'static str) -> &'static str {
+    match system {
+        "mistral_ai" => "mistral",
+        "az.ai.inference" => "azure.ai.inference",
+        other => other,
+    }
+}
+
+/// A count as an OTLP `intValue`, which is signed.
+fn count(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
 /// Build the OTLP/JSON payload for a single call. Pure - unit-tested.
 pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde_json::Value {
-    let _ = semconv;
+    let latest = semconv == OtlpSemconv::Latest;
     // A run maps to one trace; each step is a span within it.
     let trace_id = format!(
         "{:016x}{:016x}",
@@ -118,9 +137,20 @@ pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde
         |k: &str, v: i64| serde_json::json!({ "key": k, "value": { "intValue": v.to_string() } });
     let attr_d = |k: &str, v: f64| serde_json::json!({ "key": k, "value": { "doubleValue": v } });
 
-    // GenAI semantic-convention attributes first, then TokenFuse's own. Built as
-    // a Vec so `gen_ai.system` can be omitted when the provider is unknown (see
-    // `gen_ai_system`), rather than emitting a guessed value.
+    // `Usage` keeps the cache counts beside the input, not inside it (invariant
+    // 45). The current `gen_ai.usage.input_tokens` holds all three.
+    let input_total = rec
+        .input_tokens
+        .saturating_add(rec.cache_read_tokens.unwrap_or(0))
+        .saturating_add(rec.cache_write_tokens.unwrap_or(0));
+    // A call refused for identity names somebody who did not make it
+    // (invariant 81).
+    let refused_identity =
+        rec.decision == tokenfuse_core::BreakerReason::IdentityMismatch.as_wire_str();
+
+    // The attributes a `transition` span has always had, first and in their
+    // order, then the ones added since. Built as a Vec so a provider that is
+    // unknown (see `gen_ai_system`) is omitted rather than guessed.
     let mut attributes = vec![
         // `operation.name` is `chat`: the gateway proxies the chat/messages
         // completion operation, which is a constant here, not a per-call guess.
@@ -130,7 +160,14 @@ pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde
         // used, so response and request model are the same value here; both are
         // emitted so a semconv-aware backend sees the standard pair.
         attr_s("gen_ai.response.model", &rec.model),
-        attr_i("gen_ai.usage.input_tokens", rec.input_tokens as i64),
+        attr_i(
+            "gen_ai.usage.input_tokens",
+            if latest {
+                count(input_total)
+            } else {
+                rec.input_tokens as i64
+            },
+        ),
         attr_i("gen_ai.usage.output_tokens", rec.output_tokens as i64),
     ];
     // The platform that served the call comes first (#585): a Bedrock call to an
@@ -138,7 +175,8 @@ pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde
     // record from the upstream's configuration (invariant 158); with none, or one
     // with no well-known value, the model-name heuristic stands.
     let platform = rec.provider_name.as_deref().and_then(gen_ai_platform);
-    if let Some(system) = platform.or_else(|| gen_ai_system(&rec.model)) {
+    let system = platform.or_else(|| gen_ai_system(&rec.model));
+    if let Some(system) = system.filter(|_| !latest) {
         attributes.push(attr_s("gen_ai.system", system));
     }
     attributes.extend([
@@ -147,6 +185,66 @@ pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde
         attr_s("tokenfuse.decision", &rec.decision),
         attr_d("tokenfuse.cost_usd", rec.cost_microusd as f64 / 1e6),
     ]);
+    if let Some(system) = system {
+        attributes.push(attr_s("gen_ai.provider.name", gen_ai_provider(system)));
+    }
+    // The header is the caller's text, so only an id in the envelope grammar is
+    // one. A refused identity is named by the credential instead.
+    if refused_identity {
+        if !rec.key_id.is_empty() {
+            attributes.push(attr_s("tokenfuse.key_id", &rec.key_id));
+        }
+    } else if tokenfuse_core::agent_event::is_canonical_agent_id(&rec.agent_id) {
+        attributes.push(attr_s("gen_ai.agent.id", &rec.agent_id));
+    }
+    // The gateway's own words (invariant 87), so a call warn mode forwarded
+    // under a claimed id does not read as an honest one.
+    if let Some(reason) = &rec.identity_reason {
+        attributes.push(attr_s("tokenfuse.identity_reason", reason));
+    }
+    if let Some(n) = rec.cache_read_tokens {
+        attributes.push(attr_i("gen_ai.usage.cache_read.input_tokens", count(n)));
+    }
+    if let Some(n) = rec.cache_write_tokens {
+        attributes.push(attr_i("gen_ai.usage.cache_write.input_tokens", count(n)));
+    }
+    if let Some(n) = rec.reasoning_tokens.filter(|n| *n > 0) {
+        attributes.push(attr_i("gen_ai.usage.reasoning.output_tokens", count(n)));
+        // Invariant 158: an estimate says it is one.
+        if let Some(basis) = &rec.reasoning_basis {
+            attributes.push(attr_s("tokenfuse.usage.reasoning_basis", basis));
+        }
+    }
+    if let Some(mode) = &rec.price_mode {
+        attributes.push(attr_s("tokenfuse.price_mode", mode));
+        // The tier is the speed alone, and `standard` is what a caller that
+        // asked for no tier is priced at, so it names none.
+        let speed = mode.split('+').next().unwrap_or_default();
+        if speed != "standard" {
+            attributes.push(attr_s("gen_ai.request.service_tier", speed));
+        }
+    }
+    if crate::focusexport::is_blocked_decision(&rec.decision) {
+        attributes.push(attr_s("error.type", &rec.decision));
+    }
+    attributes.push(attr_i(
+        "tokenfuse.usage.input_tokens_total",
+        count(input_total),
+    ));
+    if latest {
+        attributes.push(attr_i(
+            "tokenfuse.usage.input_tokens_uncached",
+            count(rec.input_tokens),
+        ));
+    }
+    attributes.push(attr_s("tokenfuse.semconv", semconv.word()));
+    let name = if !latest {
+        "llm.call".to_string()
+    } else if rec.model.is_empty() {
+        "chat".to_string()
+    } else {
+        format!("chat {}", rec.model)
+    };
 
     serde_json::json!({
         "resourceSpans": [{
@@ -156,7 +254,7 @@ pub fn otlp_json(rec: &CallRecord, service: &str, semconv: OtlpSemconv) -> serde
                 "spans": [{
                     "traceId": trace_id,
                     "spanId": span_id,
-                    "name": "llm.call",
+                    "name": name,
                     "kind": 3, // CLIENT
                     "startTimeUnixNano": start_nanos,
                     "endTimeUnixNano": start_nanos,
