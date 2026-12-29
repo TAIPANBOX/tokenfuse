@@ -240,10 +240,18 @@ struct FocusRecord {
     /// Invariant 158: the invoice issuer when the operator named it apart
     /// from the seller, `""` otherwise.
     invoice_issuer_name: String,
+    /// The run's step, `x_step`: 0 on a call refused before one was taken.
+    step: u32,
+    /// Invariant 177: `""` when the row names no mode.
+    price_mode: String,
+    /// Invariant 176: `None` when not measured, `Some(0)` when there were none.
+    tool_result_tokens_est: Option<u64>,
+    tool_result_new_tokens_est: Option<u64>,
+    tool_result_count: Option<u64>,
 }
 
 /// The FOCUS 1.2-style column header, in the order the architect specified.
-const HEADER: [&str; 36] = [
+const HEADER: [&str; 42] = [
     "BilledCost",
     "EffectiveCost",
     "BillingCurrency",
@@ -290,6 +298,14 @@ const HEADER: [&str; 36] = [
     // Invariant 158: appended after them, same rule: where the reasoning
     // count came from.
     "x_reasoning_basis",
+    // Invariants 176 and 177, and the two the trace could always answer:
+    // appended last, so the 36 before them keep their positions.
+    "x_step",
+    "x_cost_only",
+    "x_price_mode",
+    "x_tool_result_tokens_est",
+    "x_tool_result_new_tokens_est",
+    "x_tool_result_count",
 ];
 
 /// The `--spec 1.5` header: FOCUS 1.5 names, one row per token kind of a call.
@@ -436,7 +452,12 @@ async fn load_records(
          cast(reasoning_tokens as bigint) as reasoning_tokens, \
          coalesce(reasoning_basis, '') as reasoning_basis, \
          coalesce(provider_name, '') as provider_name, \
-         coalesce(invoice_issuer_name, '') as invoice_issuer_name \
+         coalesce(invoice_issuer_name, '') as invoice_issuer_name, \
+         cast(step as bigint) as step, \
+         coalesce(price_mode, '') as price_mode, \
+         cast(tool_result_tokens_est as bigint) as tool_result_tokens_est, \
+         cast(tool_result_new_tokens_est as bigint) as tool_result_new_tokens_est, \
+         cast(tool_result_count as bigint) as tool_result_count \
          from calls",
     );
     let mut conds: Vec<String> = Vec::new();
@@ -492,6 +513,23 @@ async fn load_records(
         let count_at = |c: usize, i: usize| -> Option<u64> {
             (!counts[c].is_null(i)).then(|| counts[c].value(i).max(0) as u64)
         };
+        let step = b
+            .column(23)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .ok_or("step column type")?;
+        // Invariant 176: genuinely nullable, like the counts above.
+        let estimates: Vec<&Int64Array> = (25..28)
+            .map(|c| {
+                b.column(c)
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .ok_or("tool-result column type")
+            })
+            .collect::<Result<_, _>>()?;
+        let estimate_at = |c: usize, i: usize| -> Option<u64> {
+            (!estimates[c].is_null(i)).then(|| estimates[c].value(i).max(0) as u64)
+        };
         for i in 0..b.num_rows() {
             out.push(FocusRecord {
                 ts_millis: ts.value(i),
@@ -525,6 +563,11 @@ async fn load_records(
                 reasoning_basis: str_at(b.column(20).as_ref(), i),
                 provider_name: str_at(b.column(21).as_ref(), i),
                 invoice_issuer_name: str_at(b.column(22).as_ref(), i),
+                step: step.value(i).max(0) as u32,
+                price_mode: str_at(b.column(24).as_ref(), i),
+                tool_result_tokens_est: estimate_at(0, i),
+                tool_result_new_tokens_est: estimate_at(1, i),
+                tool_result_count: estimate_at(2, i),
             });
         }
     }
@@ -646,8 +689,8 @@ fn service_of(rec: &FocusRecord) -> &'static str {
     }
 }
 
-/// Project one trace row into the 36 FOCUS column values, in [`HEADER`] order.
-fn to_row(rec: &FocusRecord) -> [String; 36] {
+/// Project one trace row into the 42 FOCUS column values, in [`HEADER`] order.
+fn to_row(rec: &FocusRecord) -> [String; 42] {
     let blocked = is_blocked_decision(&rec.decision);
     // Non-empty exactly when `x_blocked` is true: the Breaker reason's own
     // wire string, which is what `decision` holds on a blocked row.
@@ -699,6 +742,12 @@ fn to_row(rec: &FocusRecord) -> [String; 36] {
         count_field(rec.cache_write_1h_tokens),                    // x_cache_write_1h_tokens
         count_field(rec.reasoning_tokens),                         // x_reasoning_tokens
         rec.reasoning_basis.clone(),                               // x_reasoning_basis
+        rec.step.to_string(),                                      // x_step
+        is_cost_only_decision(&rec.decision).to_string(),          // x_cost_only
+        rec.price_mode.clone(),                                    // x_price_mode
+        count_field(rec.tool_result_tokens_est),                   // x_tool_result_tokens_est
+        count_field(rec.tool_result_new_tokens_est),               // x_tool_result_new_tokens_est
+        count_field(rec.tool_result_count),                        // x_tool_result_count
     ]
 }
 
@@ -1442,6 +1491,10 @@ mod tests {
             reasoning_basis: None,
             provider_name: None,
             invoice_issuer_name: None,
+            tool_result_tokens_est: None,
+            tool_result_new_tokens_est: None,
+            tool_result_count: None,
+            price_mode: None,
         }
     }
 
@@ -1517,23 +1570,24 @@ mod tests {
             "x_parent_run_id,x_agent_id,x_model,x_tokens_in,x_tokens_out,x_blocked,x_cost_basis,",
             "x_outcome,x_unit,x_tool_calls,x_key_id,x_block_reason,x_identity_reason,x_price_basis,",
             "x_pii_findings,x_cache_read_tokens,x_cache_write_tokens,x_cache_write_1h_tokens,",
-            "x_reasoning_tokens,x_reasoning_basis\n",
+            "x_reasoning_tokens,x_reasoning_basis,x_step,x_cost_only,x_price_mode,",
+            "x_tool_result_tokens_est,x_tool_result_new_tokens_est,x_tool_result_count\n",
             "0.345000,0.345000,USD,1970-01-01T00:00:00Z,1970-01-01T00:00:00Z,",
             "LLM call model=claude-sonnet,Anthropic,Anthropic,Anthropic,LLM inference,",
             "AI and Machine Learning,agent-1,agent-1,run-a,run-a,run-a,run-parent-a,agent-1,",
-            "claude-sonnet,100,50,false,settled,case_resolved,treasury,2,,,,,,,,,,\n",
+            "claude-sonnet,100,50,false,settled,case_resolved,treasury,2,,,,,,,,,,,1,false,,,,\n",
             "1.000000,1.000000,USD,1970-01-01T00:00:01Z,1970-01-01T00:00:01Z,",
             "LLM call model=gpt-4o,OpenAI,OpenAI,OpenAI,LLM inference,AI and Machine Learning,",
-            ",,run-a,run-a,run-a,,,gpt-4o,0,0,false,estimated,,,,,,,,,,,,,\n",
+            ",,run-a,run-a,run-a,,,gpt-4o,0,0,false,estimated,,,,,,,,,,,,,,1,false,,,,\n",
             "0.000000,0.000000,USD,1970-01-01T00:00:02Z,1970-01-01T00:00:02Z,",
             "LLM call model=claude-haiku,Anthropic,Anthropic,Anthropic,LLM inference,",
             "AI and Machine Learning,agent-2,agent-2,run-b,run-b,run-b,,agent-2,claude-haiku,",
-            "0,0,false,settled,,,,,,,,,,,,,\n",
+            "0,0,false,settled,,,,,,,,,,,,,,1,false,,,,\n",
             "0.000000,0.000000,USD,1970-01-01T00:00:03Z,1970-01-01T00:00:03Z,",
             "\"LLM call model=claude-sonnet, pro\"\"tier\",Anthropic,Anthropic,Anthropic,",
             "LLM inference,AI and Machine Learning,\"agent://team,ops\",\"agent://team,ops\",",
             "run-b,run-b,run-b,,\"agent://team,ops\",\"claude-sonnet, pro\"\"tier\",0,0,true,",
-            "blocked,,,,,budget_exceeded,,,,,,,,\n",
+            "blocked,,,,,budget_exceeded,,,,,,,,,1,false,,,,\n",
         );
         assert_eq!(got, want);
 
@@ -1985,6 +2039,11 @@ mod tests {
             reasoning_basis: String::new(),
             provider_name: String::new(),
             invoice_issuer_name: String::new(),
+            step: 1,
+            price_mode: String::new(),
+            tool_result_tokens_est: None,
+            tool_result_new_tokens_est: None,
+            tool_result_count: None,
         }
     }
 
@@ -2026,8 +2085,8 @@ mod tests {
         let row = to_row(&bedrock);
         let want = ("AWS".to_string(), "OpenAI".to_string(), "AWS".to_string());
         assert_eq!(parties_of(&row, &HEADER), want);
-        assert_eq!(row[HEADER.len() - 2], "96", "x_reasoning_tokens");
-        assert_eq!(row[HEADER.len() - 1], "estimated", "x_reasoning_basis");
+        assert_eq!(row[34], "96", "x_reasoning_tokens");
+        assert_eq!(row[35], "estimated", "x_reasoning_basis");
         let book = crate::pricebook::default_price_book();
         for r in to_rows_1_5(&bedrock, &book) {
             // 1.5 names the seller as ServiceProviderName and has no PublisherName.
@@ -2074,7 +2133,7 @@ mod tests {
             "OpenAI".to_string(),
         );
         assert_eq!(parties_of(&to_row(&old), &HEADER), vendor);
-        assert_eq!(to_row(&old)[HEADER.len() - 1], "", "no count, no basis");
+        assert_eq!(to_row(&old)[35], "", "no count, no basis");
     }
 
     /// Invariant 164: `--spec 1.5` writes the columns FOCUS 1.5 defines for the

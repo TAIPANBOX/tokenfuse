@@ -8,6 +8,7 @@
 //! - non-streaming requests are buffered, so we can also return `x-fuse-cost-*`
 //!   headers with the exact settled figures.
 
+use crate::defaults::ToolResultTokensMode;
 use crate::estimate::estimate_cost_at;
 use crate::identitymap::StrictMode;
 use crate::keystats::KeyStats;
@@ -1530,6 +1531,10 @@ async fn handle_call(
                     reasoning_basis: None,
                     provider_name: None,
                     invoice_issuer_name: None,
+                    tool_result_tokens_est: None,
+                    tool_result_new_tokens_est: None,
+                    tool_result_count: None,
+                    price_mode: requested_mode(&st, &parsed),
                 });
                 let outcome = st.events.emit(
                     EventType::IdentityMismatch,
@@ -1662,6 +1667,10 @@ async fn handle_call(
             reasoning_basis: None,
             provider_name: None,
             invoice_issuer_name: None,
+            tool_result_tokens_est: None,
+            tool_result_new_tokens_est: None,
+            tool_result_count: None,
+            price_mode: requested_mode(&st, &parsed),
         });
         let verdict = budget_verdict(
             BreakerReason::Killed,
@@ -1763,6 +1772,10 @@ async fn handle_call(
                         reasoning_basis: None,
                         provider_name: None,
                         invoice_issuer_name: None,
+                        tool_result_tokens_est: None,
+                        tool_result_new_tokens_est: None,
+                        tool_result_count: None,
+                        price_mode: requested_mode(&st, &parsed),
                     });
                     let outcome = st.events.emit(
                         EventType::DlpBlock,
@@ -1953,6 +1966,10 @@ async fn handle_call(
                         reasoning_basis: None,
                         provider_name: None,
                         invoice_issuer_name: None,
+                        tool_result_tokens_est: None,
+                        tool_result_new_tokens_est: None,
+                        tool_result_count: None,
+                        price_mode: requested_mode(&st, &parsed),
                     });
                     return cached_response(&run_id, &hit, st.policy.mode);
                 }
@@ -2064,6 +2081,10 @@ async fn handle_call(
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: requested_mode(&st, &parsed),
             });
             let verdict = budget_verdict(
                 BreakerReason::PolicyViolation,
@@ -2114,6 +2135,10 @@ async fn handle_call(
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: requested_mode(&st, &parsed),
             });
             let verdict = budget_verdict(
                 BreakerReason::LoopDetected,
@@ -2191,6 +2216,10 @@ async fn handle_call(
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: requested_mode(&st, &parsed),
             });
             let verdict = budget_verdict(
                 BreakerReason::WasmPolicy,
@@ -2360,6 +2389,10 @@ async fn handle_call(
                         reasoning_basis: None,
                         provider_name: None,
                         invoice_issuer_name: None,
+                        tool_result_tokens_est: None,
+                        tool_result_new_tokens_est: None,
+                        tool_result_count: None,
+                        price_mode: requested_mode(&st, &parsed),
                     });
                     // Wardryx already emits its own `source: wardryx` policy
                     // event, so there is no `st.events.emit` call here (it
@@ -2399,6 +2432,10 @@ async fn handle_call(
                         reasoning_basis: None,
                         provider_name: None,
                         invoice_issuer_name: None,
+                        tool_result_tokens_est: None,
+                        tool_result_new_tokens_est: None,
+                        tool_result_count: None,
+                        price_mode: requested_mode(&st, &parsed),
                     });
                     // Stateless: the connection is not parked. The caller is
                     // expected to resubmit the same request later, carrying
@@ -2525,6 +2562,10 @@ async fn handle_call(
                         reasoning_basis: None,
                         provider_name: None,
                         invoice_issuer_name: None,
+                        tool_result_tokens_est: None,
+                        tool_result_new_tokens_est: None,
+                        tool_result_count: None,
+                        price_mode: requested_mode(&st, &parsed),
                     });
                     let verdict = budget_verdict(
                         BreakerReason::UnitBudgetExceeded,
@@ -2584,6 +2625,10 @@ async fn handle_call(
             // Invariant 109: the same word `x-fuse-price` carries, from the
             // pure function behind it, onto the `allow` row.
             price_basis: Some(crate::pricebook::basis(&st.prices, &parsed.model).to_string()),
+            // Invariant 176: measured on the request as it arrived, only when
+            // asked, and only for a call that reaches the point of being sent.
+            tool_results: (st.tool_result_tokens == ToolResultTokensMode::Estimate)
+                .then(|| crate::estimate::tool_result_tokens(&request)),
         },
         unit_reservation,
     )
@@ -2643,6 +2688,10 @@ async fn handle_call(
                     reasoning_basis: None,
                     provider_name: None,
                     invoice_issuer_name: None,
+                    tool_result_tokens_est: None,
+                    tool_result_new_tokens_est: None,
+                    tool_result_count: None,
+                    price_mode: requested_mode(&st, &parsed),
                 });
                 let verdict = budget_verdict(
                     BreakerReason::BudgetExceeded,
@@ -3082,6 +3131,10 @@ async fn handle_call(
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: requested_mode(&st, &parsed),
             },
             unit.clone(),
         )
@@ -3125,6 +3178,12 @@ async fn handle_call(
         }
     }
     response
+}
+
+/// The mode a refusal or a cache hit was priced in (invariant 177): the one
+/// the request asked for.
+fn requested_mode(st: &AppState, parsed: &crate::wire::ParsedRequest) -> Option<String> {
+    Some(parsed.mode.label(&st.prices, &parsed.model).to_string())
 }
 
 /// Add `name: value` to `builder`, but only if `value` is representable as a
@@ -3821,6 +3880,10 @@ async fn buffered_managed(
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: Some(guard.requested_mode_label(model).to_string()),
             },
             event_agent_id,
             guard.run_id(),
@@ -9356,6 +9419,10 @@ pub(crate) mod tests {
                 reasoning_basis: None,
                 provider_name: None,
                 invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: None,
             },
             String::new(),
         );

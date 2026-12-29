@@ -549,6 +549,39 @@ pub fn tools_prune_mode_from_env() -> ToolsPruneMode {
     tools_prune_mode_from(std::env::var("TOKENFUSE_TOOLS_PRUNE").ok().as_deref())
 }
 
+/// Whether a call's tool results are estimated
+/// (`TOKENFUSE_TOOL_RESULT_TOKENS`: `off | estimate`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolResultTokensMode {
+    #[default]
+    Off,
+    Estimate,
+}
+
+/// The variable [`tool_result_tokens_mode_from_env`] reads.
+pub const TOOL_RESULT_TOKENS_ENV: &str = "TOKENFUSE_TOOL_RESULT_TOKENS";
+
+/// Invariant 176. Off when unset, and off for a value nobody wrote, the
+/// posture of [`tools_prune_mode_from`].
+pub fn tool_result_tokens_mode_from(value: Option<&str>) -> ToolResultTokensMode {
+    match value.map(str::trim) {
+        Some("estimate") => ToolResultTokensMode::Estimate,
+        None | Some("") | Some("off") => ToolResultTokensMode::Off,
+        Some(other) => {
+            tracing::warn!(
+                value = %other,
+                "TOKENFUSE_TOOL_RESULT_TOKENS must be off or estimate; treating this value as off"
+            );
+            ToolResultTokensMode::Off
+        }
+    }
+}
+
+/// [`tool_result_tokens_mode_from`] against the process environment.
+pub fn tool_result_tokens_mode_from_env() -> ToolResultTokensMode {
+    tool_result_tokens_mode_from(std::env::var(TOOL_RESULT_TOKENS_ENV).ok().as_deref())
+}
+
 /// Semantic cache mode (`TOKENFUSE_CACHE`): `off | shadow | on`.
 ///
 /// **Unset is `off`**, since invariant 63. It used to be `shadow`, which put
@@ -1401,6 +1434,19 @@ mod tests {
         use tokenfuse_core::cache::CacheMode;
         assert!(matches!(cache_mode_from(Some("enfroce")), CacheMode::Off));
         assert_eq!(tools_prune_mode_from(Some("enfroce")), ToolsPruneMode::Off);
+        assert_eq!(
+            tool_result_tokens_mode_from(Some("enfroce")),
+            ToolResultTokensMode::Off
+        );
+    }
+
+    #[test]
+    fn tool_results_are_measured_only_when_asked() {
+        use ToolResultTokensMode::{Estimate, Off};
+        for off in [None, Some(""), Some("off"), Some("on"), Some("1")] {
+            assert_eq!(tool_result_tokens_mode_from(off), Off, "{off:?}");
+        }
+        assert_eq!(tool_result_tokens_mode_from(Some(" estimate ")), Estimate);
     }
 
     #[test]

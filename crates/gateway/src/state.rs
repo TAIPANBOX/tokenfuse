@@ -112,6 +112,8 @@ pub struct AppState {
     /// Shadow tool-pruning measurement (W2a, invariant 61). Off by default:
     /// no `filter_tools` call, no behaviour change. See `crate::defaults`.
     pub tools_prune: crate::defaults::ToolsPruneMode,
+    /// Invariant 176; off unless the operator asked.
+    pub tool_result_tokens: crate::defaults::ToolResultTokensMode,
     /// The delegation issuer's keys, or `None` when no issuer is configured.
     ///
     /// `None` is the default and it is not a degraded mode: it means every
@@ -754,6 +756,7 @@ impl AppState {
             wasm: None,
             wardryx: Arc::new(Wardryx::disabled()),
             tools_prune: crate::defaults::ToolsPruneMode::Off,
+            tool_result_tokens: Default::default(),
             history: Arc::new(Mutex::new(HashMap::new())),
             killed: Arc::new(Mutex::new(HashSet::new())),
             taint: Arc::new(TaintStore::default()),
@@ -1138,6 +1141,12 @@ impl AppState {
     /// Attach the Wardryx enforcement hook. Chainable.
     pub fn with_wardryx(mut self, wardryx: Arc<Wardryx>) -> Self {
         self.wardryx = wardryx;
+        self
+    }
+
+    /// Set whether a call's tool results are estimated (invariant 176).
+    pub fn with_tool_result_tokens(mut self, mode: crate::defaults::ToolResultTokensMode) -> Self {
+        self.tool_result_tokens = mode;
         self
     }
 

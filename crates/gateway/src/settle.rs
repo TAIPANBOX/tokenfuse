@@ -304,6 +304,15 @@ pub enum Terminal {
     },
 }
 
+/// A request's tool results, estimated (`crate::estimate::tool_result_tokens`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolResultTokens {
+    pub total: u64,
+    /// Of `total`, the results after the last assistant turn.
+    pub new: u64,
+    pub count: u32,
+}
+
 /// The request-scoped fields the `allow` row carries, cloned once into the guard so the row is
 /// written from one place whichever path the call took.
 #[derive(Debug, Clone, Default)]
@@ -339,6 +348,8 @@ pub struct CallAttribution {
     /// The price basis the call is charged at (invariant 109), copied onto
     /// the `allow` row. See `sink::CallRecord::price_basis`.
     pub price_basis: Option<String>,
+    /// Invariant 176: `None` when the switch is off.
+    pub tool_results: Option<ToolResultTokens>,
 }
 
 /// A reservation kept outstanding on purpose (D7): the request was handed to the provider and
@@ -623,6 +634,12 @@ impl SettleGuard {
         self
     }
 
+    /// The mode the request asked for, as a row of `model` names it
+    /// (invariant 177): what a refusal was priced in.
+    pub fn requested_mode_label(&self, model: &str) -> &'static str {
+        self.mode.label(&self.prices, model)
+    }
+
     pub fn reporting_retained_to(
         mut self,
         events: &Arc<EventExporter>,
@@ -852,6 +869,11 @@ impl SettleGuard {
         } else {
             (Microusd::ZERO, 0)
         };
+        // The mode the price below is taken in: what the answer states, else
+        // what the request asked for (invariant 171), and so what the row says.
+        let billed_mode = self
+            .mode
+            .settled(parsed.as_ref().map(|p| p.stated).unwrap_or_default());
         let (mut actual, mut usage, mut basis) = settle_amount_at(
             &self.prices,
             &self.attribution.model,
@@ -909,7 +931,7 @@ impl SettleGuard {
             self.units.settle(u, total, now);
         }
         if let Some(r) = run {
-            self.record_row(r, actual, &usage);
+            self.record_row(r, actual, &usage, billed_mode);
             if let Some(g) = guard {
                 self.record_guardrail_row(r, g);
             }
@@ -945,6 +967,9 @@ impl SettleGuard {
         row.pruned_schema_tokens_est = None;
         row.pii_findings = None;
         row.price_basis = None;
+        row.tool_result_tokens_est = None;
+        row.tool_result_new_tokens_est = None;
+        row.tool_result_count = None;
         self.sink.record(row);
     }
 
@@ -952,7 +977,7 @@ impl SettleGuard {
     /// avoided spend, verbatim the arithmetic that sat in `buffered_managed` at e25835c
     /// (`proxy.rs:2202-2213`), zero on the streaming path where `handle` passes `router_route`
     /// as `None` whatever the router did (the zero that path hard-coded before).
-    fn record_row(&self, run: &Reservation, actual: Microusd, usage: &Usage) {
+    fn record_row(&self, run: &Reservation, actual: Microusd, usage: &Usage, mode: PriceMode) {
         let a = &self.attribution;
         let saved = match &a.router_route {
             Some((original, chosen)) => match (
@@ -964,8 +989,9 @@ impl SettleGuard {
             },
             None => Microusd::ZERO,
         };
-        self.sink
-            .record(allow_record(run, a, actual, usage, saved, now_millis()));
+        let mut row = allow_record(run, a, actual, usage, saved, now_millis());
+        row.price_mode = Some(mode.label(&self.prices, &a.model).to_string());
+        self.sink.record(row);
     }
 }
 
@@ -1022,6 +1048,12 @@ pub fn allow_record(
         // Stamped by `ProviderNameSink` on its way to storage.
         provider_name: None,
         invoice_issuer_name: None,
+        // Invariant 176: on the row of the call that was sent, and no other.
+        tool_result_tokens_est: a.tool_results.map(|t| t.total),
+        tool_result_new_tokens_est: a.tool_results.map(|t| t.new),
+        tool_result_count: a.tool_results.map(|t| t.count),
+        // Stamped by `SettleGuard`; a closure's journal carries no mode.
+        price_mode: None,
     }
 }
 
