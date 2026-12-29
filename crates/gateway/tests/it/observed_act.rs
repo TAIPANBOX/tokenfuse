@@ -258,6 +258,7 @@ async fn broker(setup: BrokerSetup<'_>) -> String {
         clients: Default::default(),
         require_proof: false,
         client: upstream_client(),
+        limits: Default::default(),
         events: Arc::new(events),
         taint_gateway: setup.gateway,
         taint_failclosed: false,

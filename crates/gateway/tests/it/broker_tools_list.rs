@@ -337,6 +337,7 @@ fn broker(upstream: &str, wardryx: Wardryx) -> BrokerState {
         identity: Default::default(),
         revocations: None,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: None,
         taint_failclosed: false,

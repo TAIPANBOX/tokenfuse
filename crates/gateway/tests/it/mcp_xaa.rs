@@ -76,6 +76,7 @@ fn state_with_keys(
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: None,
         taint_failclosed: false,

@@ -33,7 +33,9 @@
 //! `tokenfuse_core::dlp`'s module doc), `_LOCK` (rug-pull baseline), `_ADDR`,
 //! `_KEYS` (the broker's own client credentials, off unless set), `_STDIO`,
 //! `_ALLOW_OPEN_BIND` (opt out of the refusal below, off unless set),
-//! `_UPSTREAM_LABELS` (what an upstream's output carries, invariant 143),
+//! `_UPSTREAM_TIMEOUT_SECS` (how long an upstream may send nothing, 600 unless set,
+//! invariant 187), `_UPSTREAM_TOTAL_TIMEOUT_SECS` and `_UPSTREAM_MAX_BODY_BYTES` (the
+//! most time and bytes one answer may take, 14400 and 64 MiB unless set), `_UPSTREAM_LABELS` (what an upstream's output carries, invariant 143),
 //! `_SECRET_SCOPES` (which agent ids and/or tool names may resolve which
 //! secret, off unless set, see [`BrokerState::vault`] and
 //! `docs/23-mcp-broker-v2.md` section 4), `_REQUIRE_SECRET_SCOPES` (refuse to
@@ -56,6 +58,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::header::WWW_AUTHENTICATE;
@@ -172,6 +175,8 @@ pub struct BrokerState {
     /// whole life of the cache: they passed a literal `false`.
     pub revocations: crate::revocations::Feed,
     pub client: reqwest::Client,
+    /// How long this broker waits for a peer that says nothing (invariant 187).
+    pub limits: Limits,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled by
     /// default; see `crate::events::from_env`. Emits `mcp_drift` (rug-pull) and
     /// `tool_call` (one per Wardryx-gated `tools/call`) -- see [`process`].
@@ -214,6 +219,82 @@ pub struct BrokerState {
     /// operator mounted (`TOKENFUSE_MCP_UPSTREAM_CREDENTIALS`, tokenfuse#364).
     /// Empty by default, and then the broker sends no credential, as before.
     pub upstream_credentials: UpstreamCredentials,
+}
+
+/// How long the broker waits while an upstream sends nothing, when
+/// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS` names no other time. Ten minutes, what the
+/// model vendors' own clients allow a call: a tool may run long and say nothing until
+/// it is done, and cutting one off leaves its outcome unknown.
+pub const DEFAULT_UPSTREAM_SILENCE: Duration = Duration::from_secs(600);
+
+/// The most time one upstream request may take, its answer included, when
+/// `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS` names no other. Four hours: longer than a
+/// tool that anybody waits for, and an end for one that sends a byte now and then.
+pub const DEFAULT_UPSTREAM_TOTAL: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// The most bytes of one upstream answer the broker holds, when
+/// `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES` names no other: 64 MiB, four times what the
+/// gateway takes as a request.
+pub const DEFAULT_UPSTREAM_BODY: usize = 64 * 1024 * 1024;
+
+/// How long the taint gateway may take over one question. It answers from its own
+/// memory, so this is long already; past it the gate's failmode decides.
+pub const DEFAULT_GATEWAY_ANSWER: Duration = Duration::from_secs(5);
+
+/// The broker's waits on its peers (invariant 187). Wardryx has its own
+/// ([`Wardryx`]), and the connection itself is [`crate::tls::CONNECT_LIMIT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The longest an upstream may send NOTHING: until its answer begins, and then
+    /// between two pieces of its body. It is not a limit on the whole answer, so an
+    /// upstream that keeps sending, an event stream with progress or keep-alive
+    /// comments included, is never cut by it.
+    pub upstream_silence: Duration,
+    /// The most time one request may take, from sending it to the last byte of its
+    /// answer, however steadily that comes.
+    pub upstream_total: Duration,
+    /// The most bytes of one answer that are held: of a document, or of one event of a
+    /// stream.
+    pub upstream_body: usize,
+    /// The longest one question to the taint gateway may take, its answer included.
+    pub gateway_answer: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            upstream_silence: DEFAULT_UPSTREAM_SILENCE,
+            upstream_total: DEFAULT_UPSTREAM_TOTAL,
+            upstream_body: DEFAULT_UPSTREAM_BODY,
+            gateway_answer: DEFAULT_GATEWAY_ANSWER,
+        }
+    }
+}
+
+impl Limits {
+    /// When a request that starts now must have its whole answer.
+    fn deadline(&self) -> tokio::time::Instant {
+        let now = tokio::time::Instant::now();
+        // A number of seconds no clock can add is as good as a century.
+        now.checked_add(self.upstream_total)
+            .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 24 * 60 * 60))
+    }
+
+    /// How long the next wait on the upstream may be, or that its time is over.
+    fn next_wait(&self, deadline: tokio::time::Instant) -> Result<Duration, Lost> {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return Err(Lost::Overlong(self.upstream_total));
+        }
+        Ok(left.min(self.upstream_silence))
+    }
+
+    /// Which of the two clocks ended a wait.
+    fn expired(&self, deadline: tokio::time::Instant) -> Lost {
+        self.next_wait(deadline)
+            .err()
+            .unwrap_or(Lost::Silent(self.upstream_silence))
+    }
 }
 
 /// The name a classification uses for the default upstream, which has no other.
@@ -930,6 +1011,188 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     })
 }
 
+/// How a request to an upstream ended without a whole answer.
+enum Lost {
+    /// No connection was made, so the upstream received nothing.
+    Unreached(String),
+    /// Nothing came for this long. The upstream may have the request.
+    Silent(Duration),
+    /// It kept sending, and its answer was not whole after this long.
+    Overlong(Duration),
+    /// Its answer is over this many bytes.
+    TooLarge(usize),
+    /// The exchange broke after it may have begun, or ended with something that is not
+    /// an answer.
+    Broken(String),
+}
+
+impl Lost {
+    /// What a failed send means. A connect error is proof that no byte of the request
+    /// left this process, because the client follows no redirect; so is one from
+    /// building the request.
+    /// The words carry no URL: an upstream's may hold a key.
+    fn from_send(e: reqwest::Error) -> Lost {
+        let unreached = e.is_connect() || e.is_builder();
+        let what = format!("upstream error: {}", e.without_url());
+        if unreached {
+            Lost::Unreached(what)
+        } else {
+            Lost::Broken(what)
+        }
+    }
+
+    /// Whether the upstream may have run a tool for this request. Only a `tools/call`
+    /// runs one, and only an upstream that was reached.
+    fn may_have_run(&self, method: &str) -> bool {
+        method == "tools/call" && !matches!(self, Lost::Unreached(_))
+    }
+
+    fn words(&self) -> String {
+        match self {
+            Lost::Unreached(what) | Lost::Broken(what) => what.clone(),
+            Lost::Silent(limit) => {
+                format!("the upstream did not answer in time: it sent nothing for {limit:?}")
+            }
+            Lost::Overlong(limit) => format!(
+                "the upstream did not finish in time: its answer was not whole after {limit:?}"
+            ),
+            Lost::TooLarge(cap) => format!("the upstream's answer is over the {cap}-byte cap"),
+        }
+    }
+}
+
+/// The words a lost `tools/call` ends with. They never ask for a repeat, and no
+/// `retry` member goes with them (invariant 179): a second call may be a second run,
+/// and an approval this call used is spent.
+const MAY_HAVE_RUN: &str =
+    "this call may have run, so do not repeat it before checking whether it did";
+
+/// The answer to a request whose upstream gave none (invariant 187). A `tools/call`
+/// the upstream may have received is said to have an unknown outcome; one it cannot
+/// have received, and any other method, is not.
+fn lost_answer(id: &Value, method: &str, lost: &Lost) -> Value {
+    let what = lost.words();
+    if !lost.may_have_run(method) {
+        return rpc_error(id, -32000, &what);
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32000,
+            "message": format!("{what}; {MAY_HAVE_RUN}"),
+            "data": { "kind": "outcome_unknown", "may_have_run": true },
+        },
+    })
+}
+
+/// A lost answer in the broker's own log. The `tool_call` record on the bus is written
+/// before the request goes out and has no member for how the call ended, so this line is
+/// where an operator reads it. `upstream` is [`upstream_target`]'s name and never the URL.
+fn log_lost(tool: &str, method: &str, upstream: &str, lost: &Lost) {
+    tracing::warn!(
+        tool = %tool,
+        method = %method,
+        upstream = %upstream,
+        may_have_run = lost.may_have_run(method),
+        "mcp broker: no answer from the upstream: {}",
+        lost.words()
+    );
+}
+
+/// Where each event of a stream ends, found as the bytes come: every byte is looked at
+/// once, so a stream that comes in many pieces costs no more than one that comes whole.
+/// An event ends at an empty line, and a line at CR, LF or CRLF, as in
+/// `provider::split_sse_events`.
+struct EventEnds {
+    line_is_empty: bool,
+    after_cr: bool,
+}
+
+impl EventEnds {
+    fn new() -> Self {
+        EventEnds {
+            line_is_empty: true,
+            after_cr: false,
+        }
+    }
+
+    /// How much of `piece`, the next bytes of the stream, belongs to the event being read,
+    /// when that event ends in it. What is left of the piece is asked about again.
+    fn end_in(&mut self, piece: &[u8]) -> Option<usize> {
+        for (at, &b) in piece.iter().enumerate() {
+            let second_half = b == b'\n' && self.after_cr;
+            self.after_cr = b == b'\r';
+            if second_half {
+                continue;
+            }
+            let line_ends = b == b'\r' || b == b'\n';
+            if line_ends && self.line_is_empty {
+                return Some(at + 1);
+            }
+            self.line_is_empty = line_ends;
+        }
+        None
+    }
+}
+
+/// Collect the body of an upstream's answer to request `id`, within the broker's limits
+/// (invariant 187). The silence clock starts again with every piece; `deadline` does not.
+///
+/// Of an event stream one event is held at a time, and the reading ends with the one that
+/// answers `id`, which is the one [`upstream_reply`] takes from the whole stream. An event
+/// before it (progress, a log line, a server's own request) was never relayed, so it is let
+/// go once it has been read and does not count towards the byte cap; what follows the
+/// answer was never relayed either, and a server may leave the stream open.
+async fn collect_body(
+    mut upstream: reqwest::Response,
+    limits: &Limits,
+    deadline: tokio::time::Instant,
+    content_type: &str,
+    id: &Value,
+) -> Result<Vec<u8>, Lost> {
+    let mut events = crate::mcpclient::content_type_matches(content_type, "text/event-stream")
+        .then(EventEnds::new);
+    let mut body = Vec::new();
+    loop {
+        // Asked before each piece: a wait that is over at once is never timed out.
+        let wait = limits.next_wait(deadline)?;
+        let piece = match tokio::time::timeout(wait, upstream.chunk()).await {
+            Ok(Ok(Some(piece))) => piece,
+            Ok(Ok(None)) => return Ok(body),
+            Ok(Err(e)) => {
+                return Err(Lost::Broken(format!("upstream read: {}", e.without_url())));
+            }
+            Err(_) => return Err(limits.expired(deadline)),
+        };
+        let mut rest = &piece[..];
+        loop {
+            let end = events.as_mut().and_then(|e| e.end_in(rest));
+            let (part, after) = rest.split_at(end.unwrap_or(rest.len()));
+            if body.len() + part.len() > limits.upstream_body {
+                return Err(Lost::TooLarge(limits.upstream_body));
+            }
+            body.extend_from_slice(part);
+            if end.is_none() {
+                break;
+            }
+            if upstream_reply(content_type, &body, id).is_ok() {
+                return Ok(body);
+            }
+            body.clear();
+            rest = after;
+        }
+    }
+}
+
+/// Whether an upstream's refusal leaves open that the tool ran. A 5xx is as often the word
+/// of a proxy that stopped waiting (504) or lost its server (502) as the server's own, and
+/// 408 is a server that stopped waiting. The other 4xx refuse a request before it is acted
+/// on, 429 among them: it says that the request was turned away for coming too soon.
+fn may_have_run_behind(status: reqwest::StatusCode) -> bool {
+    status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT
+}
+
 /// The wait a held call suggests before it is repeated, in seconds. A person
 /// takes longer than this to decide, so it paces an agent's repeats and
 /// promises nothing about when the approval comes.
@@ -1114,7 +1377,7 @@ fn emit_tool_call_refused(
         agent_id,
         run_id,
         chain,
-        json!({ "tool": tool, "upstream": upstream, "decision": DRIFT_DECISION }),
+        json!({ "tool": tool, "upstream": crate::peer::shown_url(upstream), "decision": DRIFT_DECISION }),
     );
     crate::events::log_outcome(EventType::ToolCall, outcome);
 }
@@ -1166,7 +1429,7 @@ fn emit_tool_call(
         // was told the whole chain. The per-action audit record of a DELEGATED
         // tool call said nothing about whose delegation it was.
         chain,
-        json!({ "tool": tool, "upstream": upstream, "decision": decision_str }),
+        json!({ "tool": tool, "upstream": crate::peer::shown_url(upstream), "decision": decision_str }),
     );
     crate::events::log_outcome(EventType::ToolCall, outcome);
 }
@@ -2034,8 +2297,26 @@ async fn taint_gate(
 }
 
 /// One question to the gateway's firewall, under the caller's own credential.
-/// `Err` says how there was no answer.
+/// `Err` says how there was no answer, one later than [`Limits::gateway_answer`]
+/// included (invariant 187): the agent's call waits on this.
 async fn ask_gateway(
+    st: &BrokerState,
+    ctx: &CallContext,
+    url: &str,
+    payload: &Value,
+) -> Result<Value, String> {
+    match tokio::time::timeout(
+        st.limits.gateway_answer,
+        ask_gateway_unbounded(st, ctx, url, payload),
+    )
+    .await
+    {
+        Ok(answer) => answer,
+        Err(_) => Err("did not answer in time".to_string()),
+    }
+}
+
+async fn ask_gateway_unbounded(
     st: &BrokerState,
     ctx: &CallContext,
     url: &str,
@@ -2152,7 +2433,10 @@ async fn report_observed_act(
                 ctx,
                 run_id,
                 DependencyEffect::DeniedUnasked,
-                &format!("mcp broker: the label gateway at {url} {what}"),
+                &format!(
+                    "mcp broker: the label gateway at {} {what}",
+                    crate::peer::shown_url(&url)
+                ),
             );
             return Err(format!("blocked: the label gateway {what}"));
         }
@@ -2189,12 +2473,21 @@ fn taint_gate_unanswered(
     } else {
         DependencyEffect::AllowedUngoverned
     };
+    // In the log too: the bus is off unless an operator named a file for it, and a call
+    // let through ungoverned must not be something nobody was told.
+    tracing::warn!(
+        effect = effect.as_wire_str(),
+        "mcp broker: the taint gate {what}, so its failmode decided this call"
+    );
     record_gateway_unanswered(
         st,
         ctx,
         run_id,
         effect,
-        &format!("mcp broker: the taint gate at {url} {what}"),
+        &format!(
+            "mcp broker: the taint gate at {} {what}",
+            crate::peer::shown_url(url)
+        ),
     );
     if st.taint_failclosed {
         Err(format!("blocked: the taint gate {what}"))
@@ -2897,13 +3190,21 @@ async fn process_into(
             forward = forward.header("x-fuse-run-id", run);
         }
     }
-    let upstream = match forward.body(payload).send().await {
+    let deadline = st.limits.deadline();
+    let wait = st.limits.upstream_silence.min(st.limits.upstream_total);
+    let sent = match tokio::time::timeout(wait, forward.body(payload).send()).await {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => Err(Lost::from_send(e)),
+        Err(_) => Err(st.limits.expired(deadline)),
+    };
+    let upstream = match sent {
         Ok(r) => r,
-        Err(e) => {
+        Err(lost) => {
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
             if out.notification {
                 out.status = Some(axum::http::StatusCode::BAD_GATEWAY);
             }
-            return rpc_error(&id, -32000, &format!("upstream error: {e}"));
+            return lost_answer(&id, &method, &lost);
         }
     };
     // Relayed whenever the upstream names one, which the SDK does on every
@@ -2952,7 +3253,13 @@ async fn process_into(
         if out.notification {
             out.status = axum::http::StatusCode::from_u16(status.as_u16()).ok();
         }
-        return rpc_error(&id, -32000, &format!("upstream error: {e}"));
+        let refused = format!("upstream error: {}", e.without_url());
+        if may_have_run_behind(status) {
+            let lost = Lost::Broken(refused);
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+            return lost_answer(&id, &method, &lost);
+        }
+        return rpc_error(&id, -32000, &refused);
     }
     if out.notification {
         // Accepted, and answered with nothing: the upstream's 202 has no body
@@ -2965,13 +3272,23 @@ async fn process_into(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let bytes = match upstream.bytes().await {
+    let answer = collect_body(upstream, &st.limits, deadline, &content_type, &id);
+    let bytes = match answer.await {
         Ok(b) => b,
-        Err(e) => return rpc_error(&id, -32000, &format!("upstream read: {e}")),
+        Err(lost) => {
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+            return lost_answer(&id, &method, &lost);
+        }
     };
     let mut out: Value = match upstream_reply(&content_type, &bytes, &id) {
         Ok(v) => v,
-        Err(e) => return rpc_error(&id, -32000, &e),
+        // It took the request and what it sent back is not an answer: a document cut
+        // short, or a stream that ended before the answer came.
+        Err(what) => {
+            let lost = Lost::Broken(what);
+            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+            return lost_answer(&id, &method, &lost);
+        }
     };
 
     // The act the agent cannot rename: this server answered this call, so the run
@@ -2982,7 +3299,12 @@ async fn process_into(
     if let Some(up) = observed {
         if let Err(msg) = report_observed_act(st, ctx, up).await {
             tracing::warn!(tool = %tool, "mcp broker: withheld an answer whose label could not be recorded");
-            return rpc_error(&id, -32004, &msg);
+            // Said, because every other `blocked:` refuses a call before it runs.
+            return rpc_error(
+                &id,
+                -32004,
+                &format!("{msg}; the call has run and its answer is withheld"),
+            );
         }
     }
 
@@ -4001,5 +4323,52 @@ mod tests {
             upstream_credentials_from(Some("default=/a,same=/t"), "http://d", &named, read_ok)
                 .unwrap_err();
         assert!(err.contains("same server"), "{err}");
+    }
+
+    /// Reading a stream piece by piece and stopping at the answer gives the answer the
+    /// whole stream gives, wherever the pieces are cut and whichever line end it uses.
+    #[test]
+    fn the_answer_found_piece_by_piece_is_the_one_the_whole_stream_holds() {
+        const SSE: &str = "text/event-stream";
+        let id = json!(7);
+        let answer = r#"{"jsonrpc":"2.0","id":7,"result":{"n":1}}"#;
+        let late = r#"{"jsonrpc":"2.0","id":7,"result":{"n":2}}"#;
+        let ping = r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
+        let (first_half, second_half) = answer.split_at(answer.find(",\"id").unwrap() + 1);
+        let streams = [
+            format!("data: {answer}\n\ndata: {late}\n\n"),
+            format!("\n\n: hi\n\n\nevent: message\ndata: {ping}\n\nid: 1\ndata: {answer}\n\n"),
+            format!("data: {first_half}\ndata: {second_half}\n\ndata: {late}\n\n"),
+            format!("data: {ping}\n \ndata: x\n\ndata:{answer}\n\n"),
+        ];
+        for stream in &streams {
+            for end in ["\n", "\r\n", "\r"] {
+                let bytes = stream.replace('\n', end).into_bytes();
+                let whole = upstream_reply(SSE, &bytes, &id).expect("an answer");
+                for cut in 0..=bytes.len() {
+                    let mut events = EventEnds::new();
+                    let mut event = Vec::new();
+                    let mut found = None;
+                    for mut piece in [&bytes[..cut], &bytes[cut..]] {
+                        while let Some(end) = events.end_in(piece) {
+                            event.extend_from_slice(&piece[..end]);
+                            let reply = upstream_reply(SSE, &event, &id).ok();
+                            found = found.or(reply);
+                            event.clear();
+                            piece = &piece[end..];
+                        }
+                        event.extend_from_slice(piece);
+                    }
+                    assert_eq!(
+                        found.as_ref(),
+                        Some(&whole),
+                        "{end:?} cut at {cut}: {stream}"
+                    );
+                }
+            }
+        }
+        // An event that has not ended is not an answer yet.
+        let open = format!("data: {answer}\n");
+        assert_eq!(EventEnds::new().end_in(open.as_bytes()), None);
     }
 }

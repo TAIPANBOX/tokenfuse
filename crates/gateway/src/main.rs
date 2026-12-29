@@ -390,18 +390,21 @@ async fn mcp_broker() {
     // A request picks one by its `X-Fuse-Mcp-Upstream` header; an entry missing
     // its `=` is skipped with a warning rather than silently mis-parsed.
     let mut named_upstreams = std::collections::BTreeMap::new();
-    for entry in std::env::var("TOKENFUSE_MCP_UPSTREAMS")
+    for (nth, entry) in std::env::var("TOKENFUSE_MCP_UPSTREAMS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|e| !e.is_empty())
+        .enumerate()
     {
         match entry.split_once('=') {
             Some((name, url)) if !name.trim().is_empty() && !url.trim().is_empty() => {
                 named_upstreams.insert(name.trim().to_string(), url.trim().to_string());
             }
+            // By its place and not by its text, which may be a URL with a key in it.
             _ => eprintln!(
-                "TOKENFUSE_MCP_UPSTREAMS: ignoring malformed entry {entry:?} (want name=url)"
+                "TOKENFUSE_MCP_UPSTREAMS: ignoring malformed entry number {} (want name=url)",
+                nth + 1
             ),
         }
     }
@@ -511,6 +514,8 @@ async fn mcp_broker() {
     // Shadow: PII masking is new, and every existing mcp-broker deployment
     // must see zero behavior change until it explicitly opts in.
     let dlp_pii = tokenfuse_gateway::defaults::mcp_dlp_pii_mode_from_env();
+    // How long the broker waits on an upstream, and how much it reads (invariant 187).
+    let limits = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();
     // Optional rug-pull baseline: a JSON lockfile of pinned tool fingerprints.
     let lock = std::env::var("TOKENFUSE_MCP_LOCK").ok().and_then(|p| {
         std::fs::read_to_string(&p)
@@ -788,6 +793,7 @@ async fn mcp_broker() {
         clients,
         require_proof,
         client: broker_client,
+        limits,
         events,
         taint_gateway,
         upstream_labels,
@@ -798,7 +804,7 @@ async fn mcp_broker() {
         taint_gateway_key,
     });
     if stdio {
-        tracing::info!(%upstream, "mcp credential-broker on stdio");
+        tracing::info!(upstream = %tokenfuse_gateway::peer::shown_url(&upstream), "mcp credential-broker on stdio");
         if let Err(e) = run_stdio(state).await {
             eprintln!("stdio error: {e}");
         }
@@ -841,7 +847,11 @@ async fn mcp_broker() {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("failed to bind");
-    tracing::info!(%addr, %upstream, "mcp credential-broker listening");
+    tracing::info!(
+        %addr,
+        upstream = %tokenfuse_gateway::peer::shown_url(&upstream),
+        "mcp credential-broker listening"
+    );
     match checkpoints {
         // A clean close is what a close record says, so with checkpoints on the
         // broker stops on SIGTERM or SIGINT the way `serve` does and writes it.
@@ -1114,7 +1124,7 @@ async fn serve() {
     };
     let provider: Arc<dyn Provider> = match (upstream, allow_stub) {
         (Some(url), _) => {
-            tracing::info!(%url, "forwarding to real upstream");
+            tracing::info!(url = %tokenfuse_gateway::peer::shown_url(&url), "forwarding to real upstream");
             match (role_per_agent, upstream_key) {
                 (Some(cfg), _) => {
                     tracing::info!(

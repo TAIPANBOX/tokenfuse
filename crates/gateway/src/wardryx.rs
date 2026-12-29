@@ -619,14 +619,14 @@ impl WardryxClient {
         let resp = builder
             .send()
             .await
-            .map_err(|e| WardryxError::Transport(e.to_string()))?;
+            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
         if !resp.status().is_success() {
             return Err(refusal("/v1/decide", resp).await);
         }
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| WardryxError::Transport(e.to_string()))?;
+            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
         let wire: DecideWireResponse =
             serde_json::from_slice(&bytes).map_err(|e| WardryxError::Decode(e.to_string()))?;
         let decision = WardryxDecision::parse(&wire.decision)
@@ -678,7 +678,7 @@ impl WardryxClient {
         let resp = builder
             .send()
             .await
-            .map_err(|e| WardryxError::Transport(e.to_string()))?;
+            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
         if resp.status().as_u16() == 404 {
             return Err(WardryxError::FilterRouteNotFound);
         }
@@ -688,7 +688,7 @@ impl WardryxClient {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| WardryxError::Transport(e.to_string()))?;
+            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
         let wire: FilterToolsWireResponse =
             serde_json::from_slice(&bytes).map_err(|e| WardryxError::Decode(e.to_string()))?;
         Ok(FilterOutcome {

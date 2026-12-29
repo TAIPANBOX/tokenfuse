@@ -346,6 +346,18 @@
           "TOKENFUSE_MCP_UPSTREAM_LABELS": {
             "required": false
           },
+          "TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES": {
+            "required": false,
+            "default": "67108864"
+          },
+          "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS": {
+            "required": false,
+            "default": "600"
+          },
+          "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS": {
+            "required": false,
+            "default": "14400"
+          },
           "TOKENFUSE_MCP_UPSTREAMS": {
             "required": false
           },

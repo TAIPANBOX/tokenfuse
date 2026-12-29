@@ -172,3 +172,121 @@ fn an_empty_mcp_scan_still_starts_the_broker() {
         "an empty TOKENFUSE_MCP_SCAN must still start the broker"
     );
 }
+
+/// Invariant 187. The broker's limits on an upstream: a value it cannot read stops it,
+/// zero included, because there is no "no limit".
+#[test]
+fn an_unreadable_upstream_limit_stops_the_broker_before_it_serves() {
+    for (name, words) in [
+        ("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS", "seconds"),
+        ("TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS", "seconds"),
+        ("TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES", "bytes"),
+    ] {
+        for bad in ["soon", "0"] {
+            let child = spawn(broker(&[(name, bad)]));
+            let words = format!("a positive whole number of {words}");
+            assert_refused(child, name, bad, &words);
+        }
+    }
+}
+
+/// One `tools/call` through a real broker whose upstream takes the connection and never
+/// answers, under the timeout an operator set to a second. Without that wiring the wait
+/// is the default ten minutes, so the read is bounded. `at` makes the upstream's URL out
+/// of its host and port. Returns the answer, and all that the broker wrote.
+fn call_a_silent_upstream(at: impl Fn(&str) -> String, more: &[(&str, &str)]) -> (String, String) {
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream_url = at(&upstream.local_addr().unwrap().to_string());
+    thread::spawn(move || {
+        // Every connection is kept and never answered.
+        let _held: Vec<_> = upstream.incoming().collect();
+    });
+    let addr = free_addr();
+    let mut env = vec![
+        ("TOKENFUSE_MCP_UPSTREAM", upstream_url.as_str()),
+        ("TOKENFUSE_MCP_ADDR", addr.as_str()),
+        ("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS", "1"),
+    ];
+    env.extend_from_slice(more);
+    let mut child = spawn(broker(&env));
+    let (tx, lines) = mpsc::channel::<String>();
+    let stdout = child.stdout.take().expect("stdout piped");
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            tx.send(line).ok();
+        }
+    });
+    let mut wrote = String::new();
+    while let Ok(line) = lines.recv_timeout(CEILING) {
+        wrote.push_str(&line);
+        wrote.push('\n');
+        if line.contains(BROKER_LISTENING) {
+            break;
+        }
+    }
+    let mut reply = Vec::new();
+    if wrote.contains(BROKER_LISTENING) {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"deploy"}}"#;
+        let mut sock = std::net::TcpStream::connect(&addr).unwrap();
+        sock.set_read_timeout(Some(CEILING)).unwrap();
+        let request = format!(
+            "POST / HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\n\
+             x-fuse-agent-id: agent://acme.example/deployer\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::io::Write::write_all(&mut sock, request.as_bytes()).unwrap();
+        // What came before the read timed out stays in `reply`.
+        sock.read_to_end(&mut reply).ok();
+    }
+    child.kill().ok();
+    child.wait().ok();
+    // The pipe is closed now, so this ends.
+    for line in lines {
+        wrote.push_str(&line);
+        wrote.push('\n');
+    }
+    wrote.push_str(&stderr_of(&mut child));
+    (String::from_utf8_lossy(&reply).into_owned(), wrote)
+}
+
+#[test]
+fn the_upstream_timeout_an_operator_sets_ends_a_silent_call() {
+    let (reply, wrote) = call_a_silent_upstream(|host| format!("http://{host}"), &[]);
+    assert!(
+        reply.contains("it sent nothing for 1s; this call may have run"),
+        "the answer was {reply:?}, and the broker wrote: {wrote}"
+    );
+}
+
+/// An upstream's URL may hold a key. It is in no line the broker writes, in no answer and
+/// in no record.
+#[test]
+fn a_key_in_an_upstreams_url_reaches_no_log_answer_or_record() {
+    const MARK: &str = "MARKED-SECRET";
+    let events =
+        std::env::temp_dir().join(format!("tf-upstream-url-{}.ndjson", std::process::id()));
+    std::fs::remove_file(&events).ok();
+    let user = format!("u:{MARK}");
+    // An entry with its name left out, which the broker skips and says so.
+    let nameless = format!("https://{user}@tools.example/mcp");
+    let (reply, wrote) = call_a_silent_upstream(
+        |host| format!("http://{user}@{host}/mcp?key={MARK}"),
+        &[
+            ("TOKENFUSE_EVENTS_PATH", events.to_str().unwrap()),
+            ("TOKENFUSE_MCP_UPSTREAMS", nameless.as_str()),
+        ],
+    );
+    let bus = std::fs::read_to_string(&events).unwrap_or_default();
+    // Each was written, so its silence about the key means something.
+    assert!(reply.contains("may have run"), "{reply:?}: {wrote}");
+    assert!(wrote.contains("no answer from the upstream"), "{wrote}");
+    assert!(
+        wrote.contains("ignoring malformed entry number 1 (want name=url)"),
+        "{wrote}"
+    );
+    assert!(bus.contains("tool_call"), "{bus:?}");
+    for (what, text) in [("answer", &reply), ("log", &wrote), ("record", &bus)] {
+        assert!(!text.contains(MARK), "the {what} holds the key: {text}");
+    }
+}

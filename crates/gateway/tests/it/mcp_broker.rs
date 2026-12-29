@@ -167,6 +167,7 @@ fn broker_state(
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
         // have none, so it is off and every existing case is unchanged.
@@ -209,6 +210,7 @@ fn broker_with_dlp_pii(upstream: String, dlp_pii: tokenfuse_core::DlpMode) -> Ro
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
         // have none, so it is off and every existing case is unchanged.
@@ -1354,6 +1356,7 @@ fn broker_state_with_vault(upstream: String, vault: SecretVault) -> Arc<BrokerSt
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
         // have none, so it is off and every existing case is unchanged.
@@ -1793,6 +1796,7 @@ fn broker_with_taint(upstream: String, gateway: Option<String>, failclosed: bool
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: gateway,
         taint_failclosed: failclosed,

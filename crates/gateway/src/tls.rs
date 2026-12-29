@@ -99,17 +99,25 @@ pub fn client_config(roots: &Roots) -> rustls::ClientConfig {
     config
 }
 
+/// How long any client of this gateway waits for a connection: the name lookup, the
+/// TCP handshake and the TLS handshake together (invariant 187). The value is the one
+/// the provider leg and the STS client already used. A client that wants another says
+/// so with its own `connect_timeout`.
+pub const CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The builder every outbound client of this gateway starts from.
 pub fn client_builder(roots: &Roots) -> reqwest::ClientBuilder {
-    reqwest::Client::builder().use_preconfigured_tls(client_config(roots))
+    reqwest::Client::builder()
+        .use_preconfigured_tls(client_config(roots))
+        .connect_timeout(CONNECT_LIMIT)
 }
 
-/// A client with nothing configured but its TLS, for the places that used
+/// A client with nothing configured but its TLS and [`CONNECT_LIMIT`], for the places that used
 /// `reqwest::Client::new()`.
 pub fn client() -> reqwest::Client {
     client_builder(&Roots::Public)
         .build()
-        .expect("a client with only its TLS configured builds")
+        .expect("a client with only its TLS and connect limit configured builds")
 }
 
 #[cfg(test)]

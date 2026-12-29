@@ -733,6 +733,59 @@
 10	0	invariants-are-indexed: a title wrapped in its file passes
 11	0	invariants-are-indexed: the list gone from CLAUDE.md, so it measured nothing
 12	0	invariants-are-indexed: every invariant file gone, so it measured nothing
+1	25	silent peer: a name lookup with no limit
+2	25	silent peer: an upstream waited for without end
+3	25	silent peer: a body waited for without end
+4	25	silent peer: the silence clock is not started again by a piece
+5	25	silent peer: an upstream that drips is never cut
+6	25	silent peer: an answer of any size is held
+7	25	silent peer: an answer at the byte cap is refused
+8	25	silent peer: a stream left open holds the answer it has given
+9	25	silent peer: a stream is left at an event that is not the answer
+10	25	silent peer: a line that ends in two bytes ends an event
+11	25	silent peer: a silent tool call is not said to have an unknown outcome
+12	25	silent peer: a silent listing is said to have run a tool
+1	25	silent peer: a call that never left is said to have run
+2	25	silent peer: a call lost on the wire reads as never sent
+3	25	silent peer: the agent is told to repeat a call that may have run
+4	25	silent peer: the agent reads the URL a send failed on
+6	25	silent peer: the agent reads the URL that answered an error
+7	25	silent peer: the record holds the upstream's whole URL
+8	25	silent peer: the log of a lost call holds the upstream's URL
+9	25	silent peer: the broker's first line holds the upstream's URL
+10	25	silent peer: a shown address keeps its query
+11	25	silent peer: a shown address keeps its password
+12	25	silent peer: an address that does not parse is shown whole
+1	25	silent peer: a key poll's log holds its URL
+2	25	silent peer: a revocation poll's log holds its URL
+3	25	silent peer: a peer's answer is read past its cap
+4	25	silent peer: a key set of any size is read
+5	25	silent peer: a revocation answer of any size is read
+6	25	silent peer: the taint gateway waited for without end
+7	25	silent peer: a withheld answer reads as a call that never ran
+8	25	silent peer: a revocation fetch with no limit
+9	25	silent peer: the revocation polling ends at a failed poll
+10	25	silent peer: a failed poll makes the held list young again
+11	25	silent peer: a slow list is dated when it arrives
+12	25	silent peer: missed polls are made up for in a burst
+1	25	silent peer: a fetch may take as long as the list may be old
+2	25	silent peer: a key fetch with no limit
+3	25	silent peer: a control plane poll with no limit
+4	25	silent peer: a limit of zero is accepted
+5	25	silent peer: a total shorter than the silence is accepted
+6	25	silent peer: the operator's limits never reach the broker
+7	25	silent peer: a proxy's 504 is said to have run nothing
+9	25	silent peer: a 408 is said to have run nothing
+5	25	silent peer: a refused call is said to have run
+8	25	silent peer: a stream that ended with no answer is said to have run nothing
+10	25	silent peer: a broken document is said to have run nothing
+11	25	silent peer: what a stream said before its answer is held
+12	25	silent peer: one event of any size is held
+7	25	silent peer: a call let through by a silent taint gate is not in the log
+9	25	silent peer: the record of a silent taint gate holds its URL
+5	25	silent peer: the record of a silent label gateway holds its URL
+8	25	silent peer: a feed that hit its limit does not say so
+6	25	silent peer: a malformed upstream entry is printed whole
 5	60	outcome-fixture: a changed cost in expected.json
 8	120	outcome-fixture: the first label of a run wins instead of the last
 9	45	outcome-fixture: a changed row in calls.ndjson

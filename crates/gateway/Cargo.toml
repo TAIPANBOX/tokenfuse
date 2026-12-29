@@ -88,6 +88,8 @@ tokenfuse-delegation = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The paused clock of the name-server tests (invariant 187).
+tokio = { workspace = true, features = ["test-util"] }
 # A local TLS server for the handshake test (invariant 151): it offers only the
 # groups it names, so the test sees which one the gateway's client negotiates.
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }

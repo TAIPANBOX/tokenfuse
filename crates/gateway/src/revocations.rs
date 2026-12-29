@@ -50,6 +50,25 @@ pub const DEFAULT_INTERVAL_MS: u64 = 3_000;
 /// and this runs for the life of the process.
 pub const MAX_SNAPSHOT_BYTES: usize = 4 << 20;
 
+/// The longest one fetch of the list may take, from the name lookup to the last
+/// byte of the body (invariant 187). A twelfth of [`DEFAULT_MAX_AGE_SECS`]: with
+/// the defaults a server that takes the connection and stays silent costs one
+/// hung fetch and several more tries before a miss stops being answered from the
+/// list. Without a limit one silent answer ended the polling for good.
+pub const FETCH_LIMIT: Duration = Duration::from_secs(5);
+
+/// The limit on one fetch for a list that may be `max_age_secs` old:
+/// [`FETCH_LIMIT`], and never more than half the maximum age, so a hung fetch
+/// always leaves time for another before the list is stale. A maximum of zero or
+/// less has no such time (every list is stale as it lands and only a hit
+/// counts), so it takes the limit as it is.
+pub fn fetch_limit(max_age_secs: i64) -> Duration {
+    match u64::try_from(max_age_secs) {
+        Ok(secs) if secs > 0 => FETCH_LIMIT.min(Duration::from_secs(secs) / 2),
+        _ => FETCH_LIMIT,
+    }
+}
+
 /// The handle both doors hold. `None` is the check being off, not a degraded
 /// mode: nothing is polled, so nothing is refused.
 pub type Feed = Option<Arc<RwLock<Revocations>>>;
@@ -94,7 +113,8 @@ pub fn wanted(get: impl Fn(&str) -> Option<String>, door_on: bool) -> Wanted {
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Wanted::Refused(format!(
-            "TOKENFUSE_DELEGATION_REVOCATIONS ({url}) is not an absolute http(s) URL."
+            "TOKENFUSE_DELEGATION_REVOCATIONS ({}) is not an absolute http(s) URL.",
+            crate::peer::shown_url(&url)
         ));
     }
     let interval_ms = match get("TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS") {
@@ -146,28 +166,28 @@ pub fn wanted(get: impl Fn(&str) -> Option<String>, door_on: bool) -> Wanted {
 
 /// One fetch. Separate so the startup fetch and the poll are the same code:
 /// a startup that accepted a body the poller would refuse is a door whose
-/// first list is the only one it ever trusts.
-pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<Snapshot, String> {
+/// first list is the only one it ever trusts. `limit` covers the whole of it,
+/// the body included.
+pub async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    limit: Duration,
+) -> Result<Snapshot, String> {
+    let shown = crate::peer::shown_url(url);
     let res = client
         .get(url)
+        .timeout(limit)
         .send()
         .await
-        .map_err(|e| format!("fetching {url}: {e}"))?;
+        .map_err(|e| format!("fetching {shown}: {}", crate::peer::why(e, limit)))?;
     if !res.status().is_success() {
-        return Err(format!("fetching {url}: HTTP {}", res.status()));
+        return Err(format!("fetching {shown}: HTTP {}", res.status()));
     }
-    let body = res
-        .bytes()
+    let body = crate::peer::read_capped(res, MAX_SNAPSHOT_BYTES, limit)
         .await
-        .map_err(|e| format!("reading {url}: {e}"))?;
-    if body.len() > MAX_SNAPSHOT_BYTES {
-        return Err(format!(
-            "{url} served {} bytes, over the {MAX_SNAPSHOT_BYTES} cap",
-            body.len()
-        ));
-    }
-    let raw = std::str::from_utf8(&body).map_err(|e| format!("{url} is not UTF-8: {e}"))?;
-    Snapshot::from_json(raw).map_err(|e| format!("{url} is not a revocation snapshot: {e}"))
+        .map_err(|why| format!("{shown}: {why}"))?;
+    let raw = std::str::from_utf8(&body).map_err(|e| format!("{shown} is not UTF-8: {e}"))?;
+    Snapshot::from_json(raw).map_err(|e| format!("{shown} is not a revocation snapshot: {e}"))
 }
 
 /// Build the feed from the environment: decide, refuse loudly, fetch once, then
@@ -188,13 +208,14 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
             fail_mode,
         } => {
             let mut cache = Revocations::new(max_age_secs, fail_mode);
-            match fetch(client, &url).await {
+            let limit = fetch_limit(max_age_secs);
+            match fetch(client, &url, limit).await {
                 Ok(snapshot) => {
                     let entries = snapshot.revocations.len();
                     match cache.install(snapshot, now) {
                         Install::Applied => {
                             tracing::info!(
-                                url = %url,
+                                url = %crate::peer::shown_url(&url),
                                 entries,
                                 interval_ms,
                                 max_age_secs,
@@ -204,10 +225,11 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
                         }
                         refused => {
                             eprintln!(
-                                "tokenfuse: the first revocation snapshot from {url} was \
+                                "tokenfuse: the first revocation snapshot from {} was \
                                  refused ({refused:?}), so this door holds no list. Under \
                                  the configured fail mode it would refuse every delegated \
-                                 call while reporting itself as on."
+                                 call while reporting itself as on.",
+                                crate::peer::shown_url(&url)
                             );
                             std::process::exit(2);
                         }
@@ -223,7 +245,7 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
                 }
             }
             let feed = Arc::new(RwLock::new(cache));
-            spawn_poller(feed.clone(), client.clone(), url, interval_ms);
+            spawn_poller(feed.clone(), client.clone(), url, interval_ms, limit);
             Some(feed)
         }
     }
@@ -231,31 +253,40 @@ pub async fn from_env(client: &reqwest::Client, door_on: bool, now: i64) -> Feed
 
 /// The background poll. A failed poll leaves the held list ageing, which is the
 /// whole point of the age: it is not an empty list and it is not a fresh one.
+///
+/// A fetch that got no answer within `limit` is a failed poll like any other,
+/// and the next one follows it (invariant 187). Polls missed meanwhile are
+/// skipped, not made up for, so a server that comes back is asked at the
+/// interval and not once for every second it was away.
 pub fn spawn_poller(
     feed: Arc<RwLock<Revocations>>,
     client: reqwest::Client,
     url: String,
     interval_ms: u64,
+    limit: Duration,
 ) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker.tick().await; // fires immediately; the startup fetch already ran
         loop {
             ticker.tick().await;
+            // Read before the fetch: the list is as old as the question, however
+            // long the answer took.
             let now = crate::sink::now_millis() / 1000;
-            match fetch(&client, &url).await {
+            match fetch(&client, &url, limit).await {
                 Ok(snapshot) => {
                     let mut guard = feed.write().unwrap_or_else(|p| p.into_inner());
                     match guard.install(snapshot, now) {
                         Install::Applied => {}
                         refused => {
-                            tracing::warn!(url = %url, refused = ?refused, "revocation list: snapshot refused");
+                            tracing::warn!(url = %crate::peer::shown_url(&url), refused = ?refused, "revocation list: snapshot refused");
                         }
                     }
                 }
                 Err(why) => {
                     let age = feed.read().unwrap_or_else(|p| p.into_inner()).age_secs(now);
-                    tracing::warn!(url = %url, age_secs = ?age, "revocation list: poll failed, held list ageing: {why}");
+                    tracing::warn!(url = %crate::peer::shown_url(&url), age_secs = ?age, "revocation list: poll failed, held list ageing: {why}");
                 }
             }
         }
@@ -364,6 +395,25 @@ mod tests {
             panic!("a URL alone must turn the poller on: {w:?}");
         };
         assert_eq!(interval_ms, 3_000);
+    }
+
+    #[test]
+    fn a_fetch_ends_before_the_list_it_replaces_is_stale() {
+        assert_eq!(fetch_limit(DEFAULT_MAX_AGE_SECS), FETCH_LIMIT);
+        for max_age in 1..=600 {
+            let limit = fetch_limit(max_age);
+            assert!(
+                limit * 2 <= Duration::from_secs(max_age as u64),
+                "a list that may be {max_age} s old: a hung fetch of {limit:?} leaves no time \
+                 for another"
+            );
+            assert!(limit > Duration::ZERO && limit <= FETCH_LIMIT);
+        }
+        // "Only a hit counts": nothing to stay under, and the fetch still ends.
+        for policy in [0, -1, i64::MIN] {
+            assert_eq!(fetch_limit(policy), FETCH_LIMIT);
+        }
+        assert_eq!(fetch_limit(i64::MAX), FETCH_LIMIT);
     }
 
     #[test]
@@ -483,5 +533,33 @@ mod tests {
             "an empty cache under the default fail mode must refuse, which is why \
              a door that cannot fetch must not start"
         );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_revocation_poll_logs_no_credential_of_its_url() {
+        use crate::testlog::{captured_log, log_lock};
+        let _serial = log_lock();
+        captured_log().lock().unwrap().clear();
+        let user = "u:MARKED-SECRET";
+        let url = format!("http://{user}@127.0.0.1:1/marked-revocations?key=MARKED-SECRET");
+        let held = Revocations::new(DEFAULT_MAX_AGE_SECS, FailMode::Closed);
+        spawn_poller(
+            Arc::new(RwLock::new(held)),
+            crate::tls::client(),
+            url,
+            20,
+            FETCH_LIMIT,
+        );
+        let read = || String::from_utf8_lossy(&captured_log().lock().unwrap()).into_owned();
+        let logged = tokio::time::timeout(Duration::from_secs(5), async {
+            while !read().contains("127.0.0.1:1/marked-revocations") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let log = read();
+        assert!(logged.is_ok(), "the failed poll is in the log: {log}");
+        assert!(!log.contains("MARKED-SECRET"), "{log}");
     }
 }
