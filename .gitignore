@@ -20,6 +20,8 @@ build/
 # Local data / models
 /data
 *.parquet
+# The one published trace: contracts/fixtures/outcomes/README.md.
+!contracts/fixtures/outcomes/calls.parquet
 *.onnx
 *.duckdb
 

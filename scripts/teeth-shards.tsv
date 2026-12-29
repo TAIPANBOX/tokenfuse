@@ -562,6 +562,47 @@
 5	21	header text: the streamed would-block header set from the raw reason
 6	21	focus 1.5: the deprecated ProviderName back in the 1.5 header
 2	19	focus 1.5: the host provider named after the model's maker
+5	25	focus 1.5: a price for a thousand tokens and not a million
+6	25	focus 1.5: the list cost rounded to a microdollar
+7	25	focus 1.5: price details on a row with no SKU
+8	25	focus 1.5: a charge period that ends when it starts
+9	25	focus 1.5: the split weighed at the undated rate
+10	25	focus 1.5: the price mode left out of the unit price
+11	25	focus 1.5: a long prompt under the price id of a short one
+12	25	focus 1.5: the list price of a mode at its rounded multiple
+1	25	focus 1.5: the one-hour write billed as a five-minute one
+2	25	focus 1.5: the rounding remainder given to another part
+3	25	focus 1.5: an unrecorded price mode called standard
+4	25	focus 1.5: an unknown quantity written as zero
+5	25	focus 1.5: the tool-result estimate added to the consumed quantity
+6	25	focus 1.5: the operator rate left out of the contracted price
+7	25	focus 1.5: one bare account id for two invoice issuers
+8	25	focus 1.5: an account flag dropped in silence by the default export
+9	25	focus 1.5: a Principal entry with no PrincipalId
+10	25	focus 1.5: the default export moved by one byte
+11	25	focus 1.5: a list rate that depends on the call
+4	25	focus 1.5: a formula behind a separator inside a text
+6	25	focus 1.5: a formula behind a separator and a quote
+7	25	focus 1.5: an apostrophe written into a JSON string
+1	25	focus 1.5: a billed figure from a party that does not invoice
+2	25	focus 1.5: a row that does not say where its figure comes from
+3	25	focus 1.5: a half file under the final name
+4	25	focus 1.5: a failed export that leaves its temporary file
+5	25	focus 1.5: the sign of a decimal inside its fraction
+6	25	focus 1.5: the fallback asked of the book of today
+7	25	focus 1.5: an old fallback call priced at a row listed since
+8	25	focus 1.5: a list price of today on an older call
+9	25	focus 1.5: a call on the bound of two windows in both
+10	25	focus 1.5: a window bound with its fraction dropped
+11	25	focus 1.5: marked cells not counted
+12	25	focus 1.5: an unused account dropped in silence
+1	25	focus 1.5: a status line inside a file on standard output
+2	25	focus 1.5: the account in the environment over the flag
+3	25	focus 1.5: a cost below zero recorded as none
+12	25	focus 1.5: a caller text that opens as a formula written as it is
+1	25	focus 1.5: two values in one cell, an apostrophe of its own not marked
+2	25	focus 1.5: a number treated as text by a look at its value
+3	25	focus 1.5: the text rule left out of the file
 10	4	loops: a repeat counted whatever it returned
 11	5	loops: a call with no result left out of the count
 10	6	loops: ping-pong blind to what the calls returned
@@ -745,3 +786,7 @@
 5	25	silent peer: the record of a silent label gateway holds its URL
 8	25	silent peer: a feed that hit its limit does not say so
 6	25	silent peer: a malformed upstream entry is printed whole
+5	60	outcome-fixture: a changed cost in expected.json
+8	120	outcome-fixture: the first label of a run wins instead of the last
+9	45	outcome-fixture: a changed row in calls.ndjson
+10	45	outcome-fixture: expected.json gone, so it measured nothing

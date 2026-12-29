@@ -101,7 +101,7 @@ async fn call(sink: Arc<ParquetSink>, wire: Wire, run: &str, model: &str, body: 
 }
 
 /// RFC 4180 fields of one CSV line (quotes doubled inside quoted fields).
-fn fields(line: &str) -> Vec<String> {
+pub(crate) fn fields(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -121,11 +121,11 @@ fn fields(line: &str) -> Vec<String> {
     out
 }
 
-type Row = BTreeMap<String, String>;
+pub(crate) type Row = BTreeMap<String, String>;
 
 /// The export of `traces` written by the real binary, as (header, rows keyed
 /// by header name).
-fn export(traces: &Path, out: &Path, spec: Option<&str>) -> (Vec<String>, Vec<Row>) {
+pub(crate) fn export(traces: &Path, out: &Path, spec: Option<&str>) -> (Vec<String>, Vec<Row>) {
     let mut args = vec![
         "focus-export".to_string(),
         "--traces".to_string(),
@@ -136,6 +136,16 @@ fn export(traces: &Path, out: &Path, spec: Option<&str>) -> (Vec<String>, Vec<Ro
     if let Some(s) = spec {
         args.push("--spec".to_string());
         args.push(s.to_string());
+        // One account for each invoice issuer; the bare one is for a trace with one.
+        for account in [
+            "acct-1",
+            "Anthropic=acct-1",
+            "OpenAI=acct-1",
+            "Google=acct-1",
+        ] {
+            args.push("--billing-account-id".to_string());
+            args.push(account.to_string());
+        }
     }
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
         .args(&args)
@@ -157,29 +167,35 @@ fn export(traces: &Path, out: &Path, spec: Option<&str>) -> (Vec<String>, Vec<Ro
     (header, rows)
 }
 
-fn col<'a>(row: &'a Row, name: &str) -> &'a str {
-    row.get(name)
-        .map(String::as_str)
-        .unwrap_or_else(|| panic!("the export has no {name} column: {row:?}"))
+pub(crate) fn col<'a>(row: &'a Row, name: &str) -> &'a str {
+    assert!(
+        row.contains_key(name),
+        "the export has no {name} column: {row:?}"
+    );
+    &row[name]
 }
 
 fn rows_of<'a>(rows: &'a [Row], run: &str) -> Vec<&'a Row> {
     rows.iter().filter(|r| col(r, "x_run_id") == run).collect()
 }
 
-/// A `BilledCost` string as whole micro-USD.
-fn micro(usd: &str) -> i64 {
+/// A six-decimal cost as whole micro-USD.
+pub(crate) fn micro(cost: &str) -> i64 {
+    let (sign, usd) = match cost.strip_prefix('-') {
+        Some(usd) => (-1, usd),
+        None => (1, cost),
+    };
     let (whole, frac) = usd.split_once('.').expect("a fixed-point cost");
     assert_eq!(frac.len(), 6, "six decimals: {usd}");
-    whole.parse::<i64>().unwrap() * 1_000_000 + frac.parse::<i64>().unwrap()
+    sign * (whole.parse::<i64>().unwrap() * 1_000_000 + frac.parse::<i64>().unwrap())
 }
 
-fn sku(row: &Row) -> Value {
+pub(crate) fn sku(row: &Row) -> Value {
     serde_json::from_str(col(row, "SkuPriceDetails"))
         .unwrap_or_else(|e| panic!("SkuPriceDetails is JSON ({e}): {row:?}"))
 }
 
-fn scratch(tag: &str) -> std::path::PathBuf {
+pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("tf-focus-cache-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("traces")).unwrap();
@@ -316,13 +332,13 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
     for run in ["run-anthropic", "run-openai", "run-vertex"] {
         let parts: i64 = rows_of(&rows, run)
             .iter()
-            .map(|r| micro(col(r, "BilledCost")))
+            .map(|r| micro(col(r, "EffectiveCost")))
             .sum();
         let whole = micro(col(rows_of(&default_rows, run)[0], "BilledCost"));
         assert_eq!(parts, whole, "{run}: the split adds or loses nothing");
     }
 
-    // Anthropic: four kinds, each weighed at its own rate.
+    // Anthropic: five kinds, each weighed at its own rate.
     let a = rows_of(&rows, "run-anthropic");
     let kinds: Vec<(String, String, String, String)> = a
         .iter()
@@ -332,7 +348,7 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
                 s["TokenDirection"].as_str().unwrap_or("").to_string(),
                 s["TokenCacheAction"].as_str().unwrap_or("").to_string(),
                 col(r, "ConsumedQuantity").to_string(),
-                col(r, "BilledCost").to_string(),
+                col(r, "EffectiveCost").to_string(),
             )
         })
         .collect();
@@ -344,12 +360,13 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
         vec![
             want("Input", "Uncached", "10", "0.000010"),
             want("Input", "Read", "300", "0.000030"),
-            want("Input", "Write", "1000", "0.001700"),
+            want("Input", "Write", "400", "0.000500"),
+            want("Input", "Write", "600", "0.001200"),
             want("Output", "", "20", "0.000100"),
         ]
     );
     for r in &a {
-        assert_eq!(col(r, "ConsumedUnit"), "Token");
+        assert_eq!(col(r, "ConsumedUnit"), "Tokens");
         assert_eq!(col(r, "ChargeCategory"), "Usage");
         assert_eq!(col(r, "PrincipalId"), AGENT);
         let s = sku(r);
@@ -361,13 +378,8 @@ async fn spec_1_5_writes_one_row_per_token_kind_and_the_parts_sum_to_the_call() 
             .expect("RequesterDetails is a JSON array");
         assert!(requester.as_array().is_some_and(|a| a
             .iter()
-            .any(|e| e["Name"] == "AgentId" && e["Value"] == AGENT)));
+            .any(|e| e["key"] == "Principal" && e["value"]["Type"] == "Agent")));
     }
-    let write = a
-        .iter()
-        .find(|r| sku(r)["TokenCacheAction"] == "Write")
-        .unwrap();
-    assert_eq!(col(write, "x_cache_write_1h_tokens"), "600");
 
     // OpenAI: the cached prefix is its own row; no write row for a zero write.
     let o = rows_of(&rows, "run-openai");
@@ -529,7 +541,10 @@ async fn a_trace_written_before_the_columns_existed_still_reads_everywhere() {
         input.get("TokenCacheAction").is_none(),
         "the cache state of an older row's input is unknown, so none is named: {input}"
     );
-    let parts: i64 = old_rows.iter().map(|r| micro(col(r, "BilledCost"))).sum();
+    let parts: i64 = old_rows
+        .iter()
+        .map(|r| micro(col(r, "EffectiveCost")))
+        .sum();
     assert_eq!(parts, 110, "the recorded cost, split and not changed");
     let _ = std::fs::remove_dir_all(&dir);
 }

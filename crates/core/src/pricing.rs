@@ -410,6 +410,22 @@ fn dearer_for(usage: &Usage, a: ModelPrice, b: ModelPrice) -> ModelPrice {
     }
 }
 
+/// How two rates that both apply inside a step's window become one:
+/// [`dearer_for`] for a charge, [`dearer_in_each_column`] for a list price.
+type Pick = fn(&Usage, ModelPrice, ModelPrice) -> ModelPrice;
+
+/// The dearer of two rates column by column, whatever the usage: the one rate
+/// a published price can name for an id while both sides of a step apply.
+fn dearer_in_each_column(_: &Usage, a: ModelPrice, b: ModelPrice) -> ModelPrice {
+    ModelPrice {
+        input_per_mtok: a.input_per_mtok.max(b.input_per_mtok),
+        output_per_mtok: a.output_per_mtok.max(b.output_per_mtok),
+        cache_read_per_mtok: a.cache_read_per_mtok.max(b.cache_read_per_mtok),
+        cache_write_per_mtok: a.cache_write_per_mtok.max(b.cache_write_per_mtok),
+        cache_write_1h_per_mtok: a.cache_write_1h_per_mtok.max(b.cache_write_1h_per_mtok),
+    }
+}
+
 /// The longest chain of `ServedBy` the book follows; a longer chain, or a
 /// cycle, is priced as the id itself.
 pub const MAX_SERVED_BY_DEPTH: u8 = 4;
@@ -708,7 +724,21 @@ impl PriceBook {
     /// (`rate_at_bills_what_cost_at_charges` holds the two together).
     pub fn rate_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<ModelPrice> {
         let mut visited = Vec::new();
-        match self.walk_rate(model, usage, at_millis, &mut visited)? {
+        match self.walk_rate(model, usage, at_millis, &mut visited, dearer_for)? {
+            Ok(p) | Err(p) => Some(p),
+        }
+    }
+
+    /// The one rate a price list can name for `model` at `at_millis`, for a
+    /// prompt as long as `usage`'s (invariant 178). It is [`PriceBook::rate_at`]
+    /// on every day but those of a step's window, where that one answers the
+    /// side dearer for the call at hand, so two calls of one minute could name
+    /// two rates; this answers the dearer side of each column. Beyond its
+    /// prompt-length tier the answer does not depend on `usage`. It prices a
+    /// report, never a charge.
+    pub fn list_rate_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<ModelPrice> {
+        let mut visited = Vec::new();
+        match self.walk_rate(model, usage, at_millis, &mut visited, dearer_in_each_column)? {
             Ok(p) | Err(p) => Some(p),
         }
     }
@@ -716,6 +746,16 @@ impl PriceBook {
     /// The row's own rate at `at_millis`, without following a reroute; the
     /// rate [`PriceBook::own_cost_at`] prices `usage` at.
     pub fn own_rate_at(&self, model: &str, usage: &Usage, at_millis: i64) -> Option<ModelPrice> {
+        self.own_rate(model, usage, at_millis, dearer_for)
+    }
+
+    fn own_rate(
+        &self,
+        model: &str,
+        usage: &Usage,
+        at_millis: i64,
+        pick: Pick,
+    ) -> Option<ModelPrice> {
         let mut current = self.price_for(model, usage)?;
         if let Some(Schedule::Steps(steps)) = self.schedule.get(model) {
             for step in steps {
@@ -725,7 +765,7 @@ impl PriceBook {
                 };
                 match Phase::of(Some(step.from), at_millis) {
                     Phase::Before => break,
-                    Phase::Window => current = dearer_for(usage, current, rate),
+                    Phase::Window => current = pick(usage, current, rate),
                     Phase::After => current = rate,
                 }
             }
@@ -740,8 +780,9 @@ impl PriceBook {
         usage: &Usage,
         at_millis: i64,
         visited: &mut Vec<String>,
+        pick: Pick,
     ) -> Option<Result<ModelPrice, ModelPrice>> {
-        let own = self.own_rate_at(model, usage, at_millis)?;
+        let own = self.own_rate(model, usage, at_millis, pick)?;
         visited.push(model.to_string());
         let Some(Lifecycle::Retires(Retirement {
             on,
@@ -761,11 +802,13 @@ impl PriceBook {
         {
             return Some(Err(own));
         }
-        Some(match self.walk_rate(target, usage, at_millis, visited)? {
-            Ok(served) if phase == Phase::Window => Ok(dearer_for(usage, own, served)),
-            Ok(served) => Ok(served),
-            Err(dearest) => Err(dearer_for(usage, own, dearest)),
-        })
+        Some(
+            match self.walk_rate(target, usage, at_millis, visited, pick)? {
+                Ok(served) if phase == Phase::Window => Ok(pick(usage, own, served)),
+                Ok(served) => Ok(served),
+                Err(dearest) => Err(pick(usage, own, dearest)),
+            },
+        )
     }
 
     /// Whether two ids carry the same price: the same base row, the same
@@ -2030,5 +2073,56 @@ mod tests {
             Some(p(0.5, 9.0, 0.05, 0.5))
         );
         assert_eq!(book.rate_at("old", &short, 0), Some(p(3.0, 2.0, 0.3, 3.75)));
+    }
+
+    /// A list price is one figure per id, instant and prompt tier: inside a
+    /// step's window two calls that differ only in their mix of input and
+    /// output are charged at two rates, and the list names one, the dearer side
+    /// of each column. Outside every window it is the charged rate.
+    #[test]
+    fn a_list_rate_is_one_rate_for_every_call_of_an_instant() {
+        let p = |i: f64, o: f64, r: f64, w: f64| ModelPrice::per_mtok_usd(i, o, r, w);
+        let day = Day::new(2027, 1, 1);
+        let mut book = PriceBook::new().with("m", p(1.0, 9.0, 0.1, 1.25));
+        assert!(book.insert_schedule(
+            "m",
+            Schedule::Steps(vec![PriceStep {
+                from: day,
+                price: p(3.0, 4.0, 0.05, 2.0),
+                long: None,
+            }])
+        ));
+        let asks = Usage {
+            input_tokens: 1_000,
+            ..Usage::default()
+        };
+        let answers = Usage {
+            output_tokens: 1_000,
+            ..Usage::default()
+        };
+        let inside = day.earliest_millis();
+        assert_ne!(
+            book.rate_at("m", &asks, inside),
+            book.rate_at("m", &answers, inside),
+            "the charge depends on the call"
+        );
+        let dearer = ModelPrice {
+            input_per_mtok: Microusd(3_000_000),
+            output_per_mtok: Microusd(9_000_000),
+            cache_read_per_mtok: Microusd(100_000),
+            cache_write_per_mtok: Microusd(2_000_000),
+            cache_write_1h_per_mtok: p(3.0, 4.0, 0.05, 2.0)
+                .cache_write_1h_per_mtok
+                .max(p(1.0, 9.0, 0.1, 1.25).cache_write_1h_per_mtok),
+        };
+        for usage in [&asks, &answers] {
+            assert_eq!(book.list_rate_at("m", usage, inside), Some(dearer));
+            for outside in [inside - 1, day.latest_millis()] {
+                assert_eq!(
+                    book.list_rate_at("m", usage, outside),
+                    book.rate_at("m", usage, outside)
+                );
+            }
+        }
     }
 }

@@ -349,15 +349,24 @@ fn guardrail_prices() -> serde_json::Value {
 /// prefix keeps reading it.
 ///
 /// `spec_1_5` is the `--spec 1.5` shape beside it (invariant 150): FOCUS 1.5
-/// names (ratified 2026-12-03), one row per token kind. Additive: a reader of
-/// `columns` is untouched.
+/// names (ratified 2026-12-03), one row per token kind, in the ratified text's
+/// shape (invariant 178). Additive: a reader of `columns` is untouched.
 fn focus_export() -> serde_json::Value {
     json!({
         "columns": crate::focusexport::columns(),
         "spec_1_5": {
             "flag": "--spec 1.5",
-            "status": "FOCUS 1.5 (the specification repository's v1.5 tag, read 2026-12-10)",
-            "rows": "one per token kind of a call: input uncached, input cache read, input cache write, output",
+            // Without it the export is refused: FOCUS allows no empty BillingAccountId.
+            "requires": ["--billing-account-id"],
+            "account_env": {
+                "id": crate::focusexport::BILLING_ACCOUNT_ID_ENV,
+                "name": crate::focusexport::BILLING_ACCOUNT_NAME_ENV,
+            },
+            // The gateway does not invoice: BilledCost is 0 on every row.
+            "recorded_cost_column": "EffectiveCost",
+            "cost_source": crate::focusexport::COST_SOURCE,
+            "status": "FOCUS 1.5 (the specification repository's v1.5 tag, commit 09d09ab, read 2026-12-29)",
+            "rows": "one per token kind of a call: input uncached, input cache read, input cache write (5m), input cache write (1h), output; one with zero quantity for a call never sent; one with no SKU and no quantity for a charge the trace holds no count for",
             "columns": crate::focusexport::columns_1_5(),
         },
     })
@@ -858,46 +867,78 @@ mod tests {
             published,
             [
                 "BilledCost",
-                "EffectiveCost",
+                "BillingAccountId",
+                "BillingAccountName",
                 "BillingCurrency",
-                "ChargePeriodStart",
-                "ChargePeriodEnd",
+                "BillingPeriodEnd",
+                "BillingPeriodStart",
                 "ChargeCategory",
+                "ChargeClass",
                 "ChargeDescription",
-                "ServiceProviderName",
-                "HostProviderName",
-                "InvoiceIssuerName",
-                "ServiceName",
-                "ServiceCategory",
-                "ResourceId",
-                "ResourceName",
-                "SubAccountId",
-                "SubAccountName",
+                "ChargeFrequency",
+                "ChargePeriodEnd",
+                "ChargePeriodStart",
                 "ConsumedQuantity",
                 "ConsumedUnit",
-                "SkuPriceDetails",
-                "PrincipalId",
+                "ContractedCost",
+                "ContractedUnitPrice",
                 "CredentialId",
+                "EffectiveCost",
+                "HostProviderName",
+                "InvoiceIssuerName",
+                "ListCost",
+                "ListUnitPrice",
+                "PricingCategory",
+                "PricingQuantity",
+                "PricingUnit",
+                "PrincipalId",
                 "RequesterDetails",
-                "x_run_id",
-                "x_parent_run_id",
-                "x_model",
-                "x_blocked",
-                "x_cost_basis",
+                "ResourceId",
+                "ResourceName",
+                "ResourceType",
+                "ServiceCategory",
+                "ServiceName",
+                "ServiceProviderName",
+                "ServiceSubcategory",
+                "SkuId",
+                "SkuMeter",
+                "SkuPriceDetails",
+                "SkuPriceId",
                 "x_block_reason",
-                "x_outcome",
-                "x_unit",
-                "x_tool_calls",
+                "x_blocked",
+                "x_call_part",
+                "x_call_parts",
+                "x_cost_basis",
+                "x_cost_only",
+                "x_cost_source",
                 "x_identity_reason",
-                "x_price_basis",
-                "x_pii_findings",
-                "x_reasoning_tokens",
-                "x_cache_write_1h_tokens",
-                "x_reasoning_basis",
+                "x_model",
                 "x_model_publisher",
+                "x_outcome",
+                "x_parent_run_id",
+                "x_pii_findings",
+                "x_price_basis",
+                "x_price_mode",
+                "x_reasoning_basis",
+                "x_reasoning_tokens",
+                "x_run_id",
+                "x_step",
+                "x_tool_calls",
+                "x_tool_result_count",
+                "x_tool_result_new_tokens_est",
+                "x_tool_result_tokens_est",
+                "x_unit",
             ]
         );
         assert_eq!(doc["focus_export"]["spec_1_5"]["flag"], "--spec 1.5");
+        assert_eq!(
+            doc["focus_export"]["spec_1_5"]["requires"],
+            serde_json::json!(["--billing-account-id"])
+        );
+        assert_eq!(
+            doc["focus_export"]["spec_1_5"]["cost_source"],
+            "gateway-ledger"
+        );
     }
 
     /// Rendering is deterministic, or the gate is a coin toss.
