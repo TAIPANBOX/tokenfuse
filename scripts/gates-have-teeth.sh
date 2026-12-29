@@ -556,6 +556,11 @@ run_case "honest-claims: the hyphenated spelling in the --spec refusal" fail \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "or FOCUS 1.5 names (--spec 1.5)", "or FOCUS 1.5 release-candidate names (--spec 1.5)")')" \
 	"release candidate"
 
+run_case "honest-claims: release candidate wrapped over two comment lines" fail \
+	"./scripts/honest-claims.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "// -- FOCUS 1.5 (ratified 2026-12-03)", "// -- FOCUS 1.5 (release\n// candidate)")')" \
+	"release candidate"
+
 run_case "honest-claims: 1.5 RC in the subcommand help" fail \
 	"./scripts/honest-claims.sh" \
 	"$(py 'edit("crates/gateway/src/main.rs", "(--spec 1.5: FOCUS 1.5 names)", "(--spec 1.5: FOCUS 1.5 RC)")')" \

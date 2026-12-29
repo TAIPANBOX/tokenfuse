@@ -359,12 +359,15 @@ for path in filter(None, tracked):
     if not re.search(r"FOCUS 1\.5|--spec 1\.5", body):
         continue
     names_1_5 += 1
-    for number, line in enumerate(body.splitlines(), 1):
-        if re.search(r"release[-\s]candidate|\b1\.5[-\s]RC\b", line, re.I):
-            note(
-                f"{path}:{number} still calls FOCUS 1.5 a release candidate. It was ratified "
-                "on 2026-12-03: name the ratified text."
-            )
+    # Matched over the whole file, not line by line: prose and doc comments
+    # wrap, so the two words can sit on two lines with a comment marker between.
+    gap = r"(?:-|(?:\s|//[/!]?|#)+)"
+    for match in re.finditer(rf"release{gap}candidate|\b1\.5{gap}RC\b", body, re.I):
+        number = body.count("\n", 0, match.start()) + 1
+        note(
+            f"{path}:{number} still calls FOCUS 1.5 a release candidate. It was ratified "
+            "on 2026-12-03: name the ratified text."
+        )
 
 if not names_1_5:
     measured_nothing(

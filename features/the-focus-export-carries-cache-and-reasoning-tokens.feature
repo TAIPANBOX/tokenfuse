@@ -3,8 +3,8 @@ Feature: The trace and the FOCUS export carry cache and reasoning tokens
   A FinOps tool reading the FOCUS export saw one input and one output figure
   per call: it could not tell a cache read from a fresh token, a one-hour cache
   write from a five-minute one, or how much of the output was reasoning, though
-  the price book already priced each of them apart. FOCUS 1.5, a release
-  candidate to be ratified on 2026-12-03, names these token kinds.
+  the price book already priced each of them apart. FOCUS 1.5, ratified on
+  2026-12-03, names these token kinds.
 
   @decided 2026-11-19: the trace gains nullable per-call cache and reasoning
   columns filled from what the provider returned, the default export carries
