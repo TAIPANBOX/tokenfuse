@@ -2155,7 +2155,7 @@ run_case "openai-wire: a nameless entry skipped" fail \
 
 run_case "openai-wire: a role function answer not scanned" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_legacy_function_message_is_a_tool_result" \
-	"$(py 'edit("crates/core/src/injection.rs", "        if role == Some(\"function\") {", "        if role == Some(\"function_off\") {")')" \
+	"$(py 'edit("crates/core/src/injection.rs", "            Some(\"function\") => out.push(Found {", "            Some(\"function_off\") => out.push(Found {")')" \
 	"a_legacy_function_message_is_a_tool_result ... FAILED"
 
 run_case "openai-wire: non-text tool content dropped" fail \
