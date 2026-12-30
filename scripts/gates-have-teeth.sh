@@ -5380,6 +5380,21 @@ run_case "masking: a reported secret stays in an answer" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, st.dlp == DlpMode::Block, mask_pii) else {")')" \
 	"each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to ... FAILED"
 
+run_case "masking: raw text is masked by hand" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::nobody_masks_raw_text_by_hand" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let clean = dlp::mask_json(text, secrets, pii).ok()?;", "let clean = dlp::mask_json(&dlp::redact(text, &[]), secrets, pii).ok()?;")')" \
+	"nobody_masks_raw_text_by_hand ... FAILED"
+
+run_case "masking: an excerpt shows the rest of a card" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_card_that_a_secret_covers_in_part_is_never_quoted_in_part" \
+	"$(py 'edit("crates/core/src/injection.rs", "crate::dlp::mask_text(&text[from..to], true, people)", "crate::dlp::mask_text(&text[from..to], true, people && hidden.is_empty())")')" \
+	"a_card_that_a_secret_covers_in_part_is_never_quoted_in_part ... FAILED"
+
+run_case "masking: an excerpt is cut inside a card" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_card_that_a_secret_covers_in_part_is_never_quoted_in_part" \
+	"$(py 'edit("crates/core/src/injection.rs", "Some(last) if f.start < last.1 => last.1 = last.1.max(f.end),", "Some(last) if f.start < last.1 => last.1 = last.1.max(f.start),")')" \
+	"a_card_that_a_secret_covers_in_part_is_never_quoted_in_part ... FAILED"
+
 run_case "held question: a declined approval stays pending" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if let Some(state) = &brought.declined {", "if let Some(state) = brought.declined.as_ref().filter(|_| false) {")')" \

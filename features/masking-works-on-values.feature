@@ -57,3 +57,11 @@ Feature: Masking works on values
     When a call holds a token with a card in it
     Then each scanner masks, stops or reports what it found as if it were alone
     But where both mask, the mask of the secret stands for both
+
+  # @test:a_card_that_a_secret_covers_in_part_is_never_quoted_in_part
+  # @test:a_private_key_is_never_quoted_by_its_body
+  # @test:nobody_masks_raw_text_by_hand
+  Scenario: A suspected injection is quoted in the record
+    Given a document with an order to the agent, a private key and a card
+    When the record quotes the order
+    Then no part of the key or of the card is in the quotation, wherever it is cut

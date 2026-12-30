@@ -576,3 +576,44 @@ async fn each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to() 
         }
     }
 }
+
+/// Raw text may be JSON, and a finding there can begin in one value and end in another. So
+/// no code replaces findings in a text by hand, and [`tokenfuse_core::dlp::mask_text`] has
+/// one caller, which quotes from a document and sends none on.
+#[test]
+fn nobody_masks_raw_text_by_hand() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for one in std::fs::read_dir(&crates).unwrap() {
+        let src = one.unwrap().path().join("src");
+        if src.is_dir() {
+            sources(&src, &mut files);
+        }
+    }
+    let mut callers = Vec::new();
+    for file in files {
+        let name = file.strip_prefix(&crates).unwrap().to_str().unwrap();
+        if name.starts_with("core/src/dlp") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for word in line.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                if word == "redact" || word == "mask_text" {
+                    callers.push(format!("{word} in {name}"));
+                }
+            }
+        }
+    }
+    assert_eq!(callers, ["mask_text in core/src/injection.rs"]);
+}
