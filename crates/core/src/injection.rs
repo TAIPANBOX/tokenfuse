@@ -861,11 +861,7 @@ fn build_excerpt(
     let local: Vec<crate::dlp::Finding> = findings
         .iter()
         .filter(|f| f.start >= from && f.end <= to)
-        .map(|f| crate::dlp::Finding {
-            kind: f.kind,
-            start: f.start - from,
-            end: f.end - from,
-        })
+        .map(|f| f.shifted_back(from))
         .collect();
 
     let mut body = sanitise(&crate::dlp::redact(quoted, &local));

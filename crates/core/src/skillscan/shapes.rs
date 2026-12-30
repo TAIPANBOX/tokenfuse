@@ -540,11 +540,13 @@ pub fn git_mention(text: &str) -> Option<usize> {
 pub fn credentials(text: &str) -> Vec<(usize, &'static str)> {
     let mut found: Vec<(usize, &'static str)> = Vec::new();
     for hit in crate::dlp::scan_to_name(text) {
-        if found.iter().any(|(_, kind)| *kind == hit.kind) {
+        // It runs our own patterns only, and each of those is built in.
+        let name = hit.kind.builtin().unwrap_or("secret");
+        if found.iter().any(|(_, kind)| *kind == name) {
             continue;
         }
-        if !is_stand_in(hit.kind, &text[hit.start..hit.end], &text[hit.end..]) {
-            found.push((hit.start, hit.kind));
+        if !is_stand_in(name, &text[hit.start..hit.end], &text[hit.end..]) {
+            found.push((hit.start, name));
         }
     }
     found

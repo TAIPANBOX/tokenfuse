@@ -9,6 +9,7 @@
 //! Pure logic here; the gateway maps tools → labels/capabilities, accumulates a
 //! run's taint monotonically, and enforces the policy on the model's tool calls.
 
+use crate::dlp::{Action, DlpMode, Finding, People};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
@@ -755,7 +756,7 @@ fn has_encoded_run(text: &str) -> bool {
 }
 
 /// What a read's arguments carry, by name: a secret kind from `dlp`, a PII kind
-/// when `pii_blocks` says PII is refused, or one of `url_too_long`, `encoded_run` and
+/// when `people` finds one that a call is stopped for, or one of `url_too_long`, `encoded_run` and
 /// `too_many_params`. Empty when the arguments carry nothing. The names, never the text.
 ///
 /// The arguments are one document, read as the scanner of a prompt reads one
@@ -763,7 +764,10 @@ fn has_encoded_run(text: &str) -> bool {
 /// caps on a text's shape hold for each of those readings (`dlp::each_reading`), and
 /// for every string value as it stands. Arguments the scanner cannot read to their
 /// end are [`ARGUMENTS_UNREADABLE`], never clean.
-pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<String> {
+pub fn argument_findings<'a>(
+    args: &serde_json::Value,
+    people: impl Into<People<'a>>,
+) -> Vec<String> {
     let mut found = BTreeSet::new();
     let mut shape = |text: &str| {
         if let Some(pq) = path_and_query(text) {
@@ -783,10 +787,13 @@ pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<Stri
     whole.iter().for_each(|text| shape(text));
     let document = args.to_string();
     let read = crate::dlp::each_reading(&document, &mut shape)
-        .and_then(|()| crate::dlp::scan_json(&document, true, pii_blocks));
+        .and_then(|()| crate::dlp::scan_json(&document, true, people));
     match read {
         Ok(carried) => {
-            let carried = carried.secrets.into_iter().chain(carried.pii);
+            // Nothing is masked in a call that is only judged, so what is to be masked stops it.
+            let stops = |f: &Finding| f.action(DlpMode::Block) != Action::Record;
+            let people = carried.pii.into_iter().filter(stops);
+            let carried = carried.secrets.into_iter().chain(people);
             found.extend(carried.map(|f| f.kind.to_string()));
         }
         Err(_) => {
@@ -800,11 +807,11 @@ pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<Stri
 /// scanned as text and also named [`ARGUMENTS_UNREADABLE`]; arguments over the
 /// cap are named [`ARGUMENTS_OVER_CAP`] and nothing else, since a prefix is not
 /// read.
-pub fn call_argument_findings(args: &ToolArgs, pii_blocks: bool) -> Vec<String> {
+pub fn call_argument_findings<'a>(args: &ToolArgs, people: impl Into<People<'a>>) -> Vec<String> {
     match args {
-        ToolArgs::Parsed(v) => argument_findings(v, pii_blocks),
+        ToolArgs::Parsed(v) => argument_findings(v, people),
         ToolArgs::Unreadable(raw) => {
-            let mut found = argument_findings(&serde_json::Value::String(raw.clone()), pii_blocks);
+            let mut found = argument_findings(&serde_json::Value::String(raw.clone()), people);
             found.push(ARGUMENTS_UNREADABLE.to_string());
             found.sort();
             found.dedup();
@@ -821,18 +828,18 @@ pub fn call_argument_findings(args: &ToolArgs, pii_blocks: bool) -> Vec<String> 
 /// `None` when the call is not a network read, when no such rule applies to the
 /// run's labels, or when the arguments carry nothing. A read after web input
 /// alone is not judged here: the label is not private data.
-pub fn read_argument_verdict(
+pub fn read_argument_verdict<'a>(
     labels: &Labels,
     requested: &BTreeSet<String>,
     args: &serde_json::Value,
-    pii_blocks: bool,
+    people: impl Into<People<'a>>,
     rules: &[TaintRule],
 ) -> Option<TaintVerdict> {
     read_call_verdict(
         labels,
         requested,
         &ToolArgs::Parsed(args.clone()),
-        pii_blocks,
+        people,
         rules,
     )
 }
@@ -841,11 +848,11 @@ pub fn read_argument_verdict(
 /// ([`call_argument_findings`]). `requested` is what THIS call requests: a
 /// read is judged on its own arguments, never on another call's in the same
 /// answer.
-pub fn read_call_verdict(
+pub fn read_call_verdict<'a>(
     labels: &Labels,
     requested: &BTreeSet<String>,
     args: &ToolArgs,
-    pii_blocks: bool,
+    people: impl Into<People<'a>>,
     rules: &[TaintRule],
 ) -> Option<TaintVerdict> {
     if !requested.contains(NETWORK_READ_CAPABILITY) {
@@ -856,7 +863,7 @@ pub fn read_call_verdict(
             && r.when_any.iter().any(|l| labels.contains(l))
             && r.deny.iter().any(|d| d == NETWORK_READ_CAPABILITY)
     })?;
-    if call_argument_findings(args, pii_blocks).is_empty() {
+    if call_argument_findings(args, people).is_empty() {
         return None;
     }
     Some(TaintVerdict {

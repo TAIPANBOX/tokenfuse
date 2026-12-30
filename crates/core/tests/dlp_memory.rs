@@ -1,10 +1,13 @@
 //! What `scan_json` and `mask_json` hold at their peak beyond the text they are
-//! given, counted by the allocator. A deployment plans its memory by it, so the
-//! bounds are hard. Its own file: nothing else may allocate while it counts.
+//! given, with a scanner and without one, counted by the allocator. A deployment
+//! plans its memory by it, so the bounds are hard. Its own file: nothing else may
+//! allocate while it counts.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
+use std::time::Instant;
+use tokenfuse_core::dlp::engine::Scanner;
 use tokenfuse_core::dlp::{mask_json, scan_json};
 
 struct Counting;
@@ -109,6 +112,10 @@ fn shapes(size: usize) -> Vec<(&'static str, String)> {
         ),
         ("cards, 3 deep", nested(array("4111111111111111", size), 3)),
         ("cards, an array", array("4111111111111111", size)),
+        ("numbers of 10 digits", array("1234567890", size)),
+        ("one letter words", string("a 1 ", size)),
+        ("wide spaces", string("1234\u{a0}567890 \u{434} ", size)),
+        ("spaces of no width", string("a\u{200b}1\u{200b}", size)),
         ("BEGIN lines", string(begin, size)),
         (
             "a key left open, then \"ab\"",
@@ -123,25 +130,49 @@ fn bound(text: &str) -> usize {
     text.len() * 13 / 4 + 13 * 1024 * 1024
 }
 
-fn measure(mib: usize) {
+/// The same with everything a scanner may be asked to look for.
+fn scanner() -> Scanner {
+    Scanner::from_config(
+        r#"{"version":1,"packs":{"base":"block","auth":"block","custom":"block",
+              "ua":"block","de":"block","us":"block","gb":"block","ch":"block",
+              "nl":"block","ie":"block","fr":"block","es":"block","it":"block",
+              "dk":"block","se":"block","no":"block"},
+            "rules":[{"kind":"pii_x_badge","pattern":"[0-9]{10}","words":["badge"],
+                      "level":"high","without_word":"medium"}]}"#,
+    )
+    .unwrap()
+}
+
+fn measure(mib: usize, by: Option<&Scanner>) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let find = |text: &str| match by {
+        Some(scanner) => scan_json(text, true, scanner),
+        None => scan_json(text, true, true),
+    };
+    let write = |text: &str| match by {
+        Some(scanner) => mask_json(text, true, scanner),
+        None => mask_json(text, true, true),
+    };
     // The patterns and their caches are built once and stay.
     let before = NOW.load(Relaxed);
     for (_, text) in shapes(256 * 1024) {
-        let _ = (scan_json(&text, true, true), mask_json(&text, true, true));
+        let _ = (find(&text), write(&text));
     }
-    let stays = NOW.load(Relaxed) - before;
+    let stays = NOW.load(Relaxed).saturating_sub(before);
     println!("PEAK | patterns and caches, once | {stays} bytes |");
+    let who = if by.is_some() { "scanner, " } else { "" };
     let mut over = Vec::new();
     for (name, text) in shapes(mib * 1024 * 1024) {
         let times = |peak: usize| peak as f64 / text.len() as f64;
-        let (scan, found) = peak(|| scan_json(&text, true, true));
-        let (mask, masked) = peak(|| mask_json(&text, true, true));
+        let (scan, found) = peak(|| find(&text));
+        let started = Instant::now();
+        let (mask, masked) = peak(|| write(&text));
+        let took = started.elapsed().as_secs_f64();
         let end = found.err().or(masked.err());
         let end = end.map_or("read".to_string(), |e| format!("{e:?}"));
         println!(
-            "PEAK | {name} | {mib} MiB | {:.2} | {:.2} | {end} |",
+            "PEAK | {who}{name} | {mib} MiB | {:.2} | {:.2} | {end} | {took:.1} s |",
             times(scan),
             times(mask)
         );
@@ -154,12 +185,18 @@ fn measure(mib: usize) {
 
 #[test]
 fn the_peak_is_a_few_times_the_text() {
-    measure(2);
+    measure(2, None);
 }
 
-/// Two minutes in a debug build.
+#[test]
+fn the_peak_with_a_scanner_is_a_few_times_the_text() {
+    measure(2, Some(&scanner()));
+}
+
+/// Minutes in a debug build.
 #[test]
 #[ignore = "slow; run with --ignored"]
 fn the_peak_is_a_few_times_a_large_text() {
-    measure(16);
+    measure(16, None);
+    measure(16, Some(&scanner()));
 }
