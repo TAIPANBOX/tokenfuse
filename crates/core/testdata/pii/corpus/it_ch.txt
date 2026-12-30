@@ -1,0 +1,15 @@
+Fattura n. ######## del 14.03.2026
+Ordine 756.####.####.## consegnato
+Articolo 756########## in magazzino
+Numero cliente ##########
+Bollettino di consegna #########, 25 pezzi
+Telefono 091 ### ## ##
+NPA ####, Lugano
+Importo: CHF 1'2##.50
+Offerta ######## valida fino al 30.04.2026
+Contratto ########### rinnovato
+Numero di serie #############
+Pacco ############## consegnato
+Lotto ######, scadenza 12.2027
+Incarico ###-##-#### concluso
+Pratica ########## archiviata

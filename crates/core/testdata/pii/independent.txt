@@ -1,0 +1,130 @@
+ua|pii_ua_rnokpp|3591636096|Добрий день, мій ІПН 3591636096, додайте, будь ласка, до договору.
+ua|pii_ua_rnokpp|3591636096|РНОКПП: 3591636096
+ua|pii_ua_rnokpp|3591636096|Бухгалтерія просить ще раз підтвердити реєстраційний номер облікової картки платника податків, у нас записано 3591636096.
+ua|pii_ua_rnokpp|3591636096|3591636096 - це мій ідентифікаційний код, якщо треба для виплати.
+ua|pii_ua_rnokpp|3591636096|скинь будь ласка довідку, інн 3591636096
+ua|pii_ua_rnokpp|3591636096|Hi, the Ukrainian contractor sent over her tax number, it's 3591636096, can you set her up in payroll?
+ua|pii_ua_unzr|19900101-52682|Унікальний номер запису в реєстрі (УНЗР): 19900101-52682.
+ua|pii_ua_unzr|1990010152682|В ID-картці є УНЗР 1990010152682, його й впишіть у заяву.
+ua|pii_ua_unzr|19900101-52682|Прошу виправити помилку в унзр, правильний 19900101-52682, а не той, що в анкеті.
+ua|pii_ua_unzr|19900101-52682|For the visa file: the applicant from Ukraine has record number 19900101-52682 printed on his ID card.
+de|pii_de_steuer_id|86 095 742 719|Meine Steuer-ID lautet 86 095 742 719, bitte für die Lohnabrechnung hinterlegen.
+de|pii_de_steuer_id|86095742719|Steuerliche Identifikationsnummer: 86095742719
+de|pii_de_steuer_id|86 095 742 719|Hallo, hier noch die IdNr. für den Freistellungsauftrag: 86 095 742 719.
+de|pii_de_steuer_id|86095742719|86095742719 ist meine steuernummer vom Bundeszentralamt, die stand in dem Brief.
+de|pii_de_steuer_id|86 095 742 719|Ohne Ihre Identifikationsnummer (bei uns vermerkt: 86 095 742 719) können wir das Kindergeld nicht auszahlen.
+de|pii_de_steuer_id|86095742719|Our new hire in Munich sent his tax ID, 86095742719, so payroll can run this month.
+de|pii_de_kvnr|A000500015|Versichertennummer: A000500015
+de|pii_de_kvnr|A000500015|Ich habe die Karte gerade nicht dabei, aber meine Krankenversichertennummer ist A000500015.
+de|pii_de_kvnr|A000500015|Bitte geben Sie bei Rückfragen an die Krankenkasse die KVNR A000500015 an.
+de|pii_de_kvnr|A000500015|For the clinic booking, my German health insurance number is A000500015.
+us|pii_us_ssn|536-90-4399|My social is 536-90-4399, let me know if you need anything else for the background check.
+us|pii_us_ssn|536-90-4399|SSN: 536-90-4399
+us|pii_us_ssn|536904399|The applicant's Social Security number (536904399) does not match what we have on file.
+us|pii_us_ssn|536-90-4399|can u put 536-90-4399 in the ss# box for me
+us|pii_us_ssn|536 90 4399|Please update the W-2; the correct social security no. is 536 90 4399.
+us|pii_us_ssn|536-90-4399|536-90-4399 is the SSN listed for the dependent on line 3.
+us|pii_us_itin|912-70-1234|I don't qualify for an SSN, so I filed using my ITIN 912-70-1234.
+us|pii_us_itin|912-70-1234|Individual Taxpayer Identification Number: 912-70-1234
+us|pii_us_itin|912701234|The IRS letter assigns you taxpayer ID 912701234; keep it for next year's return.
+us|pii_us_itin|912-70-1234|hey, the accountant wants your itin, is it still 912-70-1234?
+gb|pii_gb_nhs|943 476 5919|NHS number: 943 476 5919
+gb|pii_gb_nhs|943 476 5919|Hi, I'm trying to book a repeat prescription, my NHS no is 943 476 5919.
+gb|pii_gb_nhs|9434765919|The patient (9434765919) was referred to cardiology last week.
+gb|pii_gb_nhs|943-476-5919|Please quote your NHS number, 943-476-5919, in any correspondence with the hospital.
+gb|pii_gb_nhs|943 476 5919|mum's nhs number is 943 476 5919 if they ask at the desk
+gb|pii_gb_nino|AB 12 34 56 C|National Insurance number: AB 12 34 56 C
+gb|pii_gb_nino|AB123456C|My NI number is AB123456C, can you add it to the starter form?
+gb|pii_gb_nino|AB 12 34 56 C|We have recorded AB 12 34 56 C as your National Insurance number; tell HMRC if this is wrong.
+gb|pii_gb_nino|ab123456c|found my payslip, the nino on it says ab123456c
+gb|pii_gb_nino|AB123456C|AB123456C is the NINO our British colleague gave for the pension transfer.
+ch|pii_ch_ahv|756.1234.5678.97|Meine AHV-Nummer ist 756.1234.5678.97, falls ihr sie für den Lohnausweis braucht.
+ch|pii_ch_ahv|756.1234.5678.97|AHV-Nr.: 756.1234.5678.97
+ch|pii_ch_ahv|7561234567897|Die Versichertennummer 7561234567897 wurde bei der Ausgleichskasse bereits erfasst.
+ch|pii_ch_ahv|756.1234.5678.97|Voici mon numéro AVS : 756.1234.5678.97, merci de compléter le dossier.
+ch|pii_ch_ahv|756.1234.5678.97|N° AVS de l'employé : 756.1234.5678.97
+ch|pii_ch_ahv|756.1234.5678.97|salut, c'est bien 756.1234.5678.97 ton numéro d'assuré social ?
+ch|pii_ch_ahv|756.1234.5678.97|Il mio numero AVS è 756.1234.5678.97, me lo avevate chiesto ieri.
+ch|pii_ch_ahv|756.1234.5678.97|Si prega di indicare il numero d'assicurato 756.1234.5678.97 su tutti i certificati.
+ch|pii_ch_ahv|756 1234 5678 97|756 1234 5678 97, das ist die Nummer auf meiner Krankenkassenkarte für die AHV.
+ch|pii_ch_ahv|756.1234.5678.97|For the Swiss payroll: her social insurance number is 756.1234.5678.97.
+nl|pii_nl_bsn|174559434|Mijn BSN is 174559434.
+nl|pii_nl_bsn|174559434|Burgerservicenummer: 174559434
+nl|pii_nl_bsn|1745.59.434|Op het paspoort staat als burgerservicenummer 1745.59.434 vermeld.
+nl|pii_nl_bsn|174559434|hoi, je vroeg om m'n bsn nummer, hier: 174559434
+nl|pii_nl_bsn|174 559 434|Wij hebben uw aanvraag gekoppeld aan BSN 174 559 434.
+nl|pii_nl_bsn|174559434|174559434 is het sofinummer dat mijn vader altijd gebruikte.
+nl|pii_nl_bsn|174559434|Vermeld bij betaling aan de Belastingdienst het burgerservicenummer (174559434) van de aanvrager.
+nl|pii_nl_bsn|174559434|Kunt u het bsn van uw kind controleren? Wij hebben 174559434 staan.
+nl|pii_nl_bsn|174559434|The tenant in Utrecht gave 174559434 as his citizen service number.
+nl|pii_nl_bsn|174.559.434|Naam partner onbekend, BSN partner 174.559.434, rest van het formulier volgt.
+ie|pii_ie_ppsn|1234567T|My PPS number is 1234567T.
+ie|pii_ie_ppsn|1234567FA|PPSN: 1234567FA
+ie|pii_ie_ppsn|1234567T|Hi, Revenue are asking for my PPS no, I think it's 1234567T, can you check the old payslip?
+ie|pii_ie_ppsn|1234567FA|Please confirm that 1234567FA is the Personal Public Service Number we should use for your claim.
+ie|pii_ie_ppsn|1234567t|pps 1234567t, sorry for the late reply
+ie|pii_ie_ppsn|1234567FA|1234567FA is printed on the Public Services Card she showed at the counter.
+ie|pii_ie_ppsn|1234567 T|Employee PPS Number (required): 1234567 T
+ie|pii_ie_ppsn|1234567FA|I've registered the child and the number that came in the post is 1234567FA.
+ie|pii_ie_ppsn|1234567T|Uimhir PSP: 1234567T
+ie|pii_ie_ppsn|1234567T|We cannot process the medical card application until the ppsn 1234567T is verified.
+fr|pii_fr_nir|1 51 02 46 102 043 25|Mon numéro de sécurité sociale est le 1 51 02 46 102 043 25.
+fr|pii_fr_nir|151024610204325|NIR : 151024610204325
+fr|pii_fr_nir|1 51 02 46 102 043 25|Bonjour, pour la mutuelle voici mon n° de sécu : 1 51 02 46 102 043 25.
+fr|pii_fr_nir|1 51 02 46 102 043 25|Le bulletin de paie mentionne le numéro d'immatriculation 1 51 02 46 102 043 25.
+fr|pii_fr_nir|151024610204325|tu peux me confirmer que ton numéro de secu c'est bien 151024610204325 ?
+fr|pii_fr_nir|1 51 02 46 102 043 25|Our French colleague's social security number is 1 51 02 46 102 043 25, please add it to the expat file.
+fr|pii_fr_spi|30 23 217 600 053|Numéro fiscal : 30 23 217 600 053
+fr|pii_fr_spi|3023217600053|Pour vous connecter à votre espace impôts, saisissez votre numéro fiscal 3023217600053.
+fr|pii_fr_spi|30 23 217 600 053|J'ai retrouvé mon SPI sur l'avis d'imposition : 30 23 217 600 053.
+fr|pii_fr_spi|3023217600053|3023217600053, c'est le numéro fiscal de référence du déclarant 1.
+es|pii_es_dni|00054237A|Mi DNI es 00054237A.
+es|pii_es_dni|00054237-A|D.N.I.: 00054237-A
+es|pii_es_dni|00054237a|te paso el dni para la reserva: 00054237a
+es|pii_es_dni|00054237A|El abajo firmante, con documento nacional de identidad número 00054237A, solicita la baja del servicio.
+es|pii_es_nie|X1234567L|NIE: X1234567L
+es|pii_es_nie|X-1234567-L|Ya me han dado el número de extranjero, es X-1234567-L.
+es|pii_es_nie|X1234567L|My NIE came through at last, it's X1234567L, so I can sign the lease in Valencia.
+es|pii_es_naf|28/12345678/40|Número de afiliación a la Seguridad Social: 28/12345678/40
+es|pii_es_naf|281234567840|Para darte de alta en la empresa necesito el 281234567840, que es tu número de la seguridad social según la vida laboral.
+es|pii_es_naf|28 12345678 40|The Spanish employee's social security affiliation number is 28 12345678 40.
+it|pii_it_cf|DMLPRY77D15H501F|Il mio codice fiscale è DMLPRY77D15H501F.
+it|pii_it_cf|DMLPRY77D15H501F|Codice Fiscale: DMLPRY77D15H501F
+it|pii_it_cf|dmlpry77d15h501f|ciao, ti mando il cod. fisc. per la fattura: dmlpry77d15h501f
+it|pii_it_cf|DMLPRY77D15H501F|C.F. DMLPRY77D15H501F
+it|pii_it_cf|DMLPRY77D15H501F|Il sottoscritto, codice fiscale DMLPRY77D15H501F, dichiara di essere residente a Roma.
+it|pii_it_cf|DMLPRY 77D15 H501F|Sulla tessera sanitaria leggo DMLPRY 77D15 H501F, è corretto?
+it|pii_it_cf|DMLPRY77D15H501F|DMLPRY77D15H501F risulta già associato a un'altra utenza nei nostri archivi.
+it|pii_it_cf|DMLPRY77D15H501F|Senza il CF del paziente (DMLPRY77D15H501F) la ricetta non è detraibile.
+it|pii_it_cf|DMLPRY77D15H501F|For the Italian client, the fiscal code to put on the invoice is DMLPRY77D15H501F.
+it|pii_it_cf|DMLPRY77D15H501F|Per i codici fiscali dei familiari indicare: coniuge DMLPRY77D15H501F.
+dk|pii_dk_cpr|010111-1113|Mit CPR-nummer er 010111-1113.
+dk|pii_dk_cpr|010111-1113|CPR-nr.: 010111-1113
+dk|pii_dk_cpr|0101111113|hej, lægen skal bruge dit cpr, er det 0101111113?
+dk|pii_dk_cpr|010111-1113|Oplys venligst personnummeret 010111-1113 ved henvendelse til kommunen.
+dk|pii_dk_cpr|010111-1113|010111-1113 står på mit gule sundhedskort.
+dk|pii_dk_cpr|010111-1113|Vi har registreret cpr-nummeret 010111-1113 på lønsedlen.
+dk|pii_dk_cpr|010111-1113|Barnets personnummer (010111-1113) skal fremgå af ansøgningen om daginstitution.
+dk|pii_dk_cpr|010111 1113|Jeg kan ikke logge på, selvom jeg taster 010111 1113 rigtigt.
+dk|pii_dk_cpr|010111-1113|Our new Danish intern has CPR number 010111-1113, please register him with SKAT.
+dk|pii_dk_cpr|010111-1113|Personnr. 010111-1113, adresse følger i næste mail.
+se|pii_se_personnummer|640823-3234|Mitt personnummer är 640823-3234.
+se|pii_se_personnummer|19640823-3234|Personnummer: 19640823-3234
+se|pii_se_personnummer|196408233234|Ange 196408233234 när du loggar in på Försäkringskassan.
+se|pii_se_personnummer|6408233234|hej! här är mitt pers.nr 6408233234 för bokningen
+se|pii_se_personnummer|640823-3234|Vi saknar uppgifter om kunden med personnr 640823-3234.
+se|pii_se_personnummer|19640823-3234|19640823-3234 är folkbokförd på en annan adress enligt Skatteverket.
+se|pii_se_personnummer|640823-3234|Kan du kolla personnumret, jag har skrivit 640823-3234 i avtalet?
+se|pii_se_personnummer|196408233234|Patientens personnummer (196408233234) måste stå på remissen.
+se|pii_se_personnummer|640823-3234|The Swedish tenant sent her personal identity number, 640823-3234, for the credit check.
+se|pii_se_personnummer|640823-3234|Pnr 640823-3234, medlemsavgiften är betald.
+no|pii_no_fnr|02013299997|Fødselsnummeret mitt er 02013299997.
+no|pii_no_fnr|020132 99997|Fødselsnummer: 020132 99997
+no|pii_no_fnr|02013299997|hei, kan du sende meg personnummeret? fant det, 02013299997
+no|pii_no_fnr|020132 99997|Oppgi fødselsnummer (11 siffer), for eksempel slik du har gjort: 020132 99997.
+no|pii_no_fnr|02013299997|NAV har registrert saken på 02013299997.
+no|pii_no_fnr|02013299997|02013299997 er fnr til pasienten, legg det inn i journalen.
+no|pii_no_fnr|020132-99997|Skattekortet er utstedt til 020132-99997.
+no|pii_no_fnr|02013299997|For the Norwegian bank account they need your national identity number, I have 02013299997, right?
+no|pii_no_fnr|02013299997|Our consultant from Oslo gave 02013299997 as her fødselsnummer for the contract.
+no|pii_no_fnr|02013299997|Mangler du BankID, ta med legitimasjon og f.nr. 02013299997 til filialen.

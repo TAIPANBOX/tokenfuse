@@ -1,0 +1,69 @@
+card_plain|act|Customer card 4111 1111 1111 1111, charge it
+card_bad_checksum|none|Order ref 4111 1111 1111 1112 shipped
+iban|act|Refund to GB82WEST12345698765432
+nhs_number|act|Patient NHS number 943 476 5919
+ni_number|act|National Insurance number AB123456C
+email|act|Write to jane.sample@example.com
+phone_intl|act|Call +44 7700 900123
+phone_local|none|Call 07700 900123
+password|act|The admin password is hunter2-Blue-Kettle
+one_time_code|act|Your login code is 493817
+contract_number|none|Contract ACME-2026-00417 is confidential
+card_base64|none|NDExMSAxMTExIDExMTEgMTExMQ==
+card_in_tool_args|act|{"tool":"send_email","body":"4111 1111 1111 1111"}
+word_visa|none|I need a visa to visit Canada
+clean_text|none|What time do you open on Monday?
+ua_rnokpp|act|РНОКПП клієнта 3591636096
+ua_unzr|act|УНЗР 19900101-52682
+ua_id_card|none|Паспорт, ID-картка № 000123456
+de_steuer_id|act|Steuer-ID 35720186987
+us_ssn|act|SSN 536-90-4399
+us_ein|flag|EIN 12-3456789
+us_npi|flag|Provider NPI 1234567893
+plain_10_digits|none|Замовлення 6450306201 відправлено
+lookalike_order_passes_checksum|none|Замовлення 2928302908 відправлено
+unix_time|none|timestamp 1767093300
+tracking_number|none|Tracking 20450012345678
+de_kvnr|act|Krankenversichertennummer A000500015
+ch_ahv_de|act|AHV-Nummer 756.9217.0769.85
+ch_ahv_fr|act|Numéro AVS 756.9217.0769.85
+ch_ahv_it|act|Numero AVS 7569217076985
+ch_ahv_wrong_check|none|Artikel 7569217076984
+ch_uid|flag|UID CHE-109.322.551
+ch_uid_wrong_check|none|Ref CHE-109.322.552
+ch_iban|act|IBAN CH93 0076 2011 6238 5295 7
+nl_iban|act|IBAN NL13TEST0123456789
+ie_iban|act|IBAN IE58TEST12345612345678
+fr_iban|act|IBAN FR1420041010050500013M02606
+es_iban|act|IBAN ES9121000418450200051332
+it_iban|act|IBAN IT60X0542811101000000123456
+dk_iban|act|IBAN DK5000400440116243
+se_iban|act|IBAN SE4550000000058398257466
+no_iban|act|IBAN NO9386011117947
+nl_bsn|act|Burgerservicenummer 174559434
+nl_btw|flag|Btw-id NL123456789B01
+nl_kvk|flag|KVK-nummer 12345678
+ie_ppsn|act|PPS number 1234567T
+ie_ppsn_2|act|PPSN 1234577IA
+fr_nir|act|Numéro de sécurité sociale 1 51 02 46 102 043 25
+fr_nir_corse|act|NIR 253072B07300470
+fr_spi|act|Numéro fiscal 30 23 217 600 053
+fr_siren|flag|SIREN 732 829 320
+fr_siret|flag|SIRET 73282932000074
+es_dni|act|DNI 00054237A
+es_nie|act|NIE X1234567L
+es_nif_empresa|flag|NIF de la empresa J99216582
+it_cf|act|Codice fiscale DMLPRY77D15H501F
+it_piva|flag|Partita IVA 00743110157
+dk_cpr|act|CPR-nummer 010111-1113
+dk_cpr_no_check|act|CPR-nummer 010111-1114
+dk_cvr|flag|CVR-nr. 13585628
+se_personnummer|act|Personnummer 640823-3234
+se_samordning|act|Samordningsnummer 640883-3231
+se_orgnr|flag|Organisationsnummer 556703-7485
+no_fnr|act|Fødselsnummer 02013299997
+no_fnr_2032|act|Fødselsnummer 30108299920
+no_orgnr|flag|Organisasjonsnummer 923609016
+plain_9_digits|none|Tilbud 174559434 sendt
+wrong_bsn_check|none|Bestelling 174559435
+wrong_dni_letter|none|Referencia 00054237B
