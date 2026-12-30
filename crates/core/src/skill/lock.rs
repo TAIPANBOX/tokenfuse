@@ -2,8 +2,8 @@
 //! of it with what is there now.
 
 use super::{
-    digest_of, names, ContentHash, EntryKind, Excluded, SkillDigest, SkillEntry, Uncovered,
-    EXCLUDED_AT_ROOT,
+    digest_of, names, ContentHash, EntryKind, Excluded, SkillDigest, SkillEntry, SkillError,
+    Uncovered, EXCLUDED_AT_ROOT, LIMITS,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -154,10 +154,20 @@ fn check(pin: &SkillPin) -> Result<(), String> {
     if pin.excluded.len() > 1 || !pin.excluded.iter().all(left_out) {
         return Err("only .git, once, a directory or a file, is ever left out".to_string());
     }
+    if pin.files.len() > LIMITS.entries {
+        return Err(format!("it lists more than {} entries", LIMITS.entries));
+    }
     let mut paths: BTreeSet<&str> = BTreeSet::new();
     let mut last: Option<&str> = None;
     for entry in &pin.files {
         let path = entry.path.as_str();
+        // No folder has such a path, and what follows costs the square of its names.
+        if path.len() > LIMITS.path_bytes || path.split('/').count() > LIMITS.depth {
+            let start: String = path.chars().take(80).collect();
+            return Err(format!(
+                "the path that starts {start:?} is longer or deeper than a folder has"
+            ));
+        }
         if !path.split('/').all(is_id) {
             return Err(format!("{path:?} is not a path inside the skill's folder"));
         }
@@ -168,7 +178,8 @@ fn check(pin: &SkillPin) -> Result<(), String> {
             return Err(format!("{path:?} is not a file and is marked executable"));
         }
         let git = path.split('/').next() == Some(EXCLUDED_AT_ROOT);
-        if git && (entry.kind != EntryKind::Link || !pin.excluded.is_empty()) {
+        let link = path == EXCLUDED_AT_ROOT && entry.kind == EntryKind::Link;
+        if git && (!link || !pin.excluded.is_empty()) {
             return Err(format!("{path:?} is left out of every digest"));
         }
         if entry.kind == EntryKind::Dir && entry.sha256 != ContentHash::of(b"") {
@@ -328,8 +339,10 @@ pub fn read_lock(path: &Path) -> Result<LockFile, LockError> {
 }
 
 /// Write a lock whole or not at all: into a new file beside it, to the disk, and
-/// then over the old one by name. A reader sees the old lock or the new one, and
-/// a write that fails leaves the old one as it was.
+/// then over the old one by name. A reader sees the old lock or the new one. An
+/// error before the rename leaves the old one as it was; after it only the sync of
+/// the directory is left, and an error there means that the new lock is in place and
+/// may not survive a loss of power.
 pub fn write_lock(path: &Path, lock: &SkillLock) -> Result<(), LockError> {
     let folder = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -380,25 +393,44 @@ fn new_file_beside(path: &Path, folder: &Path) -> io::Result<(File, PathBuf)> {
 #[derive(Debug, Clone, Default)]
 pub struct SkillSet {
     skills: BTreeMap<String, SkillDigest>,
+    unreadable: BTreeMap<String, (&'static str, String)>,
     duplicates: BTreeSet<String>,
     first_by_key: BTreeMap<String, String>,
 }
 
 impl SkillSet {
     pub fn add(&mut self, id: &str, skill: SkillDigest) -> Result<(), LockError> {
+        if self.is_first(id)? {
+            self.skills.insert(id.to_string(), skill);
+        }
+        Ok(())
+    }
+
+    /// A skill that is there and has no digest. It has to be said, or it would read
+    /// as one that is gone.
+    pub fn add_unreadable(&mut self, id: &str, why: &SkillError) -> Result<(), LockError> {
+        if self.is_first(id)? {
+            let why = (why.code(), why.path().to_string());
+            self.unreadable.insert(id.to_string(), why);
+        }
+        Ok(())
+    }
+
+    /// Whether this is the only folder with the id so far. If not, none keeps it.
+    fn is_first(&mut self, id: &str) -> Result<bool, LockError> {
         if !is_id(id) {
             return Err(LockError::BadId(id.to_string()));
         }
         let key = names::key(id).into_owned();
         if let Some(first) = self.first_by_key.get(&key) {
             self.skills.remove(first);
+            self.unreadable.remove(first);
             self.duplicates.insert(first.clone());
             self.duplicates.insert(id.to_string());
-        } else {
-            self.first_by_key.insert(key, id.to_string());
-            self.skills.insert(id.to_string(), skill);
+            return Ok(false);
         }
-        Ok(())
+        self.first_by_key.insert(key, id.to_string());
+        Ok(true)
     }
 
     /// The skills that have an id of their own.
@@ -445,6 +477,8 @@ pub enum SkillState {
     Unpinned,
     /// The lock has a pin and the skill is not there.
     Removed,
+    /// It is there and has no digest: the code and the path of the [`SkillError`].
+    Unreadable { code: &'static str, path: String },
     /// More than one folder has this id, so none of them is pinned.
     Duplicate,
     /// The lock was written in another form, and says nothing either way.
@@ -476,6 +510,10 @@ pub fn compare(lock: &LockFile, current: &SkillSet) -> BTreeMap<String, SkillSta
                 out.entry(id.clone()).or_insert(SkillState::Unpinned);
             }
         }
+    }
+    for (id, (code, path)) in &current.unreadable {
+        let path = path.clone();
+        out.insert(id.clone(), SkillState::Unreadable { code, path });
     }
     for id in &current.duplicates {
         out.insert(id.clone(), SkillState::Duplicate);

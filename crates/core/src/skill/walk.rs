@@ -212,7 +212,15 @@ impl Walk<'_> {
         if path.len() > self.limits.path_bytes {
             return Err(self.over("bytes in one path", self.limits.path_bytes as u64, &path));
         }
-        let Some(file) = sys::open_at(dir, raw).map_err(unreadable(&path))? else {
+        let opened = sys::open_at(dir, raw).map_err(|e| {
+            // Where the listing gives no types, only the open tells a socket.
+            if sys::has_no_content(&e) {
+                SkillError::SpecialFile { path: path.clone() }
+            } else {
+                unreadable(&path)(e)
+            }
+        })?;
+        let Some(file) = opened else {
             let target = sys::read_link_at(dir, raw).map_err(unreadable(&path))?;
             self.count(target.len() as u64, &path)?;
             self.entries.push(SkillEntry {

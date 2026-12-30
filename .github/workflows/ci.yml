@@ -295,6 +295,24 @@ jobs:
           must_break a_settlement_releases_what_was_reserved_and_charges_what_it_cost \
             's.reserved.saturating_sub(reserved)' 's.reserved.saturating_sub(actual)'
 
+  # The skill digest opens files through C functions declared by hand, with the
+  # constants and the `dirent` of each system (invariant 184). A wrong offset does
+  # not crash, it reads another name, so the macOS half has to run on macOS. Not in
+  # the aggregate below: a Mac runner can keep a queue waiting for hours.
+  skill-macos:
+    name: skill digest (macOS)
+    # Free only while the repository is public; a private one would meter.
+    if: github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: The skill tests
+        run: "cargo test -p tokenfuse-core --lib -- skill::"
+
   python-sdk:
     name: python sdk
     runs-on: ubuntu-24.04

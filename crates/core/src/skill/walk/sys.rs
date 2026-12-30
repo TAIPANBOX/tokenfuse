@@ -31,6 +31,8 @@ mod flags {
     #[cfg(target_arch = "aarch64")]
     pub const DIRECTORY: c_int = 0o40_000;
     pub const ELOOP: i32 = 40;
+    /// ENXIO: a socket, or a device with nothing behind it.
+    pub const NO_CONTENT: [i32; 1] = [6];
 }
 
 #[cfg(target_os = "macos")]
@@ -42,6 +44,8 @@ mod flags {
     pub const NOFOLLOW: c_int = 0x100;
     pub const DIRECTORY: c_int = 0x10_0000;
     pub const ELOOP: i32 = 62;
+    /// ENXIO as on Linux, and EOPNOTSUPP, which is what a socket is there.
+    pub const NO_CONTENT: [i32; 2] = [6, 102];
 }
 
 /// For opening the skill's own folder: anything else is an error at once, and a
@@ -117,6 +121,13 @@ pub fn open_at(dir: &File, name: &CStr) -> io::Result<Option<File>> {
             return Err(error);
         }
     }
+}
+
+/// Whether an open failed because the name is a socket or a device.
+pub fn has_no_content(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .is_some_and(|n| flags::NO_CONTENT.contains(&n))
 }
 
 /// The target of the symbolic link `name` in `dir`, whole.

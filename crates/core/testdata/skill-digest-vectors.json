@@ -14,7 +14,7 @@
   }
  },
  "how_to_read": {
-  "tree": "what to create, parents first as needed: content or target is UTF-8 text, content_hex and path_hex are bytes, mode is octal",
+  "tree": "what to create, parents first as needed: content or target is UTF-8 text, content_hex, target_hex and path_hex are bytes, mode is octal",
   "entries": "what the digest is taken over, in its order; frame_hex is the bytes one entry adds",
   "excluded": "what was left out and has to be reported",
   "uncovered": "what the skill can reach and the digest does not hold, in this order: left_out, then the links in path order, link_to_left_out for one that ends in the .git directly in the folder and link_out for one that ends outside the folder. Links are followed through each other by their text; a folder with any of these is not simply pinned",
@@ -1843,6 +1843,188 @@
    ],
    "preimage_bytes": 25,
    "digest": "aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c"
+  },
+  {
+   "name": "a_link_target_that_is_not_utf8",
+   "why": "The bytes of a target are hashed as they are. A target that is not text cannot be told to stay inside the folder.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "odd",
+     "type": "link",
+     "target_hex": "6469722fff"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "odd",
+     "type": "link",
+     "sha256": "5a7409ec4e26fa6ead08492cccd794fb9bbfcee79a3a37227113d480afb98de2",
+     "x": false,
+     "frame_hex": "6c03000000000000006f64642d5a7409ec4e26fa6ead08492cccd794fb9bbfcee79a3a37227113d480afb98de2"
+    }
+   ],
+   "excluded": [],
+   "uncovered": [
+    {
+     "what": "link_out",
+     "path": "odd"
+    }
+   ],
+   "preimage_bytes": 120,
+   "digest": "2498b2c447a0e3a50fd42b1e0db28d881dbcae31f7d223bf1051733cea02e4e7"
+  },
+  {
+   "name": "the_deepest_path",
+   "why": "64 names in one path, which is the limit.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/f",
+     "type": "file",
+     "mode": "0644",
+     "content": "x"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/f",
+     "type": "file",
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "x": false,
+     "frame_hex": "667f00000000000000642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f642f662d2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+    }
+   ],
+   "excluded": [],
+   "uncovered": [],
+   "preimage_bytes": 244,
+   "digest": "c703f00990bea9083c9df551560903d84b94d2bd731c2362a2145b1c6e8c7e7d"
+  },
+  {
+   "name": "the_longest_path",
+   "why": "1024 bytes in one path, which is the limit.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "type": "file",
+     "mode": "0644",
+     "content": "x"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "type": "file",
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "x": false,
+     "frame_hex": "6600040000000000006464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464642f6464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464642f6464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464642f6464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464642f6666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666662d2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+    }
+   ],
+   "excluded": [],
+   "uncovered": [],
+   "preimage_bytes": 1141,
+   "digest": "32588644c5c68e15459e24fb400c6cdd56c5455513c1adbf3d042e57342e1570"
+  },
+  {
+   "name": "names_another_writer_would_escape",
+   "why": "Names with characters that some JSON writers escape by habit. In a lock they stand as they are.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "a<b>&c",
+     "type": "file",
+     "mode": "0644",
+     "content": "1"
+    },
+    {
+     "path": "del\u007fete",
+     "type": "file",
+     "mode": "0644",
+     "content": "2"
+    },
+    {
+     "path": "line\u2028end",
+     "type": "file",
+     "mode": "0644",
+     "content": "3"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "a<b>&c",
+     "type": "file",
+     "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+     "x": false,
+     "frame_hex": "660600000000000000613c623e26632d6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+     "path": "del\u007fete",
+     "type": "file",
+     "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+     "x": false,
+     "frame_hex": "66070000000000000064656c7f6574652dd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+     "path": "line\u2028end",
+     "type": "file",
+     "sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+     "x": false,
+     "frame_hex": "660a000000000000006c696e65e280a8656e642d4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+    }
+   ],
+   "excluded": [],
+   "uncovered": [],
+   "preimage_bytes": 224,
+   "digest": "fe0d887e51561221ad96d744f43bbb894753731c46ad5990e603fe248e5fc2a3"
   }
  ],
  "refused": [
@@ -2127,8 +2309,9 @@
    "pdf-forms": "a_link",
    "caf\u00e9": "names_as_they_are",
    "empty": "nothing_at_all",
-   "cloned": "git_directory_left_out"
+   "cloned": "git_directory_left_out",
+   "names": "names_another_writer_would_escape"
   },
-  "text": "{\n  \"schema\": \"tokenfuse.skill-lock/v1\",\n  \"algorithm\": \"sha256\",\n  \"version\": 1,\n  \"skills\": {\n    \"caf\u00e9\": {\n      \"digest\": \"f94ca136e58497e0afca1b5d43bb1bd87b113933bf1a6d3a08699882ab5bfe03\",\n      \"excluded\": [],\n      \"files\": [\n        {\"path\": \" space \", \"type\": \"file\", \"sha256\": \"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a\", \"x\": false},\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"cafe\u0301s.md\", \"type\": \"file\", \"sha256\": \"e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683\", \"x\": false},\n        {\"path\": \"caf\u00e9.md\", \"type\": \"file\", \"sha256\": \"ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d\", \"x\": false},\n        {\"path\": \"line\\nbreak\", \"type\": \"file\", \"sha256\": \"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b\", \"x\": false},\n        {\"path\": \"quote\\\"and\\\\slash\", \"type\": \"file\", \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\", \"x\": false},\n        {\"path\": \"tab\\tand\\u0001\", \"type\": \"file\", \"sha256\": \"d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35\", \"x\": false},\n        {\"path\": \"\u0457\u0436\u0430.md\", \"type\": \"file\", \"sha256\": \"7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451\", \"x\": false},\n        {\"path\": \"\ud83d\udcc4\", \"type\": \"file\", \"sha256\": \"2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3\", \"x\": false}\n      ]\n    },\n    \"cloned\": {\n      \"digest\": \"426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee\",\n      \"excluded\": [{\"path\": \".git\", \"type\": \"dir\"}],\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"references/fields.md\", \"type\": \"file\", \"sha256\": \"7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1\", \"x\": false},\n        {\"path\": \"scripts/fill.sh\", \"type\": \"file\", \"sha256\": \"12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819\", \"x\": true}\n      ]\n    },\n    \"empty\": {\n      \"digest\": \"aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c\",\n      \"excluded\": [],\n      \"files\": []\n    },\n    \"pdf-forms\": {\n      \"digest\": \"fbb6976231da1a0ba49de751ee364dd4be9f1a32c3b096fc91833ecc89a626af\",\n      \"excluded\": [],\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"latest\", \"type\": \"link\", \"sha256\": \"006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823\", \"x\": false},\n        {\"path\": \"nowhere\", \"type\": \"link\", \"sha256\": \"37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277\", \"x\": false},\n        {\"path\": \"outside\", \"type\": \"link\", \"sha256\": \"a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6\", \"x\": false},\n        {\"path\": \"references/fields.md\", \"type\": \"file\", \"sha256\": \"7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1\", \"x\": false},\n        {\"path\": \"scripts/fill.sh\", \"type\": \"file\", \"sha256\": \"12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819\", \"x\": true}\n      ]\n    }\n  }\n}\n"
+  "text": "{\n  \"schema\": \"tokenfuse.skill-lock/v1\",\n  \"algorithm\": \"sha256\",\n  \"version\": 1,\n  \"skills\": {\n    \"caf\u00e9\": {\n      \"digest\": \"f94ca136e58497e0afca1b5d43bb1bd87b113933bf1a6d3a08699882ab5bfe03\",\n      \"excluded\": [],\n      \"files\": [\n        {\"path\": \" space \", \"type\": \"file\", \"sha256\": \"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a\", \"x\": false},\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"cafe\u0301s.md\", \"type\": \"file\", \"sha256\": \"e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683\", \"x\": false},\n        {\"path\": \"caf\u00e9.md\", \"type\": \"file\", \"sha256\": \"ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d\", \"x\": false},\n        {\"path\": \"line\\nbreak\", \"type\": \"file\", \"sha256\": \"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b\", \"x\": false},\n        {\"path\": \"quote\\\"and\\\\slash\", \"type\": \"file\", \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\", \"x\": false},\n        {\"path\": \"tab\\tand\\u0001\", \"type\": \"file\", \"sha256\": \"d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35\", \"x\": false},\n        {\"path\": \"\u0457\u0436\u0430.md\", \"type\": \"file\", \"sha256\": \"7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451\", \"x\": false},\n        {\"path\": \"\ud83d\udcc4\", \"type\": \"file\", \"sha256\": \"2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3\", \"x\": false}\n      ]\n    },\n    \"cloned\": {\n      \"digest\": \"426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee\",\n      \"excluded\": [{\"path\": \".git\", \"type\": \"dir\"}],\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"references/fields.md\", \"type\": \"file\", \"sha256\": \"7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1\", \"x\": false},\n        {\"path\": \"scripts/fill.sh\", \"type\": \"file\", \"sha256\": \"12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819\", \"x\": true}\n      ]\n    },\n    \"empty\": {\n      \"digest\": \"aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c\",\n      \"excluded\": [],\n      \"files\": []\n    },\n    \"names\": {\n      \"digest\": \"fe0d887e51561221ad96d744f43bbb894753731c46ad5990e603fe248e5fc2a3\",\n      \"excluded\": [],\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"a<b>&c\", \"type\": \"file\", \"sha256\": \"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b\", \"x\": false},\n        {\"path\": \"del\u007fete\", \"type\": \"file\", \"sha256\": \"d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35\", \"x\": false},\n        {\"path\": \"line\u2028end\", \"type\": \"file\", \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\", \"x\": false}\n      ]\n    },\n    \"pdf-forms\": {\n      \"digest\": \"fbb6976231da1a0ba49de751ee364dd4be9f1a32c3b096fc91833ecc89a626af\",\n      \"excluded\": [],\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"latest\", \"type\": \"link\", \"sha256\": \"006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823\", \"x\": false},\n        {\"path\": \"nowhere\", \"type\": \"link\", \"sha256\": \"37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277\", \"x\": false},\n        {\"path\": \"outside\", \"type\": \"link\", \"sha256\": \"a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6\", \"x\": false},\n        {\"path\": \"references/fields.md\", \"type\": \"file\", \"sha256\": \"7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1\", \"x\": false},\n        {\"path\": \"scripts/fill.sh\", \"type\": \"file\", \"sha256\": \"12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819\", \"x\": true}\n      ]\n    }\n  }\n}\n"
  }
 }

@@ -474,10 +474,37 @@ fn a_folder_of_links_that_takes_too_many_steps_counts_as_leading_out() {
             &format!("{}l{}", "x/../".repeat(800), i - 1),
         );
     }
-    // Each stays inside, and together they are more than the names one folder gets.
+    // Each stays inside, and together they put more names ahead than one folder gets.
     let all = reaches(&dir);
     assert!(all.contains(&"link_out l9".to_string()), "{all:?}");
     assert!(!all.contains(&"link_out l1".to_string()), "{all:?}");
+}
+
+#[test]
+fn links_of_many_names_are_counted_by_their_names() {
+    // One link after another to a target of 480 names that starts at the first
+    // again: forty times 480 for each, and few of the names are ever walked.
+    let dir = Dir::new();
+    let target = format!("m{}", "/x".repeat(479));
+    dir.link("m", &target);
+    for i in 0..100 {
+        dir.link(&format!("n{i:02}"), &target);
+    }
+    let skill = dir.read().unwrap();
+    let mut tree = reach::Tree::new(&skill);
+    for path in skill.link_targets.keys() {
+        tree.follow(path);
+    }
+    assert!(tree.steps > reach::MAX_STEPS, "{}", tree.steps);
+    assert!(tree.steps < reach::MAX_STEPS + 40 * 480, "{}", tree.steps);
+}
+
+#[test]
+fn a_link_whose_target_is_not_text_counts_as_leading_out() {
+    let dir = skill();
+    symlink(OsStr::from_bytes(b"scripts/\xff"), dir.0.join("odd")).unwrap();
+    dir.link("on", "odd");
+    assert_eq!(reaches(&dir), ["link_out odd", "link_out on"]);
 }
 
 #[test]
@@ -580,14 +607,6 @@ fn a_lock_leaves_out_nothing_but_git() {
 #[test]
 fn an_entry_that_cannot_be_read_is_an_error_and_never_left_out() {
     let dir = skill();
-    // Gone after it was listed: this holds for root too, who may read anything.
-    let gone = dir.read_while(|step| {
-        if matches!(step, Step::Listed("references")) {
-            fs::remove_file(dir.0.join("references/fields.md")).unwrap();
-        }
-    });
-    assert_eq!(code(gone), "unreadable");
-
     let file = dir.0.join("scripts/fill.sh");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&file).is_err() {
@@ -601,6 +620,15 @@ fn an_entry_that_cannot_be_read_is_an_error_and_never_left_out() {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(refused, "unreadable");
     }
+
+    // Gone after it was listed: this holds for root too, who may read anything.
+    let gone = dir.read_while(|step| {
+        if matches!(step, Step::Listed("references")) {
+            fs::remove_file(dir.0.join("references/fields.md")).unwrap();
+        }
+    });
+    assert_eq!(code(gone), "unreadable");
+
     assert_eq!(
         code(digest_folder(&dir.0.join("no-such-folder"))),
         "unreadable"
@@ -631,6 +659,16 @@ fn a_pipe_a_socket_and_a_device_have_no_digest() {
             fs::remove_file(&file).unwrap();
             let made = std::process::Command::new("mkfifo").arg(&file).status();
             assert!(made.unwrap().success());
+        }
+    });
+    assert_eq!(code(swapped), "special_file");
+    let dir = skill();
+    let mut sockets = Vec::new();
+    let swapped = dir.read_while(|step| {
+        if matches!(step, Step::Listed("")) {
+            let file = dir.0.join("SKILL.md");
+            fs::remove_file(&file).unwrap();
+            sockets.push(std::os::unix::net::UnixListener::bind(&file).unwrap());
         }
     });
     assert_eq!(code(swapped), "special_file");
@@ -927,7 +965,13 @@ fn build(tree: &Value) -> Dir {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         match item["type"].as_str().unwrap() {
             "dir" => fs::create_dir_all(&path).unwrap(),
-            "link" => symlink(item["target"].as_str().unwrap(), &path).unwrap(),
+            "link" => {
+                let target = match item["target_hex"].as_str() {
+                    Some(hex) => unhex(hex),
+                    None => item["target"].as_str().unwrap().as_bytes().to_vec(),
+                };
+                symlink(OsStr::from_bytes(&target), &path).unwrap();
+            }
             "fifo" => {
                 let made = std::process::Command::new("mkfifo").arg(&path).status();
                 assert!(made.unwrap().success());
@@ -960,9 +1004,13 @@ fn every_published_vector_is_reproduced_from_a_real_folder() {
     let file = vectors();
     assert_eq!(file["form"]["domain"], json!(DIGEST_DOMAIN));
     let vectors = file["vectors"].as_array().unwrap();
-    assert_eq!(vectors.len(), 25);
+    assert_eq!(vectors.len(), 29);
     for vector in vectors {
         let name = &vector["name"];
+        // macOS takes no path of 1024 bytes, and the test builds a tree by its paths.
+        if cfg!(target_os = "macos") && name == "the_longest_path" {
+            continue;
+        }
         let skill = build(&vector["tree"]).read().unwrap();
         let entries: Vec<Value> = skill
             .entries
@@ -1088,6 +1136,34 @@ fn every_skill_that_is_there_or_pinned_has_a_state() {
         states["edited"],
         SkillState::Changed(vec![PathChange::Changed("SKILL.md".into())])
     );
+}
+
+#[test]
+fn a_skill_that_has_no_digest_is_not_one_that_is_gone() {
+    let (a, broken) = (skill(), skill());
+    let _socket = std::os::unix::net::UnixListener::bind(broken.0.join("s")).unwrap();
+    let why = broken.read().map(|s| s.entries.len()).unwrap_err();
+    let unreadable = SkillState::Unreadable {
+        code: "special_file",
+        path: "s".to_string(),
+    };
+    let lock = lock_of(&[("pdf", &a)]);
+    let mut now = SkillSet::default();
+    now.add_unreadable("pdf", &why).unwrap();
+    now.add_unreadable("new", &why).unwrap();
+    let states = compare(&lock, &now);
+    assert_eq!(states["pdf"], unreadable);
+    assert_eq!(states["new"], unreadable);
+    let other = LockFile::NotComparable("version 2".to_string());
+    assert_eq!(compare(&other, &now)["pdf"], unreadable);
+    assert!(SkillLock::pin(&now).skills().is_empty());
+    // It counts as a folder with the id, whichever comes first.
+    now.add("pdf", a.read().unwrap()).unwrap();
+    assert_eq!(compare(&lock, &now)["pdf"], SkillState::Duplicate);
+    let mut now = set(&[("pdf", &a)]);
+    now.add_unreadable("PDF", &why).unwrap();
+    assert_eq!(compare(&lock, &now)["pdf"], SkillState::Duplicate);
+    assert_eq!(compare(&lock, &now)["PDF"], SkillState::Duplicate);
 }
 
 #[test]
@@ -1294,6 +1370,18 @@ fn a_lock_that_does_not_add_up_is_an_error() {
         (vec![file(".git")], "is left out of every digest"),
         (vec![file(".git/x")], "is left out of every digest"),
         (
+            vec![item(".git/x", EntryKind::Link, some, false)],
+            "is left out of every digest",
+        ),
+        (
+            vec![file(&"p".repeat(1025))],
+            "longer or deeper than a folder has",
+        ),
+        (
+            vec![file(&format!("{}f", "d/".repeat(64)))],
+            "longer or deeper than a folder has",
+        ),
+        (
             vec![file("a"), file("a-b"), file("a/b")],
             "\"a/b\" is below \"a\"",
         ),
@@ -1314,6 +1402,9 @@ fn a_lock_that_does_not_add_up_is_an_error() {
         let added = SkillSet::default().add(id, skill().read().unwrap());
         assert!(matches!(added, Err(LockError::BadId(_))), "{id:?}");
     }
+    // The longest and the deepest path a folder may have.
+    let most = format!("{}{}", "d/".repeat(63), "p".repeat(1024 - 126));
+    assert_eq!(parsed(&lock("pdf", vec![file(&most)])), "a lock of 1");
     // One line of one file changed by hand, or one digest: neither stands alone.
     let text = text_of(&lock_of(&[("pdf", &skill())]));
     let was = ContentHash::of(b"Fields.\n").to_string();

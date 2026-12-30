@@ -22,7 +22,16 @@ use std::path::Path;
 mod lock;
 mod names;
 mod reach;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )
+))]
 mod tests;
 #[cfg(any(
     target_os = "macos",
@@ -283,6 +292,19 @@ impl SkillError {
             SkillError::NotUtf8 { .. } | SkillError::SameName { .. } => "ambiguous_path",
             SkillError::ChangedWhileRead { .. } => "changed_while_read",
             SkillError::TooLarge { .. } => "too_large",
+        }
+    }
+
+    /// The path the refusal is about, `.` for the folder itself.
+    pub fn path(&self) -> &str {
+        match self {
+            SkillError::UnsupportedPlatform(_) => ".",
+            SkillError::NotUtf8 { escaped } => escaped,
+            SkillError::SameName { second, .. } => second,
+            SkillError::Unreadable { path, .. }
+            | SkillError::SpecialFile { path }
+            | SkillError::ChangedWhileRead { path }
+            | SkillError::TooLarge { path, .. } => path,
         }
     }
 }

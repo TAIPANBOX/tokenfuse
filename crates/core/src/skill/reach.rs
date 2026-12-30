@@ -6,8 +6,7 @@
 //! these there are bytes nobody did. So they are said beside the digest, and a
 //! skill that has one is never simply pinned.
 
-use super::{names, EntryKind, Excluded, SkillDigest, EXCLUDED_AT_ROOT};
-use std::borrow::Cow;
+use super::{names, EntryKind, Excluded, SkillDigest, EXCLUDED_AT_ROOT, LIMITS};
 use std::collections::HashMap;
 
 /// A place in a skill folder whose content no digest of the folder covers.
@@ -34,12 +33,12 @@ impl Uncovered {
 
 /// How many links one name is followed through. Linux gives up at the same number.
 const MAX_LINKS: usize = 40;
-/// How many names are looked up for one folder. Real skills stay far below it, and
-/// past it a link counts as leading out: a folder of links that multiply each other
-/// must not keep the reader busy for hours.
-const MAX_STEPS: usize = 1_000_000;
+/// How many names are put ahead of the walks of one folder, all links together. Real
+/// skills stay far below it, and past it a link counts as leading out: a folder of
+/// links that multiply each other must not keep the reader busy for hours.
+pub(super) const MAX_STEPS: usize = 1_000_000;
 
-enum Reach {
+pub(super) enum Reach {
     Inside,
     LeftOut,
     Out,
@@ -48,12 +47,13 @@ enum Reach {
 /// The folder as a system without case or normalisation sees it. No directory has
 /// two names that are the same to it, or there would be no digest, so looking a
 /// path up this way finds at most one entry, and never fewer than any system does.
-struct Tree<'a> {
-    links: HashMap<String, Cow<'a, str>>,
+pub(super) struct Tree<'a> {
+    /// The target of each link, or nothing for one that is not UTF-8.
+    links: HashMap<String, Option<&'a str>>,
     /// An entry at `.git` or below it, under another spelling: that one is in the
     /// digest like everything else.
     git_is_an_entry: bool,
-    steps: usize,
+    pub(super) steps: usize,
 }
 
 fn key_of(path: &str) -> String {
@@ -69,21 +69,11 @@ pub fn uncovered(skill: &SkillDigest) -> Vec<Uncovered> {
         .cloned()
         .map(Uncovered::LeftOut)
         .collect();
-    let mut tree = Tree {
-        links: skill
-            .link_targets
-            .iter()
-            .map(|(path, target)| (key_of(path), String::from_utf8_lossy(target)))
-            .collect(),
-        git_is_an_entry: skill.entries.iter().any(|e| {
-            let first = e.path.split('/').next().unwrap_or_default();
-            e.kind != EntryKind::Link && names::key(first) == EXCLUDED_AT_ROOT
-        }),
-        steps: 0,
-    };
+    let mut tree = Tree::new(skill);
     for path in skill.link_targets.keys() {
+        let reach = tree.follow(path);
         let path = path.clone();
-        match tree.follow(&path) {
+        match reach {
             Reach::Inside => {}
             Reach::LeftOut => out.push(Uncovered::LinkToLeftOut { path }),
             Reach::Out => out.push(Uncovered::LinkOut { path }),
@@ -92,22 +82,37 @@ pub fn uncovered(skill: &SkillDigest) -> Vec<Uncovered> {
     out
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+    pub(super) fn new(skill: &'a SkillDigest) -> Self {
+        Tree {
+            links: skill
+                .link_targets
+                .iter()
+                .map(|(path, target)| (key_of(path), std::str::from_utf8(target).ok()))
+                .collect(),
+            git_is_an_entry: skill.entries.iter().any(|e| {
+                let first = e.path.split('/').next().unwrap_or_default();
+                e.kind != EntryKind::Link && names::key(first) == EXCLUDED_AT_ROOT
+            }),
+            steps: 0,
+        }
+    }
+
     /// Where the link at `path` ends, by its own target and those of the links on
     /// the way. A name that is not there is taken for a plain directory: it could be
     /// one tomorrow, and the digest of the link would be the same.
-    fn follow(&mut self, path: &str) -> Reach {
+    pub(super) fn follow(&mut self, path: &'a str) -> Reach {
         // The names still to walk, the next one last.
-        let mut ahead: Vec<String> = path.rsplit('/').map(str::to_string).collect();
+        let mut ahead: Vec<&'a str> = Vec::new();
+        self.put_ahead(&mut ahead, path);
         // Where the walk stands, as names that have been looked up.
         let mut here: Vec<String> = Vec::new();
         let mut seen = 0;
         while let Some(name) = ahead.pop() {
-            self.steps += 1;
             if self.steps > MAX_STEPS {
                 return Reach::Out;
             }
-            match name.as_str() {
+            match name {
                 "" | "." => continue,
                 ".." => {
                     if here.pop().is_none() {
@@ -115,19 +120,36 @@ impl Tree<'_> {
                     }
                     continue;
                 }
-                _ => here.push(names::key(&name).into_owned()),
+                _ => here.push(names::key(name).into_owned()),
             }
-            if let Some(target) = self.links.get(&here.join("/")) {
+            // No entry is deeper than a folder may be, so there is nothing to look up.
+            let link = match here.len() {
+                n if n > LIMITS.depth => None,
+                _ => self.links.get(&here.join("/")).copied(),
+            };
+            if let Some(target) = link {
                 seen += 1;
+                // A target that is not text cannot be told to stay inside.
+                let Some(target) = target else {
+                    return Reach::Out;
+                };
                 if target.starts_with('/') || seen > MAX_LINKS {
                     return Reach::Out;
                 }
                 here.pop();
-                ahead.extend(target.rsplit('/').map(str::to_string));
+                self.put_ahead(&mut ahead, target);
             } else if here.len() == 1 && here[0] == EXCLUDED_AT_ROOT && !self.git_is_an_entry {
                 return Reach::LeftOut;
             }
         }
         Reach::Inside
+    }
+
+    /// The names are what the walk costs, so they are counted where they are put
+    /// down: a target of two thousand names is not one step.
+    fn put_ahead(&mut self, ahead: &mut Vec<&'a str>, path: &'a str) {
+        let before = ahead.len();
+        ahead.extend(path.rsplit('/'));
+        self.steps += ahead.len() - before;
     }
 }

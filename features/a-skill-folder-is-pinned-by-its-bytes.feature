@@ -63,9 +63,9 @@ Feature: A skill folder is pinned by its bytes
 
   # @test:a_file_that_changes_while_it_is_read_has_no_digest
   # @test:a_file_added_after_the_listing_is_not_missed_in_silence
-  Scenario: A folder that changes while it is read has no digest
+  Scenario: A file or a directory that changes while it is being read has no digest
     Given a skill somebody is writing to
-    When a file changes, or another appears, while the digest is taken
+    When a file changes while its bytes are read, or a name appears in a directory that is being read
     Then there is an error that says so, even if the file's time was put back
 
   # @test:a_lock_of_another_form_is_not_comparable_and_never_a_change
@@ -82,6 +82,12 @@ Feature: A skill folder is pinned by its bytes
     Given a lock that was cut short, or edited so that its files do not make its digest
     When it is read
     Then it is refused with the reason, and no skill counts as pinned or as new
+
+  # @test:a_skill_that_has_no_digest_is_not_one_that_is_gone
+  Scenario: A skill that cannot be read is not reported as gone
+    Given a pinned skill with a socket in its folder
+    When it is compared with the lock
+    Then it is unreadable, with the reason and the path
 
   # @test:two_folders_with_one_id_are_both_without_a_pin
   Scenario: Two folders with one id are both without a pin

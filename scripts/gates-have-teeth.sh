@@ -5290,9 +5290,9 @@ run_case "skill pin: a pipe put in the place of a file is read" fail \
 	"$(py 'edit("crates/core/src/skill/walk.rs", "if !kind.is_file() {", "if false && !kind.is_file() {")')" \
 	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
 
-run_case "skill pin: a socket is opened instead of refused" fail \
+run_case "skill pin: a socket that only the open tells is unreadable" fail \
 	"$skill_pin" \
-	"$(py 'edit("crates/core/src/skill/walk.rs", "            if special {", "            if false && special {")')" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if sys::has_no_content(&e) {", "if false && sys::has_no_content(&e) {")')" \
 	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
 
 run_case "skill pin: a directory that changed while it was read passes" fail \
@@ -5320,7 +5320,7 @@ run_case "skill pin: a path of the longest length is refused" fail \
 	"$(py 'edit("crates/core/src/skill/walk.rs", "path.len() > self.limits.path_bytes", "path.len() >= self.limits.path_bytes")')" \
 	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
 
-run_case "skill pin: what a growing file adds is not counted" fail \
+run_case "skill pin: a growing file is refused by another name" fail \
 	"$skill_pin" \
 	"$(py 'edit("crates/core/src/skill/walk.rs", "                    self.count(n as u64, path)?;\n", "")')" \
 	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
@@ -5407,7 +5407,7 @@ run_case "skill pin: a link into what is left out counts as inside" fail \
 
 run_case "skill pin: a link into .git in other letters counts as inside" fail \
 	"$skill_pin" \
-	"$(py 'edit("crates/core/src/skill/reach.rs", "here.push(names::key(&name).into_owned())", "here.push(name.clone())")')" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "here.push(names::key(name).into_owned())", "here.push(name.to_string())")')" \
 	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
 
 run_case "skill pin: a link that leads on through another is not followed" fail \
@@ -5434,6 +5434,71 @@ run_case "skill pin: one digest of the vector file is another one" fail \
 	"$skill_pin" \
 	"$(py 'edit("crates/core/testdata/skill-digest-vectors.json", "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee", "026fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee")')" \
 	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: a path in a lock has no longest length" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if path.len() > LIMITS.path_bytes || path.split(\x27/\x27).count() > LIMITS.depth {", "if false && (path.len() > LIMITS.path_bytes || path.split(\x27/\x27).count() > LIMITS.depth) {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: a record of the lock may have another shape" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if given != meant {", "if false && given != meant {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: a field of a pin nobody knows is passed over" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "#[serde(deny_unknown_fields)]\npub struct SkillPin {", "pub struct SkillPin {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: an entry below a file is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", ".find(|a| paths.contains(a))", ".find(|a| false && paths.contains(a))")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: entries out of order are taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if last.is_some_and(", "if false && last.is_some_and(")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: an entry below .git is taken as a link" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "path == EXCLUDED_AT_ROOT && entry.kind == EntryKind::Link", "entry.kind == EntryKind::Link")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: an absolute target counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "seen > MAX_LINKS")')" \
+	"thread 'skill::tests::a_link_out_of_the_folder_is_not_covered_and_one_inside_is'"
+
+run_case "skill pin: a circle of links has no end" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "target.starts_with(\x27/\x27) || seen > 1000 * MAX_LINKS")')" \
+	"thread 'skill::tests::links_that_multiply_each_other_do_not_hold_the_reader'"
+
+run_case "skill pin: a .GIT in the digest counts as left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "&& !self.git_is_an_entry", "&& (true || self.git_is_an_entry)")')" \
+	"thread 'skill::tests::a_git_link_is_followed_like_any_other_and_another_spelling_is_an_entry'"
+
+run_case "skill pin: the names of a target are one step" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "self.steps += ahead.len() - before;", "self.steps += (ahead.len() - before).min(1);")')" \
+	"thread 'skill::tests::links_of_many_names_are_counted_by_their_names'"
+
+run_case "skill pin: a skill with no digest reads as gone" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "out.insert(id.clone(), SkillState::Unreadable { code, path });", "out.entry(id.clone()).or_insert(SkillState::Unreadable { code, path });")')" \
+	"thread 'skill::tests::a_skill_that_has_no_digest_is_not_one_that_is_gone'"
+
+run_case "skill pin: a folder has no most names" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if listed.len() > left {", "if false && listed.len() > left {")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a name that is not UTF-8 is read as another" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "let Ok(name) = raw.to_str() else {", "let text = raw.to_string_lossy();\n            let Ok(name) = Ok::<&str, ()>(&text) else {")')" \
+	"thread 'skill::tests::every_published_refusal_is_refused_by_its_name'"
 
 # --- invariant 182: what a run cost, by component ----------------------------
 #
