@@ -500,6 +500,7 @@ pub fn mcp_upstream_limits_from(
         default.calls as u64,
         "calls",
     )?;
+    let clients = tokenfuse_inbound::Limits::from(&get)?;
     if total < silence {
         return Err(format!(
             "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS ({total}) is less than \
@@ -515,6 +516,7 @@ pub fn mcp_upstream_limits_from(
         calls: usize::try_from(calls)
             .unwrap_or(usize::MAX)
             .min(tokio::sync::Semaphore::MAX_PERMITS),
+        client_takes: clients.body,
         ..default
     })
 }
@@ -1605,6 +1607,7 @@ mod tests {
         assert_eq!(default.upstream_total, Duration::from_secs(14_400));
         assert_eq!(default.upstream_body, 67_108_864);
         assert_eq!(default.calls, 128);
+        assert_eq!(default.client_takes, Duration::from_secs(300));
         assert_eq!(read(&[]), Ok(default));
         assert_eq!(
             read(&[(SILENCE, ""), (TOTAL, "  "), (BODY, "")]),
@@ -1615,13 +1618,15 @@ mod tests {
                 (SILENCE, " 45 "),
                 (TOTAL, "45"),
                 (BODY, "1024"),
-                (CALLS, "3")
+                (CALLS, "3"),
+                (tokenfuse_inbound::BODY_VAR, "9")
             ]),
             Ok(Limits {
                 upstream_silence: Duration::from_secs(45),
                 upstream_total: Duration::from_secs(45),
                 upstream_body: 1024,
                 calls: 3,
+                client_takes: Duration::from_secs(9),
                 ..default
             })
         );

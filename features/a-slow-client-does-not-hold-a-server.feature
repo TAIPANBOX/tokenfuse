@@ -30,6 +30,15 @@ Feature: A slow client or a flood of calls does not hold a server
     When the time the operator allows has passed
     Then the server ends the connection and lets the answer go
 
+  # @test:an_http2_stream_whose_client_takes_nothing_gives_its_answer_up
+  # @test:an_http2_client_that_takes_no_answer_gives_its_place_back
+  Scenario: A client keeps its connection alive and takes no answer
+    Given a client that sends several calls over one HTTP/2 connection
+    And takes nothing of an answer that is ready
+    When the time the operator allows has passed
+    Then the broker lets that answer go and works on another call
+    And the connection stays open
+
   # @test:a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it
   # @test:a_place_is_kept_until_the_client_has_taken_the_answer
   Scenario: More calls at once than the broker may hold

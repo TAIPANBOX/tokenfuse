@@ -275,6 +275,9 @@ pub struct Limits {
     /// The most calls [`app`] works on at once (invariant 190). A call counts until its
     /// answer has gone out. stdio works on one at a time whatever this says.
     pub calls: usize,
+    /// How long [`app`] keeps an answer, and the place of its call, for a client that takes
+    /// nothing of it. The limit every server has (invariant 189), here for an HTTP/2 stream.
+    pub client_takes: Duration,
 }
 
 impl Default for Limits {
@@ -285,6 +288,7 @@ impl Default for Limits {
             upstream_body: DEFAULT_UPSTREAM_BODY,
             gateway_answer: DEFAULT_GATEWAY_ANSWER,
             calls: DEFAULT_CALLS,
+            client_takes: tokenfuse_inbound::DEFAULT_BODY,
         }
     }
 }
@@ -1848,10 +1852,10 @@ async fn finish(st: &BrokerState, slots: &Slots, req: Value, ctx: CallContext) -
             status: notification.then_some(axum::http::StatusCode::SERVICE_UNAVAILABLE),
             upstream_session: None,
         };
-        return http_answer(out, &ctx.principal, ());
+        return http_answer(out, &ctx.principal, (), st.limits.client_takes);
     };
     let out = process_call(st, req, &ctx).await;
-    http_answer(out, &ctx.principal, slot)
+    http_answer(out, &ctx.principal, slot, st.limits.client_takes)
 }
 
 /// The HTTP shape of an [`Outcome`] (invariant 77): an accepted notification
@@ -1859,8 +1863,13 @@ async fn finish(st: &BrokerState, slots: &Slots, req: Value, ctx: CallContext) -
 /// has no id to put an error under; a request is its JSON-RPC answer, `200`
 /// unless the outcome named a status. A session the upstream named goes back
 /// bound to that upstream and to `principal`. `slot` is kept until the client has taken the
-/// answer, because until then this process holds it.
-fn http_answer<S: Send + Unpin + 'static>(out: Outcome, principal: &str, slot: S) -> Response {
+/// answer, because until then this process holds it; both go when it takes nothing for `idle`.
+fn http_answer<S: Send + 'static>(
+    out: Outcome,
+    principal: &str,
+    slot: S,
+    idle: Duration,
+) -> Response {
     let mut resp = if out.notification && out.reply.is_null() {
         axum::http::StatusCode::ACCEPTED.into_response()
     } else {
@@ -1869,7 +1878,7 @@ fn http_answer<S: Send + Unpin + 'static>(out: Outcome, principal: &str, slot: S
             None if out.notification => axum::http::StatusCode::BAD_REQUEST,
             None => axum::http::StatusCode::OK,
         };
-        let body = tokenfuse_inbound::held(out.reply.to_string().into(), slot);
+        let body = tokenfuse_inbound::held(out.reply.to_string().into(), slot, idle);
         let json = [(axum::http::header::CONTENT_TYPE, "application/json")];
         (status, json, body).into_response()
     };
@@ -2806,17 +2815,8 @@ async fn process_into(
         }
     }
     // What a client brings back from a held call's question (invariant 191) is taken out
-    // before anything reads or forwards the message. It opens nothing; a "no" ends it.
+    // before anything reads or forwards the message.
     let brought = crate::heldinput::take_ours(&mut req);
-    if brought.refused && method == "tools/call" {
-        tracing::warn!("mcp broker: the client's user did not approve a held tool call");
-        return rpc_error(
-            &id,
-            -32004,
-            "blocked: this call needs an approval, and the user it was asked of declined or \
-             cancelled; nothing was sent",
-        );
-    }
     // The tool this call names, read once here so both the Wardryx gate
     // below and secret-scope resolution at the injection step (which runs
     // whether or not Wardryx is configured) see the same value. Empty when
@@ -2828,6 +2828,21 @@ async fn process_into(
         .and_then(|n| n.as_str())
         .unwrap_or("")
         .to_string();
+    // It opens nothing; a "no" ends this request, with the gate off too, because the client
+    // said that its user does not want the call.
+    if brought.refused && method == "tools/call" {
+        tracing::warn!(
+            agent = record_agent_id.unwrap_or_default(),
+            tool = %tool,
+            "mcp broker: the client's user did not approve a held tool call"
+        );
+        return rpc_error(
+            &id,
+            -32004,
+            "blocked: this call needs an approval, and the user it was asked of declined or \
+             cancelled; nothing was sent",
+        );
+    }
 
     // Which real MCP server this request forwards to. Resolved up front so an
     // unknown named upstream is refused before any secret is injected.
@@ -3108,10 +3123,13 @@ async fn process_into(
                                 // Only when repeating the call as it was opens it: with no
                                 // token, which would keep the grant from the repeat, and
                                 // with nothing of the upstream's own rounds, which this
-                                // answer has no place to give back.
+                                // answer has no place to give back. And once per call: a
+                                // client that agreed to open the page is told to wait, or
+                                // one that agrees by itself would come back without a pause.
                                 let repeat_opens = outcome.retry_same_call
                                     && ctx.approval_token.is_none()
                                     && !brought.of_others
+                                    && !brought.asked
                                     && !out.notification;
                                 if let Some(question) = outcome
                                     .approval_id
@@ -3433,6 +3451,14 @@ async fn process_into(
                 &format!("{msg}; the call has run and its answer is withheld"),
             );
         }
+    }
+
+    // The names of a held call's question are the broker's own (invariant 191).
+    if crate::heldinput::uses_ours(&out) {
+        let what = "the upstream's answer uses a name that is reserved for the broker";
+        let lost = Lost::Broken(what.to_string());
+        log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+        return lost_answer(&id, &method, &lost);
     }
 
     // 2. Poisoning + rug-pull checks on tool listings.

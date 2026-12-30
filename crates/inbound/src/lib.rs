@@ -2,14 +2,15 @@
 //!
 //! `axum::serve` waits for ever: for the first byte of a connection, for the end of a
 //! request's head, for the next piece of its body, and for a client to take the answer.
-//! [`serve`] is the same loop with a limit on each. None of them measures how long an
+//! [`serve`] is the same loop with a limit on each. Over HTTP/2 an idle connection and an
+//! unfinished head are kept for as long as the peer answers a PING (invariant 189). None of them measures how long an
 //! ANSWER takes, so a model's stream that is still being read is never cut.
 
 use std::future::Future;
 use std::io;
 use std::pin::{pin, Pin};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
@@ -341,40 +342,89 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Watched<T> {
 const PIECE: usize = 64 * 1024;
 
 /// `bytes` as a body that keeps `guard` until the client has taken all but the last of it,
-/// or is gone. For a guard that counts what the process holds in memory.
-pub fn held<G: Send + Unpin + 'static>(bytes: Bytes, guard: G) -> Body {
-    Body::new(Held {
-        rest: bytes,
-        _guard: guard,
-    })
+/// or is gone, or has taken no further piece from one look to the next, `idle` apart. For a
+/// guard that counts what the process holds in memory.
+///
+/// The last of the three is for HTTP/2, where a client that opens no window for one stream
+/// keeps the connection alive: nothing waits to be written, so [`Watched`] sees no stall.
+pub fn held<G: Send + 'static>(bytes: Bytes, guard: G, idle: Duration) -> Body {
+    let kept = Arc::new(Mutex::new(Kept::Waiting(bytes, guard)));
+    let taken = Arc::new(AtomicU64::new(0));
+    let (weak, seen) = (Arc::downgrade(&kept), Arc::clone(&taken));
+    let watch = tokio::spawn(async move {
+        let mut last = 0;
+        loop {
+            tokio::time::sleep(idle).await;
+            let Some(kept) = weak.upgrade() else { return };
+            let now = seen.load(Ordering::Relaxed);
+            if now == last {
+                *kept.lock().unwrap() = Kept::GivenUp;
+                return;
+            }
+            last = now;
+        }
+    });
+    Body::new(Held { kept, taken, watch })
+}
+
+/// What a [`held`] answer still has.
+enum Kept<G> {
+    Waiting(Bytes, G),
+    Taken,
+    GivenUp,
 }
 
 struct Held<G> {
-    rest: Bytes,
-    _guard: G,
+    kept: Arc<Mutex<Kept<G>>>,
+    /// How many pieces the connection has asked for.
+    taken: Arc<AtomicU64>,
+    watch: tokio::task::JoinHandle<()>,
 }
 
-impl<G: Send + Unpin + 'static> HttpBody for Held<G> {
+impl<G> Drop for Held<G> {
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
+impl<G: Send + 'static> HttpBody for Held<G> {
     type Data = Bytes;
-    type Error = std::convert::Infallible;
+    type Error = io::Error;
 
     fn poll_frame(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         _: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        if self.rest.is_empty() {
-            return Poll::Ready(None);
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        let mut kept = self.kept.lock().unwrap();
+        let (piece, rest_is_empty) = match &mut *kept {
+            Kept::Taken => return Poll::Ready(None),
+            Kept::GivenUp => return Poll::Ready(Some(Err(io::ErrorKind::TimedOut.into()))),
+            Kept::Waiting(rest, _) => {
+                let n = rest.len().min(PIECE);
+                (rest.split_to(n), rest.is_empty())
+            }
+        };
+        if rest_is_empty {
+            *kept = Kept::Taken;
         }
-        let n = self.rest.len().min(PIECE);
-        Poll::Ready(Some(Ok(Frame::data(self.rest.split_to(n)))))
+        self.taken.fetch_add(1, Ordering::Relaxed);
+        Poll::Ready((!piece.is_empty()).then(|| Ok(Frame::data(piece))))
     }
 
     fn is_end_stream(&self) -> bool {
-        self.rest.is_empty()
+        match &*self.kept.lock().unwrap() {
+            Kept::Waiting(rest, _) => rest.is_empty(),
+            Kept::Taken => true,
+            Kept::GivenUp => false,
+        }
     }
 
     fn size_hint(&self) -> SizeHint {
-        SizeHint::with_exact(self.rest.len() as u64)
+        match &*self.kept.lock().unwrap() {
+            Kept::Waiting(rest, _) => SizeHint::with_exact(rest.len() as u64),
+            Kept::Taken => SizeHint::with_exact(0),
+            Kept::GivenUp => SizeHint::default(),
+        }
     }
 }
 

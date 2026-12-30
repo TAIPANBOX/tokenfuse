@@ -20,6 +20,7 @@ Feature: A held call is a question for the user of a client that can ask one
     Then the answer is the one it was before, to the byte
 
   # @test:a_user_who_declines_or_cancels_ends_the_call
+  # @test:a_call_its_user_declined_is_in_the_log_with_its_agent_and_tool
   Scenario: The user says no
     Given a user who declined or cancelled
     When the client sends the call again
@@ -31,3 +32,10 @@ Feature: A held call is a question for the user of a client that can ask one
     Given a call that comes back with an acceptance and a state, true or forged
     When no approval was given
     Then the policy plane decides, and the call stays held
+    And the client is told when to try again and is not asked a second time
+
+  # @test:an_upstream_that_uses_our_names_is_not_relayed
+  Scenario: A tool server speaks in the broker's name
+    Given a tool server whose answer uses the name or the state of the broker's question
+    When the broker reads that answer
+    Then the client is not shown it, and is told that the call may have run

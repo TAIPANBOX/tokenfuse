@@ -5027,7 +5027,7 @@ run_case "broker ceiling: any number of calls at once" fail \
 
 run_case "broker ceiling: a place is free before its answer has gone out" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_place_is_kept_until_the_client_has_taken_the_answer" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    http_answer(out, &ctx.principal, slot)", "    drop(slot);\n    http_answer(out, &ctx.principal, ())")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    http_answer(out, &ctx.principal, slot, st.limits.client_takes)", "    drop(slot);\n    http_answer(out, &ctx.principal, (), st.limits.client_takes)")')" \
 	"a_place_is_kept_until_the_client_has_taken_the_answer ... FAILED"
 
 run_case "held question: a user who said no is asked again" fail \
@@ -5049,6 +5049,96 @@ run_case "held question: an id with a path makes an address" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::hostile_input_never_opens_a_call_or_shapes_an_address" \
 	"$(py 'edit("crates/gateway/src/heldinput.rs", "approval_id.bytes().all(word)", "approval_id.bytes().any(word)")')" \
 	"hostile_input_never_opens_a_call_or_shapes_an_address ... FAILED"
+
+run_case "slow client: an answer nobody takes over HTTP/2 keeps its place" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::an_http2_stream_whose_client_takes_nothing_gives_its_answer_up" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "            if now == last {", "            if now == last && idle.is_zero() {")')" \
+	"an_http2_stream_whose_client_takes_nothing_gives_its_answer_up ... FAILED"
+
+run_case "slow client: a connection that never says its version is kept" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_connection_that_does_not_finish_a_head_is_ended" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(limits.head)", "tokio::time::sleep(limits.head * 1000)")')" \
+	"a_connection_that_does_not_finish_a_head_is_ended ... FAILED"
+
+run_case "slow client: a late body is answered as a broken one" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_body_that_does_not_end_in_time_is_answered_408" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "self.late.store(true, Ordering::Relaxed)", "self.late.store(false, Ordering::Relaxed)")')" \
+	"a_body_that_does_not_end_in_time_is_answered_408 ... FAILED"
+
+run_case "broker ceiling: a place is kept for a client that takes nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_http2_client_that_takes_no_answer_gives_its_place_back" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "slot, st.limits.client_takes)", "slot, st.limits.client_takes * 1000)")')" \
+	"an_http2_client_that_takes_no_answer_gives_its_place_back ... FAILED"
+
+run_case "held question: a client that accepted is asked again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !brought.asked\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: asked in the middle of the upstream's own round" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !brought.of_others\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: a notification is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !out.notification;", ";")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: an older revision is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "v >= SINCE", "v >= \"2000-01-01\"")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: any word about addresses is a yes" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact heldinput::tests::a_client_that_did_not_say_it_can_be_asked_is_not" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", ".is_some_and(Value::is_object);", ".is_some();")')" \
+	"a_client_that_did_not_say_it_can_be_asked_is_not ... FAILED"
+
+run_case "held question: our state is forwarded to the upstream" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_repeat_is_judged_as_any_call_and_our_keys_go_no_further" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", ".is_some_and(is_ours) {", ".is_some_and(|s| is_ours(s) && s.is_null()) {")')" \
+	"a_repeat_is_judged_as_any_call_and_our_keys_go_no_further ... FAILED"
+
+run_case "held question: an upstream speaks under our key" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::an_upstream_that_uses_our_names_is_not_relayed" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if crate::heldinput::uses_ours(&out) {", "if crate::heldinput::uses_ours(&Value::Null) {")')" \
+	"an_upstream_that_uses_our_names_is_not_relayed ... FAILED"
+
+run_case "silent peer: a control plane list of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::an_endless_answer_to_a_poll_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/gateway/src/cloudsink.rs", "read_capped(resp, list.cap, POLL_LIMIT)", "read_capped(resp, list.cap * 1000, POLL_LIMIT)")')" \
+	"an_endless_answer_to_a_poll_is_read_no_further_than_its_cap ... FAILED"
+
+run_case "silent peer: the list of kills has the cap of the budgets" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::an_endless_answer_to_a_poll_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/gateway/src/cloudsink.rs", "    cap: 64 << 20,", "    cap: SEED_MAX_BODY_BYTES,")')" \
+	"an_endless_answer_to_a_poll_is_read_no_further_than_its_cap ... FAILED"
+
+run_case "silent peer: a taint answer of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_endless_decision_is_no_decision" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "read_capped(r, GATEWAY_ANSWER_MAX, ", "read_capped(r, GATEWAY_ANSWER_MAX * 1000, ")')" \
+	"an_endless_decision_is_no_decision ... FAILED"
+
+run_case "silent peer: a cluster node waited for without end" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read" \
+	"$(py 'edit("crates/cluster/src/server.rs", "ANSWER_LIMIT: Duration = Duration::from_secs(10)", "ANSWER_LIMIT: Duration = Duration::from_secs(10_000)")')" \
+	"a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read ... FAILED"
+
+run_case "silent peer: a write on a leader without a quorum waits for ever" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read" \
+	"$(py 'edit("crates/cluster/src/server.rs", "quorum_within(limit, self.raft.client_write(req.clone()))", "quorum_within(limit * 1000, self.raft.client_write(req.clone()))")')" \
+	"a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read ... FAILED"
+
+run_case "silent peer: a settle is given up on as soon as a reserve" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_settle_outlasts_a_slow_leader_and_a_reserve_does_not" \
+	"$(py 'edit("crates/cluster/src/server.rs", "Request::Settle { .. } => self.settle,", "Request::Settle { .. } => self.answer.min(self.settle),")')" \
+	"a_settle_outlasts_a_slow_leader_and_a_reserve_does_not ... FAILED"
+
+run_case "silent peer: a cluster peer's answer of any size is held" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --lib -- --exact net_http::tests::an_endless_answer_of_a_peer_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/cluster/src/net_http.rs", "body.len() + piece.len() > MAX_ANSWER_BYTES", "body.len() + piece.len() > MAX_ANSWER_BYTES * 1000")')" \
+	"an_endless_answer_of_a_peer_is_read_no_further_than_its_cap ... FAILED"
 
 run_case "silent peer: a revocation fetch with no limit" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \

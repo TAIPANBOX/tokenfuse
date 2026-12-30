@@ -151,13 +151,13 @@ impl Drop for Counted {
 }
 
 /// Serves 64 MiB, more than any socket buffer takes, under a guard that is counted.
-fn large(dropped: &Arc<AtomicUsize>) -> Router {
+fn large(dropped: &Arc<AtomicUsize>, idle: Duration) -> Router {
     let dropped = Arc::clone(dropped);
     Router::new().route(
         "/",
         get(move || {
             let guard = Counted(Arc::clone(&dropped));
-            async move { held(Bytes::from(vec![b'x'; 64 << 20]), guard) }
+            async move { held(Bytes::from(vec![b'x'; 64 << 20]), guard, idle) }
         }),
     )
 }
@@ -169,7 +169,8 @@ async fn a_client_that_takes_nothing_of_its_answer_is_given_up_on() {
         head: LONG,
         body: Duration::from_secs(1),
     };
-    let addr = start(large(&dropped), limits).await;
+    // The connection's own limit is what ends this one.
+    let addr = start(large(&dropped, LONG), limits).await;
     let mut sock = TcpStream::connect(addr).await.unwrap();
     sock.write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
         .await
@@ -191,7 +192,7 @@ async fn a_client_that_takes_nothing_of_its_answer_is_given_up_on() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_held_answer_is_whole_and_says_its_length() {
     let dropped = Arc::new(AtomicUsize::new(0));
-    let addr = start(large(&dropped), Limits::default()).await;
+    let addr = start(large(&dropped, LONG), Limits::default()).await;
     let mut sock = TcpStream::connect(addr).await.unwrap();
     sock.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
         .await
@@ -204,6 +205,80 @@ async fn a_held_answer_is_whole_and_says_its_length() {
     );
     assert_eq!(body.len(), 64 << 20);
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
+}
+
+/// One HTTP/2 frame.
+fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
+    f.extend_from_slice(payload);
+    f
+}
+
+/// Nothing waits to be written for a stream whose client opens no window, so the limit on a
+/// stalled connection never starts, and the connection answers a PING for as long as it is
+/// asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_http2_stream_whose_client_takes_nothing_gives_its_answer_up() {
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let limits = Limits {
+        head: LONG,
+        body: LONG,
+    };
+    let addr = start(large(&dropped, SHORT * 3), limits).await;
+    let mut sock = TcpStream::connect(addr).await.unwrap();
+    let mut asked = PREFACE.to_vec();
+    // SETTINGS with an initial window of 0, then HEADERS: GET / of "x", whole.
+    asked.extend(frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]));
+    asked.extend(frame(1, 5, 1, &[0x82, 0x84, 0x86, 0x41, 1, b'x']));
+    sock.write_all(&asked).await.unwrap();
+    tokio::time::sleep(SHORT).await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 0, "held at first");
+    let given_up = tokio::time::timeout(BOUND, async {
+        while dropped.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(given_up.await.is_ok(), "still held after {BOUND:?}");
+
+    // And it was the answer that went, not the connection.
+    sock.write_all(&frame(6, 0, 0, b"stillup?")).await.unwrap();
+    let pong = frame(6, 1, 0, b"stillup?");
+    let mut said = Vec::new();
+    let answered = tokio::time::timeout(BOUND, async {
+        while !said.windows(pong.len()).any(|w| w == pong) {
+            assert_ne!(sock.read_buf(&mut said).await.unwrap(), 0, "it ended");
+        }
+    });
+    assert!(answered.await.is_ok(), "no answer to a PING: {said:?}");
+}
+
+/// One piece within each look is enough: the limit is on taking nothing and not on being slow.
+#[tokio::test(start_paused = true)]
+async fn a_held_answer_that_is_still_being_taken_is_not_given_up() {
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let bytes = Bytes::from(vec![b'x'; PIECE * 4]);
+    let mut body = pin!(held(bytes, Counted(Arc::clone(&dropped)), LONG));
+    let mut taken = 0;
+    for _ in 0..4 {
+        tokio::time::sleep(LONG - SHORT).await;
+        let piece = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await;
+        taken += piece.unwrap().unwrap().into_data().unwrap().len();
+    }
+    assert_eq!(taken, PIECE * 4);
+    assert!(body.is_end_stream());
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let bytes = Bytes::from_static(b"x");
+    let mut body = pin!(held(bytes, Counted(Arc::clone(&dropped)), LONG));
+    tokio::time::sleep(LONG + SHORT).await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    assert!(
+        !body.is_end_stream(),
+        "a cut answer does not look like a whole one"
+    );
+    let piece = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await;
+    assert!(piece.unwrap().is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

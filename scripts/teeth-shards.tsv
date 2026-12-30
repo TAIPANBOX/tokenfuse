@@ -891,3 +891,21 @@
 8	25	held question: our entry is forwarded to the upstream
 9	25	held question: asked where a repeat would not open the call
 10	25	held question: an id with a path makes an address
+11	25	slow client: an answer nobody takes over HTTP/2 keeps its place
+2	25	slow client: a connection that never says its version is kept
+6	25	slow client: a late body is answered as a broken one
+4	25	broker ceiling: a place is kept for a client that takes nothing
+3	25	held question: a client that accepted is asked again
+11	25	held question: asked in the middle of the upstream's own round
+5	25	held question: a notification is asked
+2	25	held question: an older revision is asked
+6	25	held question: any word about addresses is a yes
+4	25	held question: our state is forwarded to the upstream
+3	25	held question: an upstream speaks under our key
+11	25	silent peer: a control plane list of any size is read
+5	25	silent peer: the list of kills has the cap of the budgets
+2	25	silent peer: a taint answer of any size is read
+11	150	silent peer: a cluster node waited for without end
+11	35	silent peer: a write on a leader without a quorum waits for ever
+11	35	silent peer: a settle is given up on as soon as a reserve
+11	35	silent peer: a cluster peer's answer of any size is held

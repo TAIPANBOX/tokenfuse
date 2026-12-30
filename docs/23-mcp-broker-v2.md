@@ -108,10 +108,17 @@ Decisions:
   operator set `TOKENFUSE_APPROVAL_URL_BASE`. It is answered with a result it
   acts on by itself:
   `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>"}`.
+  The base is the address of a console that opens the approval `<id>` at
+  `/approvals/<id>`; Genaryx does from 0.4.0, so set the variable together with
+  that version.
   The client shows the page and sends the call again, and Wardryx judges that
-  repeat as any call: what the client sends back opens nothing, and a user who
-  declines or cancels ends the call with `-32004`. The broker takes its own
-  entry and state out before it forwards a message. Every other client, a call
+  repeat as any call: what the client sends back opens nothing. A client is
+  asked once per call: a repeat that says the user agreed and is still held gets
+  the answer above, with its `retry_after_s`. A user who declines or cancels ends
+  that request with `-32004`; the approval stays pending in Wardryx, and a grant
+  given later still opens a repeat. The broker takes its own entry and state out
+  before it forwards a message, and it does not relay an upstream's answer that
+  uses those names. Every other client, a call
   that presented `x-fuse-approval-token` and one in the middle of the
   upstream's own rounds get the answer above (invariant 191).
 - **shadow**: never blocks; the response is annotated
@@ -426,13 +433,17 @@ What an operator should set and know:
   `effect="allowed_ungoverned"`; set `TOKENFUSE_MCP_TAINT_FAILMODE=closed` to refuse instead.
 
 The broker works on at most `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` calls at once, 128 by
-default, because each may hold an answer of 64 MiB. One more gets `-32011` with
+default, because each may read an answer of 64 MiB (8 GiB in all; held parsed, an answer
+can take several times that, up to about 16 times for one made of the shortest values). One more gets `-32011` with
 `{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
 was spent on it, and it can be repeated.
 
 See CLAUDE.md invariants 187 and 190.
 
 ## Wire error codes (broker JSON-RPC)
+
+The broker's own codes stay in `-32000` to `-32019`, the range implementations use, and never
+in `-32020` to `-32099`, which MCP's 2026-07-28 revision keeps for the specification.
 
 - `-32000` the upstream could not be reached, answered an error, or did not answer (existing); `error.data.kind` `outcome_unknown` marks a call that may have run (section 6)
 - `-32001` poisoned tool description (existing)

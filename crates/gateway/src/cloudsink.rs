@@ -1557,14 +1557,45 @@ async fn poll_once(
         .map_err(reqwest::Error::without_url)
 }
 
-/// The body of an answer to [`poll_once`], or `None` for this poll. No more of it is held
-/// than the seed takes of the same list (invariant 189). Said at warn, because a kill or a
-/// budget in an answer that is never read never reaches this gateway.
-async fn polled_body(what: &str, resp: reqwest::Response) -> Option<Vec<u8>> {
-    match crate::peer::read_capped(resp, SEED_MAX_BODY_BYTES, POLL_LIMIT).await {
+/// One of the three lists the pollers below ask for.
+struct List {
+    name: &'static str,
+    /// The most bytes of one answer that are held (invariant 189).
+    cap: usize,
+    /// What a list that is not applied leaves undone.
+    undone: &'static str,
+}
+
+const BUDGETS: List = List {
+    name: "cloud budget",
+    cap: SEED_MAX_BODY_BYTES,
+    undone: "run budgets set in the Cloud since the last list that was applied are NOT in \
+             force here",
+};
+
+const UNIT_BUDGETS: List = List {
+    name: "cloud unit-budget",
+    cap: SEED_MAX_BODY_BYTES,
+    undone: "unit budgets set in the Cloud since the last list that was applied are NOT in \
+             force here",
+};
+
+/// Every run ever killed is in this list, so it only grows, and a kill that is not read is a
+/// run that goes on: 64 MiB is over a million of them.
+const KILLS: List = List {
+    name: "cloud kill",
+    cap: 64 << 20,
+    undone: "runs killed in the Cloud since the last list that was applied are NOT stopped here",
+};
+
+/// The body of an answer to [`poll_once`], or `None` for this poll. Said at warn, because a
+/// kill or a budget in an answer that is never read never reaches this gateway.
+async fn polled_body(list: &List, resp: reqwest::Response) -> Option<Vec<u8>> {
+    match crate::peer::read_capped(resp, list.cap, POLL_LIMIT).await {
         Ok(body) => Some(body),
         Err(e) => {
-            tracing::warn!("{what} poll: nothing of this answer was applied: {e}");
+            let (name, undone) = (list.name, list.undone);
+            tracing::warn!("{name} poll: nothing of this answer was applied: {e}; {undone}");
             None
         }
     }
@@ -1612,7 +1643,7 @@ where
                 tracing::debug!("cloud budget poll: unexpected status {}", resp.status());
                 continue;
             }
-            let Some(bytes) = polled_body("cloud budget", resp).await else {
+            let Some(bytes) = polled_body(&BUDGETS, resp).await else {
                 continue;
             };
             if let Ok(map) =
@@ -1659,7 +1690,7 @@ where
                 );
                 continue;
             }
-            let Some(bytes) = polled_body("cloud unit-budget", resp).await else {
+            let Some(bytes) = polled_body(&UNIT_BUDGETS, resp).await else {
                 continue;
             };
             if let Ok(map) =
@@ -1714,7 +1745,7 @@ where
                 tracing::debug!("cloud kill poll: unexpected status {}", resp.status());
                 continue;
             }
-            let Some(bytes) = polled_body("cloud kill", resp).await else {
+            let Some(bytes) = polled_body(&KILLS, resp).await else {
                 continue;
             };
             if let Ok(runs) = serde_json::from_slice::<Vec<String>>(&bytes) {
@@ -4084,28 +4115,62 @@ mod tests {
         );
     }
 
-    /// Invariant 189. A list longer than the seed would take of it is not read to its end,
-    /// and the failure is said without the URL.
+    /// Invariant 189. A list over its cap is not read to its end, the log says what is then
+    /// not in force, and a failure is said without the URL.
     #[tokio::test]
     async fn an_endless_answer_to_a_poll_is_read_no_further_than_its_cap() {
         let app = axum::Router::new().route(
             "/v1/kills",
             axum::routing::get(|uri: axum::http::Uri| async move {
-                match uri.query() {
-                    Some("long") => " ".repeat(SEED_MAX_BODY_BYTES + 1),
-                    _ => "[]".to_string(),
-                }
+                " ".repeat(uri.query().unwrap_or("2").parse().unwrap())
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1/kills", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let client = crate::tls::client();
-        let whole = poll_once(&client, &url, "k", POLL_LIMIT).await.unwrap();
-        assert_eq!(polled_body("t", whole).await.unwrap(), b"[]");
-        let url = format!("{url}?long");
-        let long = poll_once(&client, &url, "k", POLL_LIMIT).await.unwrap();
-        assert!(polled_body("t", long).await.is_none());
+        let _g = log_lock();
+        for (list, cap, undone) in [
+            (&BUDGETS, 4_194_304, "run budgets set in the Cloud"),
+            (&UNIT_BUDGETS, 4_194_304, "unit budgets set in the Cloud"),
+            (&KILLS, 67_108_864, "runs killed in the Cloud"),
+        ] {
+            clear_log();
+            let get = |bytes: usize| {
+                let (client, url) = (client.clone(), format!("{url}?{bytes}"));
+                async move { poll_once(&client, &url, "k", POLL_LIMIT).await.unwrap() }
+            };
+            let whole = get(cap).await;
+            assert_eq!(polled_body(list, whole).await.unwrap().len(), cap);
+            assert!(!log_text().contains("nothing of this answer"));
+            let long = get(cap + 1).await;
+            assert!(polled_body(list, long).await.is_none());
+            let said = log_text();
+            let line = said
+                .lines()
+                .find(|l| l.contains(undone))
+                .unwrap_or_default();
+            assert!(
+                line.contains("WARN") && line.contains(&format!("over the {cap}-byte cap; ")),
+                "{said}"
+            );
+            assert!(line.contains(" NOT "), "{line}");
+        }
+
+        // The poller itself reads a list of kills that is over the cap of the other two.
+        let list = serde_json::json!(vec!["x".repeat(60); 100_000]).to_string();
+        assert!(list.len() > BUDGETS.cap);
+        let app =
+            axum::Router::new().route("/v1/kills", axum::routing::get(move || async move { list }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let (killed, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        spawn_kill_poller(base, "k".into(), move |run| {
+            let _ = killed.send(run.len());
+        });
+        let first = tokio::time::timeout(Duration::from_secs(20), heard.recv()).await;
+        assert_eq!(first.expect("the list was applied"), Some(60));
 
         let gone = "http://u:MARK@127.0.0.1:1/v1/kills?key=MARK";
         let e = poll_once(&client, gone, "k", POLL_LIMIT).await.unwrap_err();

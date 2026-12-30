@@ -143,8 +143,17 @@ impl HttpNode {
     /// follower. Stronger than [`sm.read_run`](crate::store::LedgerReader), which
     /// is an eventually-consistent local read.
     pub async fn read_run_linearizable(&self, run: &str) -> Result<Option<RunState>, String> {
+        self.read_run_linearizable_within(run, ANSWER_LIMIT).await
+    }
+
+    /// The same with a limit of the caller's on this node's own wait for a quorum.
+    pub async fn read_run_linearizable_within(
+        &self,
+        run: &str,
+        limit: Duration,
+    ) -> Result<Option<RunState>, String> {
         use openraft::error::{CheckIsLeaderError, ForwardToLeader, RaftError};
-        match self.raft.ensure_linearizable().await {
+        match quorum_within(limit, self.raft.ensure_linearizable()).await? {
             Ok(_) => Ok(self.sm.read_run(run).await),
             Err(RaftError::APIError(CheckIsLeaderError::ForwardToLeader(ForwardToLeader {
                 leader_id: Some(leader),
@@ -168,14 +177,26 @@ impl HttpNode {
     /// human-readable error. This keeps all openraft error handling inside the
     /// cluster crate so embedders (the gateway) need only its public API.
     pub async fn submit(&self, req: Request) -> Result<Response, String> {
+        self.submit_within(req, WriteLimits::default()).await
+    }
+
+    /// The same with limits of the caller's: on this node's own wait for a quorum, and on
+    /// the answer of the leader it forwards to.
+    pub async fn submit_within(
+        &self,
+        req: Request,
+        limits: WriteLimits,
+    ) -> Result<Response, String> {
         use openraft::error::{ClientWriteError, RaftError};
-        match self.raft.client_write(req.clone()).await {
+        let limit = limits.of(&req);
+        match quorum_within(limit, self.raft.client_write(req.clone())).await? {
             Ok(r) => Ok(r.data),
             Err(RaftError::APIError(ClientWriteError::ForwardToLeader(f))) => match f.leader_id {
                 Some(leader) if leader != self.id => match self.peers.get(&leader) {
                     Some(base) => {
                         let tok = self.token.as_ref().map(|t| t.to_string());
-                        match Client::with_token(base.clone(), tok).write(&req).await {
+                        let leader = Client::with_token(base.clone(), tok);
+                        match leader.write_within(&req, limit).await {
                             Ok(inner) => inner,
                             Err(e) => Err(e.to_string()),
                         }
@@ -414,13 +435,11 @@ async fn a_write(
     State(n): State<Arc<HttpNode>>,
     Json(req): Json<Request>,
 ) -> Json<Result<Response, String>> {
-    Json(
-        n.raft
-            .client_write(req)
-            .await
-            .map(|r| r.data)
-            .map_err(|e| e.to_string()),
-    )
+    let limit = WriteLimits::default().of(&req);
+    Json(match quorum_within(limit, n.raft.client_write(req)).await {
+        Ok(written) => written.map(|r| r.data).map_err(|e| e.to_string()),
+        Err(why) => Err(why),
+    })
 }
 
 async fn a_read(State(n): State<Arc<HttpNode>>, Path(run): Path<String>) -> Json<Option<RunState>> {
@@ -445,8 +464,50 @@ pub const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// The same for a management call. Adding a node waits until it has caught up.
 pub const MANAGEMENT_LIMIT: Duration = Duration::from_secs(600);
 
+/// The same for a settle. No call waits for one, and one that is lost leaves its reservation
+/// open and its spend uncounted for the life of the run, so it is given time to outlast an
+/// outage.
+pub const SETTLE_LIMIT: Duration = Duration::from_secs(600);
+
+/// How long a write may take, by what it is.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteLimits {
+    /// An open or a reserve: a call waits for it.
+    pub answer: Duration,
+    pub settle: Duration,
+}
+
+impl Default for WriteLimits {
+    fn default() -> Self {
+        WriteLimits {
+            answer: ANSWER_LIMIT,
+            settle: SETTLE_LIMIT,
+        }
+    }
+}
+
+impl WriteLimits {
+    fn of(&self, req: &Request) -> Duration {
+        match req {
+            Request::Settle { .. } => self.settle,
+            Request::Open { .. } | Request::Reserve { .. } => self.answer,
+        }
+    }
+}
+
+/// `asked`, which waits for a quorum, or an error after `limit`. A leader that lost its
+/// quorum goes on believing that it leads, and waits without end.
+async fn quorum_within<T>(
+    limit: Duration,
+    asked: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    tokio::time::timeout(limit, asked)
+        .await
+        .map_err(|_| format!("no quorum within {limit:?}"))
+}
+
 /// A minimal HTTP client for a node's management + application API. Every call ends within
-/// [`ANSWER_LIMIT`] or [`MANAGEMENT_LIMIT`].
+/// [`ANSWER_LIMIT`], [`SETTLE_LIMIT`] or [`MANAGEMENT_LIMIT`].
 pub struct Client {
     base: String,
     http: reqwest::Client,
@@ -516,7 +577,16 @@ impl Client {
     }
 
     pub async fn write(&self, req: &Request) -> Result<Result<Response, String>, NoAnswer> {
-        ask(self.post("/api/write").json(req), ANSWER_LIMIT).await
+        self.write_within(req, WriteLimits::default().of(req)).await
+    }
+
+    /// The same with a limit of the caller's.
+    pub async fn write_within(
+        &self,
+        req: &Request,
+        limit: Duration,
+    ) -> Result<Result<Response, String>, NoAnswer> {
+        ask(self.post("/api/write").json(req), limit).await
     }
 
     pub async fn read(&self, run: &str) -> Result<Option<RunState>, NoAnswer> {

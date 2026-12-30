@@ -95,8 +95,11 @@ pub(crate) async fn ask<T: DeserializeOwned>(
         }
         body.extend_from_slice(&piece);
     }
-    serde_json::from_slice(&body)
-        .map_err(|e| NoAnswer(format!("the peer's answer is not one: {e}")))
+    serde_json::from_slice(&body).map_err(|e| {
+        // The error quotes what it did not expect, so it is not for the caller's text.
+        tracing::debug!("a peer's answer could not be read: {e}");
+        NoAnswer("the peer's answer is not JSON of the expected shape".into())
+    })
 }
 
 /// Build a reqwest client (rustls). If `TOKENFUSE_CLUSTER_CA` points at a PEM
@@ -297,6 +300,15 @@ mod tests {
         assert_eq!(
             asked(&peer(said).await).await,
             "the peer's answer is over the 4194304-byte cap"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_another_shape_is_not_quoted() {
+        let said = b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\n\"MARK\"".to_vec();
+        assert_eq!(
+            asked(&peer(said).await).await,
+            "the peer's answer is not JSON of the expected shape"
         );
     }
 

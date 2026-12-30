@@ -12,6 +12,7 @@
 //! those has to serialise on something in this binary or stay a binary of its
 //! own, named in `scripts/one-test-binary-per-crate.sh`'s allow-list.
 
+mod answer_limits;
 mod cluster;
 mod http_cluster;
 mod kill_durability;

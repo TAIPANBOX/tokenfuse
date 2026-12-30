@@ -2,7 +2,7 @@
 // https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/450c57594cee209b626f2fa339f621eeb5caec3e/schema/2026-07-28/schema.ts
 // sha256 of the whole file: 9e562041dfefccfaa0aefc409238880f9fbb0ccf469b61d8a663fb419c14455e
 // Copyright of the Model Context Protocol authors, Apache-2.0 and MIT as its LICENSE says.
-// The declarations below are copied unchanged. crates/gateway/src/heldinput.rs reads their
+// The declarations below are copied without the doc blocks above them. crates/gateway/src/heldinput.rs reads their
 // members in a test, so the answer to a held call is held to the source and not to a note.
 
 export interface Result {

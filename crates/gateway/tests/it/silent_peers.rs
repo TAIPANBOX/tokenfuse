@@ -1076,6 +1076,111 @@ async fn a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hear
     assert!(said.contains("may have run"), "{said}");
 }
 
+/// One HTTP/2 connection carries many calls and answers a PING whatever its client does with
+/// their answers, so nothing about the connection itself would ever give the places back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_http2_client_that_takes_no_answer_gives_its_place_back() {
+    fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
+        let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
+        f.extend_from_slice(payload);
+        f
+    }
+    // More than the one piece the HTTP library takes before it asks for a window.
+    let result = "x".repeat(1 << 20);
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": result } }).to_string();
+    let (up, reached) = peer(
+        vec![(Duration::ZERO, head("application/json") + &body)],
+        After::Close,
+    )
+    .await;
+    let mut st = broker(&up);
+    st.limits.calls = 1;
+    st.limits.client_takes = Duration::from_secs(1);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    // The server the broker has in production, with its own limits far away.
+    tokio::spawn(tokenfuse_inbound::serve(
+        listener,
+        tokenfuse_gateway::mcpbroker::app(Arc::new(st)),
+        tokenfuse_inbound::Limits::default(),
+        std::future::pending(),
+    ));
+
+    // SETTINGS with an initial window of 0, then a POST whose answer has no window.
+    let mut asked = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    asked.extend(frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]));
+    let mut fields = vec![0x83, 0x84, 0x86, 0x41, 1, b'x'];
+    for (name, value) in [
+        ("content-type", "application/json"),
+        ("x-fuse-agent-id", "agent://acme.example/deployer"),
+    ] {
+        fields.push(0);
+        for text in [name, value] {
+            fields.push(text.len() as u8);
+            fields.extend_from_slice(text.as_bytes());
+        }
+    }
+    asked.extend(frame(1, 4, 1, &fields));
+    asked.extend(frame(0, 1, 1, call().to_string().as_bytes()));
+    let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+    sock.write_all(&asked).await.unwrap();
+    eventually("the call to be with the upstream", || {
+        reached.load(Ordering::SeqCst) == 1
+    })
+    .await;
+
+    let url = format!("http://{addr}");
+    let (_, said) = post(&url, &call()).await;
+    assert!(
+        said.contains("\"busy\""),
+        "{}",
+        &said[..said.len().min(200)]
+    );
+    let again = within("the place to be free again", async {
+        loop {
+            let (_, said) = post(&url, &call()).await;
+            if !said.contains("\"busy\"") {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert!(again.await.len() > result.len());
+
+    // The client is still there: it is asked for a sign of life and answers, and so are we.
+    sock.write_all(&frame(6, 0, 0, b"stillup?")).await.unwrap();
+    let pong = frame(6, 1, 0, b"stillup?");
+    let mut said = Vec::new();
+    within("the answer to a PING", async {
+        while !said.windows(pong.len()).any(|w| w == pong) {
+            assert_ne!(sock.read_buf(&mut said).await.unwrap(), 0, "it ended");
+        }
+    })
+    .await;
+}
+
+/// A "no" leaves no record on the bus, so the log is where an operator reads whose call it was.
+#[tokio::test]
+async fn a_call_its_user_declined_is_in_the_log_with_its_agent_and_tool() {
+    let (up, hits) = talking().await;
+    let mut req = call();
+    req["params"]["inputResponses"] = json!({ "io.taipanbox/approval": { "action": "decline" } });
+    let log = Logged::default();
+    let guard = log.here();
+    let out = ask(&broker(&up), req).await;
+    drop(guard);
+    assert_eq!(out.reply["error"]["code"], -32004, "{}", out.reply);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let text = log.text();
+    let said = text.lines().find(|l| l.contains("did not approve"));
+    assert!(
+        said.is_some_and(
+            |l| l.contains("agent=\"agent://acme.example/deployer\"") && l.contains("tool=deploy")
+        ),
+        "{text}"
+    );
+}
+
 /// The place is the answer's, not the call's: an answer nobody takes is still in memory.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_place_is_kept_until_the_client_has_taken_the_answer() {

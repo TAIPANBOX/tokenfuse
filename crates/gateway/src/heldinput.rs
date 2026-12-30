@@ -15,7 +15,8 @@ use serde_json::{json, Map, Value};
 /// Sets the start of the address a held call is approved at.
 pub const URL_BASE_VAR: &str = "TOKENFUSE_APPROVAL_URL_BASE";
 
-/// The first revision of MCP with this answer.
+/// The first revision of MCP with this answer. Every later one is taken to keep it: a
+/// revision that drops or changes it needs an upper end in [`can_be_asked`].
 const SINCE: &str = "2026-07-28";
 
 /// Our one entry in `inputRequests`, and in the `inputResponses` that come back.
@@ -88,6 +89,8 @@ impl ApprovalPages {
 pub struct Brought {
     /// The user was asked and did not agree.
     pub refused: bool,
+    /// The user was asked and agreed to open the page. Not an approval.
+    pub asked: bool,
     /// Something of the same kind that is not ours, so the upstream's.
     pub of_others: bool,
 }
@@ -97,6 +100,7 @@ pub struct Brought {
 pub fn take_ours(req: &mut Value) -> Brought {
     let mut brought = Brought {
         refused: false,
+        asked: false,
         of_others: false,
     };
     let Some(params) = req.get_mut("params").and_then(Value::as_object_mut) else {
@@ -109,19 +113,34 @@ pub fn take_ours(req: &mut Value) -> Brought {
         if let Some(ours) = responses.remove(KEY) {
             // Only the one word that is a yes. A client that says anything else did not
             // bring one, and asking again would ask its user for ever.
-            brought.refused = ours.get("action").and_then(Value::as_str) != Some("accept");
+            brought.asked = ours.get("action").and_then(Value::as_str) == Some("accept");
+            brought.refused = !brought.asked;
             if responses.is_empty() {
                 params.remove("inputResponses");
             }
         }
     }
-    let ours = |state: &Value| state.as_str().is_some_and(|s| s.starts_with(STATE));
-    if params.get("requestState").is_some_and(ours) {
+    if params.get("requestState").is_some_and(is_ours) {
         params.remove("requestState");
     }
     brought.of_others =
         params.contains_key("inputResponses") || params.contains_key("requestState");
     brought
+}
+
+fn is_ours(state: &Value) -> bool {
+    state.as_str().is_some_and(|s| s.starts_with(STATE))
+}
+
+/// Whether an upstream's answer uses a name that is the broker's. [`take_ours`] would keep
+/// the client's reply to it from that upstream, and the user would take its question for
+/// the broker's.
+pub fn uses_ours(reply: &Value) -> bool {
+    let Some(result) = reply.get("result") else {
+        return false;
+    };
+    let requests = result.get("inputRequests").and_then(Value::as_object);
+    requests.is_some_and(|r| r.contains_key(KEY)) || result.get("requestState").is_some_and(is_ours)
 }
 
 /// Whether the client that sent `req` speaks a revision with this answer and can show its
@@ -380,6 +399,7 @@ mod tests {
         let taken = |mut params: Value| {
             let mut req = json!({ "method": "tools/call", "params": params.take() });
             let brought = take_ours(&mut req);
+            assert!(!(brought.asked && brought.refused));
             (req["params"].take(), brought.refused, brought.of_others)
         };
         let theirs = json!({ "action": "accept", "content": { "a": 1 } });
@@ -423,5 +443,31 @@ mod tests {
             assert_eq!(taken(as_it_was.clone()), (as_it_was, false, true));
         }
         assert_eq!(taken(json!([1])), (json!([1]), false, false));
+        let asked = |responses: Value| {
+            take_ours(&mut json!({ "params": { "inputResponses": responses } })).asked
+        };
+        assert!(asked(json!({ KEY: { "action": "accept" } })));
+        assert!(!asked(json!({ KEY: { "action": "cancel" } })));
+        assert!(!asked(json!({ "who": { "action": "accept" } })));
+    }
+
+    #[test]
+    fn an_answer_that_uses_a_name_of_ours_is_known() {
+        for ours in [
+            json!({ "result": { "inputRequests": { "who": {}, KEY: null } } }),
+            json!({ "result": { "requestState": "tbx1." } }),
+        ] {
+            assert!(uses_ours(&ours), "{ours}");
+        }
+        for not in [
+            json!({ "result": { "inputRequests": { "who": {} }, "requestState": "tbx1" } }),
+            json!({ "result": { "inputRequests": [KEY], "requestState": ["tbx1.a"] } }),
+            json!({ "result": { "content": [{ "text": "tbx1.a io.taipanbox/approval" }] } }),
+            json!({ "inputRequests": { KEY: {} } }),
+            json!({ "error": { "code": -1 } }),
+            json!("tbx1."),
+        ] {
+            assert!(!uses_ours(&not), "{not}");
+        }
     }
 }
