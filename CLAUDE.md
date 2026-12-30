@@ -320,6 +320,8 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 196 A call refused because nobody could judge it says whether that passes by itself.
 - 197 A `tokenfuse` report that failed says so in its exit code.
 - 198 A body the gateway cannot read stops at an LLM door wherever something that judges what a call says can stop it.
+- 199 Every message the MCP broker sends to a tool server was judged whole, whatever its method.
+- 200 What an LLM door sends beside the text of a body is scanned as the text it holds.
 
 ### Provider doors, TLS and defaults
 

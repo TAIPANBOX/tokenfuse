@@ -466,11 +466,11 @@ in `-32020` to `-32099`, which MCP's 2026-07-28 revision keeps for the specifica
 
 - `-32000` the upstream could not be reached, answered an error, or did not answer (existing); `error.data.kind` `outcome_unknown` marks a call that may have run (section 6)
 - `-32001` poisoned tool description (existing)
-- `-32002` raw secret in tool arguments (existing), or a secret in the answer that could not be masked: that call has run (invariant 194)
+- `-32002` raw secret in tool arguments (existing) or in any other message of a client (invariant 199), or a secret in the answer that could not be masked: that call has run (invariant 194)
 - `-32003` rug-pull: tool definition changed (existing); also a `tools/call` of a tool seen to have changed (section 5)
 - `-32004` Wardryx denied or held the tool call (new). With `error.data.kind` `policy_unavailable` nobody judged it, because Wardryx or the taint gate is away: nothing was sent, and the call can be repeated after `retry_after_s` (invariant 196)
 - `-32005` unknown named upstream (new), or a call that names none when several are named and none is the default
-- `-32006` pii in tool arguments or response (`TOKENFUSE_MCP_DLP_PII=block`), or pii that `mask` could not mask; for a response the message says that the call has run (invariant 194)
+- `-32006` pii in tool arguments, in any other message of a client (invariant 199) or in a response (`TOKENFUSE_MCP_DLP_PII=block`), or pii that `mask` could not mask; for a response the message says that the call has run (invariant 194)
 - `-32007` the call named no agent, so an enforcing gate could not judge it.
   Distinct from `-32004` on purpose: a refusal because the gate could not RUN
   is a different fact from one the gate decided, and a client that retries on
