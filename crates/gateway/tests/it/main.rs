@@ -121,5 +121,6 @@ mod upstream_tls_is_hybrid_pq;
 mod usage_that_stops_short;
 mod version_and_help;
 mod wardryx;
+mod what_is_sent_is_what_was_judged;
 mod wire_door;
 mod xaa_startup;
