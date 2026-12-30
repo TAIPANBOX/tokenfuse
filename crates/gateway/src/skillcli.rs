@@ -139,6 +139,7 @@ pub struct SkillReport {
     pub max_finding: Option<Severity>,
     pub not_scanned: Vec<NotScanned>,
     pub declared_tools: Vec<String>,
+    pub declared_tools_omitted: usize,
     /// Why there is no digest, or no scan of it.
     pub error: Option<SkillFailure>,
     /// The whole skill was read. `false` is not an answer about what was not.
@@ -736,6 +737,7 @@ fn blank(id: String, state: State) -> SkillReport {
         max_finding: None,
         not_scanned: Vec::new(),
         declared_tools: Vec::new(),
+        declared_tools_omitted: 0,
         error: None,
         complete: true,
     }
@@ -804,6 +806,7 @@ fn read_skill(found: &Found, deadline: Instant) -> (SkillReport, Result<SkillDig
             report.findings.truncate(kept);
             report.not_scanned = scan.not_scanned;
             report.declared_tools = scan.declared_tools;
+            report.declared_tools_omitted = scan.declared_tools_omitted;
             report.complete = scan.complete;
             (report, Ok(digest))
         }

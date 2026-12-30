@@ -32,6 +32,7 @@
       "max_finding": "medium",
       "not_scanned": [],
       "declared_tools": [],
+      "declared_tools_omitted": 0,
       "error": null,
       "complete": true
     },
@@ -48,6 +49,7 @@
       "max_finding": null,
       "not_scanned": [],
       "declared_tools": [],
+      "declared_tools_omitted": 0,
       "error": null,
       "complete": true
     },
@@ -99,6 +101,7 @@
         "Read",
         "Bash(git add *)"
       ],
+      "declared_tools_omitted": 0,
       "error": null,
       "complete": true
     },
@@ -123,6 +126,7 @@
       "max_finding": null,
       "not_scanned": [],
       "declared_tools": [],
+      "declared_tools_omitted": 0,
       "error": null,
       "complete": true
     }

@@ -346,6 +346,7 @@ pub fn unversioned_run(text: &str, markdown: bool) -> Option<(usize, Severity, &
         Regex::new(r"(?m)(^[ \t]*(?:[$>#][ \t]+)?|[`;&|($][ \t]*)(?:npx|uvx|bunx|pnpx|pnpm[ \t]+dlx|yarn[ \t]+dlx|npm[ \t]+exec|pipx[ \t]+run|uv[ \t]+tool[ \t]+run)[ \t]+([^\n`;&|)]+)").unwrap()
     });
     let mut fences = Fences::default();
+    let mut without_version = None;
     for found in runner.captures_iter(text) {
         let (Some(whole), Some(lead), Some(arguments)) = (found.get(0), found.get(1), found.get(2))
         else {
@@ -366,14 +367,15 @@ pub fn unversioned_run(text: &str, markdown: bool) -> Option<(usize, Severity, &
             ));
         }
         if packages.iter().any(|p| !has_version(p)) {
-            return Some((
+            // One from an address may still come, and weighs more.
+            without_version = without_version.or(Some((
                 lead.end(),
                 Severity::Medium,
                 "a package is fetched and run without a version",
-            ));
+            )));
         }
     }
-    None
+    without_version
 }
 
 /// Whether an offset is inside a fenced block, by the number of fences above it. The
@@ -403,7 +405,7 @@ impl Fences {
 /// "!" and code in backticks, or a fence that starts with "```!".
 pub fn loader_command(text: &str) -> Option<usize> {
     static COMMAND: OnceLock<Regex> = OnceLock::new();
-    let command = COMMAND.get_or_init(|| Regex::new(r"(?m)(?:^|[\s(])!`[^`\n]+`|```!").unwrap());
+    let command = COMMAND.get_or_init(|| Regex::new(r"(?m)(?:^|[\s(])!`[^`]+`|```!").unwrap());
     command.find(text).map(|found| found.start())
 }
 

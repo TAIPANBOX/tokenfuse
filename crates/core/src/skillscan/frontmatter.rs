@@ -17,6 +17,28 @@ pub struct Frontmatter {
     pub ambiguous: bool,
 }
 
+/// What any reading of the file has. Which one a loader takes is not known.
+pub fn read_all(texts: &[String]) -> Frontmatter {
+    let mut all = Frontmatter {
+        ambiguous: texts.len() > 1,
+        ..Frontmatter::default()
+    };
+    for text in texts {
+        // One of several starts where it can be read, not where the file does.
+        let before = |c: char| c == char::REPLACEMENT_CHARACTER || c.is_whitespace();
+        let one = match texts.len() {
+            1 => read(text),
+            _ => read(text.trim_start_matches(before)),
+        };
+        all.names.extend(one.names);
+        all.description |= one.description;
+        all.tools.extend(one.tools);
+        all.hooks |= one.hooks;
+        all.ambiguous |= one.ambiguous;
+    }
+    all
+}
+
 pub fn read(text: &str) -> Frontmatter {
     let mut out = Frontmatter::default();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);

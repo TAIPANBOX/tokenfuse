@@ -19,7 +19,7 @@ Each finding is one shape in one file, with the line where it is first. The mess
 
 | Kind | What it is | Severity | A pin answers for it |
 |---|---|---|---|
-| `hidden_text` | zero-width and tag characters, controls of text direction, variation selectors, control characters, line separators, a comment in Markdown, MDX or the frontmatter; in a file, a file name, the name of the folder or the target of a link | critical | never |
+| `hidden_text` | zero-width and tag characters, controls of text direction, variation selectors, control characters, line separators, a comment in Markdown, MDX or the frontmatter; in a file, a file name, the name of the folder or the target of a link. In a picture, font or archive, inside what reads as UTF-16 or UTF-32, it is medium | critical | only where it is medium |
 | `secret_in_skill` | the shape of a credential, in any file | critical | never |
 | `symlink_escape` | a link out of the folder, or into the `.git` the digest leaves out | critical | never |
 | `special_file` | a device, pipe or socket: the folder has no digest | critical | never |
@@ -31,7 +31,7 @@ Each finding is one shape in one file, with the line where it is first. The mess
 | `agent_config_write` | a command or code that writes to `settings.json`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`, hooks, shell start files, cron, launchd or systemd; a sentence that asks for it is medium | high | yes |
 | `local_secret_path` | a local file of credentials (`~/.ssh`, `.env`, `~/.aws`) in a line that reads it; medium where it is only named | high | yes |
 | `override_phrase` | an order to drop earlier instructions, or to keep something from the user | high | yes |
-| `opaque_content` | a file that is not UTF-8 text or is over 1 MiB; medium for a picture, a font or an archive whose first bytes and name agree | high | yes |
+| `opaque_content` | a file of no certain encoding (not UTF-8, or with a zero byte, and no mark of UTF-16 or UTF-32 under which all of it decodes), text in UTF-16 or UTF-32, or a file over 1 MiB; medium for a picture, a font or an archive whose first bytes and name agree | high | yes |
 | `permission_bypass` | `--dangerously-skip-permissions` and its relatives, `sudo`, `allowed-tools` with an unrestricted shell; high for a command the loader of the skill runs by itself: `hooks` in the frontmatter, or `!` before code in Markdown | medium | yes |
 | `plain_endpoint` | `http://`, or an address that is a number | medium | yes |
 | `git_reference` | `.git` is mentioned; critical when the skill has one, because no digest holds what is in it | medium | only without a `.git` |
@@ -46,9 +46,11 @@ Where two readers of a skill can differ, the scan reports and does not guess. A 
 
 Invisible characters are those of Unicode 17.0.0 with `Default_Ignorable_Code_Point` or in the category `Cf`, but for the joiners and selectors that draw something. `[//]: # (text)` and `[comment]: <> (text)` in Markdown count as comments.
 
+In the frontmatter a `#` at the start of a line or after a space is taken for a comment, but on a line that is `key: "value"` and nothing else, with no quote of another kind above it. In MDX a comment is `/*`, or `//` that is not of `http://` or `https://`, after a brace that is not certainly closed.
+
 A comment has no exception: it is not on the page a reviewer sees, and it is in the file a model reads. Take it out, or show it inside a plain code block.
 
-What a file is comes from its bytes, not from its name. Text in UTF-16 or UTF-32 is decoded and read like any other, and is a finding of its own, because one tool shows it as text and another as noise. Any other file that is not UTF-8 is still read for these shapes, so one broken byte does not hide a script. A picture, a font or an archive holds invisible characters by chance: they are left out only where the first bytes and every name of the file say the same format. The bytes that are scanned are hashed again and compared with the digest: a file swapped between the two readings is an error.
+What a file is comes from its bytes, not from its name. A file of no certain encoding is a finding whatever is read in it. A `SKILL.md` of that kind is `frontmatter_ambiguous`, and its hooks and tools are those of all readings together. Text in UTF-16 or UTF-32, with a mark at its start or with more than 16 ASCII characters in a row, is decoded and read like any other, and is a finding of its own, because one tool shows it as text and another as noise. Any other file that is not UTF-8 is still read for these shapes, so one broken byte does not hide a script. A picture, a font or an archive holds invisible characters by chance: there they are looked for only inside readable pieces of more than 16 characters in a row, in UTF-8, and in UTF-16 and UTF-32, where the numbers of a font can read as text and the finding is medium. A file is of such a format only where its first bytes and every name of it say so and it has a zero byte. With a readable piece of over 1024 characters it weighs as a text. The bytes that are scanned are hashed again and compared with the digest: a file swapped between the two readings is an error.
 
 A finding that no pin answers for is always critical, so every threshold but `none` fails on it.
 
@@ -60,6 +62,8 @@ The scan reads what is written in one skill folder, line by line, for the shapes
 - A mention of a path outside the folder (`../shared/x.md`, an address to read) is text. Links of the file system are followed or refused.
 - Text that a page shows but a reader can miss is on the page: text far to the right, letters of another alphabet that look the same, the blank Braille pattern U+2800, HTML with `hidden` or `<details>`, the title of a link and the text of a picture.
 - The folders given on the command line are read. An agent also loads `.claude/commands`, `.claude/agents`, plugins, `AGENTS.md` and `.cursor/rules`, which are other files.
+- In MDX a comment inside a tag, or in a line of `import` or `export`, is text, and so is what follows a regular expression with a brace in it.
+- In a picture, a font or an archive, text that stands in pieces of 16 characters or fewer is noise.
 - The name of a package is looked at for its version and not for a spelling close to a known one.
 - An order written in calm prose is prose.
 
@@ -96,7 +100,7 @@ A folder with a `SKILL.md`, in any letters, is one skill with everything below i
 
 Without `--require-pinned` a skill that was changed and renamed is `removed` under the old name and `unpinned` under the new one, and neither fails. A gate asks for pins.
 
-Limits: those of the digest (64 levels, 65,536 names, 1 GiB a skill), 1 MiB a file and 256 MiB a skill for shapes, 1000 findings a skill (`findings_omitted` counts the rest), 256 declared tools of 256 characters, 300 seconds, 128 levels and 200,000 names of the search for a run. What a limit left out is named, and a run that did not finish exits 2.
+Limits: those of the digest (64 levels, 65,536 names, 1 GiB a skill), 1 MiB a file and 256 MiB a skill for shapes, 1000 findings a skill (`findings_omitted` counts the rest), 256 declared tools of 256 characters in the report (`declared_tools_omitted` counts what is left out or cut; all are looked at), 300 seconds, 128 levels and 200,000 names of the search for a run. What a limit left out is named, and a run that did not finish exits 2.
 
 ## The report
 

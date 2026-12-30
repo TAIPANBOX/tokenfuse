@@ -289,6 +289,11 @@
           },
           "maxItems": 256
         },
+        "declared_tools_omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many declared tools are left out of declared_tools, or cut in it. The scan looked at all of them, whole."
+        },
         "error": {
           "description": "Why there is no digest or no scan.",
           "anyOf": [

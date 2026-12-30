@@ -963,10 +963,10 @@
 4	9	skill scan: a text of two bytes without a mark is noise
 5	9	skill scan: an unknown file weighs as a picture
 6	9	skill scan: a comment of the frontmatter is not seen
-3	9	skill scan: a comment after a value is not seen
+3	9	skill scan: a quote that closes early hides a comment
 4	9	skill scan: a comment of mdx is not seen
 5	9	skill scan: a line separator is a letter
-6	9	skill scan: a command the loader runs is text
+6	9	skill scan: a command over two lines is text
 3	9	skill scan: hooks of the frontmatter are not said
 4	9	skill scan: hooks in other YAML are not said
 5	9	skill scan: a package without a version weighs as an address
@@ -981,3 +981,19 @@
 12	25	skill report: a closed pipe is another exit code
 2	25	skill report: a schema that is no JSON is published
 5	25	skill report: the action takes another action by its tag
+3	9	skill scan: a quote left open hides the comment below it
+6	9	skill scan: a signature before a text makes a picture
+4	9	skill scan: a brace in quotes ends an expression
+6	9	skill scan: a fence inside an expression hides a comment
+3	9	skill scan: noise around a sentence hides what is in it
+4	9	skill scan: a long text in noise makes a picture
+12	9	skill scan: a text of two bytes behind a signature is noise
+1	9	skill scan: a text cut by bad units is noise
+9	9	skill scan: only the first encoding with text is read
+3	9	skill scan: a file of no certain encoding weighs as a picture
+6	9	skill scan: a skill file of no certain encoding is plain
+10	9	skill scan: only one reading of the frontmatter counts
+2	9	skill scan: a mark settles what does not decode under it
+4	9	skill scan: the mark of UTF-32 settles the encoding
+8	9	skill scan: only the tools of the report are looked at
+12	9	skill scan: a package without a version hides one from an address

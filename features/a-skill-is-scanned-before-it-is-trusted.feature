@@ -29,6 +29,8 @@ Feature: A skill is scanned before it is trusted
 
   # @test:a_zero_byte_or_another_encoding_hides_nothing
   # @test:a_comment_of_mdx_is_hidden_text_in_mdx
+  # @test:a_file_of_no_certain_encoding_is_a_finding_whatever_is_read_in_it
+  # @test:a_skill_file_that_can_be_read_in_two_ways_is_held_to_all_of_them
   Scenario: A file cannot pass for something nobody reads
     Given a text file with a zero byte in it, or in an encoding of two bytes a character
     When it is scanned

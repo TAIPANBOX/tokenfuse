@@ -165,8 +165,7 @@ pub struct SkillFinding {
 /// What no pin answers for is always critical, so no threshold but `none` passes over it.
 pub fn pin_answers(finding: &SkillFinding) -> bool {
     match finding.kind {
-        FindingKind::HiddenText
-        | FindingKind::SecretInSkill
+        FindingKind::SecretInSkill
         | FindingKind::SymlinkEscape
         | FindingKind::SpecialFile
         | FindingKind::AmbiguousPath
@@ -174,6 +173,8 @@ pub fn pin_answers(finding: &SkillFinding) -> bool {
         | FindingKind::SkillFileMissing => false,
         // Critical only where the skill has a `.git` that the digest leaves out.
         FindingKind::GitReference => finding.severity < Severity::Critical,
+        // Less than critical only in what may be the numbers of a font.
+        FindingKind::HiddenText => finding.severity < Severity::Critical,
         _ => true,
     }
 }
@@ -216,6 +217,8 @@ pub struct SkillScan {
     /// `allowed-tools` of the frontmatter, as written: the first [`MAX_TOOLS`], each cut
     /// to as many characters.
     pub declared_tools: Vec<String>,
+    /// How many of them are left out or cut.
+    pub declared_tools_omitted: usize,
     /// Whether the scan came to its end. One that did not says nothing about the
     /// files it names in `not_scanned`, and must not pass for a clean one.
     pub complete: bool,
@@ -295,7 +298,9 @@ pub fn scan_skill(
                 .to_string(),
         );
     }
-    let mut main_text = String::new();
+    // How SKILL.md can be read. There is one way, or a loader and this scan can differ.
+    let mut main_texts: Vec<String> = Vec::new();
+    let mut main_is_certain = true;
     let mut programs: Vec<&[&str]> = Vec::new();
     let mut read_so_far = 0u64;
     for entry in skill.entries.iter().filter(|e| e.kind == EntryKind::File) {
@@ -317,32 +322,48 @@ pub fn scan_skill(
                 Some(text) => {
                     scan.text(&file, text);
                     if main == Some(file.path) {
-                        main_text = text.to_string();
+                        main_texts = vec![text.to_string()];
                     }
                 }
                 None if encoding::is_known_binary(&bytes, names) && !file.obeyed => {
                     scan.not_scanned(file.path, NotScannedReason::NotText);
-                    scan.opaque(&file, true, "is not text");
-                    scan.noise(&file, &String::from_utf8_lossy(&bytes));
+                    let mut texts = encoding::wide_texts(&bytes);
+                    texts.insert(0, String::from_utf8_lossy(&bytes).into_owned());
+                    let known = !texts.iter().any(|text| encoding::has_long_note(text));
+                    scan.opaque(&file, known, "is not text");
+                    let before = scan.findings.len();
+                    // The numbers of a font can read as text of two bytes a character.
+                    let severities = std::iter::once(Severity::Critical)
+                        .chain(std::iter::repeat(Severity::Medium));
+                    for (text, severity) in texts.iter().zip(severities) {
+                        // By chance there is one in the noise, and none inside a sentence.
+                        let hidden = encoding::notes(text).find_map(|(at, note)| {
+                            let first = hidden::in_bytes(note, Markup::None).into_iter().next();
+                            first.map(|(i, what)| (at + i, what))
+                        });
+                        if let Some((at, what)) = hidden {
+                            let line = line_at(text, at);
+                            scan.found(FindingKind::HiddenText, severity, &file, line, what);
+                        }
+                        scan.noise(&file, text);
+                    }
+                    scan.once_each(before);
                 }
                 None => {
-                    if let Some(text) = encoding::wide_text(&bytes) {
-                        scan.report(
-                            FindingKind::OpaqueContent,
-                            Severity::High,
-                            file.path,
-                            None,
-                            "text in UTF-16 or UTF-32, which one tool shows as text and another \
-                             as noise"
-                                .to_string(),
-                        );
-                        scan.text(&file, &text);
-                        if main == Some(file.path) {
-                            main_text = text;
-                        }
+                    // A finding of its own, whatever the readings below make of it.
+                    let certain = encoding::is_settled(&bytes);
+                    let what = if certain {
+                        "text in UTF-16 or UTF-32, which one tool shows as text and another as noise"
                     } else {
                         scan.not_scanned(file.path, NotScannedReason::NotText);
-                        scan.opaque(&file, false, "is not text");
+                        "no certain encoding: what one tool shows as noise is text in another"
+                    };
+                    let kind = FindingKind::OpaqueContent;
+                    scan.report(kind, Severity::High, file.path, None, what.to_string());
+                    let before = scan.findings.len();
+                    let mut texts = encoding::wide_texts(&bytes);
+                    for text in &texts {
+                        scan.text(&file, text);
                     }
                     let lossy = String::from_utf8_lossy(&bytes);
                     for (at, what) in hidden::in_bytes(&lossy, file.markup) {
@@ -351,6 +372,14 @@ pub fn scan_skill(
                         scan.found(kind, Severity::Critical, &file, line, what);
                     }
                     scan.noise(&file, &lossy);
+                    scan.once_each(before);
+                    if main == Some(file.path) {
+                        if !certain {
+                            texts.push(lossy.into_owned());
+                        }
+                        main_is_certain = certain;
+                        main_texts = texts;
+                    }
                 }
             }
         }
@@ -360,8 +389,10 @@ pub fn scan_skill(
     }
 
     for names in programs {
-        let mentioned =
-            |path: &&str| names_file(&main_text, path.rsplit('/').next().unwrap_or(path));
+        let mentioned = |path: &&str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            main_texts.iter().any(|text| names_file(text, name))
+        };
         if !names.iter().any(mentioned) {
             scan.report(
                 FindingKind::UndeclaredExecutable,
@@ -372,14 +403,18 @@ pub fn scan_skill(
             );
         }
     }
-    let mut front = frontmatter::read(&main_text);
+    let mut front = frontmatter::read_all(&main_texts);
+    front.ambiguous |= !main_is_certain;
+    scan.frontmatter(id, main.unwrap_or(SKILL_FILE), &front);
+    // Cut after every one was looked at, for the report alone.
+    let mut declared_tools_omitted = front.tools.len().saturating_sub(MAX_TOOLS);
     front.tools.truncate(MAX_TOOLS);
     for tool in &mut front.tools {
         if let Some((end, _)) = tool.char_indices().nth(MAX_TOOLS) {
             tool.truncate(end);
+            declared_tools_omitted += 1;
         }
     }
-    scan.frontmatter(id, main.unwrap_or(SKILL_FILE), &front);
 
     scan.findings.sort_by(|a, b| {
         (b.severity, a.kind, &a.path, a.line, &a.message)
@@ -390,6 +425,7 @@ pub fn scan_skill(
         findings_omitted: scan.findings_omitted,
         not_scanned: scan.not_scanned,
         declared_tools: front.tools,
+        declared_tools_omitted,
         complete: scan.complete,
     })
 }
@@ -656,7 +692,7 @@ impl Scanner {
         let (severity, what) = if file.obeyed {
             (Severity::High, "a program or instructions, and it")
         } else if known {
-            (Severity::Medium, "a picture, a font or an archive: it")
+            (Severity::Medium, "it")
         } else {
             (Severity::High, "an agent can open it as text, and it")
         };
@@ -698,7 +734,10 @@ impl Scanner {
         match content {
             Content::Larger(head) => {
                 self.not_scanned(&entry.path, NotScannedReason::TooLarge);
-                let known = encoding::is_known_binary(&head, file.names);
+                let mut texts = encoding::wide_texts(&head);
+                texts.push(String::from_utf8_lossy(&head).into_owned());
+                let known = encoding::is_known_binary(&head, file.names)
+                    && !texts.iter().any(|text| encoding::has_long_note(text));
                 self.opaque(file, known, "is over 1 MiB");
                 Ok(None)
             }
@@ -804,6 +843,17 @@ impl Scanner {
             self.credentials(file, &reading);
             self.shapes(file, &reading, false);
             self.git(file, &reading);
+        }
+    }
+
+    /// One text can be read in two encodings, but for a character at an end. What was
+    /// found in both is one finding.
+    fn once_each(&mut self, from: usize) {
+        let of_file = self.findings.split_off(from);
+        for finding in of_file {
+            if !self.findings[from..].contains(&finding) {
+                self.findings.push(finding);
+            }
         }
     }
 

@@ -5693,7 +5693,7 @@ run_case "skill scan: no hash is compared after the second reading" fail \
 
 run_case "skill scan: a pin answers for hidden text" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "FindingKind::HiddenText\n        | FindingKind::SecretInSkill\n        | FindingKind::SymlinkEscape", "FindingKind::SecretInSkill\n        | FindingKind::SymlinkEscape")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "FindingKind::HiddenText => finding.severity < Severity::Critical,", "FindingKind::HiddenText => finding.severity <= Severity::Critical,")')" \
 	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
 
 run_case "skill scan: a pin answers for a link out" fail \
@@ -5703,7 +5703,7 @@ run_case "skill scan: a pin answers for a link out" fail \
 
 run_case "skill scan: a pin answers for a .git that is there" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "finding.severity < Severity::Critical,", "finding.severity <= Severity::Critical,")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "GitReference => finding.severity < Severity::Critical,", "GitReference => finding.severity <= Severity::Critical,")')" \
 	"thread 'skillscan::tests::a_mention_of_git_is_a_finding_and_no_pin_answers_for_it_when_there_is_one'"
 
 run_case "skill scan: names are not looked at" fail \
@@ -5744,7 +5744,7 @@ run_case "skill scan: a link named SKILL.md is not looked behind" fail \
 run_case "skill scan: a SKILL.md that leads nowhere is not said" fail \
 	"$skill_scan" \
 	"$(py 'edit("crates/core/src/skillscan.rs", "if main.is_none() {", "if main.is_none() && skill.entries.is_empty() {")')" \
-	"thread 'skillscan::tests::a_skill_file_that_leads_to_no_file_of_the_folder_is_high_and_no_pin_answers_for_it'"
+	"thread 'skillscan::tests::a_skill_file_that_leads_to_no_file_of_the_folder_is_critical_and_no_pin_answers_for_it'"
 
 run_case "skill scan: ambiguous frontmatter is not said" fail \
 	"$skill_scan" \
@@ -5888,17 +5888,17 @@ run_case "skill report: an input of the action is written into the script" fail 
 
 run_case "skill scan: a name alone makes a picture" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "    } else {\n        return false;\n    };", "    } else {\n        return names.iter().all(|n| super::extension(n) == \"png\");\n    };")')" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "SIGNATURES.iter().find_map(family) else {\n        return false;", "SIGNATURES.iter().find_map(family) else {\n        return names.iter().all(|n| super::extension(n) == \"png\");")')" \
 	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
 
 run_case "skill scan: a text in two bytes a character is noise" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "marked.or_else(|| by_zeros(bytes))?", "marked.filter(|_| bytes.is_empty()).or_else(|| by_zeros(bytes))?")')" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "texts: Vec<String> = under_mark.into_iter().collect();", "texts: Vec<String> = under_mark.into_iter().take(0).collect();")')" \
 	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
 
 run_case "skill scan: a text of two bytes without a mark is noise" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "marked.or_else(|| by_zeros(bytes))?", "marked.or_else(|| by_zeros(&bytes[..0]))?")')" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "if any {", "if any && bytes.is_empty() {")')" \
 	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
 
 run_case "skill scan: an unknown file weighs as a picture" fail \
@@ -5908,27 +5908,37 @@ run_case "skill scan: an unknown file weighs as a picture" fail \
 
 run_case "skill scan: a comment of the frontmatter is not seen" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "line[indent..].starts_with(\x27#\x27)", "line[indent..].starts_with(\"##\")")')" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "yaml_comment(body, &mut quote_open).map", "yaml_comment(&body[..0], &mut quote_open).map")')" \
 	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
 
-run_case "skill scan: a comment after a value is not seen" fail \
+run_case "skill scan: a quote that closes early hides a comment" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "Some(from + space + 1)", "Some(from + space + 1).filter(|_| from == 0)")')" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "return line[end + 1..].trim().is_empty().then_some(start..end);", "return line.rfind(quote).filter(|_| end > 0).map(|end| start..end);")')" \
 	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
 
 run_case "skill scan: a comment of mdx is not seen" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "line.find(\"{/*\")", "line.find(\"{/**\")")')" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "if rest.starts_with(\"/*\") ||", "if rest.starts_with(\"/**\") ||")')" \
 	"thread 'skillscan::tests::a_comment_of_mdx_is_hidden_text_in_mdx'"
+
+run_case "skill scan: a quote left open hides the comment below it" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "*open |= line.contains([", "*open |= line.is_empty() && line.contains([")')" \
+	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
+
+run_case "skill scan: a signature before a text makes a picture" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "&& head.contains(&0)", "&& head.contains(&head[0])")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
 
 run_case "skill scan: a line separator is a letter" fail \
 	"$skill_scan" \
 	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "\x27\\u{2028}\x27 | \x27\\u{2029}\x27 => add", "\x27\\u{2028}\x27 => add")')" \
 	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
 
-run_case "skill scan: a command the loader runs is text" fail \
+run_case "skill scan: a command over two lines is text" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "!`[^`\\n]+`|", "!!`[^`\\n]+`|")')" \
+	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "!`[^`]+`|", "!`[^`\\n]+`|")')" \
 	"thread 'skillscan::tests::a_way_past_the_permissions_is_reported'"
 
 run_case "skill scan: hooks of the frontmatter are not said" fail \
@@ -6000,6 +6010,76 @@ run_case "skill report: the action takes another action by its tag" fail \
 	"$skill_report" \
 	"$(py 'edit("action.yml", "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3", "actions/github-script@v9")')" \
 	"thread 'skill_scan::an_input_of_the_action_reaches_its_scripts_through_the_environment'"
+
+run_case "skill scan: a brace in quotes ends an expression" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "if !self.escaped && self.quotes == [false; 3] =>", "if !self.escaped || self.quotes == [false; 3] =>")')" \
+	"thread 'skillscan::tests::a_comment_of_mdx_is_hidden_text_in_mdx'"
+
+run_case "skill scan: a fence inside an expression hides a comment" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "if trusted && opens && braces.depth == 0 {", "if trusted && opens {")')" \
+	"thread 'skillscan::tests::a_comment_of_mdx_is_hidden_text_in_mdx'"
+
+run_case "skill scan: noise around a sentence hides what is in it" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "encoding::notes(text).find_map(", "encoding::notes(text.get(..0).unwrap_or(text)).find_map(")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a long text in noise makes a picture" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "note.chars().nth(LONGEST_NOTE).is_some()", "note.chars().nth(LONGEST_NOTE * 1000).is_some()")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a text of two bytes behind a signature is noise" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "for start in 0..width {", "for start in 0..width.min(1) {")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a text cut by bad units is noise" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "const SHORTEST_NOTE: usize = 16;", "const SHORTEST_NOTE: usize = 19;")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: only the first encoding with text is read" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "if any {", "if any && texts.is_empty() {")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a file of no certain encoding weighs as a picture" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "scan.report(kind, Severity::High, file.path, None, what.to_string());", "scan.report(kind, if certain { Severity::High } else { Severity::Medium }, file.path, None, what.to_string());")')" \
+	"thread 'skillscan::tests::a_file_of_no_certain_encoding_is_a_finding_whatever_is_read_in_it'"
+
+run_case "skill scan: a skill file of no certain encoding is plain" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "front.ambiguous |= !main_is_certain;", "front.ambiguous |= !main_is_certain && main_texts.is_empty();")')" \
+	"thread 'skillscan::tests::a_skill_file_that_can_be_read_in_two_ways_is_held_to_all_of_them'"
+
+run_case "skill scan: only one reading of the frontmatter counts" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/frontmatter.rs", "    for text in texts {", "    for text in texts.iter().rev().take(1) {")')" \
+	"thread 'skillscan::tests::a_skill_file_that_can_be_read_in_two_ways_is_held_to_all_of_them'"
+
+run_case "skill scan: a mark settles what does not decode under it" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "!decoded(bytes, width, big).contains(noise)", "!decoded(bytes, width, big).contains(noise) || width == 2")')" \
+	"thread 'skillscan::tests::a_skill_file_that_can_be_read_in_two_ways_is_held_to_all_of_them'"
+
+run_case "skill scan: the mark of UTF-32 settles the encoding" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "!bytes.starts_with(b\"\\xff\\xfe\\0\\0\")", "!bytes.is_empty()")')" \
+	"thread 'skillscan::tests::a_skill_file_that_can_be_read_in_two_ways_is_held_to_all_of_them'"
+
+run_case "skill scan: only the tools of the report are looked at" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "scan.frontmatter(id, main.unwrap_or(SKILL_FILE), &front);", "front.tools.truncate(MAX_TOOLS);\n    scan.frontmatter(id, main.unwrap_or(SKILL_FILE), &front);")')" \
+	"thread 'skillscan::tests::a_flood_of_findings_is_counted_and_not_kept'"
+
+run_case "skill scan: a package without a version hides one from an address" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "if packages.iter().any(|p| is_address(p)) {", "if without_version.is_none() && packages.iter().any(|p| is_address(p)) {")')" \
+	"thread 'skillscan::tests::a_package_without_a_version_weighs_less_than_one_from_an_address'"
 
 run_case "honest-claims: the page on the skill scan stops saying where it ends" fail \
 	"./scripts/honest-claims.sh" \

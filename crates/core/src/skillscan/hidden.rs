@@ -1,6 +1,7 @@
 //! What a model reads and a person looking at the file does not see.
 
 use super::Markup;
+use std::ops::Range;
 
 const ZERO_WIDTH: &str = "zero-width or invisible characters";
 const BIDI: &str = "characters that turn the direction of the text";
@@ -42,7 +43,7 @@ const INVISIBLE: [(u32, u32); 25] = [
     (0xe0000, 0xe0fff),
 ];
 
-fn is_invisible(c: char) -> bool {
+pub fn is_invisible(c: char) -> bool {
     let c = u32::from(c);
     c >= INVISIBLE[0].0
         && INVISIBLE
@@ -174,23 +175,92 @@ fn empty_definition(line: &str) -> Option<usize> {
     label.find('[').filter(|_| nowhere)
 }
 
-/// A comment of the frontmatter. A page shows its keys and values as a table, or not at
-/// all, and the model gets the file.
-fn yaml_comment(line: &str) -> Option<usize> {
-    let indent = line.len() - line.trim_start().len();
-    if line[indent..].starts_with('#') {
-        return Some(indent);
-    }
-    let value = line.find(": ")? + 2;
-    let rest = line[value..].trim_start();
-    // In quotes the sign is text, and after the last of them it is not.
-    let from = match rest.chars().next() {
-        Some(quote @ ('"' | '\'')) => line.rfind(quote)?,
-        _ => value,
+/// Where a comment of the frontmatter can be. A page shows the keys and values as a
+/// table, or not at all, and the model gets the file.
+///
+/// A "#" at the start of a line or after a space starts one in every YAML, but inside
+/// quotes. Only one kind of quotes is the same to every reader: a line that is a plain
+/// key at the first column and one quoted value, whole. A quote in any other place can
+/// be open or not (`open`), so none is trusted after it. A "#" that is not certainly
+/// text is reported and not decided on.
+fn yaml_comment(line: &str, open: &mut bool) -> Option<usize> {
+    let text = match quoted_value(line) {
+        Some(value) if !*open => value,
+        _ => {
+            *open |= line.contains(['"', '\'']);
+            0..0
+        }
     };
-    let after = &line[from..];
-    let space = after.find(" #").or_else(|| after.find("\t#"))?;
-    Some(from + space + 1)
+    line.match_indices('#')
+        .map(|(i, _)| i)
+        .filter(|i| !text.contains(i))
+        .find(|i| *i == 0 || line[..*i].ends_with(char::is_whitespace))
+}
+
+/// The value of a line that is `key: "value"` and nothing else.
+fn quoted_value(line: &str) -> Option<Range<usize>> {
+    let (key, value) = line.split_once(':')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if key.is_empty() || !key.chars().all(plain) || !value.starts_with([' ', '\t']) {
+        return None;
+    }
+    let start = line.len() - value.trim_start().len();
+    let quote = line[start..]
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\''))?;
+    let mut inside = line[start + 1..].char_indices().peekable();
+    while let Some((i, c)) = inside.next() {
+        if c == '\\' && quote == '"' {
+            inside.next();
+        } else if c == quote {
+            // Two single quotes are one of the text.
+            if quote == '"' || inside.next_if(|(_, next)| *next == quote).is_none() {
+                let end = start + 1 + i;
+                return line[end + 1..].trim().is_empty().then_some(start..end);
+            }
+        }
+    }
+    None
+}
+
+/// The expressions of MDX, from line to line.
+#[derive(Default)]
+struct Braces {
+    /// How many are open. One closes only where nothing before it can have made it text.
+    depth: usize,
+    /// Of each kind of quotes, whether one is open; and whether anything was escaped.
+    quotes: [bool; 3],
+    escaped: bool,
+}
+
+impl Braces {
+    /// The first comment inside an expression, on a line of it.
+    fn comment(&mut self, line: &str) -> Option<usize> {
+        let mut found = None;
+        for (i, c) in line.char_indices() {
+            if self.depth > 0 {
+                let rest = &line[i..];
+                let address = || ["http:", "https:"].iter().any(|a| line[..i].ends_with(a));
+                if rest.starts_with("/*") || rest.starts_with("//") && !address() {
+                    found = found.or(Some(i));
+                }
+            }
+            match c {
+                '{' => self.depth += 1,
+                '}' if !self.escaped && self.quotes == [false; 3] => {
+                    self.depth = self.depth.saturating_sub(1);
+                }
+                _ if self.depth == 0 => {}
+                '\\' => self.escaped = true,
+                '"' => self.quotes[0] ^= true,
+                '\'' => self.quotes[1] ^= true,
+                '`' => self.quotes[2] ^= true,
+                _ => {}
+            }
+        }
+        found
+    }
 }
 
 /// The first `<!--` of a Markdown text, except in a block of code that every renderer
@@ -207,6 +277,8 @@ fn comment(text: &str, markup: Markup) -> Option<usize> {
     // A line end to Markdown, and none to what splits the lines here.
     let mut trusted = !text.replace("\r\n", "\n").contains('\r');
     let mut frontmatter = false;
+    let mut quote_open = false;
+    let (mut braces, mut in_block) = (Braces::default(), Braces::default());
     // The mark of the open block, its length, and the first comment in it.
     let mut block: Option<(char, usize, Option<usize>)> = None;
     let mut start = 0;
@@ -214,10 +286,15 @@ fn comment(text: &str, markup: Markup) -> Option<usize> {
         let at = start;
         start += line.len();
         let body = line.trim_end_matches([' ', '\t', '\r', '\n']);
+        let script = match (markup, block) {
+            (Markup::Mdx, None) if !frontmatter => braces.comment(line),
+            (Markup::Mdx, Some(_)) => in_block.comment(line),
+            _ => None,
+        };
         let here = line
             .find("<!--")
             .or_else(|| empty_definition(line))
-            .or_else(|| line.find("{/*").filter(|_| markup == Markup::Mdx))
+            .or(script)
             .map(|i| at + i);
         if at == 0 && body.trim_start_matches('\u{feff}') == "---" {
             frontmatter = true;
@@ -225,7 +302,7 @@ fn comment(text: &str, markup: Markup) -> Option<usize> {
         }
         if frontmatter {
             frontmatter = body != "---";
-            let here = here.or_else(|| yaml_comment(body).map(|i| at + i));
+            let here = here.or_else(|| yaml_comment(body, &mut quote_open).map(|i| at + i));
             if here.is_some() {
                 return here;
             }
@@ -255,7 +332,9 @@ fn comment(text: &str, markup: Markup) -> Option<usize> {
         let mark = body.chars().next().unwrap_or(' ');
         let run = body.chars().take_while(|c| *c == mark).count();
         let opens = matches!(mark, '`' | '~') && run >= 3 && !body[run..].contains(['`', '~']);
-        if trusted && opens {
+        // Inside an expression it is code of the expression.
+        if trusted && opens && braces.depth == 0 {
+            in_block = Braces::default();
             block = Some((mark, run, None));
         } else if body.contains("```") || body.contains("~~~") || body.trim_start().starts_with('<')
         {
