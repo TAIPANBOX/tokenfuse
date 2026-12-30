@@ -1684,6 +1684,100 @@ mod tests {
         assert!(argument_findings(&args, false).is_empty());
     }
 
+    /// The example key of AWS's own documentation.
+    const KEY: &str = "AKIAIOSFODNN7EXAMPLE";
+
+    /// 72 letters of the base64 alphabet, in three parts of 24.
+    const PARTS: [&str; 3] = [
+        "QUJDREVGR0hJSktMTU5PUFFS",
+        "U1RVVldYWVphYmNkZWZnaGlq",
+        "a2xtbm9wcXJzdHV2d3h5ejAx",
+    ];
+
+    #[test]
+    fn arguments_are_read_as_the_scanner_reads_them() {
+        let escaped = format!(r"\u0041{}", &KEY[1..]);
+        for (what, args) in [
+            ("a member name", json!({ "filter": { KEY: 1 } })),
+            (
+                "JSON in a string",
+                json!({ "q": format!(r#"{{"k":"{escaped}"}}"#) }),
+            ),
+            (
+                "JSON in the middle of a text",
+                json!({ "q": format!(r#"look for {{"k":"{escaped}"}} there"#) }),
+            ),
+        ] {
+            assert_eq!(
+                argument_findings(&args, false),
+                ["aws_access_key"],
+                "{what}"
+            );
+        }
+        let card = json!({ "q": r#"{"n":[4111111111111111]}"#, "name": "x" });
+        assert_eq!(argument_findings(&card, true), ["pii_card"]);
+        assert!(argument_findings(&card, false).is_empty());
+    }
+
+    #[test]
+    fn the_shape_caps_see_every_reading() {
+        let run = PARTS.concat();
+        let slashed = PARTS.join(r"\/");
+        let path = "a-b/".repeat(150);
+        let query = "k=v&".repeat(9);
+        for (what, args, found) in [
+            ("a member name", json!({ run: 1 }), "encoded_run"),
+            (
+                "a value with its slashes escaped",
+                json!({ "q": format!(r#"{{"d":"{slashed}"}}"#) }),
+                "encoded_run",
+            ),
+            (
+                "an address in JSON in a string",
+                json!({ "q": format!(r#"{{"url":"https://a.example/{path}"}}"#) }),
+                "url_too_long",
+            ),
+            (
+                "a query in JSON in a string",
+                json!({ "q": format!(r#"{{"url":"https://a.example/?{query}"}}"#) }),
+                "too_many_params",
+            ),
+        ] {
+            assert_eq!(argument_findings(&args, false), [found], "{what}");
+        }
+    }
+
+    #[test]
+    fn arguments_nobody_can_read_are_a_finding() {
+        let deep = |times| {
+            (0..times).fold(
+                json!({ "a": 1 }),
+                |inner, _| json!({ "in": inner.to_string() }),
+            )
+        };
+        assert!(argument_findings(&deep(8), true).is_empty());
+        for pii in [false, true] {
+            assert_eq!(argument_findings(&deep(9), pii), [ARGUMENTS_UNREADABLE]);
+        }
+    }
+
+    /// What a read sends every day is no finding, however often it is read.
+    #[test]
+    fn plain_arguments_carry_nothing() {
+        for args in [
+            json!({ "url": "https://docs.example/page?lang=en&v=2", "timeout": 30 }),
+            json!({ "path": r"C:\new\table\reports", "at": "2026-12-30T10:15:00Z" }),
+            json!({ "query": "why does a \"quoted\" word\nneed an escape", "limit": 10 }),
+            json!({ "filter": r#"{"status":["open","held"],"since":1735560000}"# }),
+            json!({ "prose": "a page of ordinary words. ".repeat(200) }),
+            json!({ "price": 12.5, "on": true, "none": null }),
+            json!(null),
+        ] {
+            let found = argument_findings(&args, true);
+            assert!(found.is_empty(), "{args}: {found:?}");
+        }
+    }
+
     #[test]
     fn findings_name_an_unreadable_or_oversized_call_and_never_read_a_prefix() {
         assert_eq!(
