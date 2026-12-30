@@ -36,6 +36,22 @@
       "complete": true
     },
     {
+      "id": "gone",
+      "path": null,
+      "digest": null,
+      "state": "removed",
+      "changed_paths": [],
+      "uncovered": [],
+      "findings": [],
+      "acknowledged": [],
+      "findings_omitted": 0,
+      "max_finding": null,
+      "not_scanned": [],
+      "declared_tools": [],
+      "error": null,
+      "complete": true
+    },
+    {
       "id": "new",
       "path": "skills/new",
       "digest": "d7d502b368787905fa79c0f50d00c48bdd09ac8956d86a8a46335420bb0e810c",
@@ -57,7 +73,7 @@
         },
         {
           "kind": "symlink_escape",
-          "severity": "high",
+          "severity": "critical",
           "path": "hosts",
           "line": null,
           "message": "a link out of the skill's folder: what it leads to is not in the digest and can change under the same pin"
@@ -109,22 +125,6 @@
       "declared_tools": [],
       "error": null,
       "complete": true
-    },
-    {
-      "id": "gone",
-      "path": null,
-      "digest": null,
-      "state": "removed",
-      "changed_paths": [],
-      "uncovered": [],
-      "findings": [],
-      "acknowledged": [],
-      "findings_omitted": 0,
-      "max_finding": null,
-      "not_scanned": [],
-      "declared_tools": [],
-      "error": null,
-      "complete": true
     }
   ],
   "not_searched": [
@@ -134,5 +134,6 @@
     }
   ],
   "complete": true,
-  "exit_code": 1
+  "exit_code": 1,
+  "error": null
 }
