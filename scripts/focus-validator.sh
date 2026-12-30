@@ -26,6 +26,9 @@
 # THE OPERATING-MODEL CONDITIONS NAMED are the ones that hold for a gateway
 # (docs/focus-export.md, "FOCUS columns that are not written"). Naming all of
 # them would ask for regions, commitment discounts and invoices that no call has.
+# Provisioned resources and multiple pricing categories are off too, so the
+# validator does not run its rules for `ResourceId`, `ResourceName` and
+# `PricingCategory`; this repository's tests hold those columns.
 #
 # Needs a Linux x86_64 with python3 3.12 and venv, curl and the Rust toolchain.
 # This project builds Rust in CI only, so it is run there.
@@ -71,6 +74,8 @@ open_to_others=$(find "$work" -maxdepth 0 \( -perm -020 -o -perm -002 \)) \
 run=$(mktemp -d "$work/run.XXXXXX") || nothing_measured "no run directory"
 
 # --- the validator ----------------------------------------------------------
+python3 -I -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' \
+  || nothing_measured "python3 is not 3.12, which the pinned list is for"
 stamp="$work/venv/installed-$(cat "$BUILD_REQUIREMENTS" "$REQUIREMENTS" | sha256sum | cut -c1-16)"
 if [ ! -f "$stamp" ]; then
   python3 -m venv --clear "$work/venv" || nothing_measured "python3 could not make a venv"
@@ -98,7 +103,7 @@ if ! right_bytes "$pinned"; then
   right_bytes "$run/download" || nothing_measured "the downloaded rule set is not the pinned one (sha256)"
   mv "$run/download" "$pinned"
 fi
-python3 - "$pinned" "$run/model-$VERSION.json" <<'PY' || nothing_measured "the rule set is not in the shape this script expects"
+python3 -I - "$pinned" "$run/model-$VERSION.json" <<'PY' || nothing_measured "the rule set is not in the shape this script expects"
 import json
 import sys
 
@@ -133,7 +138,7 @@ env -u TOKENFUSE_PRICE_BOOK -u TOKENFUSE_BILLING_ACCOUNT_ID -u TOKENFUSE_BILLING
 # A second copy with the conditional columns this gateway does not write, empty.
 # validator 2.3.0 fails some rules for their absence alone; on this copy they
 # have the column, so what they ask of the rows is checked after all.
-python3 - "$run/all.csv" "$run/completed.csv" $ABSENT_COLUMNS <<'PY' || nothing_measured "the second copy was not written"
+python3 -I - "$run/all.csv" "$run/completed.csv" $ABSENT_COLUMNS <<'PY' || nothing_measured "the second copy was not written"
 import csv
 import sys
 
@@ -163,13 +168,13 @@ for part in all completed; do
   }
 done
 
-python3 - "$run/all.xml" "$run/completed.xml" "$WAIVERS" "$run/model-$VERSION.json" <<'PY'
+python3 -I - "$run/all.xml" "$run/completed.xml" "$WAIVERS" "$run/model-$VERSION.json" "$CONDITIONS" <<'PY'
 import json
 import sys
 import xml.etree.ElementTree as ET
 
 # Fewer passing rules than this means the rules were not run, whatever they said.
-FLOOR = 200
+FLOOR = 225
 CLASSES = {"absent-column", "unnamed-condition"}
 
 
@@ -198,6 +203,16 @@ for number, line in enumerate(open(sys.argv[3]), 1):
     waived[fields[0]] = fields[1]
 
 rules = json.load(open(sys.argv[4]))["ModelRules"]
+NAMED = set(sys.argv[5].split(","))
+
+
+def conditions_of(rule_id):
+    own = rules.get(rule_id, {}).get("ApplicabilityCriteria") or []
+    entity = rule_id.rsplit("-", 3)[0]
+    root = next((r for k, r in rules.items() if k.startswith(entity + "-") and "-000-" in k), {})
+    return set(own) | set(root.get("ApplicabilityCriteria") or [])
+
+
 everything, passed = read(sys.argv[1])
 completed, passed_completed = read(sys.argv[2])
 print(f"{passed} rules passed on the file, {passed_completed} with the absent columns added")
@@ -214,8 +229,13 @@ for rule, kind in sorted(waived.items()):
     if rule not in everything:
         problems.append(f"{rule} is waived and no longer fires: take the line out")
     text = rules.get(rule, {}).get("ValidationCriteria", {}).get("MustSatisfy", "")
-    if kind == "unnamed-condition" and rule in everything and "PricingCurrency" not in text:
-        problems.append(f"{rule} is waived as unnamed-condition and is not about a PricingCurrency column")
+    if kind == "unnamed-condition" and rule in everything and (
+        "PricingCurrency" not in text or not conditions_of(rule) - NAMED
+    ):
+        problems.append(
+            f"{rule} is waived as unnamed-condition and is not about a PricingCurrency column "
+            "of a condition left unnamed"
+        )
 
 if problems:
     for p in problems:

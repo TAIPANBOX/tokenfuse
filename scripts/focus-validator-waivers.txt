@@ -21,10 +21,10 @@ CAU-ConsumedQuantity-C-006-C | absent-column | the rule reads CommitmentDiscount
 CAU-ContractAppliedObject-O-067-M | absent-column | a JSON schema rule on ContractApplied, which is not written without contract commitments (validator issue 207)
 CAU-CostAndUsage-D-046-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
 CAU-CostAndUsage-D-047-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
-CAU-CostAndUsage-D-048-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-048-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs pricing and billing currency differences too
 CAU-CostAndUsage-D-054-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
 CAU-CostAndUsage-D-055-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
-CAU-CostAndUsage-D-056-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-056-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs pricing and billing currency differences too
 CAU-PricingCurrencyContractedUnitPrice-C-000-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
 CAU-PricingCurrencyContractedUnitPrice-C-001-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
 CAU-PricingCurrencyContractedUnitPrice-C-002-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
