@@ -469,7 +469,7 @@ fn is_text_in_bytes(bytes: &[u8]) -> bool {
 /// whether they look like one: they begin with the mark of that order or one unit in
 /// sixteen is of ASCII or Latin-1, and hardly a unit is what no text has.
 fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
-    let units = || bytes.chunks_exact(2).map(|two| order([two[0], two[1]]));
+    let units = || bytes.as_chunks::<2>().0.iter().map(|two| order(*two));
     let text: String = char::decode_utf16(units())
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
