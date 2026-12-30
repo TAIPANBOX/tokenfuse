@@ -363,7 +363,7 @@ fn print_help() {
          \x20 cache-floor   the workloads whose prompts are too short to be cached, and their yearly cost\n\
          \x20 compliance    project the control catalog into an auditor-ready evidence pack\n\
          \x20 mcp-scan      scan an MCP tool listing, or a live server, for poisoning\n\
-         \x20 focus-export  export the Parquet trace as a FOCUS 1.2 CSV (FOCUS 1.5: --spec 1.5 --billing-account-id <id>)\n\
+         \x20 focus-export  export the Parquet trace as a FOCUS 1.2 CSV (FOCUS 1.5: --spec 1.5 --billing-account-id <id>), its price list with --dataset sku-price\n\
          \x20 firewall      report what the agent firewall did over a run\n\
          \x20 outcomes      unit economics per X-Fuse-Outcome tag\n\
          \x20 run-cost      what one run cost, by component and by step\n\

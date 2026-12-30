@@ -801,3 +801,9 @@
 12	23	run-cost: a run the trace does not hold costs nothing
 6	21	run-cost: a changed cost in expected.json
 7	1	run-cost: expected.json gone, so it measured nothing
+1	25	sku price: only a short prompt is priced
+2	25	sku price: a dated change of price is not a period
+3	25	sku price: equal neighbouring periods are not one
+4	25	sku price: the contracted price is left out
+5	25	sku price: the configured seller is ignored
+6	25	sku price: the trace adds no id

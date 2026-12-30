@@ -174,6 +174,9 @@ pub struct Args {
     /// `--columns <A,B,C>`: only these columns of the 1.5 shape (FOCUS's
     /// dataset configuration), in the export's own order.
     pub columns: Option<String>,
+    /// `--dataset cost-and-usage` (the default) or `sku-price`, FOCUS 1.5's
+    /// price list ([`crate::skuprice`]).
+    pub dataset: Option<String>,
 }
 
 /// Parse `--traces <dir-or-glob>`, `--out <file.csv>`, `--from <rfc3339>`,
@@ -197,6 +200,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 .billing_account_names
                 .push(it.next().cloned().unwrap_or_default()),
             "--columns" => out.columns = Some(it.next().cloned().unwrap_or_default()),
+            "--dataset" => out.dataset = Some(it.next().cloned().unwrap_or_default()),
             _ => {}
         }
     }
@@ -224,8 +228,91 @@ fn spec_of(arg: Option<&str>) -> Result<Spec, String> {
     }
 }
 
+/// Whether `--dataset` asked for the price list. Any other word is refused.
+fn price_list(arg: Option<&str>) -> Result<bool, String> {
+    match arg.map(str::trim) {
+        None | Some("cost-and-usage") => Ok(false),
+        Some("sku-price") => Ok(true),
+        Some(other) => Err(format!(
+            "unknown --dataset '{other}': this export writes cost-and-usage or sku-price"
+        )),
+    }
+}
+
+/// `--dataset sku-price`: the trace is read only for the ids the price book
+/// cannot name, so it may be left out, and there is no billing account in a
+/// price list.
+async fn run_price_list(args: &Args, out_path: &str) -> Result<(), String> {
+    for (flag, given) in [
+        ("--billing-account-id", !args.billing_account_ids.is_empty()),
+        (
+            "--billing-account-name",
+            !args.billing_account_names.is_empty(),
+        ),
+        ("--columns", args.columns.is_some()),
+    ] {
+        if given {
+            return Err(format!("{flag} is not used with --dataset sku-price"));
+        }
+    }
+    if args.traces.is_none() && (args.from.is_some() || args.to.is_some()) {
+        return Err("--from and --to choose calls of a trace: they need --traces".to_string());
+    }
+    let window = window_of(args, Spec::Focus15)?;
+    crate::skuprice::write(args.traces.as_deref(), &window, out_path).await
+}
+
+/// The `--from`/`--to` window as this shape reads it.
+fn window_of(args: &Args, spec: Spec) -> Result<Window, String> {
+    // The default export reads whole seconds and takes the call that settled on
+    // `--to`; the 1.5 window ends before it (invariant 178).
+    let instant: fn(&str) -> Result<i64, String> = match spec {
+        Spec::Default => parse_rfc3339_millis,
+        Spec::Focus15 => parse_rfc3339_millis_up,
+    };
+    let bound = |flag: &str, given: &Option<String>| match given {
+        Some(s) => instant(s).map(Some).map_err(|e| format!("bad {flag}: {e}")),
+        None => Ok(None),
+    };
+    Ok(Window {
+        from: bound("--from", &args.from)?,
+        to: bound("--to", &args.to)?,
+        takes_its_end: spec == Spec::Default,
+    })
+}
+
+/// The ids only a trace can name: each model, seller, price mode and fallback
+/// that a call of the window carries.
+pub(crate) async fn trace_subjects(
+    dir: &str,
+    window: &Window,
+) -> Result<BTreeSet<crate::skuprice::Subject>, Box<dyn std::error::Error>> {
+    let sql = format!(
+        "select distinct model, coalesce(provider_name, '') as provider_name, \
+         coalesce(price_basis, '') as price_basis, \
+         coalesce(price_mode, '') as price_mode from calls{}",
+        window.condition()
+    );
+    let mut stream = query_stream(&sql, dir).await?;
+    let mut out = BTreeSet::new();
+    while let Some(batch) = stream.next().await {
+        let b = batch?;
+        let at = |c: usize, i: usize| str_at(b.column(c).as_ref(), i);
+        out.extend((0..b.num_rows()).map(|i| {
+            let model = at(0, i);
+            crate::skuprice::Subject {
+                seller: parties_of(&model, &at(1, i), "").0,
+                model,
+                fallback: at(2, i) == "fallback",
+                mode: at(3, i),
+            }
+        }));
+    }
+    Ok(out)
+}
+
 /// One `calls` row as loaded from the trace, before FOCUS projection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FocusRecord {
     ts_millis: i64,
     run_id: String,
@@ -453,10 +540,12 @@ pub(crate) fn columns_1_5() -> &'static [&'static str] {
 /// on bad flags, a missing/unreadable trace, or an empty result set — the
 /// caller (`main.rs`) turns that into a non-zero exit.
 pub async fn run(args: &Args) -> Result<(), String> {
-    let traces = args
-        .traces
-        .clone()
-        .ok_or_else(|| "missing --traces <dir-or-glob>".to_string())?;
+    let price_list = price_list(args.dataset.as_deref())?;
+    let traces = match args.traces.clone() {
+        Some(traces) => traces,
+        None if price_list => String::new(),
+        None => return Err("missing --traces <dir-or-glob>".to_string()),
+    };
     let out_path = args
         .out
         .clone()
@@ -464,6 +553,9 @@ pub async fn run(args: &Args) -> Result<(), String> {
     let spec = spec_of(args.spec.as_deref())?;
     // Refused before the trace is read: a flag that could not be used is said
     // at once, and never dropped in silence.
+    if price_list && spec == Spec::Focus15 {
+        return run_price_list(args, &out_path).await;
+    }
     let shape = match spec {
         Spec::Default => {
             if let Some(flag) = only_1_5_flag(args) {
@@ -480,21 +572,7 @@ pub async fn run(args: &Args) -> Result<(), String> {
         )),
     };
 
-    // The default export reads whole seconds and takes the call that settled on
-    // `--to`; the 1.5 window ends before it (invariant 178).
-    let instant: fn(&str) -> Result<i64, String> = match spec {
-        Spec::Default => parse_rfc3339_millis,
-        Spec::Focus15 => parse_rfc3339_millis_up,
-    };
-    let bound = |flag: &str, given: &Option<String>| match given {
-        Some(s) => instant(s).map(Some).map_err(|e| format!("bad {flag}: {e}")),
-        None => Ok(None),
-    };
-    let window = Window {
-        from: bound("--from", &args.from)?,
-        to: bound("--to", &args.to)?,
-        takes_its_end: spec == Spec::Default,
-    };
+    let window = window_of(args, spec)?;
     let unread = |e| format!("could not read traces at '{traces}': {e}");
     let nothing = || {
         let window = if window.from.is_some() || window.to.is_some() {
@@ -598,14 +676,14 @@ async fn write_1_5(
 /// name beside its own and takes that name when it is whole, so an export that
 /// fails leaves what was there; a device or a pipe (`/dev/stdout`) is written
 /// directly.
-struct OutFile {
-    file: std::io::BufWriter<std::fs::File>,
+pub(crate) struct OutFile {
+    pub(crate) file: std::io::BufWriter<std::fs::File>,
     /// `(temporary, final)`, until the file is whole.
     unfinished: Option<(PathBuf, PathBuf)>,
 }
 
 impl OutFile {
-    fn create(path: &str) -> std::io::Result<OutFile> {
+    pub(crate) fn create(path: &str) -> std::io::Result<OutFile> {
         let already = std::fs::metadata(path).ok();
         let device = path.starts_with("/dev/")
             || path.starts_with("/proc/")
@@ -645,7 +723,7 @@ impl OutFile {
 
     /// Everything written: give the file its name. Whether it was written to a
     /// device.
-    fn finish(mut self) -> std::io::Result<bool> {
+    pub(crate) fn finish(mut self) -> std::io::Result<bool> {
         self.file.flush()?;
         let Some((temporary, target)) = &self.unfinished else {
             return Ok(true);
@@ -671,6 +749,8 @@ fn only_1_5_flag(args: &Args) -> Option<&'static str> {
         Some("--billing-account-id")
     } else if !args.billing_account_names.is_empty() {
         Some("--billing-account-name")
+    } else if args.dataset.is_some() {
+        Some("--dataset")
     } else {
         args.columns.as_ref().map(|_| "--columns")
     }
@@ -799,7 +879,7 @@ impl AccountFlags {
 }
 
 /// The calls an export is of: those that settled from `from` on, and up to `to`.
-struct Window {
+pub(crate) struct Window {
     from: Option<i64>,
     to: Option<i64>,
     /// Whether a call that settled exactly at `to` is in it. The default export
@@ -1189,7 +1269,7 @@ fn csv_quote(field: &str) -> String {
     }
 }
 
-fn csv_row<S: AsRef<str>>(fields: &[S]) -> String {
+pub(crate) fn csv_row<S: AsRef<str>>(fields: &[S]) -> String {
     fields
         .iter()
         .map(|f| csv_quote(f.as_ref()))
@@ -1213,10 +1293,10 @@ fn render_csv(records: &[FocusRecord]) -> String {
 /// The two books a 1.5 row's prices come from.
 pub(crate) struct ExportPrices {
     /// The vendors' own rates, for `ListUnitPrice`.
-    built_in: tokenfuse_core::PriceBook,
+    pub(crate) built_in: tokenfuse_core::PriceBook,
     /// What calls are charged at: the built-in book with `TOKENFUSE_PRICE_BOOK`
     /// applied, as `tokenfuse serve` builds it.
-    charged: tokenfuse_core::PriceBook,
+    pub(crate) charged: tokenfuse_core::PriceBook,
 }
 
 impl ExportPrices {
@@ -1264,7 +1344,7 @@ fn priced_as(rec: &FocusRecord) -> &str {
 
 /// One token kind of a call: one SKU, as the price lists sell them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TokenKind {
+pub(crate) enum TokenKind {
     /// Input the provider read fresh.
     InputUncached,
     InputRead,
@@ -1279,6 +1359,15 @@ enum TokenKind {
 }
 
 impl TokenKind {
+    pub(crate) const ALL: [TokenKind; 6] = [
+        TokenKind::InputUncached,
+        TokenKind::InputRead,
+        TokenKind::InputWrite5m,
+        TokenKind::InputWrite1h,
+        TokenKind::InputUnknown,
+        TokenKind::Output,
+    ];
+
     fn direction(self) -> &'static str {
         match self {
             TokenKind::Output => "Output",
@@ -1328,7 +1417,7 @@ impl TokenKind {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             TokenKind::InputUncached | TokenKind::InputUnknown => "input",
             TokenKind::InputRead => "input cache read",
@@ -1544,6 +1633,8 @@ struct SkuPrice {
     /// USD per million tokens, in units of 10^-[`PRICE_SCALE`].
     list: i128,
     contracted: i128,
+    /// Whether the prices are those of a prompt longer than the base one.
+    long: bool,
 }
 
 /// Decimal places a unit price is held at: a book rate has six, and a mode
@@ -1658,7 +1749,59 @@ fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPr
         details: serde_json::Value::Object(m).to_string(),
         sku_id,
         price_id,
+        long,
     }
+}
+
+/// A price a `--spec 1.5` row can name: its ids and unit prices, and whether
+/// they are those of a long prompt.
+pub(crate) struct Offer {
+    pub(crate) sku_id: String,
+    pub(crate) price_id: String,
+    pub(crate) list: i128,
+    pub(crate) contracted: i128,
+    pub(crate) long: bool,
+}
+
+/// [`sku_price`] for a call that never happened: what a row of this model,
+/// basis, mode, kind and prompt length at this instant would be priced at. The
+/// price list ([`crate::skuprice`]) is built from it, so the two files cannot
+/// come to build an id or a price apart.
+pub(crate) fn offer(
+    model: &str,
+    fallback: bool,
+    mode: &str,
+    kind: TokenKind,
+    prompt_tokens: u64,
+    at_millis: i64,
+    prices: &ExportPrices,
+) -> Offer {
+    let rec = FocusRecord {
+        ts_millis: at_millis,
+        model: model.to_string(),
+        price_basis: if fallback { "fallback" } else { "" }.to_string(),
+        price_mode: mode.to_string(),
+        input_tokens: prompt_tokens,
+        ..FocusRecord::default()
+    };
+    let p = sku_price(&rec, kind, prices);
+    Offer {
+        long: p.long,
+        sku_id: p.sku_id,
+        price_id: p.price_id,
+        list: p.list,
+        contracted: p.contracted,
+    }
+}
+
+/// `PricingUnit` of every priced row.
+pub(crate) fn pricing_unit() -> String {
+    format!("{} Tokens", 10u64.pow(PRICING_UNIT_SCALE))
+}
+
+/// A unit price as the files write it.
+pub(crate) fn unit_price_text(value: i128) -> String {
+    decimal(value, PRICE_SCALE)
 }
 
 /// `RequesterDetails`: the entries FOCUS 1.5 defines for the principal and the
@@ -1884,10 +2027,7 @@ fn to_rows_1_5(
                     "PricingQuantity",
                     sold(&|_, _, n| decimal(i128::from(n), PRICING_UNIT_SCALE)),
                 ),
-                (
-                    "PricingUnit",
-                    sold(&|_, _, _| format!("{} Tokens", 10u64.pow(PRICING_UNIT_SCALE))),
-                ),
+                ("PricingUnit", sold(&|_, _, _| pricing_unit())),
                 ("PrincipalId", agent.clone()),
                 ("RequesterDetails", requester.clone()),
                 ("ResourceId", resource.clone()),
@@ -2015,7 +2155,7 @@ const MARK: char = '\'';
 /// A mark in one of those places is then always an added one or stands behind an
 /// added one: a reader drops one mark in each such place that has it, and two
 /// values never become one cell.
-fn text_cell(text: &str) -> String {
+pub(crate) fn text_cell(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 1);
     let mut starts = true;
     for (i, c) in text.char_indices() {
@@ -2047,7 +2187,7 @@ fn cell_1_5(name: &str, value: &str) -> String {
 }
 
 /// [`csv_quote`], and a cell with any other separator in it is quoted too.
-fn quoted_1_5(cell: &str) -> String {
+pub(crate) fn quoted_1_5(cell: &str) -> String {
     let quoted = csv_quote(cell);
     if quoted.len() == cell.len() && cell.contains(SEPARATORS) {
         format!("\"{cell}\"")

@@ -131,8 +131,9 @@ Each of these is a rule of the text, or a reading of one, that a validator or a 
 1. **A charge with no count.** The text wants a SKU price and a quantity on every usage row. A guardrail's charge
    and a call without usage in its answer have neither in the trace. They are all the rows with an empty
    `SkuPriceId`, and their `ListCost` and `ContractedCost` are the recorded cost.
-2. **"SkuPriceId MUST reference a SKU Price in a price list".** There is no price list file beside this one to look
-   the id up in. The id's parts are in `SkuPriceDetails` and its price is on the row.
+2. **"SkuPriceId MUST reference a SKU Price in a price list".** The list is a file of its own, written by
+   `--dataset sku-price` (below). The cost file does not name it, so keep the two from the same gateway version,
+   price book and seller. The id's parts are also in `SkuPriceDetails` and its price is on the row.
 3. **`EffectiveCost` equal to `BilledCost`.** The text asks it of usage that no other charge covers. Here the charge
    that covers the call is the provider's invoice, which is in the provider's file and not in this one. For a set that
    holds one side of such a pair the text lets the two sums differ.
@@ -154,6 +155,30 @@ Their conditions do not hold for this gateway: commitment discounts, capacity re
 (`InvoiceId`, `InvoiceDetailId`), regions and availability zones, tags, a pricing currency apart from the billing
 one, billing account types, sub accounts (a run is not an account a provider bills under; it is `x_run_id`) and
 split cost allocation. Run a validator with those operating-model conditions off.
+
+## The price list: `--dataset sku-price`
+
+```
+tokenfuse focus-export --spec 1.5 --dataset sku-price --out prices.csv [--traces <dir-or-glob> [--from ..] [--to ..]]
+```
+
+This writes FOCUS 1.5's SKU Price dataset, which that version of the text calls a preview: one row per
+`SkuPriceId`, price type and period, with the 17 columns the text makes mandatory, in alphabetical order.
+`--dataset cost-and-usage`, the default, is the cost file. The billing account flags and `--columns` do not apply to the
+price list and are refused.
+
+- **Rows.** A `List` row for every id; its `UnitPrice` is what the cost file writes as `ListUnitPrice`. A `Contracted`
+  row, with `ContractId` `tokenfuse-price-book-file`, where the operator has a price-book row of their own or the
+  contracted price stands apart from the list one.
+- **Periods.** `SkuPriceEffectiveStart` is inside a period and `SkuPriceEffectiveEnd` is not; an empty cell is no bound.
+  A dated change of price is two periods that touch. Equal neighbours are one period.
+- **Finding the price of a cost row.** Match `ServiceProviderName`, `SkuPriceId` and `UnitPriceType`, then take the
+  period that holds the row's `ChargePeriodStart`. There is exactly one.
+- **The seller** is the configured upstream (`TOKENFUSE_UPSTREAM_PROVIDER`, else `TOKENFUSE_UPSTREAM`), else the
+  model's maker. With `--traces`, the sellers the trace names are listed too.
+- **With `--traces`** the list also covers what only a trace can say: a model the book does not list, a call charged
+  at the fallback rate, a seller other than the configured one. Without it, the list is the book's.
+- `SkuPriceCreated` and `SkuPriceLastUpdated` are the time of the export: the book keeps no publication date per row.
 
 ## This gateway's own columns
 

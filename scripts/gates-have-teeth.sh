@@ -5269,6 +5269,36 @@ run_case "run-cost: expected.json gone, so it measured nothing" fail \
 	"$(py 'import os; os.remove("contracts/fixtures/run-cost/expected.json")')" \
 	"expected.json is missing"
 
+run_case "sku price: only a short prompt is priced" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::every_sku_price_id_in_a_cost_file_is_in_the_price_file" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "for length in &lengths {", "for length in lengths.iter().take(1) {")')" \
+	"every_sku_price_id_in_a_cost_file_is_in_the_price_file ... FAILED"
+
+run_case "sku price: a dated change of price is not a period" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::a_price_change_inside_the_period_is_two_periods_that_touch" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", ".chain(bounds).collect();", ".chain(bounds.into_iter().take(0)).collect();")')" \
+	"a_price_change_inside_the_period_is_two_periods_that_touch ... FAILED"
+
+run_case "sku price: equal neighbouring periods are not one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::a_price_change_inside_the_period_is_two_periods_that_touch" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "last.2 == price(rates) =>", "last.2 == price(rates) && *start == *end =>")')" \
+	"a_price_change_inside_the_period_is_two_periods_that_touch ... FAILED"
+
+run_case "sku price: the contracted price is left out" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::an_operators_row_is_listed_as_a_contracted_price" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if contracted {", "if contracted && seller.is_empty() {")')" \
+	"an_operators_row_is_listed_as_a_contracted_price ... FAILED"
+
+run_case "sku price: the configured seller is ignored" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::the_price_file_needs_no_trace_and_names_the_configured_seller" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "seller.map_or_else(", "seller.filter(|_| false).map_or_else(")')" \
+	"the_price_file_needs_no_trace_and_names_the_configured_seller ... FAILED"
+
+run_case "sku price: the trace adds no id" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::every_sku_price_id_in_a_cost_file_is_in_the_price_file" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if let Some(traces) = traces {", "if let Some(traces) = traces.filter(|_| false) {")')" \
+	"every_sku_price_id_in_a_cost_file_is_in_the_price_file ... FAILED"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

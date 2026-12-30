@@ -184,6 +184,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 176 A call's row says what part of its input was tool results, as an estimate named an estimate, off until asked and never part of the billed tokens.
 - 177 A call's row says the price mode it was priced in.
 - 178 `--spec 1.5` writes the FOCUS 1.5 columns, and every rule of the text it does not keep is listed.
+- 180 Every `SkuPriceId` of a cost file is in the price file once, at the price of that row's time.
 - 181 The gateway's span reads by the old and by the current GenAI names, and a name whose meaning changed changes only when the operator switches.
 - 182 The components of a run add up to its cost, and what tool results cost stands beside them as an estimate and in no sum.
 
