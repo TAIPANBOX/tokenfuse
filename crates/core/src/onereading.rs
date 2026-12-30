@@ -123,9 +123,10 @@ mod tests {
             let read = serde_json::from_str::<Value>(text).ok();
             assert_eq!(parse(text.as_bytes()).ok(), read, "{text}");
         }
-        for depth in [100, 200] {
+        for depth in [127, 128] {
             let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-            assert_eq!(parse(text.as_bytes()).is_ok(), depth == 100);
+            assert_eq!(parse(text.as_bytes()).is_ok(), depth == 127, "{depth}");
+            assert_eq!(serde_json::from_str::<Value>(&text).is_ok(), depth == 127);
         }
         assert!(parse(b"\"\xff\"").is_err());
     }
