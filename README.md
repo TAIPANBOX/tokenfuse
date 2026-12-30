@@ -451,6 +451,7 @@ carries and how to consume it: [docs/contracts.md](docs/contracts.md).
 | [Get started](docs/get-started.md) | A real provider, the OpenAI and Bedrock Converse doors, budgets, prices |
 | [Safe by default](docs/safe-defaults.md) | What is on without configuration and what it costs on upgrade |
 | [MCP scan](docs/mcp-scan.md) | The scanner, the CI Action and the credential-broker's door |
+| [Skill scan](docs/skill-scan.md) | Agent skill folders: the scan, the pins, the CI Action and a hook for the agent's host |
 | [Verify downloads](docs/verify.md) | Signature, checksum and attestation commands, and the image digest |
 | [Live validation](docs/live-validation.md) | The real-infrastructure and Kubernetes runs |
 | [Stack](docs/stack.md) | Where TokenFuse sits among the other services |

@@ -5886,6 +5886,16 @@ run_case "skill report: a member of the report is not in the schema" fail \
 	"$(py 'edit("docs/schemas/skill-scan-report.v1.json", "\"findings_omitted\": {", "\"findings_left_out\": {")')" \
 	"thread 'skill_scan::the_published_report_is_what_the_command_writes_and_fits_its_schema'"
 
+run_case "skill report: an empty expression in a comment keeps the action from loading" fail \
+	"$skill_report" \
+	"$(py 'edit("action.yml", "Env vars, not interpolated expressions, so", "Env vars, not `${{ }}` interpolation, so")')" \
+	"thread 'skill_scan::an_input_of_the_action_reaches_its_scripts_through_the_environment'"
+
+run_case "skill report: an input of the action is written into the script" fail \
+	"$skill_report" \
+	"$(py 'edit("action.yml", "done <<< \"$SKILLS_PATH\"", "done <<< \"${{ inputs.skills-path }}\"")')" \
+	"thread 'skill_scan::an_input_of_the_action_reaches_its_scripts_through_the_environment'"
+
 run_case "honest-claims: the page on the skill scan stops saying where it ends" fail \
 	"./scripts/honest-claims.sh" \
 	"$(py 'edit("docs/skill-scan.md", "reads shapes, not meaning", "reads every skill")')" \

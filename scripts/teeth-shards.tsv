@@ -894,6 +894,8 @@
 6	25	skill report: a run that did not finish is clean
 4	25	skill report: a link to a folder is passed over in silence
 7	25	skill report: a member of the report is not in the schema
+3	25	skill report: an empty expression in a comment keeps the action from loading
+2	25	skill report: an input of the action is written into the script
 10	2	honest-claims: the page on the skill scan stops saying where it ends
 4	5	run-cost: the estimate of tool results is added to the cost
 11	4	run-cost: a blocked call costs its estimate

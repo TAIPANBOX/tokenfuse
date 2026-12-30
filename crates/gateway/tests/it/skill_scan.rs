@@ -625,3 +625,32 @@ fn the_schema_and_the_documentation_name_every_kind() {
         );
     }
 }
+
+/// `${{ }}` is replaced before a shell or a script engine reads the text, so an input
+/// written there can end the string it stands in and go on as code.
+#[test]
+fn an_input_of_the_action_reaches_its_scripts_through_the_environment() {
+    let action = fs::read_to_string(repository().join("action.yml")).unwrap();
+    let mut scripts = 0;
+    let mut inside: Option<usize> = None;
+    for (n, line) in action.lines().enumerate() {
+        let indent = line.len() - line.trim_start().len();
+        if inside.is_some_and(|at| indent <= at && !line.trim().is_empty()) {
+            inside = None;
+        }
+        let word = line.trim_start().trim_start_matches("- ");
+        if word.starts_with("run:") || word.starts_with("script:") {
+            scripts += 1;
+            inside = Some(indent);
+        }
+        // In a comment too: an empty expression there keeps the action from loading.
+        if inside.is_some() {
+            assert!(!line.contains("${{"), "action.yml:{}: {line}", n + 1);
+        }
+    }
+    assert!(
+        scripts >= 4,
+        "only {scripts} scripts were found in action.yml"
+    );
+    assert!(action.contains("SKILLS_PATH: ${{ inputs.skills-path }}"));
+}
