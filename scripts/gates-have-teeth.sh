@@ -5292,7 +5292,7 @@ run_case "doors: a clearance reads its body before its key" fail \
 
 run_case "doors: a body that stops coming keeps its place" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact doors_before_the_body::a_body_that_stops_coming_gives_its_place_back" \
-	"$(py 'edit("crates/gateway/src/doorbody.rs", "tokenfuse_inbound::paced(body);", "tokenfuse_inbound::paced(axum::body::Body::empty());")')" \
+	"$(py 'edit("crates/gateway/src/doorbody.rs", "    if !held {", "    if !held || true {")')" \
 	"a_body_that_stops_coming_gives_its_place_back ... FAILED"
 
 run_case "doors: an uncounted call is cut for its pace" fail \
