@@ -5470,10 +5470,10 @@ run_case "skill pin: an absolute target counts as inside" fail \
 	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "seen > MAX_LINKS")')" \
 	"thread 'skill::tests::a_link_out_of_the_folder_is_not_covered_and_one_inside_is'"
 
-run_case "skill pin: a circle of links has no end" fail \
+run_case "skill pin: a chain of links may be one longer" fail \
 	"$skill_pin" \
-	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "target.starts_with(\x27/\x27) || seen > 1000 * MAX_LINKS")')" \
-	"thread 'skill::tests::links_that_multiply_each_other_do_not_hold_the_reader'"
+	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "target.starts_with(\x27/\x27) || seen > MAX_LINKS + 1")')" \
+	"thread 'skill::tests::a_chain_of_forty_links_is_followed_and_one_of_forty_one_is_not'"
 
 run_case "skill pin: a .GIT in the digest counts as left out" fail \
 	"$skill_pin" \

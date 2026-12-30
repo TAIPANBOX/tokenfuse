@@ -841,7 +841,7 @@
 3	7	skill pin: entries out of order are taken
 4	7	skill pin: an entry below .git is taken as a link
 7	7	skill pin: an absolute target counts as inside
-1	7	skill pin: a circle of links has no end
+1	7	skill pin: a chain of links may be one longer
 10	7	skill pin: a .GIT in the digest counts as left out
 11	7	skill pin: the names of a target are one step
 12	7	skill pin: a skill with no digest reads as gone

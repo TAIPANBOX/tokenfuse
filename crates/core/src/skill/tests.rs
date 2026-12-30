@@ -448,6 +448,16 @@ fn a_git_link_is_followed_like_any_other_and_another_spelling_is_an_entry() {
 }
 
 #[test]
+fn a_chain_of_forty_links_is_followed_and_one_of_forty_one_is_not() {
+    let dir = skill();
+    dir.link("l00", "SKILL.md");
+    for i in 1..41 {
+        dir.link(&format!("l{i:02}"), &format!("l{:02}", i - 1));
+    }
+    assert_eq!(reaches(&dir), ["link_out l40"]);
+}
+
+#[test]
 fn links_that_multiply_each_other_do_not_hold_the_reader() {
     let dir = Dir::new();
     // Each link names the one before it twice: two to the power of 39 names.
