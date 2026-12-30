@@ -210,15 +210,19 @@ const READ_MEMBERS: &[&str] = &[
     "content",
     "custom",
     "data",
+    "file",
+    "file_data",
     "function",
     "function_call",
     "functions",
     "id",
+    "image_url",
     "inference_geo",
     "input",
     "is_error",
     "max_completion_tokens",
     "max_tokens",
+    "media_type",
     "messages",
     "model",
     "n",
@@ -239,6 +243,7 @@ const READ_MEMBERS: &[&str] = &[
     "tools",
     "top_p",
     "type",
+    "url",
 ];
 
 /// Those that hold more of the same. What a caller names itself is not among them: the
@@ -246,9 +251,11 @@ const READ_MEMBERS: &[&str] = &[
 const HOLDERS: &[&str] = &[
     "content",
     "custom",
+    "file",
     "function",
     "function_call",
     "functions",
+    "image_url",
     "messages",
     "source",
     "system",
@@ -279,13 +286,14 @@ pub(crate) struct Beside {
     pub unread: Option<&'static str>,
 }
 
-const UNREAD_DOCUMENT: &str = "a text document that cannot be read as base64 of UTF-8";
+const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text or told by its first bytes";
 
-/// The documents of a request that are written in base64, as the texts they hold.
+/// The documents of a request that are written as data, as the texts they hold.
 ///
-/// A picture, a PDF, a sound and a film pass, as no scanner here reads them. A document
-/// that says it is a text has to be one. One of any other kind is read when it holds a
-/// text; letters that are no base64 can be read by nobody.
+/// What a document holds decides whether it is read, and not what its sender calls it: a
+/// text is always scanned. The kind says only whether bytes that are no text may go on.
+/// Those of a picture, a PDF, a sound, a film and an office document may, as no scanner
+/// here reads them.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
     read_documents(request, &mut out);
@@ -303,22 +311,30 @@ const DOCUMENT_HOLDERS: &[&str] = &[
     "system",
 ];
 
+/// The members that hold a document as an address, each read where it stands.
+const ADDRESSES: &[&str] = &["file_data", "url"];
+
 fn read_documents(of: &serde_json::Value, out: &mut Beside) {
     if let Some(items) = of.as_array() {
         items.iter().for_each(|item| read_documents(item, out));
         return;
     }
-    let text = |name: &str| of.get(name).and_then(|v| v.as_str());
-    if text("type") == Some("base64") {
-        if let Some(data) = text("data") {
-            read_document(text("media_type").unwrap_or_default(), data, out);
+    if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
+        if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
+            let kind = of.get("media_type").and_then(|v| v.as_str());
+            read_document(kind.unwrap_or_default(), data, out);
         }
     }
-    let file = text("file_data");
-    if let Some((kind, data)) = file.or(text("url")).and_then(data_url) {
-        read_document(kind, data, out);
-    } else if let Some(file) = file {
-        read_document("", file, out);
+    for name in ADDRESSES {
+        let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if let Some((kind, data)) = data_url(address) {
+            read_document(kind, data, out);
+        } else if *name == "file_data" {
+            // A file may be given as its base64 alone.
+            read_document("", address, out);
+        }
     }
     for name in DOCUMENT_HOLDERS {
         if let Some(inner) = of.get(name) {
@@ -336,28 +352,119 @@ fn data_url(url: &str) -> Option<(&str, &str)> {
     is.then_some((kind, data))
 }
 
+/// Read a document written in base64 that its sender calls `media_type`.
 fn read_document(media_type: &str, data: &str, out: &mut Beside) {
-    let kind = media_type.split(';').next().unwrap_or_default();
-    let kind = kind.trim().to_ascii_lowercase();
-    let is = |starts: &[&str]| starts.iter().any(|start| kind.starts_with(start));
-    if is(&["image/", "audio/", "video/", "application/pdf"]) {
+    // A large picture is told by its beginning, before the rest is decoded.
+    let kind = kind_of(media_type);
+    let begins = decoded(data, 24).unwrap_or_default();
+    if !says_text(&kind) && is_binary_format(&begins) && !may_be_text(&begins) {
         return;
     }
-    let says_text = is(&["text/"])
-        || ["json", "xml", "yaml", "csv", "javascript"]
+    let Some(bytes) = decoded(data, usize::MAX) else {
+        out.unread = Some(UNREAD_DOCUMENT);
+        return;
+    };
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => return out.texts.push(text),
+        Ok(text) => text.into_bytes(),
+        Err(why) => why.into_bytes(),
+    };
+    // Every text that the rest may be is scanned, and it goes on where that was all of it,
+    // or where its format or its kind says that it is no text.
+    let wide = utf16(&bytes);
+    let whole = !wide.is_empty();
+    out.texts.extend(wide);
+    let text = String::from_utf8_lossy(&bytes).replace('\0', "");
+    out.texts.push(text);
+    let picture = is_binary_format(&bytes)
+        || kind == "application/pdf"
+        || ["image/", "audio/", "video/"]
             .iter()
-            .any(|format| kind.ends_with(format));
-    match decoded(data).map(String::from_utf8) {
-        // UTF-16 of plain letters is UTF-8 too, with a zero beside each of them.
-        Some(Ok(text)) if !text.contains('\0') => out.texts.push(text),
-        Some(_) if !says_text => {}
-        _ => out.unread = Some(UNREAD_DOCUMENT),
+            .any(|start| kind.starts_with(start));
+    if !whole && (says_text(&kind) || !picture) {
+        out.unread = Some(UNREAD_DOCUMENT);
     }
 }
 
+fn kind_of(media_type: &str) -> String {
+    let kind = media_type.split(';').next().unwrap_or_default();
+    kind.trim().to_ascii_lowercase()
+}
+
+/// Whether a kind is one of a text. `image/svg+xml` is.
+fn says_text(kind: &str) -> bool {
+    let formats = ["json", "xml", "yaml", "csv", "javascript"];
+    kind.starts_with("text/") || formats.iter().any(|format| kind.ends_with(format))
+}
+
+/// Whether the beginning of a document is one of a text, as far as it goes.
+fn may_be_text(begins: &[u8]) -> bool {
+    let cut_short = match std::str::from_utf8(begins) {
+        Ok(_) => true,
+        Err(why) => why.error_len().is_none(),
+    };
+    cut_short && !begins.contains(&0)
+}
+
+/// Whether a document is of a known format that is no text, by its first bytes: a
+/// picture, a PDF, a sound, a film, or an office document in either of its two forms.
+fn is_binary_format(bytes: &[u8]) -> bool {
+    let at = |from: usize, mark: &[u8]| {
+        let rest = bytes.get(from..);
+        rest.is_some_and(|rest| rest.starts_with(mark))
+    };
+    let first: [&[u8]; 17] = [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff",
+        b"GIF8",
+        b"%PDF-",
+        b"PK\x03\x04",
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        b"II*\0",
+        b"MM\0*",
+        b"\0\0\x01\0",
+        b"\x1a\x45\xdf\xa3",
+        b"OggS",
+        b"fLaC",
+        b"ID3",
+        b"\xff\xfb",
+        b"\xff\xf3",
+        b"\xff\xf2",
+        b"\xff\xf1",
+    ];
+    let riff = [&b"WEBP"[..], b"WAVE", b"AVI "]
+        .iter()
+        .any(|kind| at(8, kind));
+    first.iter().any(|mark| at(0, mark))
+        || (at(0, b"RIFF") && riff)
+        || (at(0, b"BM") && at(6, &[0; 4]))
+        || at(4, b"ftyp")
+}
+
+/// The texts that `bytes` are in UTF-16: in the order of bytes that they begin with, or in
+/// each where they have a zero among them and no such mark.
+fn utf16(bytes: &[u8]) -> Vec<String> {
+    if bytes.len() % 2 != 0 {
+        return Vec::new();
+    }
+    let (little, big) = match bytes {
+        [0xff, 0xfe, ..] => (true, false),
+        [0xfe, 0xff, ..] => (false, true),
+        _ => (bytes.contains(&0), bytes.contains(&0)),
+    };
+    let read = |order: fn([u8; 2]) -> u16| {
+        let units = bytes.chunks_exact(2).map(|two| order([two[0], two[1]]));
+        let text: Result<String, _> = char::decode_utf16(units).collect();
+        text.ok().filter(|text| !text.contains('\0'))
+    };
+    let little = little.then(|| read(u16::from_le_bytes)).flatten();
+    let big = big.then(|| read(u16::from_be_bytes)).flatten();
+    little.into_iter().chain(big).collect()
+}
+
 /// Base64 as the tolerant readers of it take it: of either alphabet, over several lines,
-/// with its padding or without.
-fn decoded(data: &str) -> Option<Vec<u8>> {
+/// with its padding or without. At most the first `most` letters, a multiple of four.
+fn decoded(data: &str, most: usize) -> Option<Vec<u8>> {
     use base64::engine::{general_purpose, DecodePaddingMode, GeneralPurpose};
     use base64::Engine as _;
     let config = general_purpose::NO_PAD
@@ -366,6 +473,7 @@ fn decoded(data: &str) -> Option<Vec<u8>> {
     let plain: Vec<u8> = data
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
+        .take(most)
         .map(|b| match b {
             b'-' => b'+',
             b'_' => b'/',
@@ -380,6 +488,36 @@ fn decoded(data: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Whatever a judge reads of a request by name has one spelling (invariant 198). The
+    /// names are taken from the sources, so a new one cannot be forgotten.
+    #[test]
+    fn every_name_that_is_read_has_one_spelling() {
+        let sources = [
+            include_str!("wire.rs"),
+            include_str!("pricemode.rs"),
+            include_str!("declaredscan.rs"),
+            include_str!("../../core/src/injection.rs"),
+            include_str!("../../core/src/loops.rs"),
+            include_str!("../../core/src/taint.rs"),
+        ];
+        // Members of an answer, which are the provider's.
+        let of_an_answer = ["annotations", "choices", "message", "usage"];
+        let mut names = std::collections::BTreeSet::new();
+        for source in sources {
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            for asks in ["get(\"", "text(\"", "pointer(\"/"] {
+                let asked = code.split(asks).skip(1);
+                let asked = asked.filter_map(|rest| rest.split('"').next());
+                names.extend(asked.flat_map(|name| name.split('/')));
+            }
+        }
+        assert!(names.contains("messages") && names.contains("data"));
+        names.retain(|name| !of_an_answer.contains(name));
+        for name in names.iter().chain(HOLDERS).chain(ADDRESSES) {
+            assert!(READ_MEMBERS.contains(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_anthropic_door_reads_max_tokens_and_never_asks_for_more_than_one_completion() {
