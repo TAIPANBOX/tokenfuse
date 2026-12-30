@@ -104,7 +104,7 @@ fn patterns() -> &'static [(&'static str, Regex)] {
 /// two lines may be in two strings, so what is to be JSON afterwards is masked
 /// with [`mask_json`], never with this and [`redact`].
 pub fn scan(text: &str) -> Vec<Finding> {
-    join_overlaps(scan_with(text, private_keys(text, false).0))
+    join_overlaps(scan_with(text, private_keys(text, false, ALL).0, ALL))
 }
 
 /// Find all secrets in `text` to name them, not to redact them. A private key is
@@ -119,40 +119,212 @@ pub(crate) fn scan_to_name(text: &str) -> Vec<Finding> {
             end: m.end(),
         })
         .collect();
-    dedup_overlaps(scan_with(text, begins))
+    dedup_overlaps(scan_with(text, begins, ALL))
 }
 
 /// [`scan`] for one whole string value, where a `"` is a character like any
-/// other and a private key with no END line takes all that is left. Also says
-/// whether a key is still open at the end of it.
-fn scan_open(text: &str) -> (Vec<Finding>, bool) {
-    let (keys, open) = private_keys(text, true);
-    (join_overlaps(scan_with(text, keys)), open)
+/// other. Also says whether a private key is still open at the end of it: it has
+/// no END line, and nothing that is not of a key comes after it. Stops at one
+/// finding more than `most`.
+fn scan_open(text: &str, most: usize) -> (Vec<Finding>, Option<String>) {
+    let (keys, open) = private_keys(text, true, most);
+    let begin = open.then(|| private_key_marks()[0].find_iter(text).last());
+    let open = begin
+        .flatten()
+        .map(|begin| line_prefix(text, begin.start()));
+    let found = scan_with(text, keys, most);
+    match found.len() > most {
+        true => (found, open),
+        false => (join_overlaps(found), open),
+    }
 }
+
+/// No end to how many findings are looked for.
+const ALL: usize = usize::MAX;
+
+/// What a private key is called between `-----BEGIN ` and `-----`.
+const KEY_LABEL: &str = "[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?";
+/// The headers a private key may have before its first line.
+const KEY_HEADERS: &str = "Proc-Type|DEK-Info|Version|Comment|Charset|MessageID";
 
 /// A private key's BEGIN line and its END line.
 fn private_key_marks() -> &'static [Regex; 2] {
     static MARKS: OnceLock<[Regex; 2]> = OnceLock::new();
     MARKS.get_or_init(|| {
-        [
-            Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----").unwrap(),
-            Regex::new(r"-----END [A-Z ]*PRIVATE KEY-----").unwrap(),
-        ]
+        ["BEGIN", "END"].map(|word| Regex::new(&format!("-----{word} {KEY_LABEL}-----")).unwrap())
     })
 }
 
-/// Every private key in `text`, and whether the last one has no END line. A key
-/// ends at the latest where another begins. One pass: no byte is searched for a
-/// key's end twice, however many BEGIN lines there are.
-fn private_keys(text: &str, whole_value: bool) -> (Vec<Finding>, bool) {
+/// What of `after`, which comes after a BEGIN line in a string value, is a key
+/// that has no END line, and whether it may go on in another value. It is one
+/// for as long as nobody talks: up to three ordinary words in a row, however its
+/// lines are broken, numbered or quoted. A header may have words in it, and so
+/// may what stands before each line, as in a log: `prefix` before the first.
+/// After talk only a whole line of a key is one again. The first part is of the
+/// BEGIN line and may be empty.
+fn cut_key(after: &str, prefix: &str) -> (Vec<(usize, usize)>, bool) {
+    let is_header = |line: &str| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && (value.is_empty() || value.starts_with(' '))
+        })
+    };
+    let mut parts = Vec::new();
+    let (mut begins, mut read, mut last) = (0, 0, 0);
+    let mut talk = false;
+    let (mut words, mut pieces) = (0, 0);
+    let mut in_headers = true;
+    let mut from = 0;
+    for line in after.split_inclusive('\n') {
+        let own = without_prefix(line, prefix);
+        in_headers &= own.trim().is_empty() || is_header(own.trim());
+        // On a line of its own, words before a whole line of a key are not talk.
+        let before = pieces_of(own)
+            .find(|(_, piece)| from > 0 && !talk && is_line_of_key(piece, LINE))
+            .map_or(0, |(start, _)| start);
+        let skipped = line.len() - own.len() + before;
+        if before > 0 {
+            words = 0;
+        }
+        for (start, piece) in pieces_of(&line[skipped..]) {
+            let start = skipped + start;
+            if talk {
+                if !is_line_of_key(piece, SHORT_LINE) {
+                    continue;
+                }
+                begins = from + start;
+                talk = false;
+            }
+            // Letters of two alphabets with nothing between them are one word.
+            let apart = usize::from(pieces == 0 || from + start != last);
+            last = from + start + piece.len();
+            pieces += apart;
+            if is_piece_of_key(piece, in_headers) {
+                read = last;
+                words = 0;
+            } else if !in_headers {
+                // Some languages have no spaces between words.
+                words += match piece.is_ascii() {
+                    true => apart,
+                    false => apart + piece.chars().count() / 8,
+                };
+            }
+            if words >= 3 {
+                parts.push((begins, read));
+                talk = true;
+            }
+        }
+        from += line.len();
+    }
+    // What is left is too little to be talk, so it is more of the key.
+    let whole = read > 0 || pieces == 1;
+    if !talk {
+        parts.push((begins, if whole { last } else { 0 }));
+    }
+    (parts, !talk)
+}
+
+/// The runs of base64 in a line, and those of letters of other alphabets, which
+/// may stand close to them. With each where it starts.
+fn pieces_of(line: &str) -> impl Iterator<Item = (usize, &str)> {
+    let base64 = |c: char| c.is_ascii_alphanumeric() || "+/=".contains(c);
+    let other = |c: char| !c.is_ascii() && c.is_alphanumeric();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        at += line[at..].find(|c| base64(c) || other(c))?;
+        let start = at;
+        let rest = &line[start..];
+        let ends = match rest.starts_with(base64) {
+            true => rest.find(|c| !base64(c)),
+            false => rest.find(|c| !other(c)),
+        };
+        at = start + ends.unwrap_or(rest.len());
+        Some((start, &line[start..at]))
+    })
+}
+
+/// The fewest letters in a whole line of a key, and in one folded narrower.
+const LINE: usize = 40;
+const SHORT_LINE: usize = 24;
+
+/// As long as a line of a key is, with letters of both cases and digits.
+fn is_line_of_key(piece: &str, least: usize) -> bool {
+    let has = |class: fn(&u8) -> bool| piece.as_bytes().iter().any(class);
+    piece.len() >= least
+        && has(u8::is_ascii_uppercase)
+        && has(u8::is_ascii_lowercase)
+        && has(u8::is_ascii_digit)
+}
+
+/// What stands before byte `at` on its line, a path at the longest, with one
+/// `0` for each run of digits and spaces: to compare a line with it then takes
+/// no longer than the line is.
+fn line_prefix(text: &str, at: usize) -> String {
+    let before = &text[text.floor_char_boundary(at.saturating_sub(4096))..at];
+    let before = before.rfind('\n').map_or(before, |i| &before[i + 1..]);
+    let mut prefix = String::new();
+    for c in before.chars() {
+        match is_number(c) {
+            true if prefix.ends_with('0') => {}
+            true => prefix.push('0'),
+            false => prefix.push(c),
+        }
+    }
+    prefix
+}
+
+/// Of a line's number or a time, or of the spaces that line them up.
+fn is_number(c: char) -> bool {
+    c.is_ascii_digit() || c == ' '
+}
+
+/// `line` without what the first line had before it: the same but for numbers,
+/// as a time or a line's number is, and for the `-` that a search puts for `:`. All
+/// of `line` if it begins otherwise.
+fn without_prefix<'a>(line: &'a str, prefix: &str) -> &'a str {
+    let same = |c: char| if c == '-' { ':' } else { c };
+    let (mut a, mut b) = (prefix, line);
+    while !a.is_empty() {
+        let after = (
+            a.trim_start_matches(is_number),
+            b.trim_start_matches(is_number),
+        );
+        if (after.0.len() == a.len()) != (after.1.len() == b.len()) {
+            return line;
+        }
+        let (mut x, mut y) = (after.0.chars(), after.1.chars());
+        match (x.next().map(same), y.next().map(same)) {
+            (None, _) => return after.1,
+            (c, d) if c == d => (a, b) = (x.as_str(), y.as_str()),
+            _ => return line,
+        }
+    }
+    b
+}
+
+/// Whether letters and digits are of a key and not a word: they are long, or a
+/// capital letter comes after a small one. A header has names like that.
+fn is_piece_of_key(piece: &str, in_headers: bool) -> bool {
+    let small = piece.find(|c: char| c.is_ascii_lowercase());
+    let mixed = small.is_some_and(|i| piece[i..].contains(|c: char| c.is_ascii_uppercase()));
+    let word = piece.bytes().all(|b| b.is_ascii_lowercase() || b == b'/');
+    let long = piece.len() >= 40 || (piece.len() >= 16 && !word);
+    piece.is_ascii() && (long || (mixed && !in_headers))
+}
+
+/// Every private key in `text`, and whether the last one is still open where a
+/// whole value ends. A key ends at the latest where another begins. One pass: no
+/// byte is searched for a key's end twice, however many BEGIN lines there are.
+fn private_keys(text: &str, whole_value: bool, most: usize) -> (Vec<Finding>, bool) {
     // Header lines and base64, broken by white space, by an escape for it or by
     // what joins the lines in a program's source, and then the piece of a line
     // it was cut in.
     static BODY: OnceLock<Regex> = OnceLock::new();
     let body = BODY.get_or_init(|| {
-        Regex::new(
-            r"^(?:(?:[\s\x22',+]|\\+[nrt]?)*(?:(?:Proc-Type|DEK-Info):[^\n\\\x22]*|[A-Za-z0-9+/=]{16,}))+(?:(?:(?:\s|\\[nrt])+|\\*[\x22'])[A-Za-z0-9+/=]+)?",
-        )
+        Regex::new(&format!(
+            r"^(?:(?:[\s\x22',+]|\\+[nrt]?)*(?:(?:{KEY_HEADERS}):[^\n\\\x22]*|[A-Za-z0-9+/=]{{16,}}))+(?:(?:(?:\s|\\[nrt])+|\\*[\x22'])[A-Za-z0-9+/=]+)?"
+        ))
         .unwrap()
     });
     let [begin, end] = private_key_marks();
@@ -163,26 +335,47 @@ fn private_keys(text: &str, whole_value: bool) -> (Vec<Finding>, bool) {
     while let Some(first) = begins.next() {
         let next = begins.peek().map_or(text.len(), |m| m.start());
         while ends.next_if(|m| m.start() < first.end()).is_some() {}
-        let last = ends.next_if(|m| m.start() < next);
-        open = last.is_none();
-        let mut to = last.map_or(next, |m| m.end());
-        if !whole_value && open {
-            let after = &text[first.end()..to];
-            to = first.end() + body.find(after).map_or(0, |m| m.end());
+        let mut parts = vec![(0, 0)];
+        if let Some(last) = ends.next_if(|m| m.start() < next) {
+            open = false;
+            parts[0].1 = last.end() - first.end();
+        } else {
+            let after = &text[first.end()..next];
+            // Where nothing comes on another line there is nothing to compare.
+            let prefix = match whole_value && after.contains('\n') {
+                true => line_prefix(text, first.start()),
+                false => String::new(),
+            };
+            (parts, open) = match whole_value {
+                true => cut_key(after, &prefix),
+                false => (vec![(0, body.find(after).map_or(0, |m| m.end()))], true),
+            };
         }
-        found.push(Finding {
-            kind: "private_key",
-            start: first.start(),
-            end: to,
-        });
+        for (i, (start, end)) in parts.into_iter().enumerate() {
+            found.push(Finding {
+                kind: "private_key",
+                start: if i == 0 {
+                    first.start()
+                } else {
+                    first.end() + start
+                },
+                end: first.end() + end,
+            });
+        }
+        if found.len() > most {
+            break;
+        }
     }
     (found, open)
 }
 
 /// `found` and what every other pattern matches, overlaps and all.
-fn scan_with(text: &str, mut found: Vec<Finding>) -> Vec<Finding> {
+fn scan_with(text: &str, mut found: Vec<Finding>, most: usize) -> Vec<Finding> {
     for (kind, re) in patterns() {
         for m in re.find_iter(text) {
+            if found.len() > most {
+                return found;
+            }
             found.push(Finding {
                 kind,
                 start: m.start(),
@@ -239,16 +432,24 @@ fn pii_patterns() -> &'static [(&'static str, Regex)] {
 /// PII mode; `scan` never calls it and its own findings are unaffected by
 /// whatever PII-shaped text sits alongside a secret in the same request.
 pub fn scan_pii(text: &str) -> Vec<Finding> {
+    scan_pii_up_to(text, ALL)
+}
+
+/// [`scan_pii`], which stops at one finding more than `most`.
+fn scan_pii_up_to(text: &str, most: usize) -> Vec<Finding> {
     // IBANs first, so an IBAN wins the de-overlap against a card candidate
     // inside its own digits (leftmost, then longer, then earlier).
-    let mut found = scan_ibans(text);
+    let mut found = scan_ibans(text, most);
     for (kind, re) in pii_patterns() {
         for m in re.find_iter(text) {
+            if found.len() > most {
+                return found;
+            }
             if *kind == "pii_card" {
                 if part_of_a_decimal(text.as_bytes(), m.start(), m.end()) {
                     continue;
                 }
-                let digits: String = m.as_str().chars().filter(char::is_ascii_digit).collect();
+                let digits: String = m.as_str().chars().filter_map(digit).collect();
                 if all_same_digit(&digits) || !luhn_valid(&digits) {
                     continue;
                 }
@@ -260,7 +461,20 @@ pub fn scan_pii(text: &str) -> Vec<Finding> {
             });
         }
     }
+    // Joined they may be fewer, and nobody would know that some are missing.
+    if found.len() > most {
+        return found;
+    }
     join_overlaps(found)
+}
+
+/// A digit as ASCII writes it, also one of full width (`４`).
+fn digit(c: char) -> Option<char> {
+    match c {
+        '0'..='9' => Some(c),
+        '\u{FF10}'..='\u{FF19}' => char::from_digit(c as u32 - 0xFF10, 10),
+        _ => None,
+    }
 }
 
 /// Invariant 110: whether the digit run at `start..end` is part of a decimal
@@ -384,12 +598,15 @@ const IBAN_LENGTHS: &[(&str, usize)] = &[
 /// and the ISO 7064 mod-97 check over the rearranged string must give 1.
 /// Like the Luhn gate on a card, the checksum is what keeps a random
 /// alphanumeric run from being called an IBAN.
-fn scan_ibans(text: &str) -> Vec<Finding> {
+fn scan_ibans(text: &str, most: usize) -> Vec<Finding> {
     static START: OnceLock<Regex> = OnceLock::new();
     let start = START.get_or_init(|| Regex::new(r"\b[A-Z]{2}[0-9]{2}").unwrap());
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     for m in start.find_iter(text) {
+        if out.len() > most {
+            break;
+        }
         let s = m.start();
         let Some(&(_, len)) = IBAN_LENGTHS
             .iter()
@@ -511,43 +728,38 @@ fn dedup_overlaps(mut found: Vec<Finding>) -> Vec<Finding> {
 /// key if any of them is.
 fn join_overlaps(mut found: Vec<Finding>) -> Vec<Finding> {
     found.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
-
-    let mut result: Vec<Finding> = Vec::new();
-    for f in found {
-        match result.last_mut().filter(|last| f.start < last.end) {
-            None => result.push(f),
-            Some(last) => {
-                last.end = last.end.max(f.end);
-                if f.kind == "private_key" {
-                    last.kind = f.kind;
-                }
+    found.dedup_by(|f, last| {
+        let joins = f.start < last.end;
+        if joins {
+            last.end = last.end.max(f.end);
+            if f.kind == "private_key" {
+                last.kind = f.kind;
             }
         }
-    }
-    result
+        joins
+    });
+    found
 }
 
 /// What to redact for both scans: as [`join_overlaps`], and where personal data
 /// overlaps a secret the whole of both is named after the secret.
 fn join_scans(secrets: Vec<Finding>, pii: Vec<Finding>) -> Vec<Finding> {
-    let mut found: Vec<(Finding, bool)> = secrets.into_iter().map(|f| (f, true)).collect();
+    let mut found = Vec::with_capacity(secrets.len() + pii.len());
+    found.extend(secrets.into_iter().map(|f| (f, true)));
     found.extend(pii.into_iter().map(|f| (f, false)));
     found.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
-
-    let mut result: Vec<(Finding, bool)> = Vec::new();
-    for (f, secret) in found {
-        match result.last_mut().filter(|(last, _)| f.start < last.end) {
-            None => result.push((f, secret)),
-            Some((last, named)) => {
-                last.end = last.end.max(f.end);
-                if secret && !*named {
-                    last.kind = f.kind;
-                    *named = true;
-                }
+    found.dedup_by(|(f, secret), (last, named)| {
+        let joins = f.start < last.end;
+        if joins {
+            last.end = last.end.max(f.end);
+            if *secret && !*named {
+                last.kind = f.kind;
+                *named = true;
             }
         }
-    }
-    result.into_iter().map(|(f, _)| f).collect()
+        joins
+    });
+    found.into_iter().map(|(f, _)| f).collect()
 }
 
 /// Mask plain text, which is anything [`mask_json`] says is not JSON.
@@ -559,16 +771,24 @@ pub fn mask_text(text: &str, secrets: bool, pii: bool) -> String {
 
 /// Replace each finding with `[REDACTED:kind]`, preserving the rest of the text.
 pub fn redact(text: &str, findings: &[Finding]) -> String {
-    let mut s = text.to_string();
-    // Replace from the end so earlier byte offsets stay valid.
     let mut ordered: Vec<&Finding> = findings.iter().collect();
-    ordered.sort_by_key(|f| std::cmp::Reverse(f.start));
+    ordered.sort_by_key(|f| f.start);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
     for f in ordered {
-        if f.end <= s.len() && s.is_char_boundary(f.start) && s.is_char_boundary(f.end) {
-            s.replace_range(f.start..f.end, &format!("[REDACTED:{}]", f.kind));
-        }
+        // A span that is none of this text's, or is in the one before.
+        let Some(between) = text
+            .get(done..f.start)
+            .filter(|_| text.is_char_boundary(f.end))
+        else {
+            continue;
+        };
+        out.push_str(between);
+        out.push_str(&format!("[REDACTED:{}]", f.kind));
+        done = f.end.max(f.start);
     }
-    s
+    out.push_str(&text[done..]);
+    out
 }
 
 /// A short human summary, e.g. "2 secret(s): anthropic_key, aws_access_key".
