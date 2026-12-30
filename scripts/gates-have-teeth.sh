@@ -5208,6 +5208,193 @@ run_case "outcome-fixture: expected.json gone, so it measured nothing" fail \
 	"$(py 'import os; os.remove("contracts/fixtures/outcomes/expected.json")')" \
 	"expected.json is missing"
 
+# --- invariant 184: a skill folder is pinned by its bytes ----------------------
+#
+# The canonical form cannot change without a version 2, so each of these is a way
+# to change it, or to pin less than the whole folder, without meaning to. Held by
+# cargo test, not by a script.
+skill_pin="cargo test -p tokenfuse-core --lib -- skill::tests"
+
+run_case "skill pin: the exec bit drops out of the frame" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "if entry.x { b\x27x\x27 } else { b\x27-\x27 }", "if entry.x && entry.path.is_empty() { b\x27x\x27 } else { b\x27-\x27 }")')" \
+	"thread 'skill::tests::one_changed_byte_a_flipped_exec_bit_a_retargeted_symlink_and_a_renamed_file_each_change_the_digest'"
+
+run_case "skill pin: a link is followed" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk/sys.rs", "flags::NOFOLLOW | flags::NONBLOCK", "(flags::NOFOLLOW & 0) | flags::NONBLOCK")')" \
+	"thread 'skill::tests::a_link_is_its_target_and_what_it_points_at_is_never_read'"
+
+run_case "skill pin: the path is resolved again for every file" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "walk.visit(&level.dir, path, &raw, depth)?", "walk.visit(&File::open(root.join(&level.path)).map_err(unreadable(\"\"))?, path, &raw, depth)?")')" \
+	"thread 'skill::tests::what_is_read_is_below_the_folder_that_was_opened'"
+
+run_case "skill pin: paths are sorted as a locale sorts them" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "a.path.as_bytes().cmp(b.path.as_bytes())", "a.path.to_lowercase().cmp(&b.path.to_lowercase())")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: paths are sorted directory by directory" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "a.path.as_bytes().cmp(b.path.as_bytes())", "a.path.split(\x27/\x27).cmp(b.path.split(\x27/\x27))")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: the length of a path is not in the frame" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "    out.extend_from_slice(&(entry.path.len() as u64).to_le_bytes());\n", "")')" \
+	"thread 'skill::tests::a_path_cannot_run_into_the_bytes_that_follow_it'"
+
+run_case "skill pin: the length of a path is written the other way round" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "to_le_bytes()", "to_be_bytes()")')" \
+	"thread 'skill::tests::a_path_cannot_run_into_the_bytes_that_follow_it'"
+
+run_case "skill pin: a link is framed as a file" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "EntryKind::Link => b\x27l\x27", "EntryKind::Link => b\x27f\x27")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: the domain is another one" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "\"tokenfuse.skill.digest.v1\"", "\"tokenfuse.skill.digest.v2\"")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: any exec bit counts, not the owner's" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "stamp.mode & 0o100 != 0", "stamp.mode & 0o111 != 0")')" \
+	"thread 'skill::tests::the_owners_exec_bit_is_the_only_mode_bit_in_the_digest'"
+
+run_case "skill pin: an unreadable entry is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "walk.visit(&level.dir, path, &raw, depth)?", "match walk.visit(&level.dir, path, &raw, depth) { Err(SkillError::Unreadable { .. }) => None, other => other? }")')" \
+	"thread 'skill::tests::an_entry_that_cannot_be_read_is_an_error_and_never_left_out'"
+
+run_case "skill pin: an empty directory is not said" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if names.is_empty() && !path.is_empty() {", "if false && names.is_empty() && !path.is_empty() {")')" \
+	"thread 'skill::tests::an_empty_directory_is_an_entry_and_a_full_one_is_not'"
+
+run_case "skill pin: every .git is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path == EXCLUDED_AT_ROOT", "path.ends_with(EXCLUDED_AT_ROOT)")')" \
+	"thread 'skill::tests::only_the_git_directly_in_the_folder_is_left_out_and_it_is_said'"
+
+run_case "skill pin: what is left out is not said" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "self.excluded.push(Excluded { path, kind });", "if false { self.excluded.push(Excluded { path, kind }); }")')" \
+	"thread 'skill::tests::only_the_git_directly_in_the_folder_is_left_out_and_it_is_said'"
+
+run_case "skill pin: a pipe put in the place of a file is read" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if !kind.is_file() {", "if false && !kind.is_file() {")')" \
+	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
+
+run_case "skill pin: a socket is opened instead of refused" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "            if special {", "            if false && special {")')" \
+	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
+
+run_case "skill pin: a directory that changed while it was read passes" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if Stamp::of(&level.dir, &level.path)? != level.stamp {", "if false && Stamp::of(&level.dir, &level.path)? != level.stamp {")')" \
+	"thread 'skill::tests::a_file_added_after_the_listing_is_not_missed_in_silence'"
+
+run_case "skill pin: a file rewritten while it was read passes" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if size != stamp.size || Stamp::of(&file, path)? != stamp {", "if size != stamp.size || Stamp::of(&file, path)?.size != stamp.size {")')" \
+	"thread 'skill::tests::a_file_that_changes_while_it_is_read_has_no_digest'"
+
+run_case "skill pin: only the time a writer can set back is looked at" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "changed: (m.ctime(), m.ctime_nsec()),", "changed: (0, 0),")')" \
+	"thread 'skill::tests::a_file_that_changes_while_it_is_read_has_no_digest'"
+
+run_case "skill pin: a folder may be one level too deep" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "depth > self.limits.depth", "depth > self.limits.depth + 1")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a path of the longest length is refused" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path.len() > self.limits.path_bytes", "path.len() >= self.limits.path_bytes")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: what a growing file adds is not counted" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "                    self.count(n as u64, path)?;\n", "")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a long link target is cut" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk/sys.rs", "if n < buf.len() {", "if n <= buf.len() {")')" \
+	"thread 'skill::tests::a_long_link_target_is_read_whole'"
+
+run_case "skill pin: two names that differ only in case pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "seen.insert(key(name), name)", "seen.insert(Cow::Borrowed(name), name)")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: two spellings of one accent pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "(hangul(c), table.decomposition.get(&c))", "(hangul(c), None::<&Vec<char>>)")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: two orders of one letter's marks pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "marks.sort_by_key(|c| table.class(*c));", "let _ = marks;")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: a platform without an exec bit is served" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "(\"macos\", _) |", "(\"macos\" | \"windows\", _) |")')" \
+	"thread 'skill::tests::a_platform_without_an_exec_bit_is_refused'"
+
+run_case "skill pin: a lock of another version is compared" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "            || head.version != Some(json!(LOCK_VERSION))\n", "")')" \
+	"thread 'skill::tests::a_lock_of_another_form_is_not_comparable_and_never_a_change'"
+
+run_case "skill pin: a skill that is pinned twice keeps the last pin" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if out.contains_key(&id) {", "if false && out.contains_key(&id) {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: a pin whose files make another digest is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if digest != pin.digest {", "if false && digest != pin.digest {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: a path that climbs out of the folder is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if !path.split(\x27/\x27).all(is_id) {", "if false && !path.split(\x27/\x27).all(is_id) {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: one of two folders with one id keeps the pin" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "            self.skills.remove(first);\n", "")')" \
+	"thread 'skill::tests::two_folders_with_one_id_are_both_without_a_pin'"
+
+run_case "skill pin: a lost exec bit is not named in the change" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "(was, is) if was != is =>", "(was, is) if was.map(|e| e.sha256) != is.map(|e| e.sha256) =>")')" \
+	"thread 'skill::tests::a_change_names_every_path_that_changed_was_added_or_is_gone'"
+
+run_case "skill pin: the lock is written in place" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "fs::rename(&temporary, path)", "fs::write(path, lock.to_json()).and_then(|()| fs::remove_file(&temporary))")')" \
+	"thread 'skill::tests::the_same_skills_are_written_as_the_same_bytes'"
+
+run_case "skill pin: a failed write leaves its file behind" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "        let _ = fs::remove_file(&temporary);\n", "")')" \
+	"thread 'skill::tests::a_lock_that_cannot_be_written_leaves_the_old_one_and_nothing_beside_it'"
+
+run_case "skill pin: one digest of the vector file is another one" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/testdata/skill-digest-vectors.json", "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee", "026fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
 # --- invariant 182: what a run cost, by component ----------------------------
 #
 # genaryx and costcrew read these figures. Held by cargo test, not by a script.

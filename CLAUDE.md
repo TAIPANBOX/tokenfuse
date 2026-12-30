@@ -130,6 +130,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 6 Telemetry evolves append-only.
 - 14 A value another repository has to agree with is published, not retyped.
 - 44 The surface `compat/1.0.json` promises is present in the code, and `COMPATIBILITY.md` is rendered from it, never typed.
+- 184 A skill is pinned by one digest over every entry of its folder, in one form that does not change, and a folder that cannot be read whole has no digest.
 
 ### Budgets, reservations and the ledger
 

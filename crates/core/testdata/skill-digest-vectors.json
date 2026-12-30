@@ -1,0 +1,1620 @@
+{
+ "schema": "tokenfuse.skill-digest-vectors/v1",
+ "about": "The canonical digest of a skill folder, version 1. docs/skill-digest.md is the rule in words. Everything here is computed without the code it is tested against.",
+ "form": {
+  "digest": "lower-case hex of sha256(domain || frame of every entry), entries in the byte order of their whole path in UTF-8",
+  "domain": "tokenfuse.skill.digest.v1",
+  "frame": "type (1 byte: f file, l link, d empty directory) || length of the path in bytes (8 bytes, unsigned, little-endian) || path in UTF-8, names joined by / || x or - (1 byte: the owner's execute bit of a file, always - for a link and a directory) || sha256 of the content (32 bytes: the bytes of a file, the text of a link's target, nothing for a directory)",
+  "left_out": "a directory or a file named exactly .git directly in the folder; it is reported",
+  "limits": {
+   "depth": 64,
+   "entries": 65536,
+   "path_bytes": 1024,
+   "content_bytes": 1073741824
+  }
+ },
+ "how_to_read": {
+  "tree": "what to create, parents first as needed: content or target is UTF-8 text, content_hex and path_hex are bytes, mode is octal",
+  "entries": "what the digest is taken over, in its order; frame_hex is the bytes one entry adds",
+  "excluded": "what was left out and has to be reported",
+  "preimage_bytes": "the number of bytes hashed: the domain and every frame"
+ },
+ "vectors": [
+  {
+   "name": "a_plain_skill",
+   "why": "The common case: a file in the folder, a script and a reference below it.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 194,
+   "digest": "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee"
+  },
+  {
+   "name": "one_byte_changed",
+   "why": "One byte of one file.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho full\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "c3e804371ab82c08b788d3c704770f93c76115b8061e5029772de47f10dd3779",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e736878c3e804371ab82c08b788d3c704770f93c76115b8061e5029772de47f10dd3779"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 194,
+   "digest": "c7e8a8df0f2db5e6ffd1491bc71630b13932977bbd1bef2b24a1944d8a641559"
+  },
+  {
+   "name": "exec_bit_cleared",
+   "why": "The same bytes, and the script is no longer executable by its owner.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0644",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": false,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73682d12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 194,
+   "digest": "51c454c2cc587d3831f3abc32f8dada6fce3929ae3366d3fbbb4ad5011be5873"
+  },
+  {
+   "name": "only_the_owners_exec_bit_counts",
+   "why": "Setuid, setgid, sticky and the bits of group and others are not in a frame: this digest is the digest of a_plain_skill.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0600",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "6711",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0655",
+     "content": "Fields.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 194,
+   "digest": "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee"
+  },
+  {
+   "name": "a_file_renamed",
+   "why": "The same bytes under another name.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/field.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/field.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6613000000000000007265666572656e6365732f6669656c642e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 193,
+   "digest": "c0eab48b78b6e977f8121919a1aec33eda2f3290a7bf58dfbccdb6858c93bb02"
+  },
+  {
+   "name": "a_link",
+   "why": "A link is its target's text. Nothing it points at is read, inside the folder or outside it.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": "latest",
+     "type": "link",
+     "target": "scripts/fill.sh"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "target": "../../etc/hosts"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "target": "/no/such/file"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "latest",
+     "type": "link",
+     "sha256": "006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823",
+     "x": false,
+     "frame_hex": "6c06000000000000006c61746573742d006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "sha256": "37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277",
+     "x": false,
+     "frame_hex": "6c07000000000000006e6f77686572652d37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "sha256": "a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6",
+     "x": false,
+     "frame_hex": "6c07000000000000006f7574736964652da7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 340,
+   "digest": "fbb6976231da1a0ba49de751ee364dd4be9f1a32c3b096fc91833ecc89a626af"
+  },
+  {
+   "name": "a_link_retargeted",
+   "why": "The same link with another target.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": "latest",
+     "type": "link",
+     "target": "references/fields.md"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "target": "../../etc/hosts"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "target": "/no/such/file"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "latest",
+     "type": "link",
+     "sha256": "8b45662603c337d1d0f89c8c6f0e9a511df571692bda3a5aa390a7658d4098cf",
+     "x": false,
+     "frame_hex": "6c06000000000000006c61746573742d8b45662603c337d1d0f89c8c6f0e9a511df571692bda3a5aa390a7658d4098cf"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "sha256": "37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277",
+     "x": false,
+     "frame_hex": "6c07000000000000006e6f77686572652d37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "sha256": "a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6",
+     "x": false,
+     "frame_hex": "6c07000000000000006f7574736964652da7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 340,
+   "digest": "6d84a9eceb25ca974804a0e79899547322f16754d15e1072e6120380d4666087"
+  },
+  {
+   "name": "a_file_with_the_links_text",
+   "why": "A file that holds a link's text is not the link: the type is in the frame.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": "latest",
+     "type": "file",
+     "mode": "0644",
+     "content": "scripts/fill.sh"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "target": "../../etc/hosts"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "target": "/no/such/file"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "latest",
+     "type": "file",
+     "sha256": "006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823",
+     "x": false,
+     "frame_hex": "6606000000000000006c61746573742d006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823"
+    },
+    {
+     "path": "nowhere",
+     "type": "link",
+     "sha256": "37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277",
+     "x": false,
+     "frame_hex": "6c07000000000000006e6f77686572652d37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277"
+    },
+    {
+     "path": "outside",
+     "type": "link",
+     "sha256": "a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6",
+     "x": false,
+     "frame_hex": "6c07000000000000006f7574736964652da7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 340,
+   "digest": "5ccdde2c347dbc96ae61e861787abacf9c530e3f45439d664f5b2519e2997b47"
+  },
+  {
+   "name": "order_is_by_the_bytes_of_the_whole_path",
+   "why": "`-` is 2d, `.` is 2e, `/` is 2f, `0` is 30, and capitals come before small letters. A walk that sorts each directory by itself puts `a/b` elsewhere, and so does a sort by a locale.",
+   "tree": [
+    {
+     "path": "a/b",
+     "type": "file",
+     "mode": "0644",
+     "content": "1"
+    },
+    {
+     "path": "a0",
+     "type": "file",
+     "mode": "0644",
+     "content": "2"
+    },
+    {
+     "path": "a.txt",
+     "type": "file",
+     "mode": "0644",
+     "content": "3"
+    },
+    {
+     "path": "a-b",
+     "type": "file",
+     "mode": "0644",
+     "content": "4"
+    },
+    {
+     "path": "B",
+     "type": "file",
+     "mode": "0644",
+     "content": "5"
+    },
+    {
+     "path": "\u0457",
+     "type": "file",
+     "mode": "0644",
+     "content": "6"
+    },
+    {
+     "path": "z",
+     "type": "file",
+     "mode": "0644",
+     "content": "7"
+    }
+   ],
+   "entries": [
+    {
+     "path": "B",
+     "type": "file",
+     "sha256": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+     "x": false,
+     "frame_hex": "660100000000000000422def2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d"
+    },
+    {
+     "path": "a-b",
+     "type": "file",
+     "sha256": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+     "x": false,
+     "frame_hex": "660300000000000000612d622d4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a"
+    },
+    {
+     "path": "a.txt",
+     "type": "file",
+     "sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+     "x": false,
+     "frame_hex": "660500000000000000612e7478742d4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+    },
+    {
+     "path": "a/b",
+     "type": "file",
+     "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+     "x": false,
+     "frame_hex": "660300000000000000612f622d6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+     "path": "a0",
+     "type": "file",
+     "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+     "x": false,
+     "frame_hex": "66020000000000000061302dd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+     "path": "z",
+     "type": "file",
+     "sha256": "7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451",
+     "x": false,
+     "frame_hex": "6601000000000000007a2d7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
+    },
+    {
+     "path": "\u0457",
+     "type": "file",
+     "sha256": "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683",
+     "x": false,
+     "frame_hex": "660200000000000000d1972de7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 336,
+   "digest": "8b15c17690363a39ea31c3d0d6e5802d2eacfac8dae132d7c38468c699744041"
+  },
+  {
+   "name": "an_empty_directory_counts",
+   "why": "A directory with nothing in it is an entry of type d. git does not carry one, so a pin of it fails after a checkout and names it.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": "cache",
+     "type": "dir"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "cache",
+     "type": "dir",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "x": false,
+     "frame_hex": "64050000000000000063616368652de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 241,
+   "digest": "a0c1fed207fe34e58aa418a2cfaaea528db25f1456cd74c58f1ec62249ec9ab9"
+  },
+  {
+   "name": "a_directory_with_something_in_it_is_no_entry",
+   "why": "Its paths already say it.",
+   "tree": [
+    {
+     "path": "cache",
+     "type": "dir"
+    },
+    {
+     "path": "cache/a",
+     "type": "dir"
+    },
+    {
+     "path": "cache/b/c",
+     "type": "file",
+     "mode": "0644",
+     "content": "x"
+    },
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "cache/a",
+     "type": "dir",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "x": false,
+     "frame_hex": "64070000000000000063616368652f612de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "path": "cache/b/c",
+     "type": "file",
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "x": false,
+     "frame_hex": "66090000000000000063616368652f622f632d2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 175,
+   "digest": "c4f5c6cacb281be1a4776d07d76c7e85751ea8232b6e7de5518135def8693f16"
+  },
+  {
+   "name": "git_directory_left_out",
+   "why": "A .git directly in the folder is left out and reported, a directory here. This digest is the digest of a_plain_skill.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": ".git/config",
+     "type": "file",
+     "mode": "0644",
+     "content": "[core]\n"
+    },
+    {
+     "path": ".git/hooks/post-checkout",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [
+    {
+     "path": ".git",
+     "type": "dir"
+    }
+   ],
+   "preimage_bytes": 194,
+   "digest": "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee"
+  },
+  {
+   "name": "git_file_left_out",
+   "why": "The .git file of a worktree or a submodule, left out and reported. This digest is the digest of a_plain_skill.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": ".git",
+     "type": "file",
+     "mode": "0644",
+     "content": "gitdir: ../.git/modules/pdf-forms\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [
+    {
+     "path": ".git",
+     "type": "file"
+    }
+   ],
+   "preimage_bytes": 194,
+   "digest": "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee"
+  },
+  {
+   "name": "git_link_counts",
+   "why": "A link named .git is an entry like any other link.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": ".git",
+     "type": "link",
+     "target": "../elsewhere"
+    }
+   ],
+   "entries": [
+    {
+     "path": ".git",
+     "type": "link",
+     "sha256": "b8543627c760485944d30231e661918e1e706e365a5c40124f37de2a17ea8048",
+     "x": false,
+     "frame_hex": "6c04000000000000002e6769742db8543627c760485944d30231e661918e1e706e365a5c40124f37de2a17ea8048"
+    },
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 240,
+   "digest": "4d30c5dd33724c1ec13a8d8e7c982ca2063c84b3d5dc27b00d8a9286ad27b0a6"
+  },
+  {
+   "name": "git_below_the_folder_counts",
+   "why": "Only the .git directly in the folder is left out.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": "vendor/tool/.git/config",
+     "type": "file",
+     "mode": "0644",
+     "content": "[core]\n"
+    },
+    {
+     "path": "vendor/.git",
+     "type": "file",
+     "mode": "0644",
+     "content": "gitdir: x\n"
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    },
+    {
+     "path": "vendor/.git",
+     "type": "file",
+     "sha256": "cc36b1b0925c1c30eb2aed91a4a503296a47c689e7986ed64c7014788a50eba5",
+     "x": false,
+     "frame_hex": "660b0000000000000076656e646f722f2e6769742dcc36b1b0925c1c30eb2aed91a4a503296a47c689e7986ed64c7014788a50eba5"
+    },
+    {
+     "path": "vendor/tool/.git/config",
+     "type": "file",
+     "sha256": "74d92d2fc80fb8afce7245419a61659ed64df231439f1d37fe2c3449dd2c4625",
+     "x": false,
+     "frame_hex": "66170000000000000076656e646f722f746f6f6c2f2e6769742f636f6e6669672d74d92d2fc80fb8afce7245419a61659ed64df231439f1d37fe2c3449dd2c4625"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 312,
+   "digest": "f0ef619677122a9f2a60c974d302e5124581ae812dde8f2b21528e7e1f4b9b6a"
+  },
+  {
+   "name": "names_like_git_count",
+   "why": "Only the exact name is left out.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "mode": "0755",
+     "content": "#!/bin/sh\necho fill\n"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "Fields.\n"
+    },
+    {
+     "path": ".gitignore",
+     "type": "file",
+     "mode": "0644",
+     "content": "*.pyc\n"
+    },
+    {
+     "path": ".DS_Store",
+     "type": "file",
+     "mode": "0644",
+     "content": "x"
+    }
+   ],
+   "entries": [
+    {
+     "path": ".DS_Store",
+     "type": "file",
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "x": false,
+     "frame_hex": "6609000000000000002e44535f53746f72652d2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+    },
+    {
+     "path": ".gitignore",
+     "type": "file",
+     "sha256": "094c25031dcfe5c288666671bc2012866293b3797ea53c796af798bda4c32f01",
+     "x": false,
+     "frame_hex": "660a000000000000002e67697469676e6f72652d094c25031dcfe5c288666671bc2012866293b3797ea53c796af798bda4c32f01"
+    },
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "references/fields.md",
+     "type": "file",
+     "sha256": "7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1",
+     "x": false,
+     "frame_hex": "6614000000000000007265666572656e6365732f6669656c64732e6d642d7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1"
+    },
+    {
+     "path": "scripts/fill.sh",
+     "type": "file",
+     "sha256": "12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819",
+     "x": true,
+     "frame_hex": "660f00000000000000736372697074732f66696c6c2e73687812b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 297,
+   "digest": "9963f863721f31eb0553fe1a7285f45918c4676748e312b8dbc85404cec8f95d"
+  },
+  {
+   "name": "names_as_they_are",
+   "why": "Names hold a newline, a control character, a quote, a backslash, a space, and a letter written as one code point here and as two there. They are hashed as they are, nothing is escaped or normalised.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "line\nbreak",
+     "type": "file",
+     "mode": "0644",
+     "content": "1"
+    },
+    {
+     "path": "tab\tand\u0001",
+     "type": "file",
+     "mode": "0644",
+     "content": "2"
+    },
+    {
+     "path": "quote\"and\\slash",
+     "type": "file",
+     "mode": "0644",
+     "content": "3"
+    },
+    {
+     "path": " space ",
+     "type": "file",
+     "mode": "0644",
+     "content": "4"
+    },
+    {
+     "path": "caf\u00e9.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "5"
+    },
+    {
+     "path": "cafe\u0301s.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "6"
+    },
+    {
+     "path": "\u0457\u0436\u0430.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "7"
+    },
+    {
+     "path": "\ud83d\udcc4",
+     "type": "file",
+     "mode": "0644",
+     "content": "8"
+    }
+   ],
+   "entries": [
+    {
+     "path": " space ",
+     "type": "file",
+     "sha256": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+     "x": false,
+     "frame_hex": "660700000000000000207370616365202d4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a"
+    },
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642de98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc"
+    },
+    {
+     "path": "cafe\u0301s.md",
+     "type": "file",
+     "sha256": "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683",
+     "x": false,
+     "frame_hex": "660a0000000000000063616665cc81732e6d642de7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683"
+    },
+    {
+     "path": "caf\u00e9.md",
+     "type": "file",
+     "sha256": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+     "x": false,
+     "frame_hex": "660800000000000000636166c3a92e6d642def2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d"
+    },
+    {
+     "path": "line\nbreak",
+     "type": "file",
+     "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+     "x": false,
+     "frame_hex": "660a000000000000006c696e650a627265616b2d6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+     "path": "quote\"and\\slash",
+     "type": "file",
+     "sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+     "x": false,
+     "frame_hex": "660f0000000000000071756f746522616e645c736c6173682d4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+    },
+    {
+     "path": "tab\tand\u0001",
+     "type": "file",
+     "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+     "x": false,
+     "frame_hex": "66080000000000000074616209616e64012dd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+     "path": "\u0457\u0436\u0430.md",
+     "type": "file",
+     "sha256": "7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451",
+     "x": false,
+     "frame_hex": "660900000000000000d197d0b6d0b02e6d642d7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
+    },
+    {
+     "path": "\ud83d\udcc4",
+     "type": "file",
+     "sha256": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
+     "x": false,
+     "frame_hex": "660400000000000000f09f93842d2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 482,
+   "digest": "f94ca136e58497e0afca1b5d43bb1bd87b113933bf1a6d3a08699882ab5bfe03"
+  },
+  {
+   "name": "line_endings_and_bytes",
+   "why": "CRLF is not LF, a missing last newline is not added, and content need not be text.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "a\r\nb"
+    },
+    {
+     "path": "image.bin",
+     "type": "file",
+     "mode": "0644",
+     "content_hex": "00ff0d0a1a0a"
+    },
+    {
+     "path": "empty",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "entries": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "sha256": "18745f36a05e29072709042d6062ce54f1b08ff36c27ba80c39f81fb010c8ce2",
+     "x": false,
+     "frame_hex": "660800000000000000534b494c4c2e6d642d18745f36a05e29072709042d6062ce54f1b08ff36c27ba80c39f81fb010c8ce2"
+    },
+    {
+     "path": "empty",
+     "type": "file",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "x": false,
+     "frame_hex": "660500000000000000656d7074792de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "path": "image.bin",
+     "type": "file",
+     "sha256": "dbbd4749cbf5825dd71cc0bf39c50f233c2cb1e5e30e8674e330f69f525226ef",
+     "x": false,
+     "frame_hex": "660900000000000000696d6167652e62696e2ddbbd4749cbf5825dd71cc0bf39c50f233c2cb1e5e30e8674e330f69f525226ef"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 173,
+   "digest": "29586cebe886304a99d12966ea922947ced2ec949c3951c159d318469819e9fc"
+  },
+  {
+   "name": "two_files_and_not_one",
+   "why": "Without the length of a path in front of it, this folder and one with a single, cleverly named file could be the same bytes.",
+   "tree": [
+    {
+     "path": "a",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "b",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "entries": [
+    {
+     "path": "a",
+     "type": "file",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "x": false,
+     "frame_hex": "660100000000000000612de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "path": "b",
+     "type": "file",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "x": false,
+     "frame_hex": "660100000000000000622de3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   ],
+   "excluded": [],
+   "preimage_bytes": 111,
+   "digest": "93761aab74272563a71ed599921445a60f2cdfc0acac3f1213af8895ed2ce968"
+  },
+  {
+   "name": "nothing_at_all",
+   "why": "An empty folder is the SHA-256 of the domain alone.",
+   "tree": [],
+   "entries": [],
+   "excluded": [],
+   "preimage_bytes": 25,
+   "digest": "aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c"
+  },
+  {
+   "name": "only_git",
+   "why": "The folder is empty but for what is left out: the digest of nothing_at_all.",
+   "tree": [
+    {
+     "path": ".git/config",
+     "type": "file",
+     "mode": "0644",
+     "content": "[core]\n"
+    }
+   ],
+   "entries": [],
+   "excluded": [
+    {
+     "path": ".git",
+     "type": "dir"
+    }
+   ],
+   "preimage_bytes": 25,
+   "digest": "aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c"
+  }
+ ],
+ "refused": [
+  {
+   "name": "a_pipe",
+   "why": "A pipe, a socket or a device has no content to pin.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "feed",
+     "type": "fifo"
+    }
+   ],
+   "error": "special_file"
+  },
+  {
+   "name": "a_name_that_is_not_utf8",
+   "why": "The byte FF is in no UTF-8 text.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path_hex": "6e616d65ff",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "case_only",
+   "why": "Two names that differ only in case.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "Run.sh",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "run.sh",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "case_only_directories",
+   "why": "The same for two directories: their files have different paths only by it.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "Lib/a",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "lib/b",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "case_only_beside_git",
+   "why": "A name that a file system without case takes for the .git that is left out.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": ".git/config",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": ".GIT/config",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "full_case_folding",
+   "why": "A capital and a small letter that are not one to one: STRASSE and stra\u00dfe.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "STRASSE",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "stra\u00dfe",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "normalisation_only",
+   "why": "One name with a letter as one code point, the other with it as two.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "caf\u00e9",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "cafe\u0301",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "order_of_marks_only",
+   "why": "The same two marks on one letter in another order.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "q\u0307\u0323",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "q\u0323\u0307",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "hangul_only",
+   "why": "A syllable, and the same syllable in its parts.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "\ud55c",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "\u1112\u1161\u11ab",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "an_invisible_character_only",
+   "why": "A zero-width space.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "run",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    },
+    {
+     "path": "ru\u200bn",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "ambiguous_path"
+  },
+  {
+   "name": "too_deep",
+   "why": "65 names in one path. 64 is the limit.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/f",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "too_large"
+  },
+  {
+   "name": "a_path_too_long",
+   "why": "1025 bytes. 1024 is the limit.",
+   "tree": [
+    {
+     "path": "SKILL.md",
+     "type": "file",
+     "mode": "0644",
+     "content": "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\nRun `scripts/fill.sh`.\n"
+    },
+    {
+     "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "type": "file",
+     "mode": "0644",
+     "content": ""
+    }
+   ],
+   "error": "too_large"
+  }
+ ],
+ "lock": {
+  "why": "The bytes a lock of these skills is written as. skills names a vector for each id.",
+  "skills": {
+   "pdf-forms": "a_link",
+   "caf\u00e9": "names_as_they_are",
+   "empty": "nothing_at_all"
+  },
+  "text": "{\n  \"schema\": \"tokenfuse.skill-lock/v1\",\n  \"algorithm\": \"sha256\",\n  \"version\": 1,\n  \"skills\": {\n    \"caf\u00e9\": {\n      \"digest\": \"f94ca136e58497e0afca1b5d43bb1bd87b113933bf1a6d3a08699882ab5bfe03\",\n      \"files\": [\n        {\"path\": \" space \", \"type\": \"file\", \"sha256\": \"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a\", \"x\": false},\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"cafe\u0301s.md\", \"type\": \"file\", \"sha256\": \"e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683\", \"x\": false},\n        {\"path\": \"caf\u00e9.md\", \"type\": \"file\", \"sha256\": \"ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d\", \"x\": false},\n        {\"path\": \"line\\nbreak\", \"type\": \"file\", \"sha256\": \"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b\", \"x\": false},\n        {\"path\": \"quote\\\"and\\\\slash\", \"type\": \"file\", \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\", \"x\": false},\n        {\"path\": \"tab\\tand\\u0001\", \"type\": \"file\", \"sha256\": \"d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35\", \"x\": false},\n        {\"path\": \"\u0457\u0436\u0430.md\", \"type\": \"file\", \"sha256\": \"7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451\", \"x\": false},\n        {\"path\": \"\ud83d\udcc4\", \"type\": \"file\", \"sha256\": \"2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3\", \"x\": false}\n      ]\n    },\n    \"empty\": {\n      \"digest\": \"aad7f20d83f469ed43487c271257233fde42a7776dc8f617dc42c00525b0a70c\",\n      \"files\": []\n    },\n    \"pdf-forms\": {\n      \"digest\": \"fbb6976231da1a0ba49de751ee364dd4be9f1a32c3b096fc91833ecc89a626af\",\n      \"files\": [\n        {\"path\": \"SKILL.md\", \"type\": \"file\", \"sha256\": \"e98d6770a5d1ec70e4497b8524e753213548d483dc1101e21a37d8f431a5a1fc\", \"x\": false},\n        {\"path\": \"latest\", \"type\": \"link\", \"sha256\": \"006e91bd59c6535957b52a626882c7df454f62200841375ad3f674bd8d1ae823\", \"x\": false},\n        {\"path\": \"nowhere\", \"type\": \"link\", \"sha256\": \"37aab20c96cd0ce67a3fdb5533ca21d31131a0bf030e7905aecbbf94d53bf277\", \"x\": false},\n        {\"path\": \"outside\", \"type\": \"link\", \"sha256\": \"a7dafd7ac64d8c780c04b3edf3bd75fde39589ed14be1eb4ca11b9eba0e27ba6\", \"x\": false},\n        {\"path\": \"references/fields.md\", \"type\": \"file\", \"sha256\": \"7629b9005b755d679ad951b34cf96219e7d7933ba120219458171faf4ef363c1\", \"x\": false},\n        {\"path\": \"scripts/fill.sh\", \"type\": \"file\", \"sha256\": \"12b3f04e7b83457e851332b7a4f68ffba6cdefe7ced14c699395432fc8499819\", \"x\": true}\n      ]\n    }\n  }\n}\n"
+ }
+}
