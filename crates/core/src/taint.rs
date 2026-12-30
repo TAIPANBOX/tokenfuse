@@ -631,7 +631,7 @@ impl ToolArgs {
 
 /// Whether a string is JSON text of an object or an array.
 fn looks_like_json(s: &str) -> bool {
-    matches!(s.trim_start().as_bytes().first(), Some(b'{') | Some(b'['))
+    matches!(s.trim_start().as_bytes().first(), Some(b'{' | b'[' | b'"'))
 }
 
 /// Arguments encoded twice (a JSON string holding JSON text) are read as the

@@ -467,7 +467,7 @@ fn is_text_in_bytes(bytes: &[u8]) -> bool {
 
 /// The text that `bytes` are in UTF-16 of one order, a unit that is none being U+FFFD, and
 /// whether they look like one: they begin with the mark of that order or one unit in
-/// sixteen is of ASCII or Latin-1, and hardly a unit is what no text has.
+/// sixteen is of ASCII or Latin-1, no unit is zero, and hardly one is what no text has.
 fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
     let units = || bytes.as_chunks::<2>().0.iter().map(|two| order(*two));
     let text: String = char::decode_utf16(units())
@@ -482,7 +482,8 @@ fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
     let narrow = units().filter(|unit| *unit < 0x100).count();
     let marked = units().next() == Some(0xfeff);
     let bad = text.chars().filter(of_no_text).count();
-    let reads = (marked || narrow * 16 >= all) && bad <= 1 + all / 32;
+    let zero = units().any(|unit| unit == 0);
+    let reads = (marked || narrow * 16 >= all) && !zero && bad <= 1 + all / 32;
     (without_zeros(&text), reads)
 }
 

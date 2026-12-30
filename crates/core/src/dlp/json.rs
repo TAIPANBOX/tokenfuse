@@ -1080,7 +1080,7 @@ mod tests {
         }
         let read = scan_text("a: b\\c", true, true).unwrap();
         assert_eq!(read, JsonFindings::default());
-        let deep = format!("a {}", "\\".repeat(600));
+        let deep = format!("a page of words {}", "\\".repeat(600));
         assert_eq!(scan_text(&deep, true, true), Err(CannotMask::TooDeep));
     }
 
