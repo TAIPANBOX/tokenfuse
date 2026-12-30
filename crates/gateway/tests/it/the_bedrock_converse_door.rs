@@ -921,7 +921,8 @@ async fn a_converse_document_is_read_as_a_value() {
 #[tokio::test]
 async fn a_large_converse_document_with_backslashes_goes_on() {
     let d = door("dlp-large-document").await;
-    let page = "a line of plain words\n".repeat(5_000) + r#"split("\\") and \d+"#;
+    d.up.push(recorded("text", 0));
+    let page = "a line of plain words\n".repeat(5_000) + r#"split("\\\\") and \d+"#;
     let bytes = base64::engine::general_purpose::STANDARD.encode(page);
     let block =
         json!({ "document": { "format": "txt", "name": "a", "source": { "bytes": bytes } } });
