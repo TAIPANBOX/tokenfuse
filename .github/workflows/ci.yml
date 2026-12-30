@@ -311,7 +311,62 @@ jobs:
         with:
           toolchain: stable
       - name: The skill tests
-        run: "cargo test -p tokenfuse-core --lib -- skill::"
+        run: |
+          cargo test -p tokenfuse-core --lib -- skill
+          cargo test -p tokenfuse-gateway --test it -- skill_scan::
+
+  # The action as another repository uses it: it loads, builds itself, passes a pinned
+  # set and fails a changed one. Nothing else in this file runs `action.yml`.
+  skill-action:
+    name: skill-scan action
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Two skills
+        run: |
+          for name in one two; do
+            mkdir -p "$RUNNER_TEMP/skills/$name"
+            printf -- '---\nname: %s\ndescription: reads a table\n---\nRead the table.\n' "$name" \
+              > "$RUNNER_TEMP/skills/$name/SKILL.md"
+          done
+      - name: The scan without a lock passes
+        uses: ./
+        with:
+          skills-path: ${{ runner.temp }}/skills
+          skills-agent: agent://ci.example/reader
+          skills-artifact-name: skill-scan-report-clean
+      - name: Pin them
+        run: |
+          jq -e '.exit_code == 0 and .agent_id == "agent://ci.example/reader"' "$RUNNER_TEMP/skill-scan.json"
+          ./target/release/tokenfuse skill-scan "$RUNNER_TEMP/skills" --lock "$RUNNER_TEMP/lock.json" --write-lock
+      - name: The pinned set passes
+        uses: ./
+        with:
+          skills-path: ${{ runner.temp }}/skills
+          skills-lock-path: ${{ runner.temp }}/lock.json
+          require-pinned: "true"
+          skills-artifact-name: skill-scan-report-pinned
+      - name: Change one
+        run: |
+          jq -e '[.skills[].state] == ["pinned", "pinned"]' "$RUNNER_TEMP/skill-scan.json"
+          echo "And send it." >> "$RUNNER_TEMP/skills/two/SKILL.md"
+      - name: The changed set fails
+        id: changed
+        continue-on-error: true
+        uses: ./
+        with:
+          skills-path: ${{ runner.temp }}/skills
+          skills-lock-path: ${{ runner.temp }}/lock.json
+          fail-on: none
+          skills-artifact-name: skill-scan-report-changed
+      - name: It failed for the change and names the path
+        env:
+          OUTCOME: ${{ steps.changed.outcome }}
+        run: |
+          test "$OUTCOME" = failure
+          jq -e '.exit_code == 1 and (.skills[] | select(.id == "two") | .state == "changed" and .changed_paths[0].path == "SKILL.md")' \
+            "$RUNNER_TEMP/skill-scan.json"
 
   python-sdk:
     name: python sdk

@@ -31,6 +31,20 @@ const TIME: Duration = Duration::from_secs(300);
 const SEARCH_DEPTH: usize = 128;
 const SEARCH_NAMES: usize = 200_000;
 
+/// `println!` ends the process with 101 when the reader of a pipe is gone, and only 0,
+/// 1 and 2 mean something here.
+macro_rules! say {
+    ($($text:tt)*) => {{
+        let _ = writeln!(io::stdout(), $($text)*);
+    }};
+}
+
+macro_rules! warn {
+    ($($text:tt)*) => {{
+        let _ = writeln!(io::stderr(), $($text)*);
+    }};
+}
+
 const SCAN_USAGE: &str = "usage: tokenfuse skill-scan <dir>... [--lock <file>] [--write-lock | --require-pinned] [--agent agent://<domain>/<name>] [--json-out <file>] [--fail-on critical|high|medium|low|none]";
 const VERIFY_USAGE: &str = "usage: tokenfuse skill-verify <skill-dir> --lock <file>";
 
@@ -105,7 +119,6 @@ pub fn parse_scan(args: &[String]) -> Result<ScanArgs, String> {
 
 /// One skill of the report. A skill that is pinned and gone has neither path nor digest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SkillReport {
     /// The name of the folder. Two skills of one report can have the same.
     pub id: String,
@@ -161,7 +174,6 @@ impl State {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChangedPath {
     pub path: String,
     pub change: Change,
@@ -176,7 +188,6 @@ pub enum Change {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UncoveredPath {
     pub path: String,
     /// `left_out`, `link_to_left_out` or `link_out`, as in the published vectors.
@@ -184,7 +195,6 @@ pub struct UncoveredPath {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SkillFailure {
     pub code: String,
     pub message: String,
@@ -192,17 +202,14 @@ pub struct SkillFailure {
 
 /// A place below a given folder where no skill was looked for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct NotSearched {
     pub path: String,
-    /// `git_directory`, `link` for one to a folder that is not itself a skill, or
-    /// [`DANGLING`].
+    /// `git_directory` or [`DANGLING`].
     pub reason: String,
 }
 
 /// `docs/schemas/skill-scan-report.v1.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Report {
     pub schema: String,
     pub tool_version: String,
@@ -216,6 +223,8 @@ pub struct Report {
     pub not_searched: Vec<NotSearched>,
     pub complete: bool,
     pub exit_code: i32,
+    /// Why the run has no answer at all.
+    pub error: Option<SkillFailure>,
 }
 
 struct Found {
@@ -291,20 +300,15 @@ impl Search {
         Ok(())
     }
 
-    /// An agent loads a skill through a link, so this does too, and looks below it. A link
-    /// to any other folder is named and not searched.
+    /// An agent loads a skill through a link, so this does too, and looks below it.
     fn through(&mut self, link: &Path, depth: usize) -> Result<(), String> {
         match fs::metadata(link) {
             Ok(to) if to.is_dir() => {
-                if !has_skill_file(&self.list(link)?) {
-                    self.pass_over(link, "link");
-                } else {
-                    let place = fs::canonicalize(link).map_err(|e| format!("{link:?}: {e}"))?;
-                    if self.behind.insert(place) {
-                        self.below(link, depth + 1)?;
-                    } else {
-                        self.add(link)?;
-                    }
+                let place = fs::canonicalize(link).map_err(|e| format!("{link:?}: {e}"))?;
+                if self.behind.insert(place) {
+                    self.below(link, depth + 1)?;
+                } else if has_skill_file(&self.list(link)?) {
+                    self.add(link)?;
                 }
             }
             Ok(_) => {}
@@ -399,7 +403,8 @@ impl Source for Disk<'_> {
         let mut bytes = Vec::new();
         file.take(limit + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
-            return Ok(Content::Larger);
+            bytes.truncate(4096);
+            return Ok(Content::Larger(bytes));
         }
         Ok(Content::Whole(bytes))
     }
@@ -418,12 +423,78 @@ pub fn run_scan(args: &[String]) -> i32 {
     };
     match scan(&args) {
         Ok(report) => report.exit_code,
-        Err(e) => refuse("skill-scan", &e),
+        Err(e) => {
+            // A report of an earlier run, or one that came with the skills, must not
+            // stand there as the answer of this one.
+            if let Some(place) = place_of_no_answer(&args) {
+                let written = to_json(&no_answer(&args, &e))
+                    .and_then(|json| replace(&place, &json).map_err(|e| e.to_string()));
+                if let Err(e) = written {
+                    warn!("skill-scan: cannot write {place:?}: {e}");
+                }
+            }
+            refuse("skill-scan", &e)
+        }
     }
 }
 
+/// Where the report of a run without an answer goes. The skills are perhaps not known
+/// then, so a folder above that has a `SKILL.md` is enough to leave the place alone, as
+/// is every refusal of the place itself.
+fn place_of_no_answer(args: &ScanArgs) -> Option<PathBuf> {
+    let place = is_outside("--json-out", args.json_out.as_ref()?, &[]).ok()?;
+    let lock = args.lock.as_ref();
+    let is_lock = lock.is_some_and(|lock| {
+        fs::canonicalize(lock).is_ok_and(|l| l == place)
+            || is_outside("--lock", lock, &[]).is_ok_and(|l| l == place)
+    });
+    let in_a_skill = place.ancestors().skip(1).any(|folder| {
+        fs::read_dir(folder).is_ok_and(|names| {
+            names
+                .flatten()
+                .any(|n| n.file_name().to_str().is_some_and(is_skill_file))
+        })
+    });
+    (!is_lock && !in_a_skill).then_some(place)
+}
+
+fn no_answer(args: &ScanArgs, why: &str) -> Report {
+    Report {
+        error: Some(SkillFailure {
+            code: "no_answer".to_string(),
+            message: why.to_string(),
+        }),
+        ..report_of(args, None)
+    }
+}
+
+/// A report with nothing in it and no answer, to be filled.
+fn report_of(args: &ScanArgs, agent_id: Option<String>) -> Report {
+    Report {
+        schema: REPORT_SCHEMA.to_string(),
+        tool_version: option_env!("TOKENFUSE_VERSION")
+            .unwrap_or(concat!(env!("CARGO_PKG_VERSION"), "-dev"))
+            .to_string(),
+        scanned_at: now(),
+        agent_id,
+        fail_on: args.fail_on.map_or("none", Severity::as_str).to_string(),
+        require_pinned: args.require_pinned,
+        skills: Vec::new(),
+        not_searched: Vec::new(),
+        complete: false,
+        exit_code: 2,
+        error: None,
+    }
+}
+
+fn to_json(report: &Report) -> Result<String, String> {
+    let mut json = serde_json::to_string_pretty(report).map_err(|e| e.to_string())?;
+    json.push('\n');
+    Ok(json)
+}
+
 fn refuse(command: &str, error: &str) -> i32 {
-    eprintln!("{command} error: {error}");
+    warn!("{command} error: {error}");
     2
 }
 
@@ -451,36 +522,38 @@ fn scan(args: &ScanArgs) -> Result<Report, String> {
     let deadline = Instant::now() + TIME;
     let mut set = SkillSet::default();
     let mut skills = Vec::new();
-    let mut digests: Vec<Option<SkillDigest>> = Vec::new();
     for found in &search.found {
         let (report, digest) = read_skill(found, deadline);
         // A folder without a digest is still there, or its pin would read as removed and
         // another folder with the same id as the only one.
-        let digest = match digest {
-            Ok(digest) => {
-                set.add(&found.id, digest.clone())
-                    .map_err(|e| e.to_string())?;
-                Some(digest)
-            }
-            Err(why) => {
-                set.add_unreadable(&found.id, &why)
-                    .map_err(|e| e.to_string())?;
-                None
-            }
-        };
+        match digest {
+            Ok(digest) => set.add(&found.id, digest),
+            Err(why) => set.add_unreadable(&found.id, &why),
+        }
+        .map_err(|e| e.to_string())?;
         skills.push(report);
-        digests.push(digest);
     }
     let mut complete = skills.iter().all(|s| s.complete);
 
+    let mut not_to_pin = Vec::new();
     if let Some(path) = &lock_place {
+        // A pin would say that a reviewer answered for it, and skill-verify would load it.
+        let cannot = |s: &&SkillReport| {
+            set.duplicates().contains(&s.id) || s.findings.iter().any(|f| !pin_answers(f))
+        };
+        not_to_pin = skills.iter().filter(cannot).map(|s| s.id.clone()).collect();
         if skills.iter().any(|s| s.digest.is_none() || !s.complete) {
-            eprintln!("skill-scan: the lock is not written, because not every skill could be read");
+            warn!("skill-scan: the lock is not written, because not every skill could be read");
             complete = false;
+        } else if !not_to_pin.is_empty() {
+            warn!(
+                "skill-scan: the lock is not written, because no pin answers for what is in {}",
+                quoted(&not_to_pin)
+            );
         } else {
             let pins = SkillLock::pin(&set);
             write_lock(path, &pins).map_err(|e| e.to_string())?;
-            println!(
+            say!(
                 "  lock: pinned {} skill(s) in {path:?}",
                 pins.skills().len()
             );
@@ -528,53 +601,44 @@ fn scan(args: &ScanArgs) -> Result<Report, String> {
         skills.push(gone);
     }
 
-    let unsearched = |reasons: &[&str]| {
-        let mut all = search.not_searched.iter();
-        all.any(|n| reasons.contains(&n.reason.as_str()))
-    };
-    complete &= !unsearched(&[DANGLING]);
-    // Where a pin is required, a skill behind a link that was not followed has none.
-    let unpinned_place = args.require_pinned && unsearched(&["link", DANGLING]);
+    skills.sort_by(|a, b| (&a.id, &a.path).cmp(&(&b.id, &b.path)));
+    complete &= !search.not_searched.iter().any(|n| n.reason == DANGLING);
     let not_comparable = matches!(lock, Some(LockFile::NotComparable(_)));
     let fails = |s: &SkillReport| {
         // It was pinned, and what is there now is not something a pin can be held to.
-        let lost_its_pin =
-            matches!(s.state, State::Duplicate | State::Unreadable) && pinned.contains(&s.id);
+        let lost_its_pin = s.state == State::Duplicate && pinned.contains(&s.id);
+        // Critical all of them, and said again: no threshold but `none` passes over what
+        // the pin cannot hold.
+        let unanswered = args.fail_on.is_some() && s.findings.iter().any(|f| !pin_answers(f));
         should_fail(s.max_finding, args.fail_on)
-            || s.state == State::Changed
+            || unanswered
+            // Nothing of it was read, and that is not a matter of severity.
+            || matches!(s.state, State::Changed | State::Unreadable)
             || lost_its_pin
             || args.require_pinned && !matches!(s.state, State::Pinned | State::Removed)
     };
     let exit_code = if !complete || not_comparable {
         2
     } else {
-        i32::from(unpinned_place || skills.iter().any(fails))
+        i32::from(!not_to_pin.is_empty() || skills.iter().any(fails))
     };
     let report = Report {
-        schema: REPORT_SCHEMA.to_string(),
-        tool_version: option_env!("TOKENFUSE_VERSION")
-            .unwrap_or(concat!(env!("CARGO_PKG_VERSION"), "-dev"))
-            .to_string(),
-        scanned_at: now(),
-        agent_id,
-        fail_on: args.fail_on.map_or("none", Severity::as_str).to_string(),
-        require_pinned: args.require_pinned,
         skills,
         not_searched: search.not_searched,
         complete,
         exit_code,
+        ..report_of(args, agent_id)
     };
+    // Before anything is said: a report that cannot be written changes the answer.
+    if let Some(path) = &report_place {
+        replace(path, &to_json(&report)?).map_err(|e| format!("cannot write {path:?}: {e}"))?;
+    }
     print(&report);
     if let Some(LockFile::NotComparable(says)) = &lock {
-        eprintln!(
+        warn!(
             "skill-scan: the lock was written as {says:?}, which this build cannot compare. That is \
              no sign that a skill changed: review the skills and pin them again with --write-lock"
         );
-    }
-    if let Some(path) = &report_place {
-        let mut json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-        json.push('\n');
-        replace(path, &json).map_err(|e| format!("cannot write {path:?}: {e}"))?;
     }
     Ok(report)
 }
@@ -734,6 +798,10 @@ fn read_skill(found: &Found, deadline: Instant) -> (SkillReport, Result<SkillDig
                 })
                 .collect();
             report.findings = scan.findings;
+            // The worst first, and what no pin answers for is always of the worst.
+            let kept = report.findings.len().min(MAX_FINDINGS);
+            report.findings_omitted = scan.findings_omitted + report.findings.len() - kept;
+            report.findings.truncate(kept);
             report.not_scanned = scan.not_scanned;
             report.declared_tools = scan.declared_tools;
             report.complete = scan.complete;
@@ -778,6 +846,11 @@ fn settle(skill: &mut SkillReport, state: SkillState, just_pinned: bool) {
     }
 }
 
+fn quoted(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|n| format!("{n:?}")).collect();
+    names.join(", ")
+}
+
 fn changed_path(change: PathChange) -> ChangedPath {
     let (path, change) = match change {
         PathChange::Added(p) => (p, Change::Added),
@@ -798,11 +871,11 @@ fn now() -> String {
 const SHOWN: usize = 40;
 
 fn print(report: &Report) {
-    println!("Skill scan: {} skill(s)", report.skills.len());
+    say!("Skill scan: {} skill(s)", report.skills.len());
     for skill in &report.skills {
-        println!("  {:?}: {}", skill.id, skill.state.as_str());
+        say!("  {:?}: {}", skill.id, skill.state.as_str());
         if let Some(error) = &skill.error {
-            println!("    {}: {}", error.code, error.message);
+            say!("    {}: {}", error.code, error.message);
         }
         let changed = skill.changed_paths.iter().map(|c| {
             let how = match c.change {
@@ -821,19 +894,22 @@ fn print(report: &Report) {
         );
         show(skill.findings.iter().map(finding_line));
         if !skill.acknowledged.is_empty() {
-            println!(
+            say!(
                 "    {} finding(s) the pin answers for",
                 skill.acknowledged.len()
             );
         }
         if skill.findings_omitted > 0 {
-            println!(
+            say!(
                 "    {} more finding(s) are not listed",
                 skill.findings_omitted
             );
         }
         if !skill.not_scanned.is_empty() {
-            println!("    {} file(s) not read as text", skill.not_scanned.len());
+            say!(
+                "    {} file(s) not read for every shape",
+                skill.not_scanned.len()
+            );
         }
         offer_a_pin(skill);
     }
@@ -847,10 +923,8 @@ fn print(report: &Report) {
         let all = report.skills.iter().flat_map(|s| &s.findings);
         all.filter(|f| f.severity == severity).count()
     };
-    println!(
-        "  A scan shows known signs and is no guarantee. A pin is: it holds the reviewed bytes."
-    );
-    println!(
+    say!("  A scan shows known signs and is no guarantee. A pin is: it holds the reviewed bytes.");
+    say!(
         "RESULT: {} critical, {} high, {} medium, {} low, exit {} (fail-on: {})",
         count(Severity::Critical),
         count(Severity::High),
@@ -863,9 +937,9 @@ fn print(report: &Report) {
 
 fn show(lines: impl ExactSizeIterator<Item = String>) {
     let all = lines.len();
-    lines.take(SHOWN).for_each(|line| println!("    {line}"));
+    lines.take(SHOWN).for_each(|line| say!("    {line}"));
     if all > SHOWN {
-        println!("    and {} more, in the report", all - SHOWN);
+        say!("    and {} more, in the report", all - SHOWN);
     }
 }
 
@@ -886,12 +960,12 @@ fn offer_a_pin(skill: &SkillReport) {
     };
     let unanswerable = skill.findings.iter().filter(|f| !pin_answers(f)).count();
     if unanswerable > 0 {
-        eprintln!(
+        warn!(
             "skill-scan: {:?} has {unanswerable} finding(s) no pin answers for: fix them first",
             skill.id
         );
     } else {
-        eprintln!(
+        warn!(
             "skill-scan: to accept {:?} after a review, pin digest {digest} (run this again with \
              --lock <file> --write-lock)",
             skill.id
@@ -926,12 +1000,12 @@ fn verify(args: &[String]) -> Result<bool, String> {
     set.add(&id, digest).map_err(|e| e.to_string())?;
     let state = compare(&lock, &set).remove(&id);
     let refused = |why: String| {
-        eprintln!("skill-verify: {id:?} {why}");
+        warn!("skill-verify: {id:?} {why}");
         Ok(false)
     };
     match state {
         Some(SkillState::Pinned) => {
-            println!("skill-verify: {id:?} is pinned, {hash}");
+            say!("skill-verify: {id:?} is pinned, {hash}");
             Ok(true)
         }
         Some(SkillState::PinnedExcept(places)) => {

@@ -876,7 +876,6 @@
 2	9	skill scan: a large program weighs as a large table
 10	9	skill scan: a scan that ran out of time is complete
 12	25	skill report: a link that leads nowhere is passed over
-11	25	skill report: a link not searched is fine where a pin is required
 5	25	skill report: nothing is looked for below a link
 9	25	skill report: a skill inside another is not compared
 1	25	skill report: the report is written through a link
@@ -885,14 +884,13 @@
 7	25	skill report: a skill with a .git counts as covered
 3	25	skill report: verify says yes to a skill with a .git
 2	25	skill report: a skill that cannot be read reads as gone
-10	25	skill report: a pipe takes the pin off
+10	25	skill report: a second folder of the same name takes the pin off
 12	25	skill report: the run that writes a pin answers with it
 11	25	skill report: a digest is offered for hidden text
 5	25	skill report: the lock is written into the skill it pins
 9	25	skill report: an unknown option is ignored
 1	25	skill report: a lock of another version passes
 6	25	skill report: a run that did not finish is clean
-4	25	skill report: a link to a folder is passed over in silence
 7	25	skill report: a member of the report is not in the schema
 3	25	skill report: an empty expression in a comment keeps the action from loading
 2	25	skill report: an input of the action is written into the script
@@ -960,3 +958,26 @@
 11	35	silent peer: a write on a leader without a quorum waits for ever
 11	35	silent peer: a settle is given up on as soon as a reserve
 11	35	silent peer: a cluster peer's answer of any size is held
+4	9	skill scan: a name alone makes a picture
+4	9	skill scan: a text in two bytes a character is noise
+4	9	skill scan: a text of two bytes without a mark is noise
+5	9	skill scan: an unknown file weighs as a picture
+6	9	skill scan: a comment of the frontmatter is not seen
+3	9	skill scan: a comment after a value is not seen
+4	9	skill scan: a comment of mdx is not seen
+5	9	skill scan: a line separator is a letter
+6	9	skill scan: a command the loader runs is text
+3	9	skill scan: hooks of the frontmatter are not said
+4	9	skill scan: hooks in other YAML are not said
+5	9	skill scan: a package without a version weighs as an address
+6	9	skill scan: the list of findings has no end
+3	9	skill scan: the declared tools have no end
+4	9	skill scan: a link out is not critical
+2	25	skill report: a skill without a digest passes when it was not pinned
+5	25	skill report: a lock is written for what no pin answers for
+6	25	skill report: an older report stands after a run without an answer
+3	25	skill report: a report without an answer is written over the lock
+4	25	skill report: a report without an answer is written into a skill
+12	25	skill report: a closed pipe is another exit code
+2	25	skill report: a schema that is no JSON is published
+5	25	skill report: the action takes another action by its tag

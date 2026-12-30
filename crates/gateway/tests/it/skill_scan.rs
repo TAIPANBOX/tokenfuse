@@ -66,6 +66,14 @@ impl Place {
         let ran = self.scan(&["--lock", "lock.json", "--write-lock", "--fail-on", "none"]);
         assert_eq!(ran.code, 0, "{}", ran.err);
     }
+    /// A lock as a person can write one, for skills that --write-lock refuses to pin.
+    fn pin_by_hand(&self, name: &str) {
+        use tokenfuse_core::skill::{digest_folder, write_lock, SkillLock, SkillSet};
+        let mut set = SkillSet::default();
+        let folder = digest_folder(&self.0.join("skills").join(name)).unwrap();
+        set.add(name, folder).unwrap();
+        write_lock(&self.0.join("lock.json"), &SkillLock::pin(&set)).unwrap();
+    }
     fn against_the_pin(&self, more: &[&str]) -> Ran {
         self.scan(&[&["--lock", "lock.json", "--require-pinned"], more].concat())
     }
@@ -184,7 +192,14 @@ fn no_pin_answers_for_what_a_reviewer_cannot_have_seen_and_none_is_offered() {
         assert_eq!(ran.code, 1);
         assert!(ran.err.contains("no pin answers for"), "{}", ran.err);
         assert!(!ran.err.contains("pin digest"), "{}", ran.err);
-        place.pin();
+        // Nor is one written: skill-verify would load the skill by it.
+        place.skill("two");
+        let ran = place.scan(&["--lock", "lock.json", "--write-lock", "--fail-on", "none"]);
+        assert_eq!(ran.code, 1, "{}", ran.err);
+        assert!(ran.err.contains("not written") && ran.err.contains("\"one\""));
+        assert!(!place.0.join("lock.json").exists());
+        fs::remove_dir_all(place.0.join("skills/two")).unwrap();
+        place.pin_by_hand("one");
         let (code, report) = place.report(&["--lock", "lock.json"]);
         assert_eq!(
             (code, &report["skills"][0]["state"]),
@@ -210,8 +225,11 @@ fn a_link_out_of_the_folder_fails_whatever_is_pinned() {
     let place = Place::new();
     place.skill("one");
     symlink("/etc/hosts", place.0.join("skills/one/hosts")).unwrap();
-    place.pin();
-    let (code, report) = place.report(&["--lock", "lock.json"]);
+    place.pin_by_hand("one");
+    // No threshold passes over what the pin cannot hold, but the one that asks for that.
+    let none = ["--lock", "lock.json", "--fail-on", "none"];
+    assert_eq!(place.scan(&none).code, 0);
+    let (code, report) = place.report(&["--lock", "lock.json", "--fail-on", "critical"]);
     let skill = &report["skills"][0];
     assert_eq!((code, &skill["state"]), (1, &Value::from("pinned_except")));
     assert_eq!(skill["findings"][0]["kind"], "symlink_escape");
@@ -235,6 +253,87 @@ fn a_special_file_is_a_finding_and_costs_a_pinned_skill_its_pin() {
     assert_eq!(skill["findings"][0]["kind"], "special_file");
     assert_eq!(skill["not_scanned"][0]["reason"], "no_digest");
     assert_eq!(skill["digest"], Value::Null);
+}
+
+/// Nothing of such a skill was read, so no threshold makes the answer a clean one.
+#[test]
+fn a_skill_without_a_digest_fails_whatever_the_threshold() {
+    let place = Place::new();
+    place.skill("one");
+    place.write("skills/one/notes.md", "a\u{200b}b");
+    let pipe = place.0.join("skills/one/pipe");
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    let (code, report) = place.report(&["--fail-on", "none"]);
+    let skill = &report["skills"][0];
+    assert_eq!((code, &skill["state"]), (1, &Value::from("unreadable")));
+    fs::remove_file(&pipe).unwrap();
+    // A space that nobody sees makes two names of one, on a disk that ignores case too.
+    place.write("skills/one/a.txt", "x");
+    place.write("skills/one/a\u{200b}.txt", "x");
+    let (code, report) = place.report(&["--fail-on", "none"]);
+    let skill = &report["skills"][0];
+    assert_eq!((code, &skill["state"]), (1, &Value::from("unreadable")));
+    assert_eq!(skill["findings"][0]["kind"], "ambiguous_path");
+}
+
+/// The report of an earlier run, or one that came with the skills, is not the answer of
+/// a run that has none.
+#[test]
+fn a_run_without_an_answer_leaves_no_older_report() {
+    let place = Place::new();
+    place.skill("one");
+    place.write("bad.json", "{ not json");
+    let clean = r#"{"exit_code":0,"complete":true}"#;
+    let schema = json("docs/schemas/skill-scan-report.v1.json");
+    for more in [
+        &["skills", "--lock", "bad.json"][..],
+        &["skills", "--agent", "billing"],
+        &["missing"],
+    ] {
+        place.write("report.json", clean);
+        let args = [&["skill-scan", "--json-out", "report.json"], more].concat();
+        assert_eq!(place.run(&args).code, 2);
+        let text = fs::read(place.0.join("report.json")).unwrap();
+        let report: Value = serde_json::from_slice(&text).unwrap();
+        fits(&schema, &schema, &report, "report");
+        assert_eq!(
+            (&report["exit_code"], &report["complete"]),
+            (&2.into(), &false.into())
+        );
+        assert_eq!(report["error"]["code"], "no_answer");
+    }
+    // Not over the lock, and not into a skill.
+    place.write("skills/one/report.json", clean);
+    for more in [
+        &["skills", "--lock", "bad.json", "--json-out", "bad.json"][..],
+        &["missing", "--json-out", "skills/one/report.json"],
+    ] {
+        assert_eq!(place.run(&[&["skill-scan"], more].concat()).code, 2);
+    }
+    let read = |name: &str| fs::read_to_string(place.0.join(name)).unwrap();
+    assert_eq!(read("bad.json"), "{ not json");
+    assert_eq!(read("skills/one/report.json"), clean);
+}
+
+/// A report cut off by `head` is not another exit code.
+#[test]
+fn a_closed_pipe_does_not_change_the_answer() {
+    let place = Place::new();
+    place.skill("one");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_tokenfuse"))
+        .args(["skill-scan", "skills"])
+        .current_dir(&place.0)
+        .env_remove("AGENT_PASSPORT_ID")
+        .stdout(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
 }
 
 #[test]
@@ -353,7 +452,10 @@ fn a_skill_is_found_through_a_link_and_what_is_not_searched_is_named() {
     let place = Place::new();
     place.skill("one");
     place.write("elsewhere/real/SKILL.md", PLAIN.replace("NAME", "linked"));
-    place.write("elsewhere/notes/a.txt", "x");
+    place.write(
+        "elsewhere/notes/deep/SKILL.md",
+        PLAIN.replace("NAME", "deep"),
+    );
     place.write("skills/.git/config", "x");
     place.write("skills/lower/skill.md", PLAIN.replace("NAME", "lower"));
     symlink("../elsewhere/real", place.0.join("skills/linked")).unwrap();
@@ -366,13 +468,10 @@ fn a_skill_is_found_through_a_link_and_what_is_not_searched_is_named() {
         .iter()
         .map(|s| s["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["linked", "lower", "one"]);
+    assert_eq!(ids, ["deep", "linked", "lower", "one"]);
     assert_eq!(
         report["not_searched"],
-        serde_json::json!([
-            {"path": "skills/.git", "reason": "git_directory"},
-            {"path": "skills/notes", "reason": "link"}
-        ])
+        serde_json::json!([{"path": "skills/.git", "reason": "git_directory"}])
     );
 }
 
@@ -387,13 +486,11 @@ fn a_link_that_is_not_searched_is_no_clean_answer() {
     let (code, report) = place.report(&["--fail-on", "none"]);
     assert_eq!((code, &report["complete"]), (2, &Value::from(false)));
     assert_eq!(report["not_searched"][0]["reason"], "dangling_link");
+    // One that leads back to the start is searched once.
     fs::remove_file(&link).unwrap();
-    place.write("elsewhere/a.txt", "x");
-    symlink("../elsewhere", &link).unwrap();
-    let args = ["--lock", "lock.json", "--fail-on", "none"];
-    assert_eq!(place.report(&args).0, 0);
-    let strict = [&args[..], &["--require-pinned"]].concat();
-    assert_eq!(place.report(&strict).0, 1);
+    symlink("..", &link).unwrap();
+    let (code, report) = place.report(&["--fail-on", "none"]);
+    assert_eq!((code, report["skills"].as_array().unwrap().len()), (0, 1));
 }
 
 /// A skill below one that a link leads to is found, and a circle of links ends.
@@ -532,16 +629,11 @@ fn fits(schema: &Value, root: &Value, value: &Value, at: &str) {
                     );
                 }
             }
-            "additionalProperties" => {
-                assert_eq!(rule, &Value::Bool(false));
-                for name in value.as_object().unwrap().keys() {
-                    assert!(
-                        schema["properties"].get(name).is_some(),
-                        "{at}: {name} is not published"
-                    );
-                }
-            }
             "properties" => {
+                // A reader ignores what it does not know. What the command writes is known.
+                for name in value.as_object().unwrap().keys() {
+                    assert!(rule.get(name).is_some(), "{at}: {name} is not published");
+                }
                 for (name, rule) in rule.as_object().unwrap() {
                     if let Some(value) = value.get(name) {
                         fits(rule, root, value, &format!("{at}.{name}"));
@@ -553,13 +645,24 @@ fn fits(schema: &Value, root: &Value, value: &Value, at: &str) {
                     fits(rule, root, value, &format!("{at}[{i}]"));
                 }
             }
+            // Known values and any other string, and the command writes known ones; or null
+            // and an object.
             "anyOf" => {
-                let which = rule
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|r| r["type"] == if value.is_null() { "null" } else { "object" });
-                fits(which.unwrap(), root, value, at);
+                let known = &rule[0];
+                let second = known["type"] == "null" && !value.is_null();
+                fits(&rule[usize::from(second)], root, value, at);
+            }
+            "minimum" => assert!(value.is_null() || value.as_u64() >= rule.as_u64(), "{at}"),
+            "maxItems" => assert!(value.as_array().unwrap().len() as u64 <= rule.as_u64().unwrap()),
+            "maxLength" => {
+                let length = value.as_str().unwrap().chars().count();
+                assert!(length as u64 <= rule.as_u64().unwrap(), "{at}");
+            }
+            "pattern" => {
+                assert_eq!(rule, "^[0-9a-f]{64}$");
+                let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+                let is_digest = |v: &str| v.len() == 64 && v.bytes().all(hex);
+                assert!(value.as_str().is_none_or(is_digest), "{at}");
             }
             "$schema" | "$id" | "$defs" | "title" | "description" => {}
             other => panic!("{at}: this test does not read {other}"),
@@ -608,13 +711,44 @@ fn the_published_report_is_what_the_command_writes_and_fits_its_schema() {
     );
 }
 
+/// A file under docs/schemas is what another service copies.
+#[test]
+fn every_published_schema_file_is_json() {
+    let folder = repository().join("docs/schemas");
+    let mut read = 0;
+    for file in fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let text = fs::read(&path).unwrap();
+            let parsed = serde_json::from_slice::<Value>(&text);
+            assert!(parsed.is_ok(), "{path:?}: {parsed:?}");
+            read += 1;
+        }
+    }
+    assert!(read >= 2, "only {read} files in docs/schemas");
+    // The report and its example, by the rules of the one for the other.
+    let schema = json("docs/schemas/skill-scan-report.v1.json");
+    let example = json("docs/schemas/skill-scan-report.v1.example.json");
+    fits(&schema, &schema, &example, "example");
+    // Every code of a refusal is published.
+    let codes = &schema["$defs"]["failure"]["properties"]["code"]["anyOf"][0]["enum"];
+    let core = fs::read_to_string(repository().join("crates/core/src/skill.rs")).unwrap();
+    let code = core.split("pub fn code(").nth(1).unwrap();
+    let code = code.split("pub fn path(").next().unwrap();
+    let written: Vec<_> = code.split('"').skip(1).step_by(2).collect();
+    assert!(written.len() >= 6);
+    for code in written {
+        assert!(codes.as_array().unwrap().contains(&code.into()), "{code}");
+    }
+}
+
 #[test]
 fn the_schema_and_the_documentation_name_every_kind() {
     use tokenfuse_core::skillscan::FindingKind;
     let schema = json("docs/schemas/skill-scan-report.v1.json");
     let kinds: Vec<_> = FindingKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(
-        schema["$defs"]["finding"]["properties"]["kind"]["enum"],
+        schema["$defs"]["finding"]["properties"]["kind"]["anyOf"][0]["enum"],
         serde_json::json!(kinds)
     );
     let doc = fs::read_to_string(repository().join("docs/skill-scan.md")).unwrap();
@@ -653,4 +787,17 @@ fn an_input_of_the_action_reaches_its_scripts_through_the_environment() {
         "only {scripts} scripts were found in action.yml"
     );
     assert!(action.contains("SKILLS_PATH: ${{ inputs.skills-path }}"));
+    // Whoever pins this action by its commit pins what it uses too.
+    let mut used = 0;
+    for line in action
+        .lines()
+        .filter(|l| l.trim_start().starts_with("uses:"))
+    {
+        let commit = line.split('@').nth(1).unwrap_or_default();
+        let commit = commit.split(' ').next().unwrap_or_default();
+        let is_commit = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+        assert!(is_commit, "{line}");
+        used += 1;
+    }
+    assert_eq!(used, 5);
 }

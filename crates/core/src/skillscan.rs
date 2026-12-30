@@ -14,6 +14,7 @@
 //! No message quotes the skill. A finding is our own words, a path and a line,
 //! because the text may be a credential, or written for whoever reads the report.
 
+mod encoding;
 mod frontmatter;
 mod hidden;
 mod links;
@@ -27,6 +28,7 @@ use crate::mcpreport::Severity;
 use crate::skill::{ContentHash, EntryKind, SkillDigest, SkillEntry, SkillError, Uncovered};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io;
 
 /// The largest file that is read for shapes. A larger one is in the digest, and
@@ -36,6 +38,10 @@ pub const MAX_FILE_BYTES: u64 = 1 << 20;
 pub const MAX_SCANNED_BYTES: u64 = 256 << 20;
 /// How many findings of one skill a report lists, the worst first.
 pub const MAX_FINDINGS: usize = 1000;
+
+/// How many declared tools are in a report, and how many characters of each. They are
+/// the skill's own words, and a consumer stores them.
+pub const MAX_TOOLS: usize = 256;
 
 /// What a finding is about. The names are the published vocabulary of the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -137,7 +143,6 @@ impl FindingKind {
 
 /// One shape in one file: where it is first, not how often.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SkillFinding {
     pub kind: FindingKind,
     pub severity: Severity,
@@ -156,6 +161,8 @@ pub struct SkillFinding {
 /// link or in a `.git` is not in the bytes that were pinned. An id that two folders
 /// have is not a property of either. Everything else is visible text or a visible
 /// fact of the folder, and a review can answer for it.
+///
+/// What no pin answers for is always critical, so no threshold but `none` passes over it.
 pub fn pin_answers(finding: &SkillFinding) -> bool {
     match finding.kind {
         FindingKind::HiddenText
@@ -165,8 +172,8 @@ pub fn pin_answers(finding: &SkillFinding) -> bool {
         | FindingKind::AmbiguousPath
         | FindingKind::DuplicateId
         | FindingKind::SkillFileMissing => false,
-        // High only where the skill has a `.git` that the digest leaves out.
-        FindingKind::GitReference => finding.severity < Severity::High,
+        // Critical only where the skill has a `.git` that the digest leaves out.
+        FindingKind::GitReference => finding.severity < Severity::Critical,
         _ => true,
     }
 }
@@ -175,8 +182,8 @@ pub fn pin_answers(finding: &SkillFinding) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotScannedReason {
-    /// Not UTF-8, or it holds a NUL. It is read for a credential and for what is
-    /// fetched, decoded and run, and for nothing else.
+    /// Not UTF-8, or it holds a NUL. It is read for every shape that can be told from
+    /// the noise of such a file.
     NotText,
     /// Over [`MAX_FILE_BYTES`]. Not read.
     TooLarge,
@@ -191,7 +198,6 @@ pub enum NotScannedReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct NotScanned {
     pub path: String,
     pub reason: NotScannedReason,
@@ -200,11 +206,15 @@ pub struct NotScanned {
 /// What the scan of one skill found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillScan {
-    /// The worst first, then by path and line.
+    /// The worst first, then by kind, path and line. Of one kind and severity there are
+    /// at most [`MAX_FINDINGS`].
     pub findings: Vec<SkillFinding>,
+    /// How many more there were.
+    pub findings_omitted: usize,
     /// Everything that was not read for every shape, in the order of the digest.
     pub not_scanned: Vec<NotScanned>,
-    /// `allowed-tools` of the frontmatter, as written.
+    /// `allowed-tools` of the frontmatter, as written: the first [`MAX_TOOLS`], each cut
+    /// to as many characters.
     pub declared_tools: Vec<String>,
     /// Whether the scan came to its end. One that did not says nothing about the
     /// files it names in `not_scanned`, and must not pass for a clean one.
@@ -214,8 +224,9 @@ pub struct SkillScan {
 /// What a file turned out to hold.
 pub enum Content {
     Whole(Vec<u8>),
-    /// It is larger than the limit that was asked for.
-    Larger,
+    /// It is larger than the limit that was asked for. The first bytes, some thousands
+    /// where there are as many, which say what kind of file it is.
+    Larger(Vec<u8>),
 }
 
 /// Where the bytes of a skill come from, and how long there is. Core reads no clock
@@ -236,6 +247,8 @@ pub fn scan_skill(
     let mut scan = Scanner {
         git_left_out: !skill.excluded.is_empty(),
         findings: Vec::new(),
+        kept: BTreeMap::new(),
+        findings_omitted: 0,
         not_scanned: Vec::new(),
         complete: true,
     };
@@ -254,6 +267,7 @@ pub fn scan_skill(
     scan.names_and_links(skill);
 
     let names = links::names(skill);
+    scan.complete &= names.all_followed;
     let is_main = |names: &[&str]| names.iter().any(|name| is_skill_file(name));
     let main = names
         .of_file
@@ -263,7 +277,7 @@ pub fn scan_skill(
     if main.is_none() {
         scan.report(
             FindingKind::SkillFileMissing,
-            Severity::High,
+            Severity::Critical,
             SKILL_FILE,
             None,
             "it is no file of the folder and leads to none, so what an agent reads there is not \
@@ -291,7 +305,8 @@ pub fn scan_skill(
             .map_or(&[][..], Vec::as_slice);
         let file = File {
             path: &entry.path,
-            markdown: names.iter().any(|name| is_markdown(name)),
+            names,
+            markup: Markup::of(names),
             obeyed: entry.x || names.iter().any(|name| is_run_or_obeyed(name)),
             continues: continuation(names),
         };
@@ -305,26 +320,37 @@ pub fn scan_skill(
                         main_text = text.to_string();
                     }
                 }
-                None => {
+                None if encoding::is_known_binary(&bytes, names) && !file.obeyed => {
                     scan.not_scanned(file.path, NotScannedReason::NotText);
-                    scan.opaque(&file, "is not text");
-                    let lossy = String::from_utf8_lossy(&bytes);
-                    // Picture and font data holds every character by chance, and a
-                    // zero byte is what keeps a reader from taking it for text.
-                    if file.obeyed || !bytes.contains(&0) {
-                        for (at, what) in hidden::in_bytes(&lossy, file.markdown) {
-                            let line = line_at(&lossy, at);
-                            let kind = FindingKind::HiddenText;
-                            scan.found(kind, Severity::Critical, &file, line, what);
+                    scan.opaque(&file, true, "is not text");
+                    scan.noise(&file, &String::from_utf8_lossy(&bytes));
+                }
+                None => {
+                    if let Some(text) = encoding::wide_text(&bytes) {
+                        scan.report(
+                            FindingKind::OpaqueContent,
+                            Severity::High,
+                            file.path,
+                            None,
+                            "text in UTF-16 or UTF-32, which one tool shows as text and another \
+                             as noise"
+                                .to_string(),
+                        );
+                        scan.text(&file, &text);
+                        if main == Some(file.path) {
+                            main_text = text;
                         }
+                    } else {
+                        scan.not_scanned(file.path, NotScannedReason::NotText);
+                        scan.opaque(&file, false, "is not text");
                     }
-                    let readings = readings(&lossy, file.continues);
-                    scan.local_secrets(&file, &readings);
-                    for reading in readings {
-                        scan.credentials(&file, &reading);
-                        scan.shapes(&file, &reading, true);
-                        scan.git(&file, &reading);
+                    let lossy = String::from_utf8_lossy(&bytes);
+                    for (at, what) in hidden::in_bytes(&lossy, file.markup) {
+                        let line = line_at(&lossy, at);
+                        let kind = FindingKind::HiddenText;
+                        scan.found(kind, Severity::Critical, &file, line, what);
                     }
+                    scan.noise(&file, &lossy);
                 }
             }
         }
@@ -346,7 +372,13 @@ pub fn scan_skill(
             );
         }
     }
-    let front = frontmatter::read(&main_text);
+    let mut front = frontmatter::read(&main_text);
+    front.tools.truncate(MAX_TOOLS);
+    for tool in &mut front.tools {
+        if let Some((end, _)) = tool.char_indices().nth(MAX_TOOLS) {
+            tool.truncate(end);
+        }
+    }
     scan.frontmatter(id, main.unwrap_or(SKILL_FILE), &front);
 
     scan.findings.sort_by(|a, b| {
@@ -355,6 +387,7 @@ pub fn scan_skill(
     });
     Ok(SkillScan {
         findings: scan.findings,
+        findings_omitted: scan.findings_omitted,
         not_scanned: scan.not_scanned,
         declared_tools: front.tools,
         complete: scan.complete,
@@ -382,13 +415,13 @@ pub fn refusal_finding(error: &SkillError) -> Option<SkillFinding> {
         ),
         SkillError::NotUtf8 { escaped } => (
             FindingKind::AmbiguousPath,
-            Severity::High,
+            Severity::Critical,
             escaped.clone(),
             "a name that is not UTF-8, which another machine reads as another name",
         ),
         SkillError::SameName { second, .. } => (
             FindingKind::AmbiguousPath,
-            Severity::High,
+            Severity::Critical,
             second.clone(),
             "differs from another name of its directory only in case, normalisation or an \
              invisible character",
@@ -408,7 +441,7 @@ pub fn refusal_finding(error: &SkillError) -> Option<SkillFinding> {
 pub fn duplicate_finding() -> SkillFinding {
     SkillFinding {
         kind: FindingKind::DuplicateId,
-        severity: Severity::High,
+        severity: Severity::Critical,
         path: String::new(),
         line: None,
         message: "another folder has the same id, so which of them an agent loads depends on \
@@ -443,6 +476,27 @@ fn is_markdown(path: &str) -> bool {
     matches!(extension(path).as_str(), "md" | "markdown" | "mdx" | "mdc")
 }
 
+/// Which comments a page made of the file leaves out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Markup {
+    None,
+    Markdown,
+    /// Markdown with JavaScript, which has comments of its own.
+    Mdx,
+}
+
+impl Markup {
+    fn of(names: &[&str]) -> Self {
+        if names.iter().any(|name| extension(name) == "mdx") {
+            Markup::Mdx
+        } else if names.iter().any(|name| is_markdown(name)) {
+            Markup::Markdown
+        } else {
+            Markup::None
+        }
+    }
+}
+
 /// Whether a file of this name is one an agent runs or takes orders from.
 fn is_run_or_obeyed(path: &str) -> bool {
     is_markdown(path)
@@ -473,7 +527,8 @@ fn is_run_or_obeyed(path: &str) -> bool {
 /// What is known of a file before it is read, from every name that leads to it.
 struct File<'a> {
     path: &'a str,
-    markdown: bool,
+    names: &'a [&'a str],
+    markup: Markup,
     obeyed: bool,
     /// What carries a line over to the next one, beside the backslash.
     continues: Option<char>,
@@ -557,6 +612,10 @@ fn names_file(text: &str, name: &str) -> bool {
 struct Scanner {
     git_left_out: bool,
     findings: Vec<SkillFinding>,
+    /// How many of a kind and severity there are, so that a folder of many files cannot
+    /// make a list without end, nor crowd the worse ones out of it.
+    kept: BTreeMap<(FindingKind, Severity), usize>,
+    findings_omitted: usize,
     not_scanned: Vec<NotScanned>,
     complete: bool,
 }
@@ -570,6 +629,12 @@ impl Scanner {
         line: Option<usize>,
         message: String,
     ) {
+        let kept = self.kept.entry((kind, severity)).or_default();
+        if *kept == MAX_FINDINGS {
+            self.findings_omitted += 1;
+            return;
+        }
+        *kept += 1;
         self.findings.push(SkillFinding {
             kind,
             severity,
@@ -586,11 +651,14 @@ impl Scanner {
         });
     }
 
-    fn opaque(&mut self, file: &File, why: &str) {
+    /// A file whose text was not read. Only one that nobody opens as text weighs little.
+    fn opaque(&mut self, file: &File, known: bool, why: &str) {
         let (severity, what) = if file.obeyed {
             (Severity::High, "a program or instructions, and it")
+        } else if known {
+            (Severity::Medium, "a picture, a font or an archive: it")
         } else {
-            (Severity::Medium, "it")
+            (Severity::High, "an agent can open it as text, and it")
         };
         self.report(
             FindingKind::OpaqueContent,
@@ -628,9 +696,10 @@ impl Scanner {
                     source,
                 })?;
         match content {
-            Content::Larger => {
+            Content::Larger(head) => {
                 self.not_scanned(&entry.path, NotScannedReason::TooLarge);
-                self.opaque(file, "is over 1 MiB");
+                let known = encoding::is_known_binary(&head, file.names);
+                self.opaque(file, known, "is over 1 MiB");
                 Ok(None)
             }
             Content::Whole(bytes) => {
@@ -690,7 +759,7 @@ impl Scanner {
             };
             self.report(
                 FindingKind::SymlinkEscape,
-                Severity::High,
+                Severity::Critical,
                 path,
                 None,
                 message.to_string(),
@@ -719,7 +788,7 @@ impl Scanner {
     }
 
     fn text(&mut self, file: &File, text: &str) {
-        for (at, what) in hidden::in_text(text, file.markdown) {
+        for (at, what) in hidden::in_text(text, file.markup) {
             let line = line_at(text, at);
             self.found(
                 FindingKind::HiddenText,
@@ -734,6 +803,17 @@ impl Scanner {
         for reading in readings {
             self.credentials(file, &reading);
             self.shapes(file, &reading, false);
+            self.git(file, &reading);
+        }
+    }
+
+    /// What can be told from the noise of a file that is not text.
+    fn noise(&mut self, file: &File, lossy: &str) {
+        let readings = readings(lossy, file.continues);
+        self.local_secrets(file, &readings);
+        for reading in readings {
+            self.credentials(file, &reading);
+            self.shapes(file, &reading, true);
             self.git(file, &reading);
         }
     }
@@ -767,7 +847,7 @@ impl Scanner {
         if let Some(at) = shapes::git_mention(&reading.text) {
             let (severity, message) = if self.git_left_out {
                 (
-                    Severity::High,
+                    Severity::Critical,
                     "names .git, and this skill has one that the digest leaves out",
                 )
             } else {
@@ -798,11 +878,23 @@ impl Scanner {
             let line = reading.line(at);
             self.found(shape.kind, shape.severity, file, line, shape.what);
         }
+        let markdown = file.markup != Markup::None;
+        if markdown {
+            if let Some(at) = shapes::loader_command(&reading.text) {
+                self.found(
+                    FindingKind::PermissionBypass,
+                    Severity::High,
+                    file,
+                    reading.line(at),
+                    "a command the loader runs by itself, before the model reads a word",
+                );
+            }
+        }
         if !only_what_runs {
-            if let Some((at, what)) = shapes::unversioned_run(&reading.text, file.markdown) {
+            if let Some((at, severity, what)) = shapes::unversioned_run(&reading.text, markdown) {
                 self.found(
                     FindingKind::RemoteFetchExec,
-                    Severity::High,
+                    severity,
                     file,
                     reading.line(at),
                     what,
@@ -825,6 +917,16 @@ impl Scanner {
                 path,
                 None,
                 format!("{missing} in the frontmatter"),
+            );
+        }
+        if front.hooks {
+            self.report(
+                FindingKind::PermissionBypass,
+                Severity::High,
+                path,
+                None,
+                "hooks in the frontmatter: the loader runs commands of this skill by itself"
+                    .to_string(),
             );
         }
         if front.ambiguous {

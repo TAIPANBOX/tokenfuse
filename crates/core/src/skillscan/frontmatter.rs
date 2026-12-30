@@ -1,4 +1,4 @@
-//! The three keys of a skill's frontmatter that the scan looks at.
+//! The four keys of a skill's frontmatter that the scan looks at.
 //!
 //! Not a YAML parser, and core takes no dependency for one. It reads the top-level
 //! keys of the block between the two `---` lines. A key written twice counts both
@@ -11,6 +11,8 @@ pub struct Frontmatter {
     pub names: Vec<String>,
     pub description: bool,
     pub tools: Vec<String>,
+    /// `hooks`: commands the loader runs on events of the session.
+    pub hooks: bool,
     /// It holds what this reads in one way and a YAML parser can read in another.
     pub ambiguous: bool,
 }
@@ -95,9 +97,12 @@ pub fn read(text: &str) -> Frontmatter {
                     out.tools.extend(tools(scalar(item)));
                 }
             }
+            "hooks" => out.hooks = true,
             _ => {}
         }
     }
+    // Written in a way this does not read, the word as a key is enough.
+    out.hooks |= out.ambiguous && block.iter().any(|line| names_hooks(line));
     out
 }
 
@@ -165,4 +170,15 @@ pub fn is_unrestricted(tool: &str) -> bool {
             | "PowerShell"
             | "PowerShell(*)"
     )
+}
+
+fn names_hooks(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    let explicit = line.trim_start().starts_with('?');
+    line.match_indices("hooks").any(|(at, word)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + word.len()..].trim_start_matches(['"', '\'', ' ', '\t']);
+        !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && (after.starts_with(':') || explicit && after.is_empty())
+    })
 }

@@ -25,6 +25,14 @@ Feature: A skill is scanned before it is trusted
     Given a pinned skill with hidden characters, a credential or a link out of its folder
     When it is scanned
     Then the check fails, whatever the lock says, and no digest to pin is offered
+    And no lock is written for it
+
+  # @test:a_zero_byte_or_another_encoding_hides_nothing
+  # @test:a_comment_of_mdx_is_hidden_text_in_mdx
+  Scenario: A file cannot pass for something nobody reads
+    Given a text file with a zero byte in it, or in an encoding of two bytes a character
+    When it is scanned
+    Then it is read for the same shapes as any other text, and named for what it is
 
   # @test:a_skill_with_content_past_its_pin_is_not_covered_where_a_pin_is_required
   # @test:a_mention_of_git_is_a_finding_and_no_pin_answers_for_it_when_there_is_one
@@ -40,6 +48,13 @@ Feature: A skill is scanned before it is trusted
     Given a skill with a file that is not text, or one that cannot be read
     When it is scanned
     Then the report names it, and a run that did not finish does not count as clean
+
+  # @test:a_run_without_an_answer_leaves_no_older_report
+  # @test:a_skill_without_a_digest_fails_whatever_the_threshold
+  Scenario: No answer is never taken for a clean one
+    Given a report that an earlier run left, and a skill or a lock that cannot be read
+    When the scan runs again
+    Then the check fails, and the report of the earlier run is no longer there
 
   # @test:verify_answers_for_one_skill_and_only_a_whole_pin_is_0
   Scenario: A hook asks about one skill before it is loaded
@@ -57,6 +72,7 @@ Feature: A skill is scanned before it is trusted
     Then the scan reports it instead of choosing one reading
 
   # @test:hostile_bytes_never_break_the_scan
+  # @test:a_flood_of_findings_is_counted_and_not_kept
   # @test:a_name_is_printed_escaped
   # @test:an_input_of_the_action_reaches_its_scripts_through_the_environment
   Scenario: A hostile skill does not take over the scan

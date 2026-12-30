@@ -1,4 +1,4 @@
-name: "TokenFuse mcp-scan"
+name: "TokenFuse scan of MCP servers and agent skills"
 description: "Scan an MCP server for tool poisoning, rug-pulls and unsafe exposure, or agent skill folders for hidden text, credentials and changes against their pins, and fail CI on findings."
 author: "TAIPANBOX"
 
@@ -27,6 +27,14 @@ inputs:
     description: "Path to write the skill report to (docs/schemas/skill-scan-report.v1.json). Outside the skill folders, and not a link. Left empty it is skill-scan.json in the runner's temporary folder, which the scanned repository cannot prepare. Uploaded as a build artifact even on failure."
     required: false
     default: ""
+  skills-agent:
+    description: "The agent the skills are for, agent://<domain>/<name>, written into the report (--agent)."
+    required: false
+    default: ""
+  skills-artifact-name:
+    description: "Name of the build artifact with the skill report. Give another one where a workflow run uses the action twice."
+    required: false
+    default: "skill-scan-report"
   lock-path:
     description: "Path to a rug-pull baseline lockfile, passed through as --lock. Leave unset to skip rug-pull diffing."
     required: false
@@ -55,14 +63,6 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # There is currently no published prebuilt Linux `tokenfuse` binary release
-    # asset — `.github/workflows/release.yml` only builds & pushes container
-    # images to ghcr.io (tokenfuse, tokenfuse:cluster, tokenfuse-control-plane,
-    # tokenfuse-dashboard), it does not attach a standalone binary to a GitHub
-    # Release. So this action builds from source for correctness in v1.
-    # TODO(PR6+): once release.yml publishes a linux binary release asset,
-    # switch this step to `curl -L` the pinned asset for this action's ref
-    # instead of compiling on every run.
     - name: Check the inputs
       shell: bash
       env:
@@ -73,10 +73,20 @@ runs:
           echo "::error::give url, skills-path or both: with neither there is nothing to scan"
           exit 2
         fi
+    # There is currently no published prebuilt Linux `tokenfuse` binary release
+    # asset — `.github/workflows/release.yml` only builds & pushes container
+    # images to ghcr.io (tokenfuse, tokenfuse:cluster, tokenfuse-control-plane,
+    # tokenfuse-dashboard), it does not attach a standalone binary to a GitHub
+    # Release. So this action builds from source for correctness in v1.
+    # TODO(PR6+): once release.yml publishes a linux binary release asset,
+    # switch this step to `curl -L` the pinned asset for this action's ref
+    # instead of compiling on every run.
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Cache cargo
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         workspaces: ${{ github.action_path }}
     - name: Build tokenfuse
@@ -131,6 +141,7 @@ runs:
         SKILLS_LOCK_PATH: ${{ inputs.skills-lock-path }}
         SKILLS_REQUIRE_PINNED: ${{ inputs.require-pinned }}
         SKILLS_JSON_OUT: ${{ inputs.skills-json-out }}
+        SKILLS_AGENT: ${{ inputs.skills-agent }}
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
       run: |
         set -euo pipefail
@@ -147,6 +158,9 @@ runs:
         args=(skill-scan --json-out "$SKILLS_JSON_OUT" --fail-on "$SCAN_FAIL_ON")
         if [ -n "$SKILLS_LOCK_PATH" ]; then
           args+=(--lock "$SKILLS_LOCK_PATH")
+        fi
+        if [ -n "$SKILLS_AGENT" ]; then
+          args+=(--agent "$SKILLS_AGENT")
         fi
         case "$SKILLS_REQUIRE_PINNED" in
           true) args+=(--require-pinned) ;;
@@ -170,7 +184,7 @@ runs:
       # otherwise-passing scan into a failed job. The `Run mcp-scan` step's
       # own exit code remains the sole source of truth for pass/fail.
       continue-on-error: true
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
       env:
         SCAN_JSON_OUT: ${{ inputs.json-out }}
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
@@ -282,15 +296,16 @@ runs:
             });
           }
     - name: Upload skill report
-      if: always() && inputs.skills-path != ''
-      uses: actions/upload-artifact@v7.0.2
+      # Where the scan step started, and not after a cancelled run.
+      if: ${{ !cancelled() && steps.skills.outputs.report != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: skill-scan-report
+        name: ${{ inputs.skills-artifact-name }}
         path: ${{ steps.skills.outputs.report }}
         if-no-files-found: warn
     - name: Upload scan report
       if: always() && inputs.url != ''
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: mcp-scan-report
         path: ${{ inputs.json-out }}

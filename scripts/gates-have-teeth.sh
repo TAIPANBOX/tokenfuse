@@ -5678,12 +5678,12 @@ run_case "skill scan: a definition that leads nowhere is seen" fail \
 
 run_case "skill scan: one bad byte hides hidden text" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "if file.obeyed || !bytes.contains(&0) {", "if file.obeyed && bytes.is_empty() {")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "hidden::in_bytes(&lossy, file.markup)", "hidden::in_bytes(&lossy[..0], file.markup)")')" \
 	"thread 'skillscan::tests::one_bad_byte_does_not_hide_a_script'"
 
 run_case "skill scan: one bad byte hides the credentials it reads" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "scan.local_secrets(&file, &readings);", "scan.local_secrets(&file, &readings[..0]);")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "readings(lossy, file.continues);\n        self.local_secrets(file, &readings);", "readings(lossy, file.continues);\n        self.local_secrets(file, &readings[..0]);")')" \
 	"thread 'skillscan::tests::one_bad_byte_does_not_hide_a_script'"
 
 run_case "skill scan: no hash is compared after the second reading" fail \
@@ -5703,7 +5703,7 @@ run_case "skill scan: a pin answers for a link out" fail \
 
 run_case "skill scan: a pin answers for a .git that is there" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "finding.severity < Severity::High,", "finding.severity <= Severity::High,")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "finding.severity < Severity::Critical,", "finding.severity <= Severity::Critical,")')" \
 	"thread 'skillscan::tests::a_mention_of_git_is_a_finding_and_no_pin_answers_for_it_when_there_is_one'"
 
 run_case "skill scan: names are not looked at" fail \
@@ -5778,12 +5778,12 @@ run_case "skill scan: a stand-in hides the credential after it" fail \
 
 run_case "skill scan: a file that is not text is not read at all" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "scan.shapes(&file, &reading, true);", "if lossy.is_empty() {\n                            scan.shapes(&file, &reading, true);\n                        }")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "self.shapes(file, &reading, true);", "if lossy.is_empty() {\n                self.shapes(file, &reading, true);\n            }")')" \
 	"thread 'skillscan::tests::one_bad_byte_does_not_hide_a_script'"
 
 run_case "skill scan: a large program weighs as a large table" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan.rs", "if file.obeyed {", "if file.obeyed && file.markdown {")')" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "if file.obeyed {", "if file.obeyed && file.markup != Markup::None {")')" \
 	"thread 'skillscan::tests::a_file_that_is_not_read_is_named_and_reported'"
 
 run_case "skill scan: a scan that ran out of time is complete" fail \
@@ -5794,11 +5794,6 @@ run_case "skill scan: a scan that ran out of time is complete" fail \
 run_case "skill report: a link that leads nowhere is passed over" fail \
 	"$skill_report" \
 	"$(py 'edit("crates/gateway/src/skillcli.rs", "Err(_) => self.pass_over(link, DANGLING),", "Err(_) => self.pass_over(link, \"link\"),")')" \
-	"thread 'skill_scan::a_link_that_is_not_searched_is_no_clean_answer'"
-
-run_case "skill report: a link not searched is fine where a pin is required" fail \
-	"$skill_report" \
-	"$(py 'edit("crates/gateway/src/skillcli.rs", "unsearched(&[\"link\", DANGLING])", "unsearched(&[DANGLING])")')" \
 	"thread 'skill_scan::a_link_that_is_not_searched_is_no_clean_answer'"
 
 run_case "skill report: nothing is looked for below a link" fail \
@@ -5823,7 +5818,7 @@ run_case "skill report: a pinned skill in other letters is gone" fail \
 
 run_case "skill report: a changed skill passes with --fail-on none" fail \
 	"$skill_report" \
-	"$(py 'edit("crates/gateway/src/skillcli.rs", "|| s.state == State::Changed\n", "|| s.state == State::Changed && args.fail_on.is_some()\n")')" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "matches!(s.state, State::Changed | State::Unreadable)", "matches!(s.state, State::Changed | State::Unreadable) && (args.fail_on.is_some() || s.state != State::Changed)")')" \
 	"thread 'skill_scan::a_changed_skill_exits_1_and_names_the_paths'"
 
 run_case "skill report: a skill with a .git counts as covered" fail \
@@ -5841,10 +5836,10 @@ run_case "skill report: a skill that cannot be read reads as gone" fail \
 	"$(py 'edit("crates/gateway/src/skillcli.rs", "set.add_unreadable(&found.id, &why)", "SkillSet::default().add_unreadable(&found.id, &why)")')" \
 	"thread 'skill_scan::a_special_file_is_a_finding_and_costs_a_pinned_skill_its_pin'"
 
-run_case "skill report: a pipe takes the pin off" fail \
+run_case "skill report: a second folder of the same name takes the pin off" fail \
 	"$skill_report" \
-	"$(py 'edit("crates/gateway/src/skillcli.rs", "State::Duplicate | State::Unreadable)", "State::Duplicate)")')" \
-	"thread 'skill_scan::a_special_file_is_a_finding_and_costs_a_pinned_skill_its_pin'"
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "let lost_its_pin = s.state == State::Duplicate", "let lost_its_pin = s.state == State::Removed")')" \
+	"thread 'skill_scan::two_folders_with_one_id_are_a_finding_and_neither_is_pinned'"
 
 run_case "skill report: the run that writes a pin answers with it" fail \
 	"$skill_report" \
@@ -5876,11 +5871,6 @@ run_case "skill report: a run that did not finish is clean" fail \
 	"$(py 'edit("crates/gateway/src/skillcli.rs", "let mut complete = skills.iter().all(|s| s.complete);", "let mut complete = skills.iter().all(|s| s.complete || s.digest.is_none());")')" \
 	"thread 'skill_scan::a_skill_that_cannot_be_read_is_no_clean_scan_and_no_lock_is_written'"
 
-run_case "skill report: a link to a folder is passed over in silence" fail \
-	"$skill_report" \
-	"$(py 'edit("crates/gateway/src/skillcli.rs", "self.pass_over(link, \"link\");", "let _ = \"link\";")')" \
-	"thread 'skill_scan::a_skill_is_found_through_a_link_and_what_is_not_searched_is_named'"
-
 run_case "skill report: a member of the report is not in the schema" fail \
 	"$skill_report" \
 	"$(py 'edit("docs/schemas/skill-scan-report.v1.json", "\"findings_omitted\": {", "\"findings_left_out\": {")')" \
@@ -5894,6 +5884,121 @@ run_case "skill report: an empty expression in a comment keeps the action from l
 run_case "skill report: an input of the action is written into the script" fail \
 	"$skill_report" \
 	"$(py 'edit("action.yml", "done <<< \"$SKILLS_PATH\"", "done <<< \"${{ inputs.skills-path }}\"")')" \
+	"thread 'skill_scan::an_input_of_the_action_reaches_its_scripts_through_the_environment'"
+
+run_case "skill scan: a name alone makes a picture" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "    } else {\n        return false;\n    };", "    } else {\n        return names.iter().all(|n| super::extension(n) == \"png\");\n    };")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a text in two bytes a character is noise" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "marked.or_else(|| by_zeros(bytes))?", "marked.filter(|_| bytes.is_empty()).or_else(|| by_zeros(bytes))?")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: a text of two bytes without a mark is noise" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/encoding.rs", "marked.or_else(|| by_zeros(bytes))?", "marked.or_else(|| by_zeros(&bytes[..0]))?")')" \
+	"thread 'skillscan::tests::a_zero_byte_or_another_encoding_hides_nothing'"
+
+run_case "skill scan: an unknown file weighs as a picture" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "(Severity::High, \"an agent can open it as text, and it\")", "(Severity::Medium, \"an agent can open it as text, and it\")")')" \
+	"thread 'skillscan::tests::a_file_that_is_not_read_is_named_and_reported'"
+
+run_case "skill scan: a comment of the frontmatter is not seen" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "line[indent..].starts_with(\x27#\x27)", "line[indent..].starts_with(\"##\")")')" \
+	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
+
+run_case "skill scan: a comment after a value is not seen" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "Some(from + space + 1)", "Some(from + space + 1).filter(|_| from == 0)")')" \
+	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
+
+run_case "skill scan: a comment of mdx is not seen" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "line.find(\"{/*\")", "line.find(\"{/**\")")')" \
+	"thread 'skillscan::tests::a_comment_of_mdx_is_hidden_text_in_mdx'"
+
+run_case "skill scan: a line separator is a letter" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/hidden.rs", "\x27\\u{2028}\x27 | \x27\\u{2029}\x27 => add", "\x27\\u{2028}\x27 => add")')" \
+	"thread 'skillscan::tests::hidden_text_in_a_file_is_critical_and_no_pin_answers_for_it'"
+
+run_case "skill scan: a command the loader runs is text" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "!`[^`\\n]+`|", "!!`[^`\\n]+`|")')" \
+	"thread 'skillscan::tests::a_way_past_the_permissions_is_reported'"
+
+run_case "skill scan: hooks of the frontmatter are not said" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "if front.hooks {", "if front.hooks && front.names.is_empty() {")')" \
+	"thread 'skillscan::tests::a_way_past_the_permissions_is_reported'"
+
+run_case "skill scan: hooks in other YAML are not said" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/frontmatter.rs", "out.hooks |= out.ambiguous &&", "out.hooks |= !out.ambiguous &&")')" \
+	"thread 'skillscan::tests::a_way_past_the_permissions_is_reported'"
+
+run_case "skill scan: a package without a version weighs as an address" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "Severity::Medium,\n                \"a package is fetched and run without a version\"", "Severity::High,\n                \"a package is fetched and run without a version\"")')" \
+	"thread 'skillscan::tests::a_package_without_a_version_weighs_less_than_one_from_an_address'"
+
+run_case "skill scan: the list of findings has no end" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "if *kept == MAX_FINDINGS {", "if *kept == usize::MAX {")')" \
+	"thread 'skillscan::tests::a_flood_of_findings_is_counted_and_not_kept'"
+
+run_case "skill scan: the declared tools have no end" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "front.tools.truncate(MAX_TOOLS);", "front.tools.truncate(usize::MAX);")')" \
+	"thread 'skillscan::tests::a_flood_of_findings_is_counted_and_not_kept'"
+
+run_case "skill scan: a link out is not critical" fail \
+	"$skill_scan" \
+	"$(py 'edit("crates/core/src/skillscan.rs", "FindingKind::SymlinkEscape,\n                Severity::Critical,", "FindingKind::SymlinkEscape,\n                Severity::High,")')" \
+	"thread 'skillscan::tests::a_symlink_out_of_the_folder_is_reported_and_no_pin_acknowledges_it'"
+
+run_case "skill report: a skill without a digest passes when it was not pinned" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "State::Changed | State::Unreadable)", "State::Changed)")')" \
+	"thread 'skill_scan::a_skill_without_a_digest_fails_whatever_the_threshold'"
+
+run_case "skill report: a lock is written for what no pin answers for" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "} else if !not_to_pin.is_empty() {", "} else if not_to_pin.len() > 1_000_000 {")')" \
+	"thread 'skill_scan::no_pin_answers_for_what_a_reviewer_cannot_have_seen_and_none_is_offered'"
+
+run_case "skill report: an older report stands after a run without an answer" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "if let Some(place) = place_of_no_answer(&args) {", "if let Some(place) = place_of_no_answer(&args).filter(|_| e.is_empty()) {")')" \
+	"thread 'skill_scan::a_run_without_an_answer_leaves_no_older_report'"
+
+run_case "skill report: a report without an answer is written over the lock" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "(!is_lock && !in_a_skill)", "(!in_a_skill || is_lock)")')" \
+	"thread 'skill_scan::a_run_without_an_answer_leaves_no_older_report'"
+
+run_case "skill report: a report without an answer is written into a skill" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "(!is_lock && !in_a_skill)", "(!is_lock || in_a_skill)")')" \
+	"thread 'skill_scan::a_run_without_an_answer_leaves_no_older_report'"
+
+run_case "skill report: a closed pipe is another exit code" fail \
+	"$skill_report" \
+	"$(py 'edit("crates/gateway/src/skillcli.rs", "let _ = writeln!(io::stdout(), $($text)*);", "println!($($text)*);")')" \
+	"thread 'skill_scan::a_closed_pipe_does_not_change_the_answer'"
+
+run_case "skill report: a schema that is no JSON is published" fail \
+	"$skill_report" \
+	"$(py 'edit("docs/schemas/skill-scan-report.v1.json", "\"ambiguous_path\",", "X,")')" \
+	"thread 'skill_scan::every_published_schema_file_is_json'"
+
+run_case "skill report: the action takes another action by its tag" fail \
+	"$skill_report" \
+	"$(py 'edit("action.yml", "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3", "actions/github-script@v9")')" \
 	"thread 'skill_scan::an_input_of_the_action_reaches_its_scripts_through_the_environment'"
 
 run_case "honest-claims: the page on the skill scan stops saying where it ends" fail \

@@ -63,7 +63,11 @@ In the settings (managed settings, so that a project cannot take it out):
 }
 ```
 
-As written it refuses the skills of plugins and custom commands that are no skill folder. Pin those by their own path, or give the second event a matcher with the names of your skills.
+As written it refuses the skills of plugins, custom commands that are no skill folder, and every other `/name` the second event is raised for. Pin those by their own path, or give the second event a matcher with the names of your skills.
+
+A hook that runs out of its time does not block. The digest of a skill of the usual size takes milliseconds; keep large files out of skills, and leave the `timeout` of the hook at its default.
+
+The id of a skill is the name of its folder. A skill that is the root of its own repository has the name of the checkout as its id in CI and the name of the installed folder here, so pin it in each place under the name it has there.
 
 The answer is of the moment it is given: a skill that is changed between the check and the load, or a script of it that is changed later in the session, is another reading. A folder the agent cannot write closes that gap.
 

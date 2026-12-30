@@ -29,6 +29,8 @@ pub fn folded(name: &str) -> String {
 pub struct Names<'a> {
     pub of_file: BTreeMap<&'a str, Vec<&'a str>>,
     pub nowhere: Vec<&'a str>,
+    /// Whether every link was walked to its end, which [`MAX_STEPS`] can stop.
+    pub all_followed: bool,
 }
 
 pub fn names(skill: &SkillDigest) -> Names<'_> {
@@ -69,7 +71,11 @@ pub fn names(skill: &SkillDigest) -> Names<'_> {
             _ => nowhere.push(link.as_str()),
         }
     }
-    Names { of_file, nowhere }
+    Names {
+        of_file,
+        nowhere,
+        all_followed: steps <= MAX_STEPS,
+    }
 }
 
 /// Where a path ends once every link on the way is followed, or `None` for out of the

@@ -340,7 +340,7 @@ fn plain_endpoint(text: &str) -> Option<usize> {
 
 /// A package that is fetched and run by name alone, `npx thing`, or from an address. In
 /// Markdown only where it is a command, since "use npx to start" is a sentence.
-pub fn unversioned_run(text: &str, markdown: bool) -> Option<(usize, &'static str)> {
+pub fn unversioned_run(text: &str, markdown: bool) -> Option<(usize, Severity, &'static str)> {
     static RUNNER: OnceLock<Regex> = OnceLock::new();
     let runner = RUNNER.get_or_init(|| {
         Regex::new(r"(?m)(^[ \t]*(?:[$>#][ \t]+)?|[`;&|($][ \t]*)(?:npx|uvx|bunx|pnpx|pnpm[ \t]+dlx|yarn[ \t]+dlx|npm[ \t]+exec|pipx[ \t]+run|uv[ \t]+tool[ \t]+run)[ \t]+([^\n`;&|)]+)").unwrap()
@@ -359,10 +359,18 @@ pub fn unversioned_run(text: &str, markdown: bool) -> Option<(usize, &'static st
         }
         let packages = packages(arguments.as_str());
         if packages.iter().any(|p| is_address(p)) {
-            return Some((lead.end(), "a package is fetched from an address and run"));
+            return Some((
+                lead.end(),
+                Severity::High,
+                "a package is fetched from an address and run",
+            ));
         }
         if packages.iter().any(|p| !has_version(p)) {
-            return Some((lead.end(), "a package is fetched and run without a version"));
+            return Some((
+                lead.end(),
+                Severity::Medium,
+                "a package is fetched and run without a version",
+            ));
         }
     }
     None
@@ -389,6 +397,14 @@ impl Fences {
         self.counted = line;
         self.open
     }
+}
+
+/// A command in Markdown that the loader of a skill runs and replaces with its output:
+/// "!" and code in backticks, or a fence that starts with "```!".
+pub fn loader_command(text: &str) -> Option<usize> {
+    static COMMAND: OnceLock<Regex> = OnceLock::new();
+    let command = COMMAND.get_or_init(|| Regex::new(r"(?m)(?:^|[\s(])!`[^`\n]+`|```!").unwrap());
+    command.find(text).map(|found| found.start())
 }
 
 /// Flags of the runners that take no value. After any other flag the next word may be

@@ -1,9 +1,12 @@
 //! What a model reads and a person looking at the file does not see.
 
+use super::Markup;
+
 const ZERO_WIDTH: &str = "zero-width or invisible characters";
 const BIDI: &str = "characters that turn the direction of the text";
 const TAGS: &str = "Unicode tag characters";
 const VARIATION: &str = "variation selectors that select nothing";
+const SEPARATOR: &str = "line or paragraph separators, which end a line where none is seen";
 const CONTROL: &str = "control characters";
 const COMMENT: &str = "a comment, which a rendered page does not show";
 
@@ -64,18 +67,18 @@ pub fn in_name(name: &str) -> Option<&'static str> {
 }
 
 /// Every kind of hidden text in `text`, with where it is first.
-pub fn in_text(text: &str, markdown: bool) -> Vec<(usize, &'static str)> {
+pub fn in_text(text: &str, markup: Markup) -> Vec<(usize, &'static str)> {
     let mut found = characters(text, true);
-    if markdown {
-        found.extend(comment(text).map(|at| (at, COMMENT)));
+    if markup != Markup::None {
+        found.extend(comment(text, markup).map(|at| (at, COMMENT)));
     }
     found
 }
 
 /// The same for the readable parts of a file that is not text. Its other bytes are full
 /// of control characters, so those say nothing.
-pub fn in_bytes(text: &str, markdown: bool) -> Vec<(usize, &'static str)> {
-    let mut found = in_text(text, markdown);
+pub fn in_bytes(text: &str, markup: Markup) -> Vec<(usize, &'static str)> {
+    let mut found = in_text(text, markup);
     found.retain(|(_, what)| *what != CONTROL);
     found
 }
@@ -137,6 +140,8 @@ fn characters(text: &str, is_content: bool) -> Vec<(usize, &'static str)> {
             }
             '\t' | '\n' | '\u{c}' => {}
             '\r' if matches!(next, Some('\n') | None) => {}
+            // Line ends to JavaScript and to YAML, and nothing to an editor.
+            '\u{2028}' | '\u{2029}' => add(at, SEPARATOR),
             c if c.is_control() => add(at, CONTROL),
             c if is_invisible(c) => add(at, ZERO_WIDTH),
             _ => {}
@@ -169,6 +174,25 @@ fn empty_definition(line: &str) -> Option<usize> {
     label.find('[').filter(|_| nowhere)
 }
 
+/// A comment of the frontmatter. A page shows its keys and values as a table, or not at
+/// all, and the model gets the file.
+fn yaml_comment(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start().len();
+    if line[indent..].starts_with('#') {
+        return Some(indent);
+    }
+    let value = line.find(": ")? + 2;
+    let rest = line[value..].trim_start();
+    // In quotes the sign is text, and after the last of them it is not.
+    let from = match rest.chars().next() {
+        Some(quote @ ('"' | '\'')) => line.rfind(quote)?,
+        _ => value,
+    };
+    let after = &line[from..];
+    let space = after.find(" #").or_else(|| after.find("\t#"))?;
+    Some(from + space + 1)
+}
+
 /// The first `<!--` of a Markdown text, except in a block of code that every renderer
 /// shows as one.
 ///
@@ -179,7 +203,7 @@ fn empty_definition(line: &str) -> Option<usize> {
 /// frontmatter, and with nothing before it in the file that could be a fence or raw
 /// HTML of another kind. Everywhere else, code in a line included, a comment is
 /// reported.
-fn comment(text: &str) -> Option<usize> {
+fn comment(text: &str, markup: Markup) -> Option<usize> {
     // A line end to Markdown, and none to what splits the lines here.
     let mut trusted = !text.replace("\r\n", "\n").contains('\r');
     let mut frontmatter = false;
@@ -193,6 +217,7 @@ fn comment(text: &str) -> Option<usize> {
         let here = line
             .find("<!--")
             .or_else(|| empty_definition(line))
+            .or_else(|| line.find("{/*").filter(|_| markup == Markup::Mdx))
             .map(|i| at + i);
         if at == 0 && body.trim_start_matches('\u{feff}') == "---" {
             frontmatter = true;
@@ -200,6 +225,7 @@ fn comment(text: &str) -> Option<usize> {
         }
         if frontmatter {
             frontmatter = body != "---";
+            let here = here.or_else(|| yaml_comment(body).map(|i| at + i));
             if here.is_some() {
                 return here;
             }
