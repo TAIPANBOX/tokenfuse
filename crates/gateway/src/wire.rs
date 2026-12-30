@@ -291,7 +291,8 @@ const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 /// The documents of a request that are written as data, as the texts they hold.
 ///
 /// What its sender calls a text is always read. Anything else is told by its first bytes: a
-/// picture, a PDF, an archive and the like pass, and what is in them is not read. The rest
+/// picture, a PDF, an archive and the like pass, unless they are a text for all that, and
+/// what is in them is not read. The rest
 /// is read in every encoding it may be in. Bytes that are a text in none of them, and
 /// letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
@@ -356,7 +357,8 @@ fn data_url(url: &str) -> Option<(&str, &str)> {
 fn read_document(kind: &str, data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded.
     let begins = decoded(data, 24).unwrap_or_default();
-    if !is_declared_text(kind) && is_known_format(&begins) {
+    let known = !is_declared_text(kind) && is_known_format(&begins);
+    if known && !may_be_text(&begins) {
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
@@ -364,14 +366,21 @@ fn read_document(kind: &str, data: &str, out: &mut Beside) {
         return;
     };
     let utf8 = std::str::from_utf8(&bytes).is_ok();
+    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
+    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
+    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
+        if known {
+            // The first line of a PDF can be printed, and what follows it cannot.
+            return;
+        }
+        out.unread = Some(UNREAD_DOCUMENT);
+    }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
         .push(without_zeros(&String::from_utf8_lossy(&bytes)));
     if utf8 && !bytes.contains(&0) {
         return;
     }
-    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
-    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
     out.texts.extend([little, big]);
     // Byte by byte, in the encodings that keep the letters of ASCII where they are. A
     // higher byte is some letter of its own, which joins no number beside it.
@@ -380,9 +389,15 @@ fn read_document(kind: &str, data: &str, out: &mut Beside) {
         _ => char::REPLACEMENT_CHARACTER,
     });
     out.texts.push(letters.filter(|c| *c != '\0').collect());
-    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
-        out.unread = Some(UNREAD_DOCUMENT);
-    }
+}
+
+/// Whether the beginning of a document is one of a text, as far as it goes.
+fn may_be_text(begins: &[u8]) -> bool {
+    let cut_short = match std::str::from_utf8(begins) {
+        Ok(_) => true,
+        Err(why) => why.error_len().is_none(),
+    };
+    cut_short && !begins.contains(&0)
 }
 
 fn without_zeros(text: &str) -> String {

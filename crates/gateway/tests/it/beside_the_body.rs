@@ -129,6 +129,10 @@ async fn a_text_is_read_whatever_it_is_called() {
         ("application/x-acme", full_and_a_bad_byte),
         ("text/plain", one_bad_unit(u16::to_le_bytes)),
         ("application/x-acme", one_bad_unit(u16::to_be_bytes)),
+        // It begins as a picture does, and is a text.
+        ("audio/wav", format!("GIF89a {text}").into_bytes()),
+        ("image/gif", [&b"GIF89a "[..], &one_bad_byte].concat()),
+        ("application/pdf", format!("%PDF-1.7\n{text}").into_bytes()),
         // Declared as a text, so read as one whatever it begins with.
         ("text/plain", format!("GIF89a {text}").into_bytes()),
         ("TEXT/csv; header=no", format!("%PDF- {text}").into_bytes()),
@@ -256,6 +260,22 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
         bodies.extend(placed(kind, &encoded(GZIP)));
         bodies.extend(placed(kind, &encoded(b"7z\xbc\xaf\x27\x1c\0\x04")));
     }
+    // A PDF: its first line can be printed, and so can the mark after it in some.
+    let after: [(&[u8], &[u8]); 4] = [
+        (b"%\xe2\xe3\xcf\xd3\n", b"\x9c\0\x01\xff"),
+        (b"%\xc3\xa4\xc3\xbc\xc3\xb6\xc3\x9f\n", b"\x9c\0\x01\xff"),
+        (b"", b"\x9c\0\x01\xff"),
+        (b"", b"BT (a note) Tj ET"),
+    ];
+    for (mark, stream) in after {
+        let object = b"1 0 obj\n<</Length 4>>\nstream\n";
+        let pdf = [&b"%PDF-1.4\n"[..], mark, object, stream].concat();
+        bodies.extend(placed("application/pdf", &encoded(&pdf)));
+        bodies.extend(placed("", &encoded(&pdf)));
+    }
+    // A small picture whose size reads as letters.
+    let gif = b"GIF89a@@ABC DEFGHIJ\0\x01\xff\x02";
+    bodies.extend(placed("image/gif", &encoded(gif)));
     // An office document in each of its two forms.
     bodies.extend(placed(
         "application/msword",
