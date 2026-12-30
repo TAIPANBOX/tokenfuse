@@ -298,11 +298,17 @@ jobs:
   # The skill digest opens files through C functions declared by hand, with the
   # constants and the `dirent` of each system (invariant 184). A wrong offset does
   # not crash, it reads another name, so the macOS half has to run on macOS. Not in
-  # the aggregate below: a Mac runner can keep a queue waiting for hours.
+  # the aggregate below: a Mac runner can keep a queue waiting for hours. For the same
+  # reason a pull request runs it only when `changes` says that it touches this code;
+  # every other event runs it always, a push to main first of all, and so does a
+  # `changes` that failed or said nothing: only its word `false` skips the job.
   skill-macos:
     name: skill digest (macOS)
+    needs: changes
     # Free only while the repository is public; a private one would meter.
-    if: github.event.repository.private == false
+    if: >-
+      ${{ !cancelled() && github.event.repository.private == false
+      && (github.event_name != 'pull_request' || needs.changes.outputs.skill != 'false') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -590,7 +596,8 @@ jobs:
           test "$LEDGER" = success
           test "$TEETH" = success
 
-  # Decides whether the radar job below has anything to test. radar is its own
+  # Decides whether the radar job below, and on a pull request the `skill-macos` job
+  # above, has anything to test. radar is its own
   # nested workspace with no path dependency on the rest of the repository, so
   # a change outside crates/radar and this file cannot change what it builds
   # (the apt probe was a third path until 2026-12-10, when the job stopped
@@ -612,6 +619,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       radar: ${{ steps.radar.outputs.radar }}
+      skill: ${{ steps.skill.outputs.skill }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -635,6 +643,27 @@ jobs:
           fi
           echo "radar=$relevant" >>"$GITHUB_OUTPUT"
           echo "radar (eBPF build): $([ "$relevant" = true ] && echo runs || echo skipped), $reason" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: skill-relevant paths in this change
+        id: skill
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # As above, any doubt runs the job. Of this file only the job's own block counts.
+          block() { git show "$1:.github/workflows/ci.yml" | sed -n '/^  skill-macos:$/,/^$/p'; }
+          relevant=true; reason="could not diff against base '$BASE'; running to be safe"
+          if [ -n "$BASE" ] && ! grep -Eq '^0+$' <<<"$BASE" && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if files=$(git diff --no-renames --name-only "$BASE" "$GITHUB_SHA"); then
+              if grep -Eq '^(crates/core/(src/skill|testdata/skill)|crates/gateway/(src/skill|tests/it/skill)|Cargo\.lock$|rust-toolchain)' <<<"$files"; then
+                relevant=true; reason="the skill code, the lock file or the toolchain changed"
+              elif [ "$(block "$BASE")" != "$(block "$GITHUB_SHA")" ]; then
+                relevant=true; reason="the job itself changed"
+              else
+                relevant=false; reason="nothing it tests changed"
+              fi
+            fi
+          fi
+          echo "skill=$relevant" >>"$GITHUB_OUTPUT"
+          echo "skill digest (macOS) on a pull request: $([ "$relevant" = true ] && echo runs || echo skipped), $reason" | tee -a "$GITHUB_STEP_SUMMARY"
 
   radar:
     name: radar (eBPF build)

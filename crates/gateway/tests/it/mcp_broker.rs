@@ -168,6 +168,7 @@ fn broker_state(
         require_proof: false,
         client: reqwest::Client::new(),
         approval_pages: None,
+        in_flight: Default::default(),
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -212,6 +213,7 @@ fn broker_with_dlp_pii(upstream: String, dlp_pii: tokenfuse_core::DlpMode) -> Ro
         require_proof: false,
         client: reqwest::Client::new(),
         approval_pages: None,
+        in_flight: Default::default(),
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -1359,6 +1361,7 @@ fn broker_state_with_vault(upstream: String, vault: SecretVault) -> Arc<BrokerSt
         require_proof: false,
         client: reqwest::Client::new(),
         approval_pages: None,
+        in_flight: Default::default(),
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -1800,6 +1803,7 @@ fn broker_with_taint(upstream: String, gateway: Option<String>, failclosed: bool
         require_proof: false,
         client: reqwest::Client::new(),
         approval_pages: None,
+        in_flight: Default::default(),
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: gateway,
@@ -5442,13 +5446,22 @@ fn broker_with_key_map(
     strict: tokenfuse_gateway::identitymap::StrictMode,
     label: &str,
 ) -> Router {
+    app(key_map_state(upstream, strict, label, Wardryx::disabled()))
+}
+
+fn key_map_state(
+    upstream: String,
+    strict: tokenfuse_gateway::identitymap::StrictMode,
+    label: &str,
+    wardryx: Wardryx,
+) -> Arc<BrokerState> {
     let mut state = broker_state(
         upstream,
         ScanMode::Off,
         tokenfuse_core::DlpMode::Off,
         None,
         Default::default(),
-        Wardryx::disabled(),
+        wardryx,
     );
     let path = std::env::temp_dir().join(format!(
         "tf-broker-key-map-{label}-{}.json",
@@ -5467,7 +5480,7 @@ fn broker_with_key_map(
         tokenfuse_gateway::identitymap::IdentityMap::from_path(&path).expect("the map loads"),
     );
     s.identity_strict = strict;
-    app(state)
+    state
 }
 
 async fn call_as(broker_url: &str, agent: Option<&str>) -> (u16, Value) {
@@ -5743,7 +5756,7 @@ fn a_hold_a_repeat_opens() -> Value {
     a_hold(json!({ "approval_delivery": "retry" }))
 }
 
-fn the_question(approval: &str) -> Value {
+fn the_question(approval: &str, state: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": 11,
@@ -5760,7 +5773,7 @@ fn the_question(approval: &str) -> Value {
                     },
                 },
             },
-            "requestState": format!("tbx1.{approval}"),
+            "requestState": state,
         },
     })
 }
@@ -5769,9 +5782,12 @@ fn the_question(approval: &str) -> Value {
 async fn a_held_call_is_a_question_for_a_client_that_can_ask_its_user() {
     let on = Asked::start(a_hold_a_repeat_opens(), Some(PAGES)).await;
     let said = on.ask(&call_of_2026_07_28(json!({})), &[]).await;
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let state = &said["result"]["requestState"];
+    assert!(state.as_str().unwrap().starts_with("tbx1.appr-7."));
     assert_eq!(
-        serde_json::from_str::<Value>(&said).unwrap(),
-        the_question("appr-7"),
+        said,
+        the_question("appr-7", state),
         "the reason of the policy plane is not in it either"
     );
     assert!(on.forwarded().is_empty(), "a held call is not sent");
@@ -5934,6 +5950,205 @@ async fn a_user_who_declines_or_cancels_ends_the_call() {
         }
         assert_eq!(on.policy_heard(), 0);
         assert!(on.forwarded().is_empty());
+    }
+}
+
+/// A policy plane that holds every call and keeps what it is sent, each with the path and
+/// the credential it came with.
+async fn a_plane_that_can_withdraw() -> (String, Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = Arc::clone(&heard);
+    let router = Router::new().fallback(
+        move |uri: axum::http::Uri, headers: axum::http::HeaderMap, Json(req): Json<Value>| {
+            assert_eq!(headers["authorization"], "Bearer pdp-key");
+            keep.lock().unwrap().push((uri.path().to_string(), req));
+            async move { Json(a_hold_a_repeat_opens()) }
+        },
+    );
+    (spawn_server(router).await, heard)
+}
+
+fn asking(url: String, mode: WardryxMode) -> Wardryx {
+    let (long, never) = (Duration::from_secs(2), Duration::ZERO);
+    Wardryx::new(
+        mode,
+        FailMode::Closed,
+        url,
+        Some("pdp-key".into()),
+        long,
+        never,
+    )
+}
+
+/// The call that brings `action` back for the approval in `state`.
+fn a_reply(action: &str, state: &str) -> Value {
+    call_of_2026_07_28(json!({
+        "inputResponses": { OURS: { "action": action } }, "requestState": state,
+    }))
+}
+
+/// A broker that asks its users, over `plane`, with `change` made to its state.
+async fn asks_its_users(
+    plane: &str,
+    mode: WardryxMode,
+    change: impl FnOnce(&mut BrokerState),
+) -> String {
+    let up = spawn_server(Router::new().route("/", post(stub))).await;
+    let mut st = Arc::into_inner(broker_state(
+        up,
+        ScanMode::Off,
+        tokenfuse_core::DlpMode::Off,
+        None,
+        Default::default(),
+        asking(plane.to_string(), mode),
+    ))
+    .unwrap();
+    st.approval_pages = tokenfuse_gateway::heldinput::ApprovalPages::from(Some(PAGES)).unwrap();
+    change(&mut st);
+    spawn_server(app(Arc::new(st))).await
+}
+
+/// The answer to `req` from `agent`, admitted by `key` where the broker has keys.
+async fn said_as(url: &str, agent: &str, key: &str, req: &Value) -> Value {
+    let sent = reqwest::Client::new()
+        .post(url)
+        .header(CLIENT_KEY_HEADER, key)
+        .header("x-fuse-agent-id", format!("agent://acme.example/{agent}"))
+        .json(req)
+        .send();
+    sent.await.unwrap().json().await.unwrap()
+}
+
+/// The state this broker gives with its question.
+async fn asked_state(url: &str, agent: &str, key: &str) -> String {
+    let said = said_as(url, agent, key, &call_of_2026_07_28(json!({}))).await;
+    let state = said["result"]["requestState"].as_str();
+    state.unwrap_or_else(|| panic!("{said}")).to_string()
+}
+
+/// The withdrawals `heard`, once the background had time for one.
+async fn withdrawals(heard: &std::sync::Mutex<Vec<(String, Value)>>) -> Vec<(String, Value)> {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let heard = heard.lock().unwrap();
+    let to_withdraw = heard.iter().filter(|(path, _)| path != "/v1/decide");
+    to_withdraw.cloned().collect()
+}
+
+/// Exactly the hold that was declined, under the agent and the run it was made for, and
+/// nothing for any other word or for a state the client made up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_decline_withdraws_the_approval_it_names_and_nothing_else_does() {
+    let (plane, heard) = a_plane_that_can_withdraw().await;
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |_| {}).await;
+    let state = asked_state(&url, "tool-user", "").await;
+    let run = heard.lock().unwrap()[0].1["run_id"].clone();
+    let mark = state.rsplit('.').next().unwrap();
+
+    let shadow = asks_its_users(&plane, WardryxMode::Shadow, |_| {}).await;
+    said_as(&shadow, "tool-user", "", &a_reply("decline", &state)).await;
+    let other_id = format!("tbx1.appr-8.{mark}");
+    let zeros = format!("tbx1.appr-7.{}", "0".repeat(mark.len()));
+    let old = "tbx1.appr-7";
+    for (action, of) in [
+        ("cancel", state.as_str()),
+        ("Decline", state.as_str()),
+        ("decline", old),
+        ("decline", other_id.as_str()),
+        ("decline", zeros.as_str()),
+        ("decline", &state[..state.len() - 1]),
+        ("decline", &state[..state.len() - 2]),
+        ("decline", "tbx1.x/../../policies"),
+        ("decline", "theirs"),
+    ] {
+        let said = said_as(&url, "tool-user", "", &a_reply(action, of)).await;
+        assert_eq!(said["error"]["code"], -32004, "{said}");
+        let words = said["error"]["message"].as_str().unwrap();
+        assert!(words.contains("declined or cancelled"), "{said}");
+    }
+    assert_eq!(withdrawals(&heard).await, []);
+
+    let said = said_as(&url, "tool-user", "", &a_reply("decline", &state)).await;
+    assert_eq!(said["error"]["code"], -32004, "{said}");
+    assert_eq!(
+        withdrawals(&heard).await,
+        [(
+            "/v1/approvals/appr-7/withdraw".to_string(),
+            json!({ "agent_id": "agent://acme.example/tool-user", "run_id": run }),
+        )]
+    );
+}
+
+/// These keys are bound to no agent, so the agent is what the header says. A caller still
+/// withdraws only what it was asked about itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_caller_withdraws_only_what_it_was_asked_about_itself() {
+    let (plane, heard) = a_plane_that_can_withdraw().await;
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |st| {
+        st.keys = ClientKeys::from_spec("s3cret-a:first,s3cret-b:second").expect("a key spec");
+    })
+    .await;
+    let state = asked_state(&url, "tool-user", "s3cret-a").await;
+    let no = a_reply("decline", &state);
+    for (agent, key) in [("tool-user", "s3cret-b"), ("another", "s3cret-a")] {
+        let said = said_as(&url, agent, key, &no).await;
+        assert_eq!(said["error"]["code"], -32004, "{said}");
+        assert_eq!(withdrawals(&heard).await, [], "{agent} with {key}");
+    }
+    said_as(&url, "tool-user", "s3cret-a", &no).await;
+    assert_eq!(withdrawals(&heard).await.len(), 1);
+}
+
+/// The map is not enforced here, so the key may name another agent and its call goes on. It
+/// does not take back what that agent asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_does_not_speak_for_the_agent_withdraws_nothing() {
+    let (plane, heard) = a_plane_that_can_withdraw().await;
+    let mapped = key_map_state(
+        String::new(),
+        tokenfuse_gateway::identitymap::StrictMode::Off,
+        "withdraw",
+        Wardryx::disabled(),
+    );
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |st| {
+        st.keys = ClientKeys::from_spec("s3cret-spender:r3-spender").expect("a key spec");
+        st.identity = Arc::clone(&mapped.identity);
+        st.identity_strict = tokenfuse_gateway::identitymap::StrictMode::Off;
+    })
+    .await;
+    for (agent, withdrawn) in [("agents/r3-normal", 0), ("agents/r3-spender", 1)] {
+        let state = asked_state(&url, agent, "s3cret-spender").await;
+        said_as(&url, agent, "s3cret-spender", &a_reply("decline", &state)).await;
+        assert_eq!(withdrawals(&heard).await.len(), withdrawn, "{agent}");
+    }
+}
+
+/// The door reads the headers first, and a call that names no agent is refused by its
+/// method, which is in the body: both refusals are the ones they were.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_that_names_no_agent_is_refused_as_before_the_door_moved() {
+    let up = spawn_server(Router::new().route("/", post(stub))).await;
+    let url = spawn_server(app(key_map_state(
+        up,
+        tokenfuse_gateway::identitymap::StrictMode::Enforce,
+        "no-agent",
+        // Nobody listens on port 1: the policy is not reached.
+        asking("http://127.0.0.1:1".to_string(), WardryxMode::Enforce),
+    )))
+    .await;
+    for (method, status, code) in [
+        ("tools/call", 400, "identity_required"),
+        ("tools/list", 403, "agent_id_missing"),
+    ] {
+        let answer = reqwest::Client::new()
+            .post(&url)
+            .header(CLIENT_KEY_HEADER, "s3cret-spender")
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{method}");
+        let said = answer.text().await.unwrap();
+        assert!(said.contains(code), "{method}: {said}");
     }
 }
 
@@ -6134,7 +6349,11 @@ async fn hostile_input_never_opens_a_call_or_shapes_an_address() {
             );
         } else if good_meta && state_is_ours && !others && !agreed && approval == good_id {
             asked += 1;
-            assert_eq!(said, the_question("ap_0f3c-7"), "seed {seed}");
+            assert_eq!(
+                said,
+                the_question("ap_0f3c-7", &said["result"]["requestState"]),
+                "seed {seed}"
+            );
         } else {
             before += 1;
             assert_eq!(said["error"]["code"], -32004, "seed {seed}: {text}");

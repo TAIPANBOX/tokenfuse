@@ -313,6 +313,8 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 189 Nothing outside the broker waits for a silent or slow peer without end either: every outward call has a limit in time and in bytes, every server gives up on a client that does not finish its request (over HTTP/2, its body), and a model's stream is never cut by a limit on its length.
 - 190 The broker works on no more calls at once than its operator allows, and a call over that is refused before the policy plane or the upstream hears of it.
 - 191 A held call is a question to the user of a client that can ask one, and nothing that client sends back opens the call.
+- 192 What became of a brokered tool call is on the bus: a caller that took it back, once, and an end with no answer, once, joined to its `tool_call` record by an id.
+- 193 The broker reads no byte of a call's body before it knows the caller and has a place for the call.
 
 ### Provider doors, TLS and defaults
 

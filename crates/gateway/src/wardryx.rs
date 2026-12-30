@@ -115,7 +115,7 @@ fn tool_timeout_ms_from(raw: Option<&str>, shared_ms: Option<u64>) -> u64 {
                 "its own default"
             };
             tracing::warn!(
-                value = %text,
+                value = %quoted(text),
                 fallback_ms = fallback,
                 "TOKENFUSE_MCP_WARDRYX_TIMEOUT_MS is not a positive integer number of \
                  milliseconds; the tool path uses {source}"
@@ -488,6 +488,16 @@ enum WardryxError {
         "this wardryx has no /v1/filter-tools route (it predates it); shadow pruning measures nothing"
     )]
     FilterRouteNotFound,
+    /// A 404 on the withdraw route that is not wardryx's own word about the
+    /// approval: this wardryx predates the route (2.8.0).
+    #[error("this wardryx has no withdraw route (it predates 2.8.0)")]
+    WithdrawRouteNotFound,
+    /// This wardryx verifies agent tokens, and there only an agent that was admitted by
+    /// one withdraws. This call carried none.
+    #[error(
+        "this wardryx takes a withdrawal only with the agent's own token, and the call had none"
+    )]
+    WithdrawNeedsAgentToken,
     /// The PDP ANSWERED, with a status outside 2xx: wardryx refusing the call
     /// (400 for a question with no subject, 401 for a wrong key) or failing
     /// to decide it (5xx), or something in front of it answering instead.
@@ -538,7 +548,7 @@ const REFUSAL_DETAIL_MAX_CHARS: usize = 120;
 /// and invisible characters made harmless by the same function the injection
 /// detector's excerpts use, runs of whitespace collapsed, and at most
 /// [`REFUSAL_DETAIL_MAX_CHARS`] characters, cut with `…`.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let flat = tokenfuse_core::injection::sanitise(text);
     let one_line = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() <= REFUSAL_DETAIL_MAX_CHARS {
@@ -552,20 +562,9 @@ fn quoted(text: &str) -> String {
 /// Turn an answer outside 2xx into [`WardryxError::Refused`]. Reads at most
 /// [`REFUSAL_BODY_MAX_BYTES`] of the body, and a body that breaks mid-read is
 /// still a refusal: the status line arrived, and that is the fact reported.
-async fn refusal(route: &'static str, mut resp: reqwest::Response) -> WardryxError {
+async fn refusal(route: &'static str, resp: reqwest::Response) -> WardryxError {
     let status = resp.status();
-    let mut body = Vec::new();
-    while body.len() < REFUSAL_BODY_MAX_BYTES {
-        match resp.chunk().await {
-            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
-            Ok(None) | Err(_) => break,
-        }
-    }
-    body.truncate(REFUSAL_BODY_MAX_BYTES);
-    let said = serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|v| v.get("error")?.as_str().map(quoted))
-        .filter(|s| !s.is_empty());
+    let said = said(resp).await;
     WardryxError::Refused {
         route,
         status: status.as_u16(),
@@ -576,6 +575,54 @@ async fn refusal(route: &'static str, mut resp: reqwest::Response) -> WardryxErr
                 .to_string()
         }),
     }
+}
+
+/// Wardryx's own `{"error": ...}` in a refusal, or `None` when the body has none.
+async fn said(mut resp: reqwest::Response) -> Option<String> {
+    let mut body = Vec::new();
+    while body.len() < REFUSAL_BODY_MAX_BYTES {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    body.truncate(REFUSAL_BODY_MAX_BYTES);
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("error")?.as_str().map(quoted))
+        .filter(|s| !s.is_empty())
+}
+
+/// The withdraw route, as a log line names it.
+const WITHDRAW_ROUTE: &str = "/v1/approvals/{id}/withdraw";
+
+/// How long one withdrawal may take, and how many are under way at once. Nobody waits for
+/// one, so the first is generous; the second bounds what a wardryx that hangs can hold here.
+const WITHDRAW_LIMIT: Duration = Duration::from_secs(5);
+const WITHDRAWALS_AT_ONCE: usize = 16;
+
+/// A hold its own agent no longer wants (invariant 191). Wardryx closes it only when the
+/// agent and the run are those it was made for.
+pub struct Withdrawal {
+    /// A plain word: it stands in the address.
+    pub approval_id: String,
+    pub agent_id: String,
+    pub run_id: String,
+    /// What the decision would have been asked with, for a wardryx that verifies tokens.
+    pub agent_token: Option<String>,
+    pub agent_dpop_proof: Option<String>,
+    /// For the log.
+    pub tool: String,
+}
+
+#[derive(Serialize)]
+struct WithdrawWireRequest<'a> {
+    agent_id: &'a str,
+    run_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_dpop_proof: Option<&'a str>,
 }
 
 /// Talks to the Wardryx `POST {base_url}/v1/decide` endpoint. Kept separate
@@ -706,6 +753,56 @@ impl WardryxClient {
                 })
                 .collect(),
             policy_version: wire.policy_version,
+        })
+    }
+
+    async fn withdraw(&self, w: &Withdrawal) -> Result<(), WardryxError> {
+        let endpoint = format!(
+            "{}/v1/approvals/{}/withdraw",
+            self.base_url.trim_end_matches('/'),
+            w.approval_id
+        );
+        let payload = serde_json::to_vec(&WithdrawWireRequest {
+            agent_id: &w.agent_id,
+            run_id: &w.run_id,
+            agent_token: w.agent_token.as_deref(),
+            agent_dpop_proof: w.agent_dpop_proof.as_deref(),
+        })
+        .map_err(|e| WardryxError::Decode(e.to_string()))?;
+        let mut builder = self
+            .http
+            .post(&endpoint)
+            .timeout(WITHDRAW_LIMIT)
+            .header("content-type", "application/json")
+            .body(payload);
+        if let Some(key) = self.key.as_deref().filter(|k| !k.is_empty()) {
+            builder = builder.bearer_auth(key);
+        }
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        // Wardryx says "approval not found" in its own words; a router with no such route
+        // says nothing of the kind.
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(match said(resp).await {
+                Some(detail) => WardryxError::Refused {
+                    route: WITHDRAW_ROUTE,
+                    status: status.as_u16(),
+                    detail,
+                },
+                None => WardryxError::WithdrawRouteNotFound,
+            });
+        }
+        Err(match refusal(WITHDRAW_ROUTE, resp).await {
+            WardryxError::Refused { detail, .. } if detail == "agent_token_required" => {
+                WardryxError::WithdrawNeedsAgentToken
+            }
+            other => other,
         })
     }
 }
@@ -1023,6 +1120,13 @@ pub struct Wardryx {
     /// wardryx has no `/v1/filter-tools` route (invariant 146). Its own flag,
     /// because the line says what the BROKER then does.
     warned_list_not_found: AtomicBool,
+    /// Whether this process has already said that this wardryx has no withdraw
+    /// route (invariant 191).
+    warned_withdraw_not_found: AtomicBool,
+    /// And whether it has said that this wardryx takes one only with an agent token.
+    warned_withdraw_needs_token: AtomicBool,
+    /// The places for [`WITHDRAWALS_AT_ONCE`].
+    withdrawing: std::sync::Arc<tokio::sync::Semaphore>,
     /// The per-call timeout for a decide that carries a [`ToolCall`], the MCP
     /// broker's question. `TOKENFUSE_MCP_WARDRYX_TIMEOUT_MS` when set, else
     /// the shared `TOKENFUSE_WARDRYX_TIMEOUT_MS` when the operator set it,
@@ -1046,6 +1150,9 @@ impl Wardryx {
             warned_filter_not_found: AtomicBool::new(false),
             warned_filter_other: AtomicBool::new(false),
             warned_list_not_found: AtomicBool::new(false),
+            warned_withdraw_not_found: AtomicBool::new(false),
+            warned_withdraw_needs_token: AtomicBool::new(false),
+            withdrawing: std::sync::Arc::new(tokio::sync::Semaphore::new(WITHDRAWALS_AT_ONCE)),
             tool_timeout: Duration::from_millis(DEFAULT_TOOL_TIMEOUT_MS),
         }
     }
@@ -1071,6 +1178,9 @@ impl Wardryx {
             warned_filter_not_found: AtomicBool::new(false),
             warned_filter_other: AtomicBool::new(false),
             warned_list_not_found: AtomicBool::new(false),
+            warned_withdraw_not_found: AtomicBool::new(false),
+            warned_withdraw_needs_token: AtomicBool::new(false),
+            withdrawing: std::sync::Arc::new(tokio::sync::Semaphore::new(WITHDRAWALS_AT_ONCE)),
             tool_timeout: timeout,
         }
     }
@@ -1259,6 +1369,60 @@ impl Wardryx {
                 self.fallback(&e.as_reason())
             }
         }
+    }
+
+    /// Tell wardryx that the held agent takes its hold back. Best effort and in the
+    /// background: the caller has its answer already, and a hold nobody withdraws still
+    /// ends by a decision or by its age. What did not work is one line in the log.
+    pub fn withdraw_in_background(self: &std::sync::Arc<Self>, w: Withdrawal) {
+        if self.client.is_none() {
+            return;
+        }
+        let Ok(place) = std::sync::Arc::clone(&self.withdrawing).try_acquire_owned() else {
+            tracing::warn!(
+                agent = %quoted(&w.agent_id),
+                tool = %quoted(&w.tool),
+                approval_id = %w.approval_id,
+                "mcp broker: {WITHDRAWALS_AT_ONCE} withdrawals are under way, so this declined \
+                 approval stays pending"
+            );
+            return;
+        };
+        let hook = std::sync::Arc::clone(self);
+        tokio::spawn(async move {
+            let _place = place;
+            let Some(client) = &hook.client else { return };
+            match client.withdraw(&w).await {
+                Ok(()) => tracing::info!(
+                    agent = %quoted(&w.agent_id),
+                    tool = %quoted(&w.tool),
+                    approval_id = %w.approval_id,
+                    "mcp broker: a declined approval is withdrawn"
+                ),
+                Err(e) => {
+                    // Two answers that every decline would get, so each is said once.
+                    let said = match e {
+                        WardryxError::WithdrawRouteNotFound => {
+                            Some(&hook.warned_withdraw_not_found)
+                        }
+                        WardryxError::WithdrawNeedsAgentToken => {
+                            Some(&hook.warned_withdraw_needs_token)
+                        }
+                        _ => None,
+                    };
+                    if said.is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+                        return;
+                    }
+                    tracing::warn!(
+                        agent = %quoted(&w.agent_id),
+                        tool = %quoted(&w.tool),
+                        approval_id = %w.approval_id,
+                        error = %e,
+                        "mcp broker: a declined approval was not withdrawn and stays as it is"
+                    );
+                }
+            }
+        });
     }
 
     /// Record a verdict the PDP itself returned, stamped by the caller.

@@ -378,3 +378,66 @@ fn a_limit_is_a_positive_whole_number_of_seconds_or_the_default() {
         }
     }
 }
+
+/// A body that gives a piece of `size` bytes after every `gap`, `pieces` times and then no
+/// more, and how long it was read for and whether it came whole.
+async fn read_paced(size: usize, gap: Duration, pieces: usize) -> (Duration, bool, bool) {
+    struct Slow(Pin<Box<Sleep>>, usize, Duration, usize);
+    impl HttpBody for Slow {
+        type Data = Bytes;
+        type Error = axum::Error;
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+            ready!(self.0.as_mut().poll(cx));
+            if self.3 == 0 {
+                return Poll::Ready(None);
+            }
+            self.3 -= 1;
+            let next = tokio::time::Instant::now() + self.2;
+            self.0.as_mut().reset(next);
+            Poll::Ready(Some(Ok(Frame::data(Bytes::from(vec![b'x'; self.1])))))
+        }
+    }
+    let first = Box::pin(tokio::time::sleep(gap));
+    let (body, late) = paced(Body::new(Slow(first, size, gap, pieces)));
+    let began = tokio::time::Instant::now();
+    let whole = axum::body::to_bytes(body, usize::MAX).await;
+    let late = late.load(Ordering::SeqCst);
+    (
+        began.elapsed(),
+        whole.is_ok_and(|b| b.len() == size * pieces),
+        late,
+    )
+}
+
+/// The clock is paused, so these are the limits of production.
+#[tokio::test(start_paused = true)]
+async fn a_paced_body_is_cut_for_its_pace_and_never_for_its_size() {
+    let second = Duration::from_secs(1);
+    let near = |took: Duration, secs: f64| (took.as_secs_f64() - secs).abs() < 0.1;
+
+    // Nothing at all: the grace, and no more.
+    let (took, whole, late) = read_paced(1, second * 3600, 1).await;
+    assert!(near(took, 5.0) && !whole && late, "{took:?}");
+    // A byte a second is a trickle, however long it goes on.
+    let (took, whole, late) = read_paced(1, second, 3600).await;
+    assert!(near(took, 5.0) && !whole && late, "{took:?}");
+    // Just under the pace is cut once it is five seconds behind, just over it never is.
+    let (took, whole, late) = read_paced(56_250, second, 300).await;
+    assert!(
+        took > second * 40 && took < second * 60 && !whole && late,
+        "{took:?}"
+    );
+    let (took, whole, late) = read_paced(62_500, second, 269).await;
+    assert!(took >= second * 269 && whole && !late, "{took:?}");
+    // A pause is paid for by what came before it: a megabyte is given 16 seconds.
+    let (took, whole, late) = read_paced(1 << 20, second * 20, 3).await;
+    assert!(
+        !whole && late,
+        "the first piece came after the grace: {took:?}"
+    );
+    let (_, whole, late) = read_paced(1 << 20, second * 4, 3).await;
+    assert!(whole && !late);
+}

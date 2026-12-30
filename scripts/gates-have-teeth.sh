@@ -2127,7 +2127,7 @@ run_case "one-agent key: a bound key naming no agent let through at the broker" 
 
 run_case "one-agent key: the broker never asks the map" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if let Some(reason) = key_binding_mismatch(st, &ctx) {", "    if let Some(reason) = key_binding_mismatch(st, &ctx).filter(|_| false) {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let reason = key_binding_mismatch(st, ctx)?;", "    let reason = key_binding_mismatch(st, ctx).filter(|_| false)?;")')" \
 	"a_static_key_bound_to_one_agent_cannot_name_another_at_the_broker ... FAILED"
 
 # --- invariant 160: OpenAI-wire tool output and calls, every shape ---------
@@ -2404,7 +2404,7 @@ run_case "drifted-tool: a refusal that never clears" fail \
 
 run_case "drifted-tool: warn mode refuses" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::warn_mode_forwards_a_drifted_tool_call_and_records_it_once" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            if st.scan == ScanMode::Block {\n                tracing::warn!(tool = %tool, \"mcp broker: refused a call", "            if st.scan != ScanMode::Off {\n                tracing::warn!(tool = %tool, \"mcp broker: refused a call")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            if st.scan == ScanMode::Block {\n                tracing::warn!(tool = %quoted(&tool), \"mcp broker: refused a call", "            if st.scan != ScanMode::Off {\n                tracing::warn!(tool = %quoted(&tool), \"mcp broker: refused a call")')" \
 	"warn_mode_forwards_a_drifted_tool_call_and_records_it_once ... FAILED"
 
 # The mutant keeps the call and drops what it records: removing the call left
@@ -4937,12 +4937,12 @@ run_case "silent peer: the agent reads the URL that answered an error" fail \
 
 run_case "silent peer: the record holds the upstream's whole URL" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::no_failure_shows_the_key_in_an_upstreams_url" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "\x22upstream\x22: crate::peer::shown_url(upstream), \x22decision\x22: decision_str", "\x22upstream\x22: upstream, \x22decision\x22: decision_str")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "\x22upstream\x22: crate::peer::shown_url(upstream),\n            \x22decision\x22: decision_str", "\x22upstream\x22: upstream,\n            \x22decision\x22: decision_str")')" \
 	"no_failure_shows_the_key_in_an_upstreams_url ... FAILED"
 
 run_case "silent peer: the log of a lost call holds the upstream's URL" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact security_switches_startup::a_key_in_an_upstreams_url_reaches_no_log_answer_or_record" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);\n            if out", "            log_lost(&tool, &method, &upstream_url, &lost);\n            if out")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);", "        log_lost(&tool, &method, &upstream_url, &lost);")')" \
 	"a_key_in_an_upstreams_url_reaches_no_log_answer_or_record ... FAILED"
 
 run_case "silent peer: the broker's first line holds the upstream's URL" fail \
@@ -5107,8 +5107,203 @@ run_case "held question: our state is forwarded to the upstream" fail \
 
 run_case "held question: an upstream speaks under our key" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::an_upstream_that_uses_our_names_is_not_relayed" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if crate::heldinput::uses_ours(&out) {", "if crate::heldinput::uses_ours(&Value::Null) {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let uses_ours = crate::heldinput::uses_ours(&out);", "let uses_ours = crate::heldinput::uses_ours(&Value::Null);")')" \
 	"an_upstream_that_uses_our_names_is_not_relayed ... FAILED"
+
+run_case "broker outcome: a call that got no answer leaves no word" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::every_way_to_get_no_answer_is_one_unknown_outcome" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                call.lost();\n            } else {", "                call.over();\n            } else {")')" \
+	"every_way_to_get_no_answer_is_one_unknown_outcome ... FAILED"
+
+run_case "broker outcome: a call that got no answer is said twice" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::every_way_to_get_no_answer_is_one_unknown_outcome" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "        state.over = true;\n        if !state.sent {", "        state.over = caller_left;\n        if !state.sent {")')" \
+	"every_way_to_get_no_answer_is_one_unknown_outcome ... FAILED"
+
+run_case "broker outcome: a call that reached nobody is said to have run" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::an_answer_a_refusal_and_a_call_that_reached_nobody_have_no_outcome" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            if lost.may_have_run(&method) {", "            if !lost.may_have_run(&method) || lost.may_have_run(&method) {")')" \
+	"an_answer_a_refusal_and_a_call_that_reached_nobody_have_no_outcome ... FAILED"
+
+run_case "broker outcome: an answered call is abandoned" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::an_answer_a_refusal_and_a_call_that_reached_nobody_have_no_outcome" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "        self.call.state().over = true;", "        self.call.state().over = false;")')" \
+	"an_answer_a_refusal_and_a_call_that_reached_nobody_have_no_outcome ... FAILED"
+
+run_case "broker outcome: a caller that left leaves no word" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_caller_that_disconnects_leaves_one_abandoned_outcome" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "        self.call.end(true);", "        self.over();")')" \
+	"a_caller_that_disconnects_leaves_one_abandoned_outcome ... FAILED"
+
+run_case "broker outcome: the records of a call do not share its id" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::the_records_of_one_call_are_the_specs_and_share_an_id" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            \x22call_id\x22: call_id,\n            \x22tool\x22: shown_tool(tool),\n            \x22upstream\x22: crate::peer::shown_url(upstream),\n            \x22decision\x22: decision_str,", "            \x22call_id\x22: call_id.len(),\n            \x22tool\x22: shown_tool(tool),\n            \x22upstream\x22: crate::peer::shown_url(upstream),\n            \x22decision\x22: decision_str,")')" \
+	"the_records_of_one_call_are_the_specs_and_share_an_id ... FAILED"
+
+run_case "broker outcome: a caller cancels a call of another credential" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            principal: ctx.principal.clone(),", "            principal: String::new(),")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: a caller cancels a call of another session" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            session: ctx.session.as_ref().map(", "            session: ctx.session.as_ref().filter(|_| false).map(")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: one of two calls with one name is picked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_cancel_that_could_mean_two_calls_cancels_neither" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            one.filter(|_| waiting.is_empty())", "            one")')" \
+	"a_cancel_that_could_mean_two_calls_cancels_neither ... FAILED"
+
+run_case "broker outcome: a caller nobody can tell apart cancels" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_cancel_that_could_mean_two_calls_cancels_neither" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "(ctx.run_id.is_none() && ctx.session.is_none())", "(false && ctx.session.is_none())")')" \
+	"a_cancel_that_could_mean_two_calls_cancels_neither ... FAILED"
+
+run_case "broker outcome: a call cancelled before it left is sent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_call_cancelled_while_it_is_judged_is_never_sent" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "        if state.taken_back.is_some() {\n            state.over", "        if false && state.taken_back.is_some() {\n            state.over")')" \
+	"a_call_cancelled_while_it_is_judged_is_never_sent ... FAILED"
+
+run_case "broker outcome: a cancelled call keeps its place" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_cancelled_call_with_no_answer_is_abandoned_soon_after" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "sleep_until(at + grace)", "sleep_until(at + grace * 1000)")')" \
+	"a_cancelled_call_with_no_answer_is_abandoned_soon_after ... FAILED"
+
+run_case "broker outcome: a call that is over stays in memory" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact brokeredcall::tests::a_call_that_is_over_is_not_kept" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "                same.retain(|c| !Arc::ptr_eq(c, &self.call));", "                same.retain(|c| !Arc::ptr_eq(c, &self.call) || !c.record.tool.is_empty());")')" \
+	"a_call_that_is_over_is_not_kept ... FAILED"
+
+run_case "broker outcome: a caller cancels a call of another agent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            agent: ctx.agent_id.clone(),", "            agent: None,")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: a caller cancels a call of another run" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            run: ctx.run_id.clone(),", "            run: None,")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: a caller cancels a call for another person" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            on_behalf_of: ctx.on_behalf_of.clone(),", "            on_behalf_of: Vec::new(),")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: a caller cancels a call to another server" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::nobody_cancels_a_call_that_is_not_theirs" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "            upstream: upstream_url.to_string(),", "            upstream: upstream_url[..0].to_string(),")')" \
+	"nobody_cancels_a_call_that_is_not_theirs ... FAILED"
+
+run_case "broker outcome: an id as long as a body is kept" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "id.len() > KEPT_MAX", "id.len() > KEPT_MAX << 20")')" \
+	"an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record ... FAILED"
+
+run_case "broker outcome: a tool name as long as a body is kept" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "floor_char_boundary(KEPT_MAX)", "floor_char_boundary(KEPT_MAX << 20)")')" \
+	"an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record ... FAILED"
+
+run_case "broker outcome: a tool name writes a line of the log" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_tool_name_writes_no_line_of_the_log" \
+	"$(py 'edit("crates/gateway/src/brokeredcall.rs", "info!(\n            tool = %quoted(&self.record.tool),", "info!(\n            tool = %self.record.tool,")')" \
+	"a_tool_name_writes_no_line_of_the_log ... FAILED"
+
+run_case "broker door: a stranger's body is read first" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_stranger_is_refused_with_its_body_unread_and_takes_no_place" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let (uri, headers) = (req.uri().clone(), req.headers().clone());\n", "    let (uri, headers) = (req.uri().clone(), req.headers().clone());\n    let (parts, body) = req.into_parts();\n    let body = axum::body::to_bytes(body, 1 << 24).await.unwrap_or_default();\n    let req = Request::from_parts(parts, body.into());\n")')" \
+	"a_stranger_is_refused_with_its_body_unread_and_takes_no_place ... FAILED"
+
+run_case "broker door: a call over the limit is read to the end" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_call_over_the_limit_is_not_read_to_the_end" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let req = if slot.is_some() {", "    let req = if slot.is_some() || slot.is_none() {")')" \
+	"a_call_over_the_limit_is_not_read_to_the_end ... FAILED"
+
+run_case "broker door: a call that names no agent is refused by its key first" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_call_that_names_no_agent_is_refused_as_before_the_door_moved" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if !method_decides {", "    if !method_decides || method_decides {")')" \
+	"a_call_that_names_no_agent_is_refused_as_before_the_door_moved ... FAILED"
+
+run_case "broker door: a body that stops coming keeps its place" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_body_that_stops_coming_gives_its_place_back_in_seconds" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let (body, late) = tokenfuse_inbound::paced(body);", "    let (_, late) = tokenfuse_inbound::paced(axum::body::Body::empty());")')" \
+	"a_body_that_stops_coming_gives_its_place_back_in_seconds ... FAILED"
+
+run_case "broker door: a large body on a slow line is cut" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_paced_body_is_cut_for_its_pace_and_never_for_its_size" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "u32::try_from(piece)", "u32::try_from(piece / 2)")')" \
+	"a_paced_body_is_cut_for_its_pace_and_never_for_its_size ... FAILED"
+
+run_case "broker door: a byte now and then keeps a place" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_paced_body_is_cut_for_its_pace_and_never_for_its_size" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "reset(due);", "reset(due.max(Instant::now() + PACE_GRACE));")')" \
+	"a_paced_body_is_cut_for_its_pace_and_never_for_its_size ... FAILED"
+
+run_case "broker door: the body is read before the place is taken" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_body_that_stops_coming_gives_its_place_back_in_seconds" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let slot = Arc::clone(slots).try_acquire_owned().ok();", "    let slot = (slots.available_permits() > 0).then_some(());"); edit("crates/gateway/src/mcpbroker.rs", "    let Some(slot) = slot else {", "    let Some(slot) = slot.and_then(|()| Arc::clone(slots).try_acquire_owned().ok()) else {")')" \
+	"a_body_that_stops_coming_gives_its_place_back_in_seconds ... FAILED"
+
+run_case "held question: a declined approval stays pending" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if let Some(state) = &brought.declined {", "if let Some(state) = brought.declined.as_ref().filter(|_| false) {")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: a page the user closed withdraws the approval" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "            declined = action == Some(\x22decline\x22);", "            declined = brought.refused;")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: an id the client made up is withdrawn" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "        .verify_truncated_left(&tag)\n        .ok()?;", "        .verify_truncated_left(&tag)\n        .map_or(Some(()), Some)?;")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: a shadow gate withdraws" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if st.wardryx.mode != WardryxMode::Enforce {\n        return;", "    if st.wardryx.mode == WardryxMode::Off {\n        return;")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: a key withdraws what another agent asked for" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_key_that_does_not_speak_for_the_agent_withdraws_nothing" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if identity_contradicted(ctx) || key_binding_mismatch(st, ctx).is_some() {", "    if identity_contradicted(ctx) {")')" \
+	"a_key_that_does_not_speak_for_the_agent_withdraws_nothing ... FAILED"
+
+run_case "held question: a missing withdraw route is said at every decline" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_withdrawal_that_fails_is_a_warning_and_what_never_works_is_said_once" \
+	"$(py 'edit("crates/gateway/src/wardryx.rs", "Some(&hook.warned_withdraw_not_found)", "Some(&hook.warned_withdraw_not_found).filter(|_| false)")')" \
+	"a_withdrawal_that_fails_is_a_warning_and_what_never_works_is_said_once ... FAILED"
+
+run_case "held question: a policy plane that hangs is sent any number of withdrawals" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_policy_plane_that_hangs_does_not_delay_the_refusal" \
+	"$(py 'edit("crates/gateway/src/wardryx.rs", "const WITHDRAWALS_AT_ONCE: usize = 16;", "const WITHDRAWALS_AT_ONCE: usize = 1600;")')" \
+	"a_policy_plane_that_hangs_does_not_delay_the_refusal ... FAILED"
+
+run_case "held question: a caller withdraws what another credential was asked about" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_caller_withdraws_only_what_it_was_asked_about_itself" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "[whom.agent, whom.principal, approval_id]", "[whom.agent, \x22\x22, approval_id]")')" \
+	"a_caller_withdraws_only_what_it_was_asked_about_itself ... FAILED"
+
+run_case "held question: a caller withdraws what another agent was asked about" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_caller_withdraws_only_what_it_was_asked_about_itself" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "[whom.agent, whom.principal, approval_id]", "[\x22\x22, whom.principal, approval_id]")')" \
+	"a_caller_withdraws_only_what_it_was_asked_about_itself ... FAILED"
+
+run_case "held question: a mark is good for any approval" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "[whom.agent, whom.principal, approval_id]", "[whom.agent, whom.principal, &approval_id[..0]]")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: a mark cut short is a mark" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", ".filter(|t| t.len() == TAG_BYTES)?", ".filter(|t| t.len() <= TAG_BYTES)?")')" \
+	"a_decline_withdraws_the_approval_it_names_and_nothing_else_does ... FAILED"
+
+run_case "held question: a refusal for want of an agent token is said at every decline" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_withdrawal_that_fails_is_a_warning_and_what_never_works_is_said_once" \
+	"$(py 'edit("crates/gateway/src/wardryx.rs", "Some(&hook.warned_withdraw_needs_token)", "Some(&hook.warned_withdraw_needs_token).filter(|_| false)")')" \
+	"a_withdrawal_that_fails_is_a_warning_and_what_never_works_is_said_once ... FAILED"
 
 run_case "silent peer: a control plane list of any size is read" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::an_endless_answer_to_a_poll_is_read_no_further_than_its_cap" \
@@ -5217,12 +5412,12 @@ run_case "silent peer: a refused call is said to have run" fail \
 
 run_case "silent peer: a stream that ended with no answer is said to have run nothing" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_stream_that_ends_without_the_answer_says_the_call_may_have_run" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            let lost = Lost::Broken(what);\n            log_lost", "            if content_type.contains(\x22event-stream\x22) {\n                return rpc_error(&id, -32000, &what);\n            }\n            let lost = Lost::Broken(what);\n            log_lost")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        Err(what) => return no_answer(", "        Err(what) if content_type.contains(\x22event-stream\x22) => return rpc_error(&id, -32000, &what),\n        Err(what) => return no_answer(")')" \
 	"a_stream_that_ends_without_the_answer_says_the_call_may_have_run ... FAILED"
 
 run_case "silent peer: a broken document is said to have run nothing" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_that_is_not_whole_json_says_the_call_may_have_run" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            let lost = Lost::Broken(what);\n            log_lost", "            if !content_type.contains(\x22event-stream\x22) {\n                return rpc_error(&id, -32000, &what);\n            }\n            let lost = Lost::Broken(what);\n            log_lost")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        Err(what) => return no_answer(", "        Err(what) if !content_type.contains(\x22event-stream\x22) => return rpc_error(&id, -32000, &what),\n        Err(what) => return no_answer(")')" \
 	"an_answer_that_is_not_whole_json_says_the_call_may_have_run ... FAILED"
 
 run_case "silent peer: what a stream said before its answer is held" fail \

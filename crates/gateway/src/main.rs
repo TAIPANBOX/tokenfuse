@@ -842,6 +842,7 @@ async fn mcp_broker() {
         client: broker_client,
         approval_pages,
         limits,
+        in_flight: Default::default(),
         events,
         taint_gateway,
         upstream_labels,

@@ -26,7 +26,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::time::Sleep;
+use tokio::time::{Instant, Sleep};
 
 /// Sets [`Limits::head`], in seconds.
 pub const HEAD_VAR: &str = "TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS";
@@ -173,15 +173,10 @@ async fn body_within(limit: Duration, req: Request, next: Next) -> Response {
         return answer;
     }
     // A handler reads a cut body as a malformed one and says so. This says what happened.
-    (
-        StatusCode::REQUEST_TIMEOUT,
-        [(header::CONTENT_TYPE, "application/json")],
-        format!(
-            "{{\"error\":\"request_timeout\",\"message\":\"the request body was not whole within {} s\"}}",
-            limit.as_secs_f64()
-        ),
-    )
-        .into_response()
+    too_late(&format!(
+        "the request body was not whole within {} s",
+        limit.as_secs_f64()
+    ))
 }
 
 /// A request body that fails once its time is over.
@@ -216,6 +211,80 @@ impl HttpBody for Timed {
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
     }
+}
+
+/// How long a [`paced`] body may be behind before it is cut.
+pub const PACE_GRACE: Duration = Duration::from_secs(5);
+
+/// What one byte of a [`paced`] body is given: half a megabit a second, the rate
+/// [`DEFAULT_BODY`] gives the largest one.
+const PACE_BYTE: Duration = Duration::from_micros(16);
+
+/// A request body that has to keep coming while something is held for it. It fails, and the
+/// flag beside it is set, once more time has passed than [`PACE_GRACE`] and [`PACE_BYTE`] for
+/// every byte that came. A limit on the pace and not on the time, so a large body on a slow
+/// line is read whole and one that trickles is not.
+pub fn paced(body: Body) -> (Body, Arc<AtomicBool>) {
+    let late = Arc::new(AtomicBool::new(false));
+    let paced = Body::new(Paced {
+        inner: body,
+        until: Box::pin(tokio::time::sleep(PACE_GRACE)),
+        due: Instant::now() + PACE_GRACE,
+        late: Arc::clone(&late),
+    });
+    (paced, late)
+}
+
+struct Paced {
+    inner: Body,
+    until: Pin<Box<Sleep>>,
+    due: Instant,
+    late: Arc<AtomicBool>,
+}
+
+impl HttpBody for Paced {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if let Poll::Ready(frame) = Pin::new(&mut self.inner).poll_frame(cx) {
+            if let Some(piece) = frame
+                .as_ref()
+                .and_then(|f| f.as_ref().ok()?.data_ref().map(Bytes::len))
+            {
+                self.due += PACE_BYTE * u32::try_from(piece).unwrap_or(u32::MAX);
+                let due = self.due;
+                self.until.as_mut().reset(due);
+            }
+            return Poll::Ready(frame);
+        }
+        ready!(self.until.as_mut().poll(cx));
+        self.late.store(true, Ordering::Relaxed);
+        Poll::Ready(Some(Err(axum::Error::new(io::Error::from(
+            io::ErrorKind::TimedOut,
+        )))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// The answer to a client whose body was cut, `why` in its message.
+pub fn too_late(why: &str) -> Response {
+    (
+        StatusCode::REQUEST_TIMEOUT,
+        [(header::CONTENT_TYPE, "application/json")],
+        format!("{{\"error\":\"request_timeout\",\"message\":\"{why}\"}}"),
+    )
+        .into_response()
 }
 
 /// How an HTTP/2 connection begins. The HTTP library reads this much to tell the two

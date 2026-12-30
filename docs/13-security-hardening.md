@@ -52,7 +52,7 @@ an authentication provider. The two honest framings:
 
 | Control | Where | Notes |
 |---|---|---|
-| **Request-body size limit** | `app()` in `lib.rs`, `mcpbroker::app` | `DefaultBodyLimit`, default 16 MiB, `TOKENFUSE_MAX_BODY_BYTES`. Bounds memory a single client can force the gateway to buffer. |
+| **Request-body size limit** | `app()` in `lib.rs`, `mcpbroker::app` | `DefaultBodyLimit`, default 16 MiB, `TOKENFUSE_MAX_BODY_BYTES`. Bounds memory a single client can force the gateway to buffer. The MCP broker reads a body only for a caller it admitted (invariant 193). |
 | **Slow clients** | `crates/inbound`, in the gateway, the broker, the Cloud and the cluster node | 75 s for a request's head and an idle connection, 300 s for its body and for a client that takes nothing of its answer (over HTTP/2: the body, a peer with no sign of life, a broker answer nobody takes): `TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS`, `TOKENFUSE_REQUEST_BODY_TIMEOUT_SECS` (invariant 189). |
 | **Broker calls at once** | `mcpbroker::app` | Default 128, `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS`; one more is refused before anything is asked or sent (invariant 190). |
 | **Upstream connect timeout** | `provider::HttpProvider::new` | Default 10 s, `TOKENFUSE_UPSTREAM_CONNECT_TIMEOUT_SECS`. **No** whole-request timeout — responses stream (SSE) and may run for minutes. |

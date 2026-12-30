@@ -97,7 +97,7 @@ const ALL_BREAKER_REASONS: [BreakerReason; 9] = [
 /// Every [`EventType`] this repository can emit, same discipline as
 /// [`ALL_BREAKER_REASONS`]: [`exhaustiveness_guard`] fails to compile when a
 /// variant is added.
-const ALL_EVENT_TYPES: [EventType; 25] = [
+const ALL_EVENT_TYPES: [EventType; 27] = [
     EventType::BudgetExhausted,
     EventType::SustainedLoop,
     EventType::SpendSpike,
@@ -123,6 +123,8 @@ const ALL_EVENT_TYPES: [EventType; 25] = [
     EventType::DlpShadow,
     EventType::RateLimited,
     EventType::PriceFallback,
+    EventType::ToolCallCancelled,
+    EventType::ToolCallOutcome,
 ];
 
 /// The half of the two lists above that the compiler holds.
@@ -174,6 +176,8 @@ fn exhaustiveness_guard(reason: BreakerReason, event: EventType) -> (usize, usiz
         EventType::DlpShadow => 22,
         EventType::RateLimited => 23,
         EventType::PriceFallback => 24,
+        EventType::ToolCallCancelled => 25,
+        EventType::ToolCallOutcome => 26,
     };
     (r, e)
 }
@@ -597,6 +601,10 @@ mod tests {
                 // and a call priced at the fallback.
                 ("rate_limited", "medium"),
                 ("price_fallback", "low"),
+                // Invariant 192 (agent-passport SPEC 6.2): what became of a
+                // brokered call after its `tool_call` record.
+                ("tool_call_cancelled", "low"),
+                ("tool_call_outcome", "medium"),
             ],
             "the artifact does not publish the agent-event vocabulary this \
              repository emits. If a type was added or a severity moved, update \

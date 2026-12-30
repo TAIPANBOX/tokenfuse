@@ -24,6 +24,7 @@ mod bedrock_per_agent_principal;
 mod bedrock_rows_name_aws_and_their_reasoning;
 mod broker_needs_its_own_key;
 mod broker_tools_list;
+mod brokered_calls;
 mod cache_default_startup;
 mod cache_floor_report;
 mod check_tool_call_answers_its_callers_runs;

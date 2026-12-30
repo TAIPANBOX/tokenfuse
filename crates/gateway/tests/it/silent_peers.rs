@@ -25,15 +25,15 @@ use tokenfuse_gateway::wardryx::{FailMode as PolicyFailMode, Wardryx, WardryxMod
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// The limit most tests give a silent peer.
-const SHORT: Duration = Duration::from_millis(300);
+pub(super) const SHORT: Duration = Duration::from_millis(300);
 
 /// How long a test waits for something the limit should have ended long before.
-const BOUND: Duration = Duration::from_secs(5);
+pub(super) const BOUND: Duration = Duration::from_secs(5);
 
 const MAY_HAVE_RUN: &str =
     "this call may have run, so do not repeat it before checking whether it did";
 
-async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
+pub(super) async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
     match tokio::time::timeout(BOUND, f).await {
         Ok(v) => v,
         Err(_) => panic!("{what}: still waiting after {BOUND:?}"),
@@ -41,7 +41,7 @@ async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
 }
 
 /// `check` becomes true before [`BOUND`] passes.
-async fn eventually(what: &str, check: impl Fn() -> bool) {
+pub(super) async fn eventually(what: &str, check: impl Fn() -> bool) {
     within(what, async {
         while !check() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -58,14 +58,17 @@ fn now_secs() -> i64 {
 
 /// What a peer does with a connection once it has sent its pieces.
 #[derive(Clone, Copy)]
-enum After {
+pub(super) enum After {
     Hold,
     Close,
 }
 
 /// A server that reads one request per connection, sends `pieces`, each after its
 /// gap, and then holds the connection open or closes it.
-async fn peer(pieces: Vec<(Duration, String)>, after: After) -> (String, Arc<AtomicUsize>) {
+pub(super) async fn peer(
+    pieces: Vec<(Duration, String)>,
+    after: After,
+) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let hits = Arc::new(AtomicUsize::new(0));
@@ -109,21 +112,21 @@ async fn read_request(sock: &mut tokio::net::TcpStream) {
 }
 
 /// A response that ends when the connection does, so it can be sent in pieces.
-fn head(content_type: &str) -> String {
+pub(super) fn head(content_type: &str) -> String {
     format!("HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\n\r\n")
 }
 
-fn answer() -> String {
+pub(super) fn answer() -> String {
     json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": "done" } }).to_string()
 }
 
 /// An upstream that never says a word.
-async fn silent() -> (String, Arc<AtomicUsize>) {
+pub(super) async fn silent() -> (String, Arc<AtomicUsize>) {
     peer(Vec::new(), After::Hold).await
 }
 
 /// An upstream that answers at once.
-async fn talking() -> (String, Arc<AtomicUsize>) {
+pub(super) async fn talking() -> (String, Arc<AtomicUsize>) {
     peer(
         vec![(Duration::ZERO, head("application/json") + &answer())],
         After::Close,
@@ -133,7 +136,7 @@ async fn talking() -> (String, Arc<AtomicUsize>) {
 
 // --- the broker ---
 
-fn broker(upstream: &str) -> BrokerState {
+pub(super) fn broker(upstream: &str) -> BrokerState {
     BrokerState {
         chain_proof: None,
         revocations: None,
@@ -153,6 +156,7 @@ fn broker(upstream: &str) -> BrokerState {
         require_proof: false,
         client: upstream_client(),
         approval_pages: None,
+        in_flight: Default::default(),
         limits: Limits {
             upstream_silence: SHORT,
             gateway_answer: SHORT,
@@ -169,7 +173,7 @@ fn broker(upstream: &str) -> BrokerState {
     }
 }
 
-fn caller() -> CallContext {
+pub(super) fn caller() -> CallContext {
     CallContext {
         agent_id: Some("agent://acme.example/deployer".to_string()),
         run_id: Some("run-7".to_string()),
@@ -177,19 +181,19 @@ fn caller() -> CallContext {
     }
 }
 
-fn call() -> Value {
+pub(super) fn call() -> Value {
     json!({
         "jsonrpc": "2.0", "id": 7, "method": "tools/call",
         "params": { "name": "deploy", "arguments": { "env": "prod" } }
     })
 }
 
-async fn ask(st: &BrokerState, req: Value) -> Outcome {
+pub(super) async fn ask(st: &BrokerState, req: Value) -> Outcome {
     within("the broker's answer", process_call(st, req, &caller())).await
 }
 
 /// The error of a `tools/call` that may have run, with `what` before the fixed words.
-fn unknown_outcome(what: &str) -> Value {
+pub(super) fn unknown_outcome(what: &str) -> Value {
     json!({
         "code": -32000,
         "message": format!("{what}; {MAY_HAVE_RUN}"),
@@ -335,7 +339,7 @@ async fn an_answer_over_the_byte_cap_is_refused_and_one_at_the_cap_is_not() {
 }
 
 /// A response with a body of its own length, for the statuses and the broken documents.
-fn response(status: &str, body: &str) -> String {
+pub(super) fn response(status: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          connection: close\r\n\r\n{body}",
@@ -343,7 +347,7 @@ fn response(status: &str, body: &str) -> String {
     )
 }
 
-async fn answering(whole: String) -> String {
+pub(super) async fn answering(whole: String) -> String {
     peer(vec![(Duration::ZERO, whole)], After::Close).await.0
 }
 
@@ -548,7 +552,7 @@ async fn an_approved_call_that_got_no_answer_is_not_told_to_repeat() {
 
 /// Everything the code under test logs on this thread while the guard lives.
 #[derive(Clone, Default)]
-struct Logged(Arc<Mutex<Vec<u8>>>);
+pub(super) struct Logged(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logged {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -561,7 +565,7 @@ impl std::io::Write for Logged {
 }
 
 impl Logged {
-    fn here(&self) -> tracing::subscriber::DefaultGuard {
+    pub(super) fn here(&self) -> tracing::subscriber::DefaultGuard {
         let sink = self.clone();
         tracing::subscriber::set_default(
             tracing_subscriber::fmt()
@@ -570,7 +574,7 @@ impl Logged {
                 .finish(),
         )
     }
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
 }
@@ -991,7 +995,7 @@ async fn a_provider_that_cannot_be_reached_is_named_without_its_url() {
 
 // --- more calls at once than the broker holds (invariant 190) ---
 
-async fn served(st: BrokerState) -> String {
+pub(super) async fn served(st: BrokerState) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = tokenfuse_gateway::mcpbroker::app(Arc::new(st));
@@ -1076,15 +1080,30 @@ async fn a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hear
     assert!(said.contains("may have run"), "{said}");
 }
 
+/// One HTTP/2 frame with a payload of less than 256 bytes.
+pub(super) fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
+    f.extend_from_slice(payload);
+    f
+}
+
+/// The header block of a POST of JSON to `/` with `more` fields.
+pub(super) fn post_fields(more: &[(&str, &str)]) -> Vec<u8> {
+    let mut fields = vec![0x83, 0x84, 0x86, 0x41, 1, b'x'];
+    for (name, value) in [("content-type", "application/json")].iter().chain(more) {
+        fields.push(0);
+        for text in [name, value] {
+            fields.push(text.len() as u8);
+            fields.extend_from_slice(text.as_bytes());
+        }
+    }
+    fields
+}
+
 /// One HTTP/2 connection carries many calls and answers a PING whatever its client does with
 /// their answers, so nothing about the connection itself would ever give the places back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_http2_client_that_takes_no_answer_gives_its_place_back() {
-    fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
-        let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
-        f.extend_from_slice(payload);
-        f
-    }
     // More than the one piece the HTTP library takes before it asks for a window.
     let result = "x".repeat(1 << 20);
     let body = json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": result } }).to_string();
@@ -1109,17 +1128,7 @@ async fn an_http2_client_that_takes_no_answer_gives_its_place_back() {
     // SETTINGS with an initial window of 0, then a POST whose answer has no window.
     let mut asked = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
     asked.extend(frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]));
-    let mut fields = vec![0x83, 0x84, 0x86, 0x41, 1, b'x'];
-    for (name, value) in [
-        ("content-type", "application/json"),
-        ("x-fuse-agent-id", "agent://acme.example/deployer"),
-    ] {
-        fields.push(0);
-        for text in [name, value] {
-            fields.push(text.len() as u8);
-            fields.extend_from_slice(text.as_bytes());
-        }
-    }
+    let fields = post_fields(&[("x-fuse-agent-id", "agent://acme.example/deployer")]);
     asked.extend(frame(1, 4, 1, &fields));
     asked.extend(frame(0, 1, 1, call().to_string().as_bytes()));
     let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();

@@ -107,7 +107,7 @@ Decisions:
   revision 2026-07-28 that declares `elicitation.url` is not refused when the
   operator set `TOKENFUSE_APPROVAL_URL_BASE`. It is answered with a result it
   acts on by itself:
-  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>"}`.
+  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>.<mark>"}`.
   The base is the address of a console that opens the approval `<id>` at
   `/approvals/<id>`; Genaryx does from 0.4.0, so set the variable together with
   that version.
@@ -115,8 +115,9 @@ Decisions:
   repeat as any call: what the client sends back opens nothing. A client is
   asked once per call: a repeat that says the user agreed and is still held gets
   the answer above, with its `retry_after_s`. A user who declines or cancels ends
-  that request with `-32004`; the approval stays pending in Wardryx, and a grant
-  given later still opens a repeat. The broker takes its own entry and state out
+  that request with `-32004`. A `decline` also withdraws the approval in Wardryx
+  2.8.0 and later; after a `cancel`, or where that did not work, it stays
+  pending, and a grant given later still opens a repeat. The broker takes its own entry and state out
   before it forwards a message, and it does not relay an upstream's answer that
   uses those names. Every other client, a call
   that presented `x-fuse-approval-token` and one in the middle of the
@@ -243,7 +244,7 @@ upstream. See docs/07, "A fourth taint source", and CLAUDE.md invariant 143.
 
 Every `tools/call` this broker acts on emits exactly one `tool_call`
 agent-event (agent-passport SPEC.md §6 envelope) carrying
-`data: {tool, upstream, decision}`. `decision` is `allow|deny|hold` where a
+`data: {call_id, tool, upstream, decision}`. `decision` is `allow|deny|hold` where a
 Wardryx PDP judged the call, `would-<decision>` in shadow, and
 `allowed-ungoverned` where nothing judged it: a broker with no PDP configured,
 which is the default, or one in shadow that could not attribute the call. That
@@ -272,6 +273,13 @@ allowed call never pages like an incident; the verdict lives in
 `agent_id` is absent, though the emit is still ATTEMPTED so the exporter counts
 and warns about the skip, and it is zero-cost when the exporter
 (`TOKENFUSE_EVENTS_PATH`) is unset.
+
+Two further records may follow it, and `call_id` joins them (invariant 192).
+`tool_call_cancelled` (`low`) says that the caller took the call back.
+`tool_call_outcome` (`medium`) says that the server may have the call and gave no
+answer: `outcome` is `unknown`, or `abandoned` when the caller had left or had
+cancelled. A call that was answered, was refused by its server or never reached
+one gets no outcome. Count calls by `tool_call` alone.
 
 This is the MCP-layer tool-invocation signal. It is distinct from the I1
 `tool_calls` Parquet column (docs/21), which counts the tool-use blocks a
@@ -411,8 +419,8 @@ is not an answer, or the status is 5xx or 408. A connection that was never made 
 get them, because nothing was sent, and neither do a 3xx and the other 4xx, 429 included:
 those refuse a request before it is acted on. The error never asks for a repeat, also when
 the call was let through by a person's approval, because that approval is spent. The
-`tool_call` record says the call was brokered, as it always did; how it ended is in the
-broker's log.
+`tool_call` record says the call was brokered, as it always did; how it ended is in a
+`tool_call_outcome` record (section 3) and in the broker's log.
 
 An upstream's URL may hold a key. The log names the upstream by its configured name, or by
 host and port. The `upstream` of a `tool_call` record is the URL without its user info, its
@@ -438,7 +446,15 @@ can take several times that, up to about 16 times for one made of the shortest v
 `{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
 was spent on it, and it can be repeated.
 
-See CLAUDE.md invariants 187 and 190.
+The caller is known from its headers before the body is read, and the body is read once the
+call has its place (invariant 193). When every place is taken, a body over 64 KiB, or one
+that is not here within 5 s, is not read for its id: the answer is then status 503 with the
+same error under a null id. A body also has to keep coming: it is given 5 s, and half a megabit a
+second for what came, and then it is answered 408.
+
+A call its caller cancelled is waited for 5 s more and then given up.
+
+See CLAUDE.md invariants 187, 190, 192 and 193.
 
 ## Wire error codes (broker JSON-RPC)
 
