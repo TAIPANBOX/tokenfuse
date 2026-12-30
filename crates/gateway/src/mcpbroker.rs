@@ -1389,6 +1389,56 @@ const NO_METHOD_RPC_MESSAGE: &str =
 const TOOL_NAME_RPC_MESSAGE: &str =
     "invalid request: a tools/call names its tool in params.name, as a string";
 
+/// An object with a known member name in another spelling.
+const SPELLING_RPC_MESSAGE: &str =
+    "invalid request: a member name differs from one of the protocol's only in letter case";
+
+/// The members of a message that say what it is.
+const MESSAGE_MEMBERS: &[&str] = &["jsonrpc", "id", "method", "params", "result", "error"];
+
+/// The members of its `params` that a gate reads.
+const PARAMS_MEMBERS: &[&str] = &["name", "arguments", "_meta"];
+
+/// The members of one listed tool that a scan reads.
+const TOOL_MEMBERS: &[&str] = &["name", "description", "inputSchema"];
+
+/// Whether an object has a member whose name is one of `known` but for its letter case. A
+/// JSON reader that ignores case may take that member for the known one, so what is judged
+/// and what is read could be two things. Such readers fold two letters outside ASCII too.
+/// Any other name is an unknown member, which is nobody's business.
+fn has_other_spelling(of: Option<&Value>, known: &[&str]) -> bool {
+    fn folded(name: &str) -> impl Iterator<Item = char> + '_ {
+        name.chars().map(|c| match c {
+            '\u{17f}' => 's',
+            '\u{212a}' => 'k',
+            c => c.to_ascii_lowercase(),
+        })
+    }
+    let other = |name: &str| {
+        let mut known = known.iter();
+        known.any(|k| *k != name && folded(k).eq(folded(name)))
+    };
+    of.and_then(Value::as_object)
+        .is_some_and(|members| members.keys().any(|name| other(name)))
+}
+
+/// [`has_other_spelling`], for everything of an upstream's answer that the broker reads.
+fn answer_has_other_spelling(method: &str, answer: &Value) -> bool {
+    if has_other_spelling(Some(answer), MESSAGE_MEMBERS) {
+        return true;
+    }
+    if method != "tools/list" {
+        return false;
+    }
+    let tools = answer.pointer("/result/tools").and_then(Value::as_array);
+    has_other_spelling(answer.get("result"), &["tools"])
+        || tools.is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| has_other_spelling(Some(tool), TOOL_MEMBERS))
+        })
+}
+
 /// Why `req` cannot be judged, or `None` when it is one message the broker
 /// reads the way an upstream will (invariant 142).
 ///
@@ -1397,11 +1447,17 @@ const TOOL_NAME_RPC_MESSAGE: &str =
 /// argument scans, the `tool_call` record, and the `tools/list` scans. A batch
 /// is an array, so its `method` read as empty, all of them were skipped, and
 /// the array was forwarded as it came. A `method` that is not a string reads as
-/// empty here and may read as something else upstream. An object with no
-/// `method` in any spelling is a JSON-RPC response, a client answering the
-/// server's own request, and is carried when it has what a response has. A tool
-/// is judged by its name, so a `tools/call` has one in a string.
+/// empty here and may read as something else upstream, and so does a known name
+/// in another spelling. An object with no `method` is a JSON-RPC response, a
+/// client answering the server's own request, and is carried when it has what a
+/// response has. A tool is judged by its name, so a `tools/call` has one in a
+/// string.
 fn unjudgeable(req: &Value) -> Option<&'static str> {
+    if has_other_spelling(Some(req), MESSAGE_MEMBERS)
+        || has_other_spelling(req.get("params"), PARAMS_MEMBERS)
+    {
+        return Some(SPELLING_RPC_MESSAGE);
+    }
     match req {
         Value::Object(message) => match message.get("method") {
             Some(Value::String(method)) => {
@@ -1411,8 +1467,7 @@ fn unjudgeable(req: &Value) -> Option<&'static str> {
             Some(_) => Some(METHOD_RPC_MESSAGE),
             None => {
                 let answers = message.contains_key("result") || message.contains_key("error");
-                let asks = message.keys().any(|k| k.eq_ignore_ascii_case("method"));
-                (asks || !answers).then_some(NO_METHOD_RPC_MESSAGE)
+                (!answers).then_some(NO_METHOD_RPC_MESSAGE)
             }
         },
         Value::Array(_) => Some(BATCH_RPC_MESSAGE),
@@ -2602,7 +2657,7 @@ fn upstream_target(ctx: &CallContext, resolved_url: &str) -> String {
 /// Whole, or flagged as left out: a prefix of a JSON document is not one, and the gateway
 /// judges a flagged call exactly as one over the cap.
 fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Value)> {
-    use tokenfuse_core::taint::fits_the_cap;
+    use tokenfuse_core::taint::{fits_the_cap, ToolArgs};
     type Members<'a> = Vec<(&'a String, &'a Value)>;
     fn but<'a>(of: Option<&'a Value>, known: impl Fn(&str, &Value) -> bool) -> Members<'a> {
         let members = of.and_then(Value::as_object).into_iter().flatten();
@@ -2643,12 +2698,20 @@ fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Valu
     if !fits_the_cap(call) {
         return left_out;
     }
+    // Arguments sent as JSON text are read as what they hold, as they are when they come
+    // alone. Text nobody can read refuses the same call by itself, and would be one more
+    // string in the rest of the message, so then the question is about it alone.
+    let arguments = match arguments.map(|a| (a, ToolArgs::from_value(a))) {
+        None => None,
+        Some((_, ToolArgs::Parsed(read))) => Some(read),
+        Some((sent, _)) => return Some(("arguments", sent.clone())),
+    };
     let mut rest = object(inside);
     if !meta.is_empty() {
         rest.insert("_meta".to_string(), Value::Object(object(meta)));
     }
     if let Some(arguments) = arguments {
-        rest.insert("arguments".to_string(), arguments.clone());
+        rest.insert("arguments".to_string(), arguments);
     }
     let mut whole = object(top);
     whole.insert("params".to_string(), Value::Object(rest));
@@ -3795,6 +3858,13 @@ async fn process_into(
         // short, or a stream that ended before the answer came.
         Err(what) => return no_answer(Lost::Broken(what)),
     };
+    if answer_has_other_spelling(&method, &out) {
+        return no_answer(Lost::Broken(
+            "the upstream's answer has a member name that differs from one of the protocol's \
+             only in letter case"
+                .to_string(),
+        ));
+    }
     // The names of a held call's question are the broker's own (invariant 191), so an answer
     // that uses one is none. Any other is the end of this call, whatever is made of it below.
     let uses_ours = crate::heldinput::uses_ours(&out);
@@ -3830,7 +3900,8 @@ async fn process_into(
 
     // 2. Poisoning + rug-pull checks on tool listings.
     if method == "tools/list" && st.scan != ScanMode::Off {
-        let tools = mcp::parse_tools(&out);
+        // The result is what a client reads, whatever else the answer has.
+        let tools = mcp::parse_tools(out.get("result").unwrap_or(&out));
 
         // Rug-pull: a tool's description/schema changed vs. the pinned lock.
         if let Some(lock) = &st.lock {

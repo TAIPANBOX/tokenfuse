@@ -405,16 +405,33 @@ async fn a_known_name_in_another_spelling_is_refused() {
         (
             call(),
             "",
-            &["JSONRPC", "j\u{17f}onrpc", "Id", "Method", "Params", "param\u{17f}", "Result", "ERROR"][..],
+            &[
+                "JSONRPC",
+                "j\u{17f}onrpc",
+                "Id",
+                "Method",
+                "Params",
+                "param\u{17f}",
+                "Result",
+                "ERROR",
+            ][..],
         ),
-        (call(), "/params", &["Name", "Arguments", "argument\u{17f}", "_Meta"]),
+        (
+            call(),
+            "/params",
+            &["Name", "Arguments", "argument\u{17f}", "_Meta"],
+        ),
         (answer, "", &["Id", "METHOD", "Result", "Error"]),
     ] {
         for twin in twins {
             let message = twinned(&message, place, twin);
             let (url, kept) = tools().await;
             let out = ask(&broker(&url), message.clone()).await;
-            assert_eq!(out.reply["error"]["code"], -32600, "{message}: {}", out.reply);
+            assert_eq!(
+                out.reply["error"]["code"], -32600,
+                "{message}: {}",
+                out.reply
+            );
             assert!(sent(&kept).is_empty(), "{message}");
         }
     }
