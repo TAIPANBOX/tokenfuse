@@ -317,6 +317,10 @@ fn a_credential_is_critical_its_value_is_not_in_the_report_and_a_stand_in_is_non
         &Folder::new("").file("k", &key).scan(),
         FindingKind::SecretInSkill,
     );
+    // Nor does a BEGIN line with no key under it.
+    let placeholder = format!("{begin}\n...\n{token}\n");
+    let scan = Folder::new("").file("a.txt", &placeholder).scan();
+    assert_eq!(one(&scan, FindingKind::SecretInSkill).line, Some(3));
     for stand_in in [
         format!("sk-{}", "x".repeat(40)),
         format!("AKIA{}", "IOSFODNN7EXAMPLE"),
