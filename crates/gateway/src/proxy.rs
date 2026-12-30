@@ -3301,6 +3301,15 @@ fn record_provider_tools(
     delta.carrying
 }
 
+/// Said once for an answer that is judged as a call nobody named, without its text.
+fn warn_unread(run_id: &str) {
+    tracing::warn!(
+        run_id = %crate::wardryx::quoted(run_id),
+        "the provider's answer holds something this gateway cannot read, so it is judged as a \
+         tool call nobody named"
+    );
+}
+
 /// Judge the tool calls a model's answer asks for against the run's taint,
 /// and record what was decided: one function for the buffered answer and the
 /// streamed one (invariant 104), so the two paths cannot drift apart.
@@ -3591,6 +3600,9 @@ fn stream_managed(
         drop(guard);
         if let Some(h) = hold {
             let held = h.finish();
+            if held.unread {
+                warn_unread(&ev_run_id);
+            }
             let chain = (!ev_chain.is_empty()).then(|| match ev_proof.as_ref() {
                 Some(p) => tokenfuse_core::agent_event::ChainOnRecord::proven(&ev_chain, p),
                 None => tokenfuse_core::agent_event::ChainOnRecord::claimed(&ev_chain),
@@ -3826,9 +3838,12 @@ async fn buffered_managed(
     // (`judge_model_tool_calls`, invariant 104).
     let mut firewall_note: Option<String> = None;
     if st.firewall.mode != FirewallMode::Off {
-        let parsed_json = serde_json::from_slice::<serde_json::Value>(&bytes);
-        let unreadable_answer = status.is_success() && !bytes.is_empty() && parsed_json.is_err();
-        let resp_json = parsed_json.unwrap_or(serde_json::Value::Null);
+        let answer = crate::streamgate::read_answer(&bytes);
+        let unreadable_answer = status.is_success() && !bytes.is_empty() && answer.is_none();
+        if unreadable_answer {
+            warn_unread(guard.run_id());
+        }
+        let resp_json = answer.unwrap_or(serde_json::Value::Null);
         // A Converse answer is read through its Anthropic-shaped view.
         let resp_json = if st.wire == Wire::Converse {
             crate::converse::answer_view(&resp_json)
@@ -3836,24 +3851,8 @@ async fn buffered_managed(
             resp_json
         };
         let provider_tools = taint::provider_tools_in(&resp_json);
-        let (resp_tools, resp_calls) = if unreadable_answer {
-            // A 2xx this gateway cannot parse (a tool input nested past the
-            // parser's depth, say) may still be a tool call a client reads and
-            // runs, so it is judged as a call nobody named carrying text nobody
-            // read: refused after untrusted input, never read as "no calls".
-            (
-                vec![String::new()],
-                vec![taint::ToolCall {
-                    name: String::new(),
-                    args: taint::ToolArgs::OverCap,
-                }],
-            )
-        } else {
-            (
-                taint::tool_names_in(&resp_json),
-                taint::tool_calls_in(&resp_json),
-            )
-        };
+        let (resp_tools, resp_calls) =
+            crate::streamgate::asked_by((!unreadable_answer).then_some(&resp_json));
         let verdict = judge_model_tool_calls(
             st,
             &firewall_labels,
