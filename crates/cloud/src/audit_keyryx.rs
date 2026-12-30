@@ -260,6 +260,7 @@ impl KeyryxSigner {
             // following one would send the credential where the redirect says.
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(REQUEST_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|e| format!("refusing to start: cannot build the keyryx client: {e}"))?;
@@ -322,7 +323,7 @@ impl KeyryxSigner {
                     "the request to keyryx failed".to_string()
                 };
                 return Err(NotSigned {
-                    detail: format!("{reason}: {e}"),
+                    detail: format!("{reason}: {}", e.without_url()),
                     reason,
                 });
             }
@@ -343,7 +344,7 @@ impl KeyryxSigner {
                 Err(e) => {
                     let reason = "keyryx's answer could not be read".to_string();
                     return Err(NotSigned {
-                        detail: format!("{reason}: {e}"),
+                        detail: format!("{reason}: {}", e.without_url()),
                         reason,
                     });
                 }

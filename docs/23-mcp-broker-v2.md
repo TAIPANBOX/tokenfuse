@@ -103,6 +103,17 @@ Decisions:
   without it. An answer without the field (an older Wardryx), with any other
   value or with no approval id is the refusal above and nothing more. Only the
   broker reads the field: the LLM proxy's `403` is unchanged (invariant 179).
+- **the same hold, for a client that can ask its user**: an MCP client of
+  revision 2026-07-28 that declares `elicitation.url` is not refused when the
+  operator set `TOKENFUSE_APPROVAL_URL_BASE`. It is answered with a result it
+  acts on by itself:
+  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>"}`.
+  The client shows the page and sends the call again, and Wardryx judges that
+  repeat as any call: what the client sends back opens nothing, and a user who
+  declines or cancels ends the call with `-32004`. The broker takes its own
+  entry and state out before it forwards a message. Every other client, a call
+  that presented `x-fuse-approval-token` and one in the middle of the
+  upstream's own rounds get the answer above (invariant 191).
 - **shadow**: never blocks; the response is annotated
   `{"_tokenfuse": {"wardryx": "would-<decision>"}}` so a rollout can see what
   enforce would do.
@@ -414,7 +425,12 @@ What an operator should set and know:
   After 5 s the call goes on ungoverned. The broker writes a warning that says so, with
   `effect="allowed_ungoverned"`; set `TOKENFUSE_MCP_TAINT_FAILMODE=closed` to refuse instead.
 
-See CLAUDE.md invariant 187.
+The broker works on at most `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` calls at once, 128 by
+default, because each may hold an answer of 64 MiB. One more gets `-32011` with
+`{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
+was spent on it, and it can be repeated.
+
+See CLAUDE.md invariants 187 and 190.
 
 ## Wire error codes (broker JSON-RPC)
 
@@ -436,6 +452,8 @@ See CLAUDE.md invariant 187.
   which. Distinct from `-32004`: this is the vault's own decision and
   fires whether or not Wardryx is configured at all. Distinct from `-32007`:
   this call DID present an identity, just not one the rule admits.
+- `-32011` the broker is at `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS`; the call was not sent
+  and can be repeated (section 6)
 
 ## Out of scope for v2 (named, not hidden)
 

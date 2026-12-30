@@ -152,6 +152,7 @@ fn broker(upstream: &str) -> BrokerState {
         clients: Default::default(),
         require_proof: false,
         client: upstream_client(),
+        approval_pages: None,
         limits: Limits {
             upstream_silence: SHORT,
             gateway_answer: SHORT,
@@ -923,4 +924,205 @@ async fn polls_missed_while_one_hung_are_not_made_up_for() {
         asked <= at_the_interval + 10,
         "{asked} polls where the interval allows {at_the_interval}"
     );
+}
+
+// --- an answer with no end, and an address in an error (invariant 189) ---
+
+/// A policy plane, or a taint gateway, that says yes and then sends more blanks than any
+/// limit of a decision. Read whole, it is a valid answer.
+async fn endless() -> String {
+    let yes = r#"{"decision":"allow","policy_version":"test-v1"}"#;
+    let body = head("application/json") + yes + &" ".repeat(17 * 1024 * 1024);
+    peer(vec![(Duration::ZERO, body)], After::Close).await.0
+}
+
+/// The failmode decides a call whose policy or whose taint gate answers with a flood, as it
+/// decides one with no answer at all: shut refuses, and open lets it through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_endless_decision_is_no_decision() {
+    let flood = endless().await;
+    for closed in [true, false] {
+        let (up, hits) = talking().await;
+        let mut st = broker(&up);
+        st.limits.gateway_answer = Duration::from_secs(4);
+        st.taint_gateway = Some(flood.clone());
+        st.taint_failclosed = closed;
+        let out = ask(&st, call()).await;
+        let refused = out.reply["error"]["message"].as_str().unwrap_or_default();
+        assert_eq!(
+            refused.contains("over the 1048576-byte cap"),
+            closed,
+            "{}",
+            out.reply
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), usize::from(!closed));
+
+        let (up, hits) = talking().await;
+        let mut st = broker(&up);
+        st.wardryx = Arc::new(Wardryx::new(
+            WardryxMode::Enforce,
+            if closed {
+                PolicyFailMode::Closed
+            } else {
+                PolicyFailMode::Open
+            },
+            &flood,
+            None,
+            Duration::from_secs(4),
+            Duration::ZERO,
+        ));
+        let out = ask(&st, call()).await;
+        assert_eq!(out.reply.get("error").is_some(), closed, "{}", out.reply);
+        assert_eq!(hits.load(Ordering::SeqCst), usize::from(!closed));
+    }
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_be_reached_is_named_without_its_url() {
+    use tokenfuse_gateway::provider::{HttpProvider, Provider};
+    // Nobody listens on port 1.
+    let provider = HttpProvider::new("http://u:MARK@127.0.0.1:1/v1?key=MARK");
+    let sent = provider
+        .send(Default::default(), bytes::Bytes::from_static(b"{}"))
+        .await;
+    let why = sent.err().expect("not reached").to_string();
+    assert!(!why.contains("MARK"), "{why}");
+}
+
+// --- more calls at once than the broker holds (invariant 190) ---
+
+async fn served(st: BrokerState) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = tokenfuse_gateway::mcpbroker::app(Arc::new(st));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    url
+}
+
+async fn post(url: &str, req: &Value) -> (u16, String) {
+    let sent = reqwest::Client::new()
+        .post(url)
+        .header("x-fuse-agent-id", "agent://acme.example/deployer")
+        .json(req)
+        .send();
+    let answer = within("the broker's answer", sent).await.unwrap();
+    (answer.status().as_u16(), answer.text().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it() {
+    let (up, reached) = silent().await;
+    let (policy, asked) = peer(
+        vec![(
+            Duration::ZERO,
+            head("application/json") + r#"{"decision":"allow","reason":"ok"}"#,
+        )],
+        After::Close,
+    )
+    .await;
+    let mut st = broker(&up);
+    st.limits.calls = 2;
+    st.limits.upstream_silence = Duration::from_secs(2);
+    st.wardryx = Arc::new(Wardryx::new(
+        WardryxMode::Enforce,
+        PolicyFailMode::Closed,
+        &policy,
+        None,
+        BOUND,
+        Duration::ZERO,
+    ));
+    let url = served(st).await;
+    let first: Vec<_> = (0..2)
+        .map(|_| {
+            let url = url.clone();
+            tokio::spawn(async move { post(&url, &call()).await })
+        })
+        .collect();
+    eventually("both calls to be with the upstream", || {
+        reached.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    let policy_heard = asked.load(Ordering::SeqCst);
+
+    let (status, said) = post(&url, &call()).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).unwrap(),
+        json!({
+            "jsonrpc": "2.0", "id": 7,
+            "error": {
+                "code": -32011,
+                "message": "the broker is at its limit of 2 calls at once; this call was not \
+                            sent, so it can be repeated in a moment",
+                "data": { "kind": "busy", "may_have_run": false, "retry_after_s": 1 },
+            },
+        })
+    );
+    let notification = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let (status, said) = post(&url, &notification).await;
+    assert_eq!(status, 503, "{said}");
+    assert_eq!(reached.load(Ordering::SeqCst), 2, "nothing was sent");
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        policy_heard,
+        "nothing was asked"
+    );
+
+    // Both places are free once their calls are answered.
+    for one in first {
+        assert!(one.await.unwrap().1.contains("may have run"));
+    }
+    let (_, said) = post(&url, &call()).await;
+    assert!(said.contains("may have run"), "{said}");
+}
+
+/// The place is the answer's, not the call's: an answer nobody takes is still in memory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_place_is_kept_until_the_client_has_taken_the_answer() {
+    let result = "x".repeat(32 * 1024 * 1024);
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": result } }).to_string();
+    let (up, reached) = peer(
+        vec![(Duration::ZERO, head("application/json") + &body)],
+        After::Close,
+    )
+    .await;
+    let mut st = broker(&up);
+    st.limits.calls = 1;
+    st.limits.upstream_silence = BOUND;
+    let url = served(st).await;
+    let mut idle = tokio::net::TcpStream::connect(url.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let req = call().to_string();
+    let asked = format!(
+        "POST / HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n\
+         x-fuse-agent-id: agent://acme.example/deployer\r\ncontent-length: {}\r\n\r\n{req}",
+        req.len()
+    );
+    idle.write_all(asked.as_bytes()).await.unwrap();
+    // The first bytes of the answer are here, so the call itself is over.
+    let mut first = [0u8; 12];
+    within("the answer to begin", idle.read_exact(&mut first))
+        .await
+        .unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+    let (_, said) = post(&url, &call()).await;
+    assert!(
+        said.contains("\"busy\""),
+        "{}",
+        &said[..said.len().min(200)]
+    );
+    assert_eq!(reached.load(Ordering::SeqCst), 1);
+
+    drop(idle);
+    let again = within("the place to be free again", async {
+        loop {
+            let (_, said) = post(&url, &call()).await;
+            if !said.contains("\"busy\"") {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(again.await.len() > result.len());
 }

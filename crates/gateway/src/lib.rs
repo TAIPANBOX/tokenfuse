@@ -30,6 +30,7 @@ pub mod firewall;
 pub mod firewallcli;
 pub mod focusexport;
 pub mod guardrail;
+pub mod heldinput;
 pub mod identitymap;
 pub mod keysfeed;
 pub mod keysreport;

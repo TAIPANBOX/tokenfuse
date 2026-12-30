@@ -6215,6 +6215,7 @@ dependencies = [
  "tokenfuse-core",
  "tokenfuse-delegation",
  "tokenfuse-dpop",
+ "tokenfuse-inbound",
  "tokio",
  "tokio-stream",
  "tower",
@@ -6237,6 +6238,7 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "tokenfuse-inbound",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6309,6 +6311,7 @@ dependencies = [
  "tokenfuse-core",
  "tokenfuse-delegation",
  "tokenfuse-dpop",
+ "tokenfuse-inbound",
  "tokio",
  "tokio-rustls",
  "tower",
@@ -6316,6 +6319,17 @@ dependencies = [
  "tracing-subscriber",
  "wasmtime",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "tokenfuse-inbound"
+version = "0.0.1"
+dependencies = [
+ "axum",
+ "bytes",
+ "http-body",
+ "hyper-util",
+ "tokio",
 ]
 
 [[package]]

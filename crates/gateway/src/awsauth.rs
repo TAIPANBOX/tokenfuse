@@ -1004,13 +1004,13 @@ impl RolePerAgent {
         let resp = req
             .send()
             .await
-            .map_err(|e| format!("STS could not be reached: {e}"))?;
+            .map_err(|e| format!("STS could not be reached: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         let mut body = Vec::new();
         let mut stream = resp.bytes_stream();
         use futures::StreamExt as _;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| format!("STS's answer broke: {e}"))?;
+            let chunk = chunk.map_err(|e| format!("STS's answer broke: {}", e.without_url()))?;
             if body.len() + chunk.len() > STS_MAX_BODY {
                 return Err("STS's answer is over 64 KiB".to_string());
             }

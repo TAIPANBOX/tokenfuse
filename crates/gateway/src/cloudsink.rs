@@ -716,7 +716,7 @@ impl Pusher {
             .header("content-type", "application/json")
             .body(payload);
         match req.send().await {
-            Err(e) => PushOutcome::Unreachable(e),
+            Err(e) => PushOutcome::Unreachable(e.without_url()),
             Ok(resp) if resp.status().is_success() => {
                 self.mark_reached();
                 PushOutcome::Accepted
@@ -795,7 +795,7 @@ impl Queue {
         self.replayed.store(0, Ordering::SeqCst);
         self.dropped.store(0, Ordering::SeqCst);
         tracing::warn!(
-            url = %url,
+            url = %crate::peer::shown_url(url),
             cap = QUEUE_CAP,
             error = ?error,
             "cloud telemetry cannot reach the control plane: records are queued in memory, \
@@ -880,7 +880,7 @@ fn report_refusal(reported: &Mutex<HashSet<u16>>, status: reqwest::StatusCode, u
     if first_of_its_kind {
         tracing::warn!(
             status = code,
-            url = %url,
+            url = %crate::peer::shown_url(url),
             "cloud telemetry rejected by the control plane: this gateway's spend \
              is not reaching the org, and nothing else reports that. A 401 or 403 \
              means TOKENFUSE_CLOUD_KEY is wrong, rotated, or lacks the role \
@@ -909,7 +909,7 @@ async fn fetch_unit_months(
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|e| SeedError::Transport(e.to_string()))?;
+        .map_err(|e| SeedError::Transport(e.without_url().to_string()))?;
     if !resp.status().is_success() {
         return Err(SeedError::Status(resp.status().as_u16()));
     }
@@ -917,7 +917,7 @@ async fn fetch_unit_months(
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| SeedError::Transport(e.to_string()))?
+        .map_err(|e| SeedError::Transport(e.without_url().to_string()))?
     {
         if body.len() + chunk.len() > SEED_MAX_BODY_BYTES {
             return Err(SeedError::BodyTooLarge(SEED_MAX_BODY_BYTES));
@@ -1034,7 +1034,7 @@ async fn seed_unit_ledger_at(
                 listed.push("...".to_string());
             }
             tracing::info!(
-                url = %url,
+                url = %crate::peer::shown_url(&url),
                 month = %report.month,
                 units = report.seeded.len(),
                 seeded = %listed.join(" "),
@@ -1046,13 +1046,15 @@ async fn seed_unit_ledger_at(
             );
         }
         Err(e) if failure == FailureLine::Warn => tracing::warn!(
-            url = %url,
+            url = %crate::peer::shown_url(&url),
             reason = %e,
             "the unit month could not be seeded from the control plane: no unit's month is known \
              here, so a call a budget governs waits for the seed (invariant 103), asked again in \
              the background until the control plane answers"
         ),
-        Err(e) => tracing::debug!(url = %url, reason = %e, "the unit month seed is still missing"),
+        Err(e) => {
+            tracing::debug!(url = %crate::peer::shown_url(&url), reason = %e, "the unit month seed is still missing")
+        }
     }
     result
 }
@@ -1074,6 +1076,17 @@ const RUN_SEED_WINDOW_MILLIS: i64 = 31 * 24 * 60 * 60 * 1000;
 /// as tight as `MAX_UNIT_MONTH_KEYS`, which is the other reason the window
 /// above exists: bound the ROWS first, then bound the BYTES as a backstop.
 const RUN_SEED_MAX_BODY_BYTES: usize = 4 << 20;
+
+/// The run seed's URL as the log shows it: without a credential (invariant 189), and with
+/// the window this gateway asked for, which is its own and says how far back the seed goes.
+fn shown_run_seed(url: &str) -> String {
+    match url.rsplit_once("?since_millis=") {
+        Some((at, since)) if since.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{}?since_millis={since}", crate::peer::shown_url(at))
+        }
+        _ => crate::peer::shown_url(url),
+    }
+}
 
 /// One `/v1/runs` row, the three fields the run seed reads. `run_id` and
 /// `spent_microusd` defaulted for the same reason `UnitMonthRow`'s fields
@@ -1136,7 +1149,7 @@ async fn fetch_run_spend_at(
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|e| SeedError::Transport(e.to_string()))?;
+        .map_err(|e| SeedError::Transport(e.without_url().to_string()))?;
     if !resp.status().is_success() {
         return Err(SeedError::Status(resp.status().as_u16()));
     }
@@ -1144,7 +1157,7 @@ async fn fetch_run_spend_at(
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| SeedError::Transport(e.to_string()))?
+        .map_err(|e| SeedError::Transport(e.without_url().to_string()))?
     {
         if body.len() + chunk.len() > RUN_SEED_MAX_BODY_BYTES {
             return Err(SeedError::BodyTooLarge(RUN_SEED_MAX_BODY_BYTES));
@@ -1274,7 +1287,7 @@ async fn seed_run_ledger_at(
                 listed.push("...".to_string());
             }
             tracing::info!(
-                url = %url,
+                url = %shown_run_seed(&url),
                 runs = report.seeded.len(),
                 seeded = %listed.join(" "),
                 skipped_invalid = report.skipped_invalid,
@@ -1285,13 +1298,15 @@ async fn seed_run_ledger_at(
             );
         }
         Err(e) if failure == FailureLine::Warn => tracing::warn!(
-            url = %url,
+            url = %shown_run_seed(&url),
             reason = %e,
             "pending run spend could not be seeded from the control plane: no run's spend is \
              known here, so a call a budget governs waits for the seed (invariant 103), asked \
              again in the background until the control plane answers"
         ),
-        Err(e) => tracing::debug!(url = %url, reason = %e, "the run spend seed is still missing"),
+        Err(e) => {
+            tracing::debug!(url = %shown_run_seed(&url), reason = %e, "the run spend seed is still missing")
+        }
     }
     result
 }
@@ -1370,7 +1385,7 @@ async fn fetch_seed_list(
             .bearer_auth(key)
             .send()
             .await
-            .map_err(|e| SeedError::Transport(e.to_string()))?;
+            .map_err(|e| SeedError::Transport(e.without_url().to_string()))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -1381,7 +1396,7 @@ async fn fetch_seed_list(
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| SeedError::Transport(e.to_string()))?
+            .map_err(|e| SeedError::Transport(e.without_url().to_string()))?
         {
             if body.len() + chunk.len() > SEED_MAX_BODY_BYTES {
                 return Err(SeedError::BodyTooLarge(SEED_MAX_BODY_BYTES));
@@ -1533,7 +1548,26 @@ async fn poll_once(
     key: &str,
     limit: Duration,
 ) -> reqwest::Result<reqwest::Response> {
-    client.get(url).bearer_auth(key).timeout(limit).send().await
+    client
+        .get(url)
+        .bearer_auth(key)
+        .timeout(limit)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)
+}
+
+/// The body of an answer to [`poll_once`], or `None` for this poll. No more of it is held
+/// than the seed takes of the same list (invariant 189). Said at warn, because a kill or a
+/// budget in an answer that is never read never reaches this gateway.
+async fn polled_body(what: &str, resp: reqwest::Response) -> Option<Vec<u8>> {
+    match crate::peer::read_capped(resp, SEED_MAX_BODY_BYTES, POLL_LIMIT).await {
+        Ok(body) => Some(body),
+        Err(e) => {
+            tracing::warn!("{what} poll: nothing of this answer was applied: {e}");
+            None
+        }
+    }
 }
 
 /// Poll the control plane's per-run budget overrides and hand them to `apply`
@@ -1578,9 +1612,8 @@ where
                 tracing::debug!("cloud budget poll: unexpected status {}", resp.status());
                 continue;
             }
-            let bytes = match resp.bytes().await {
-                Ok(b) => b,
-                Err(_) => continue,
+            let Some(bytes) = polled_body("cloud budget", resp).await else {
+                continue;
             };
             if let Ok(map) =
                 serde_json::from_slice::<std::collections::HashMap<String, i64>>(&bytes)
@@ -1626,9 +1659,8 @@ where
                 );
                 continue;
             }
-            let bytes = match resp.bytes().await {
-                Ok(b) => b,
-                Err(_) => continue,
+            let Some(bytes) = polled_body("cloud unit-budget", resp).await else {
+                continue;
             };
             if let Ok(map) =
                 serde_json::from_slice::<std::collections::HashMap<String, i64>>(&bytes)
@@ -1682,9 +1714,8 @@ where
                 tracing::debug!("cloud kill poll: unexpected status {}", resp.status());
                 continue;
             }
-            let bytes = match resp.bytes().await {
-                Ok(b) => b,
-                Err(_) => continue,
+            let Some(bytes) = polled_body("cloud kill", resp).await else {
+                continue;
             };
             if let Ok(runs) = serde_json::from_slice::<Vec<String>>(&bytes) {
                 for run in runs {
@@ -4050,6 +4081,42 @@ mod tests {
         assert!(
             matches!(&polled, Ok(Err(e)) if e.is_timeout()),
             "the poll must end so the next one can ask: {polled:?}"
+        );
+    }
+
+    /// Invariant 189. A list longer than the seed would take of it is not read to its end,
+    /// and the failure is said without the URL.
+    #[tokio::test]
+    async fn an_endless_answer_to_a_poll_is_read_no_further_than_its_cap() {
+        let app = axum::Router::new().route(
+            "/v1/kills",
+            axum::routing::get(|uri: axum::http::Uri| async move {
+                match uri.query() {
+                    Some("long") => " ".repeat(SEED_MAX_BODY_BYTES + 1),
+                    _ => "[]".to_string(),
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/kills", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = crate::tls::client();
+        let whole = poll_once(&client, &url, "k", POLL_LIMIT).await.unwrap();
+        assert_eq!(polled_body("t", whole).await.unwrap(), b"[]");
+        let url = format!("{url}?long");
+        let long = poll_once(&client, &url, "k", POLL_LIMIT).await.unwrap();
+        assert!(polled_body("t", long).await.is_none());
+
+        let gone = "http://u:MARK@127.0.0.1:1/v1/kills?key=MARK";
+        let e = poll_once(&client, gone, "k", POLL_LIMIT).await.unwrap_err();
+        assert!(!format!("{e} {e:?}").contains("MARK"), "{e:?}");
+        assert_eq!(
+            shown_run_seed("https://u:MARK@c.example/v1/runs?since_millis=17"),
+            "https://c.example/v1/runs?since_millis=17"
+        );
+        assert_eq!(
+            shown_run_seed("https://c.example/v1/runs?since_millis=MARK"),
+            "https://c.example/v1/runs"
         );
     }
 }

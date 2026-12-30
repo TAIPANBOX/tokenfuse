@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Request as HttpRequest, State};
 use axum::http::{header::AUTHORIZATION, StatusCode};
@@ -27,7 +28,7 @@ use openraft::raft::{
 use openraft::{BasicNode, Raft};
 use serde::{Deserialize, Serialize};
 
-use crate::net_http::{HttpNetwork, Peers};
+use crate::net_http::{ask, HttpNetwork, NoAnswer, Peers};
 use crate::redbstore::{open_node_db, RedbLogStore, RedbStateMachineStore};
 use crate::store::{LedgerReader, LogStore, StateMachineStore};
 use crate::types::{NodeId, Request, Response, RunState, TypeConfig};
@@ -256,7 +257,62 @@ pub async fn serve_on(
     node: Arc<HttpNode>,
     listener: tokio::net::TcpListener,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(node)).await
+    let limits = inbound_limits()?;
+    tokenfuse_inbound::serve(listener, router(node), limits, std::future::pending()).await;
+    Ok(())
+}
+
+/// How long this server waits for a slow client (gateway CLAUDE.md invariant 189).
+fn inbound_limits() -> std::io::Result<tokenfuse_inbound::Limits> {
+    tokenfuse_inbound::Limits::from_env()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
+}
+
+/// Serve this node over TLS, within the same limits. The handshake has axum-server's own,
+/// ten seconds.
+async fn serve_over_tls(
+    node: Arc<HttpNode>,
+    addr: SocketAddr,
+    config: rustls::ServerConfig,
+) -> std::io::Result<()> {
+    let limits = inbound_limits()?;
+    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config));
+    let mut server =
+        axum_server::bind_rustls(addr, config).map(|inner| WatchedAcceptor { inner, limits });
+    tokenfuse_inbound::configure(server.http_builder(), limits);
+    server
+        .serve(tokenfuse_inbound::bounded(router(node), limits).into_make_service())
+        .await
+}
+
+/// An acceptor whose connections are [`tokenfuse_inbound::Watched`].
+#[derive(Clone)]
+struct WatchedAcceptor<A> {
+    inner: A,
+    limits: tokenfuse_inbound::Limits,
+}
+
+impl<I, S, A> axum_server::accept::Accept<I, S> for WatchedAcceptor<A>
+where
+    A: axum_server::accept::Accept<I, S>,
+    A::Future: Send + 'static,
+{
+    type Stream = tokenfuse_inbound::Watched<A::Stream>;
+    type Service = A::Service;
+    type Future = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::io::Result<(Self::Stream, Self::Service)>> + Send,
+        >,
+    >;
+
+    fn accept(&self, stream: I, service: S) -> Self::Future {
+        let accepted = self.inner.accept(stream, service);
+        let limits = self.limits;
+        Box::pin(async move {
+            let (stream, service) = accepted.await?;
+            Ok((tokenfuse_inbound::Watched::new(stream, limits), service))
+        })
+    }
 }
 
 /// Serve this node over **HTTPS** with the given PEM cert + key. Peer/admin URLs
@@ -270,10 +326,7 @@ pub async fn serve_tls(
 ) -> std::io::Result<()> {
     crate::tls::install_crypto_provider();
     let server_config = crate::tls::server_config(&cert_pem, &key_pem, None)?;
-    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
-    axum_server::bind_rustls(addr, config)
-        .serve(router(node).into_make_service())
-        .await
+    serve_over_tls(node, addr, server_config).await
 }
 
 /// Serve over **mutual TLS**: in addition to presenting `cert_pem`/`key_pem`, the
@@ -290,10 +343,7 @@ pub async fn serve_mtls(
 ) -> std::io::Result<()> {
     crate::tls::install_crypto_provider();
     let server_config = crate::tls::server_config(&cert_pem, &key_pem, Some(&client_ca_pem))?;
-    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
-    axum_server::bind_rustls(addr, config)
-        .serve(router(node).into_make_service())
-        .await
+    serve_over_tls(node, addr, server_config).await
 }
 
 // ---- raft RPC endpoints ---------------------------------------------------
@@ -386,7 +436,17 @@ async fn a_read_linear(
 
 // ---- thin client (for the demo binary and tests) --------------------------
 
-/// A minimal HTTP client for a node's management + application API.
+/// How long a node may take to answer a read or a write. A write that a follower passes to
+/// a silent leader ends by it, and the gateway then does what it does for any cluster that
+/// cannot be asked (`raft_ledger`): a leader is replaced within a second, so ten is an
+/// outage and not a slow election.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
+/// The same for a management call. Adding a node waits until it has caught up.
+pub const MANAGEMENT_LIMIT: Duration = Duration::from_secs(600);
+
+/// A minimal HTTP client for a node's management + application API. Every call ends within
+/// [`ANSWER_LIMIT`] or [`MANAGEMENT_LIMIT`].
 pub struct Client {
     base: String,
     http: reqwest::Client,
@@ -423,63 +483,50 @@ impl Client {
         }
     }
 
-    pub async fn init(&self) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/init").send().await?.json().await
+    pub async fn init(&self) -> Result<Result<(), String>, NoAnswer> {
+        ask(self.post("/mgmt/init"), MANAGEMENT_LIMIT).await
     }
 
-    pub async fn init_single(&self) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/init-single").send().await?.json().await
+    pub async fn init_single(&self) -> Result<Result<(), String>, NoAnswer> {
+        ask(self.post("/mgmt/init-single"), MANAGEMENT_LIMIT).await
     }
 
     pub async fn add_learner(
         &self,
         id: NodeId,
         addr: &str,
-    ) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/add-learner")
-            .json(&serde_json::json!({ "id": id, "addr": addr }))
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<(), String>, NoAnswer> {
+        let body = serde_json::json!({ "id": id, "addr": addr });
+        ask(self.post("/mgmt/add-learner").json(&body), MANAGEMENT_LIMIT).await
     }
 
     pub async fn change_membership(
         &self,
         voters: &BTreeSet<NodeId>,
-    ) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/change-membership")
-            .json(voters)
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<(), String>, NoAnswer> {
+        ask(
+            self.post("/mgmt/change-membership").json(voters),
+            MANAGEMENT_LIMIT,
+        )
+        .await
     }
 
-    pub async fn metrics(&self) -> Result<MetricsSummary, reqwest::Error> {
-        self.get("/mgmt/metrics").send().await?.json().await
+    pub async fn metrics(&self) -> Result<MetricsSummary, NoAnswer> {
+        ask(self.get("/mgmt/metrics"), ANSWER_LIMIT).await
     }
 
-    pub async fn write(&self, req: &Request) -> Result<Result<Response, String>, reqwest::Error> {
-        self.post("/api/write").json(req).send().await?.json().await
+    pub async fn write(&self, req: &Request) -> Result<Result<Response, String>, NoAnswer> {
+        ask(self.post("/api/write").json(req), ANSWER_LIMIT).await
     }
 
-    pub async fn read(&self, run: &str) -> Result<Option<RunState>, reqwest::Error> {
-        self.get(&format!("/api/read/{run}"))
-            .send()
-            .await?
-            .json()
-            .await
+    pub async fn read(&self, run: &str) -> Result<Option<RunState>, NoAnswer> {
+        ask(self.get(&format!("/api/read/{run}")), ANSWER_LIMIT).await
     }
 
     pub async fn read_linear(
         &self,
         run: &str,
-    ) -> Result<Result<Option<RunState>, String>, reqwest::Error> {
-        self.get(&format!("/api/read-linear/{run}"))
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<Option<RunState>, String>, NoAnswer> {
+        ask(self.get(&format!("/api/read-linear/{run}")), ANSWER_LIMIT).await
     }
 }
