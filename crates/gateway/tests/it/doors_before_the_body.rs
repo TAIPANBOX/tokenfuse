@@ -153,10 +153,9 @@ async fn a_body_that_stops_coming_gives_its_place_back() {
     };
     let st = gateway(Wire::Anthropic).with_key_limits(limits);
     let slow = to("/v1/messages", "sk-a", stopped());
-    let resp = tokenfuse_gateway::app(st.clone())
-        .oneshot(slow)
-        .await
-        .unwrap();
+    let read = tokenfuse_gateway::app(st.clone()).oneshot(slow);
+    let cut = tokio::time::timeout(Duration::from_secs(60), read).await;
+    let resp = cut.expect("the call was never cut").unwrap();
     assert_eq!(resp.status(), StatusCode::REQUEST_TIMEOUT);
     drop(resp);
     let next = to("/v1/messages", "sk-a", Body::from("{}"));
