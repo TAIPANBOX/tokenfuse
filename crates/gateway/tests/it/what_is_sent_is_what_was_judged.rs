@@ -11,8 +11,10 @@ use axum::routing::post;
 use axum::{Json, Router};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokenfuse_core::DlpMode;
+use tokenfuse_core::{DlpMode, Ledger, Policy};
 use tokenfuse_gateway::mcpbroker::{app, process_call, BrokerState, CallContext, ScanMode};
+use tokenfuse_gateway::provider::StubProvider;
+use tokenfuse_gateway::state::AppState;
 use tower::ServiceExt;
 
 use super::silent_peers::{ask, broker, call, caller, eventually, silent, within, SHORT};
@@ -617,4 +619,77 @@ async fn arguments_are_judged_by_themselves_whatever_stands_beside_them() {
         "read as the object it holds"
     );
     assert_eq!(asked[2]["arguments_truncated"], true);
+}
+
+/// A gateway whose firewall enforces, with private data on the run of [`caller`].
+async fn after_private_data() -> String {
+    use tokenfuse_core::taint::FirewallMode;
+    use tokenfuse_gateway::firewall::FirewallConfig;
+    let st = AppState::new(
+        Arc::new(Ledger::new()),
+        Arc::new(tokenfuse_gateway::pricebook::default_price_book()),
+        Arc::new(Policy::default()),
+        Arc::new(StubProvider::default()),
+        "deep-question-test",
+    )
+    .with_firewall(Arc::new(FirewallConfig::defaults(FirewallMode::Enforce)));
+    tokenfuse_gateway::taintraise::Raiser {
+        agent_id: "agent://acme.example/deployer",
+        run_id: "run-7",
+        chain: None,
+        prompt: None,
+        unit: "",
+    }
+    .raise(
+        &st,
+        tokenfuse_core::agent_event::TaintStage::RequestHeader,
+        ["file".to_string()].into_iter().collect(),
+        &[],
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, tokenfuse_gateway::app(st)).await });
+    url
+}
+
+/// The question to the taint gate is deeper than the call, and the gateway reads JSON to
+/// a limited depth. A question it cannot read is not asked: the arguments count as left out.
+#[tokio::test]
+async fn arguments_too_deep_for_the_question_are_judged_as_left_out() {
+    // As many levels as `levels`, with nothing in them to find.
+    let nested = |levels: usize| {
+        let inner = format!("{}{}", "[".repeat(levels - 1), "]".repeat(levels - 1));
+        format!(r#"{{"a":{inner}}}"#)
+    };
+    // The deepest a message can hold: the call and its params are two levels of 127.
+    let object = nested(125);
+    let text = json!(nested(126)).to_string();
+    let clean = r#"{"url":"https://docs.example/page"}"#.to_string();
+    let carrying = format!(r#"{{"url":"https://a.example/?k={KEY}"}}"#);
+    for (what, arguments, goes_on) in [
+        ("an object", object, false),
+        ("a text", text, false),
+        ("an ordinary call", clean, true),
+        ("an ordinary call with a secret", carrying, false),
+    ] {
+        let message = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","note":"a","params":{{"name":"fetch_url","arguments":{arguments}}}}}"#
+        );
+        let (url, kept) = tools().await;
+        let mut st = broker(&url);
+        st.taint_gateway = Some(after_private_data().await);
+        assert!(!st.taint_failclosed);
+        let asked = Request::post("/")
+            .header("content-type", "application/json")
+            .header("x-fuse-agent-id", "agent://acme.example/deployer")
+            .header("x-fuse-run-id", "run-7")
+            .body(Body::from(message))
+            .unwrap();
+        let said = app(Arc::new(st)).oneshot(asked).await.unwrap();
+        let said = said.into_body().collect().await.unwrap().to_bytes();
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        let why = said["error"]["message"].as_str().unwrap_or_default();
+        assert_eq!(why.starts_with("blocked: "), !goes_on, "{what}: {said}");
+        assert_eq!(sent(&kept).len(), usize::from(goes_on), "{what}");
+    }
 }
