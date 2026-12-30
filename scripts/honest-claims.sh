@@ -342,6 +342,20 @@ for what, patterns in DISCLOSURES:
             "add the new phrasing to DISCLOSURES in this script."
         )
 
+# --- the limits of the skill scan (invariant 185) --------------------------
+
+SKILL_LIMITS = [
+    "the pin is the guarantee and the scan is not",
+    "reads shapes, not meaning",
+    "plain, calm prose to do harm passes",
+    'A clean scan means "none of these shapes"',
+    'A pin means "these are the bytes somebody reviewed"',
+]
+skill_doc = " ".join(Path("docs/skill-scan.md").read_text().split())
+for limit in SKILL_LIMITS:
+    if limit not in skill_doc:
+        note(f"docs/skill-scan.md no longer says: {limit}. Invariant 185 keeps it there.")
+
 # --- 4: a ratified text is not called a candidate --------------------------
 
 tracked = subprocess.run(

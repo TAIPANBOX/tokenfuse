@@ -247,6 +247,17 @@ async fn main() {
             }
             std::process::exit(code);
         }
+        // `tokenfuse skill-scan <dir>... [--lock <file>] ...` reads agent skill
+        // folders for shapes and compares each with its pin; `skill-verify` is the
+        // comparison alone, for a hook (invariants 185 and 186).
+        Some("skill-scan") => {
+            let rest: Vec<String> = args.collect();
+            std::process::exit(tokenfuse_gateway::skillcli::run_scan(&rest));
+        }
+        Some("skill-verify") => {
+            let rest: Vec<String> = args.collect();
+            std::process::exit(tokenfuse_gateway::skillcli::run_verify(&rest));
+        }
         // `tokenfuse focus-export --traces <dir-or-glob> --out <file.csv>`
         //     `[--from <rfc3339>] [--to <rfc3339>] [--spec 1.5]` exports the
         // Parquet trace as a FOCUS 1.2-style CSV (FinOps Open Cost & Usage
@@ -363,6 +374,8 @@ fn print_help() {
          \x20 cache-floor   the workloads whose prompts are too short to be cached, and their yearly cost\n\
          \x20 compliance    project the control catalog into an auditor-ready evidence pack\n\
          \x20 mcp-scan      scan an MCP tool listing, or a live server, for poisoning\n\
+         \x20 skill-scan    scan agent skill folders and compare them with their pins\n\
+         \x20 skill-verify  check one skill folder against its pin, for a hook\n\
          \x20 focus-export  export the Parquet trace as a FOCUS 1.2 CSV (FOCUS 1.5: --spec 1.5 --billing-account-id <id>), its price list with --dataset sku-price\n\
          \x20 firewall      report what the agent firewall did over a run\n\
          \x20 outcomes      unit economics per X-Fuse-Outcome tag\n\

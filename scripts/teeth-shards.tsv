@@ -847,6 +847,54 @@
 12	7	skill pin: a skill with no digest reads as gone
 1	7	skill pin: a folder has no most names
 12	7	skill pin: a name that is not UTF-8 is read as another
+9	9	skill scan: a package from an address with a version is pinned
+6	9	skill scan: only the first package of a command is looked at
+4	9	skill scan: a redirection needs a space
+7	9	skill scan: a format character is seen
+3	9	skill scan: a definition that leads nowhere is seen
+2	9	skill scan: one bad byte hides hidden text
+10	9	skill scan: one bad byte hides the credentials it reads
+11	9	skill scan: no hash is compared after the second reading
+5	9	skill scan: a pin answers for hidden text
+9	9	skill scan: a pin answers for a link out
+1	9	skill scan: a pin answers for a .git that is there
+6	9	skill scan: names are not looked at
+4	9	skill scan: a letter with a variation selector is another name of the same look
+7	9	skill scan: tag characters pass
+3	9	skill scan: three backticks after raw HTML hide a comment
+2	9	skill scan: a fence that is closed with text after it is closed
+10	9	skill scan: the frontmatter is read as Markdown
+12	9	skill scan: a link named SKILL.md is not looked behind
+11	9	skill scan: a SKILL.md that leads nowhere is not said
+5	9	skill scan: ambiguous frontmatter is not said
+9	9	skill scan: a line that goes on is read as two
+1	9	skill scan: a range is a version
+6	9	skill scan: a picture hides the encoded text after it
+4	9	skill scan: a host that starts with 127. is this machine
+7	9	skill scan: a stand-in hides the credential after it
+3	9	skill scan: a file that is not text is not read at all
+2	9	skill scan: a large program weighs as a large table
+10	9	skill scan: a scan that ran out of time is complete
+12	25	skill report: a link that leads nowhere is passed over
+11	25	skill report: a link not searched is fine where a pin is required
+5	25	skill report: nothing is looked for below a link
+9	25	skill report: a skill inside another is not compared
+1	25	skill report: the report is written through a link
+6	25	skill report: a pinned skill in other letters is gone
+4	25	skill report: a changed skill passes with --fail-on none
+7	25	skill report: a skill with a .git counts as covered
+3	25	skill report: verify says yes to a skill with a .git
+2	25	skill report: a skill that cannot be read reads as gone
+10	25	skill report: a pipe takes the pin off
+12	25	skill report: the run that writes a pin answers with it
+11	25	skill report: a digest is offered for hidden text
+5	25	skill report: the lock is written into the skill it pins
+9	25	skill report: an unknown option is ignored
+1	25	skill report: a lock of another version passes
+6	25	skill report: a run that did not finish is clean
+4	25	skill report: a link to a folder is passed over in silence
+7	25	skill report: a member of the report is not in the schema
+10	2	honest-claims: the page on the skill scan stops saying where it ends
 4	5	run-cost: the estimate of tool results is added to the cost
 11	4	run-cost: a blocked call costs its estimate
 12	4	run-cost: parts that do not add up to the cost pass

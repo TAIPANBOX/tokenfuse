@@ -27,6 +27,7 @@ pub mod runcost;
 pub mod savings;
 pub mod secretbroker;
 pub mod skill;
+pub mod skillscan;
 pub mod taint;
 pub mod timefmt;
 
