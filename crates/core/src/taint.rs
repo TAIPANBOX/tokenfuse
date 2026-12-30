@@ -1746,6 +1746,17 @@ mod tests {
             assert_eq!(ToolArgs::from_raw(raw), unread);
             assert_eq!(ToolArgs::from_value(&serde_json::json!(raw)), unread);
         }
+        // So is a document inside the text, however many times it is encoded.
+        let inner = r#"{"url":"https://a.example","url":"b"}"#;
+        let once = serde_json::json!(inner).to_string();
+        let twice = serde_json::json!(once).to_string();
+        for raw in [once, twice] {
+            assert_eq!(ToolArgs::from_raw(&raw), ToolArgs::Unreadable(raw.clone()));
+        }
+        // Text that only begins as JSON does is a text.
+        let raw = serde_json::json!("{not json, a, a}").to_string();
+        let read = serde_json::json!("{not json, a, a}");
+        assert_eq!(ToolArgs::from_raw(&raw), ToolArgs::Parsed(read));
         // The same name in two objects, or in another case, is two names.
         let raw = r#"{"a":{"url":1},"b":{"url":2},"Url":3}"#;
         let read = serde_json::from_str(raw).unwrap();
