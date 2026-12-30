@@ -578,8 +578,9 @@ pub const TOOL_ARGUMENTS_CAP_BYTES: usize = 64 * 1024;
 /// The finding for a call whose arguments are over [`TOOL_ARGUMENTS_CAP_BYTES`].
 pub const ARGUMENTS_OVER_CAP: &str = "arguments_over_cap";
 
-/// The finding for a call whose arguments are text that does not parse as JSON.
-/// A client with a lenient parser may still run what this gateway could not read.
+/// The finding for a call whose arguments are text that does not parse as JSON, or
+/// JSON the scanner cannot read to its end. A client with a lenient parser may still
+/// run what this gateway could not read.
 pub const ARGUMENTS_UNREADABLE: &str = "arguments_unreadable";
 
 /// The arguments of one tool call, as far as this gateway could read them.
@@ -597,7 +598,7 @@ impl ToolArgs {
     /// Read the raw argument text one call carries (an OpenAI `arguments`
     /// string, or Anthropic `partial_json` fragments joined): empty is no
     /// arguments, longer than the cap is [`ToolArgs::OverCap`], text that does
-    /// not parse is [`ToolArgs::Unreadable`].
+    /// not parse, or can be read in two ways, is [`ToolArgs::Unreadable`].
     pub fn from_raw(raw: &str) -> Self {
         if raw.len() > TOOL_ARGUMENTS_CAP_BYTES {
             return ToolArgs::OverCap;
@@ -605,9 +606,10 @@ impl ToolArgs {
         if raw.trim().is_empty() {
             return ToolArgs::Parsed(serde_json::Value::Null);
         }
-        match serde_json::from_str(raw) {
-            Ok(v) => ToolArgs::Parsed(unwrap_encoded(v, 2)),
-            Err(_) => ToolArgs::Unreadable(raw.to_string()),
+        let read = crate::onereading::parse(raw.as_bytes()).ok();
+        match read.and_then(|v| unwrap_encoded(v, 2)) {
+            Some(v) => ToolArgs::Parsed(v),
+            None => ToolArgs::Unreadable(raw.to_string()),
         }
     }
 
@@ -621,30 +623,42 @@ impl ToolArgs {
         match v {
             // Arguments sent as their JSON text (an executor forwarding an
             // OpenAI `function.arguments` string) are read as that text is.
-            serde_json::Value::String(raw) if looks_like_json(raw) => ToolArgs::from_raw(raw),
+            // Free text may begin with a quotation mark and is then no JSON.
+            serde_json::Value::String(raw)
+                if looks_like_json(raw) && (!raw.trim_start().starts_with('"') || is_json(raw)) =>
+            {
+                ToolArgs::from_raw(raw)
+            }
             _ => ToolArgs::Parsed(v.clone()),
         }
     }
 }
 
-/// Whether a string is JSON text of an object or an array.
+/// Whether a string is JSON text of an object, an array or one more string.
 fn looks_like_json(s: &str) -> bool {
-    matches!(s.trim_start().as_bytes().first(), Some(b'{') | Some(b'['))
+    matches!(s.trim_start().as_bytes().first(), Some(b'{' | b'[' | b'"'))
+}
+
+/// Whether a string is one whole document of JSON, however deep it is.
+fn is_json(s: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
 }
 
 /// Arguments encoded twice (a JSON string holding JSON text) are read as the
 /// object they hold, up to `depth` times, so the URL caps see the URL rather
-/// than one string that does not start with `http`. Text that does not parse
-/// stays the string it was, which is still scanned.
-fn unwrap_encoded(v: serde_json::Value, depth: u8) -> serde_json::Value {
+/// than one string that does not start with `http`. Text that is no JSON stays
+/// the string it was, which is still scanned. `None` for JSON that this gateway
+/// cannot read, or can read in two ways: an executor may read it.
+fn unwrap_encoded(v: serde_json::Value, depth: u8) -> Option<serde_json::Value> {
     match v {
         serde_json::Value::String(ref s) if depth > 0 && looks_like_json(s) => {
-            match serde_json::from_str(s) {
+            match crate::onereading::parse(s.as_bytes()) {
                 Ok(inner) => unwrap_encoded(inner, depth - 1),
-                Err(_) => v,
+                Err(_) if is_json(s) => None,
+                Err(_) => Some(v),
             }
         }
-        other => other,
+        other => Some(other),
     }
 }
 
@@ -675,17 +689,6 @@ pub fn fits_the_cap(v: &serde_json::Value) -> bool {
 pub struct ToolCall {
     pub name: String,
     pub args: ToolArgs,
-}
-
-/// The text of every number in a JSON document, at any depth. A card written as a
-/// number is a card (invariant 194).
-fn numbers_in(v: &serde_json::Value, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::Number(n) => out.push(n.to_string()),
-        serde_json::Value::Array(items) => items.iter().for_each(|i| numbers_in(i, out)),
-        serde_json::Value::Object(map) => map.values().for_each(|i| numbers_in(i, out)),
-        _ => {}
-    }
 }
 
 /// Every string value in a JSON document, at any depth. Object keys are not
@@ -751,27 +754,18 @@ fn has_encoded_run(text: &str) -> bool {
     false
 }
 
-/// What a read's arguments carry, by name: a secret kind from `dlp` (every
-/// string, at any depth), a PII kind when `pii_blocks` says PII is refused, or
-/// one of `url_too_long`, `encoded_run` and `too_many_params`. Empty when the
-/// arguments carry nothing. The names, never the text.
+/// What a read's arguments carry, by name: a secret kind from `dlp`, a PII kind
+/// when `pii_blocks` says PII is refused, or one of `url_too_long`, `encoded_run` and
+/// `too_many_params`. Empty when the arguments carry nothing. The names, never the text.
+///
+/// The arguments are one document, read as the scanner of a prompt reads one
+/// (`dlp::scan_json`): member names, numbers and JSON inside a string included. The
+/// caps on a text's shape hold for each of those readings (`dlp::each_reading`), and
+/// for every string value as it stands. Arguments the scanner cannot read to their
+/// end are [`ARGUMENTS_UNREADABLE`], never clean.
 pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<String> {
-    let mut texts = Vec::new();
-    strings_in(args, &mut texts);
     let mut found = BTreeSet::new();
-    for text in &texts {
-        found.extend(
-            crate::dlp::scan(text)
-                .into_iter()
-                .map(|f| f.kind.to_string()),
-        );
-        if pii_blocks {
-            found.extend(
-                crate::dlp::scan_pii(text)
-                    .into_iter()
-                    .map(|f| f.kind.to_string()),
-            );
-        }
+    let mut shape = |text: &str| {
         if let Some(pq) = path_and_query(text) {
             if pq.len() > READ_URL_CAP_BYTES {
                 found.insert("url_too_long".to_string());
@@ -783,13 +777,20 @@ pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<Stri
         if has_encoded_run(text) {
             found.insert("encoded_run".to_string());
         }
-    }
-    if pii_blocks {
-        let mut numbers = Vec::new();
-        numbers_in(args, &mut numbers);
-        for number in &numbers {
-            let people = crate::dlp::scan_pii(number);
-            found.extend(people.into_iter().map(|f| f.kind.to_string()));
+    };
+    let mut whole = Vec::new();
+    strings_in(args, &mut whole);
+    whole.iter().for_each(|text| shape(text));
+    let document = args.to_string();
+    let read = crate::dlp::each_reading(&document, &mut shape)
+        .and_then(|()| crate::dlp::scan_json(&document, true, pii_blocks));
+    match read {
+        Ok(carried) => {
+            let carried = carried.secrets.into_iter().chain(carried.pii);
+            found.extend(carried.map(|f| f.kind.to_string()));
+        }
+        Err(_) => {
+            found.insert(ARGUMENTS_UNREADABLE.to_string());
         }
     }
     found.into_iter().collect()
@@ -1682,6 +1683,144 @@ mod tests {
         let args = json!({ "to": [{ "card": 4_111_111_111_111_111_u64 }], "amount": 1200 });
         assert_eq!(argument_findings(&args, true), ["pii_card"]);
         assert!(argument_findings(&args, false).is_empty());
+    }
+
+    /// The example key of AWS's own documentation.
+    const KEY: &str = "AKIAIOSFODNN7EXAMPLE";
+
+    /// 72 letters of the base64 alphabet, in three parts of 24.
+    const PARTS: [&str; 3] = [
+        "QUJDREVGR0hJSktMTU5PUFFS",
+        "U1RVVldYWVphYmNkZWZnaGlq",
+        "a2xtbm9wcXJzdHV2d3h5ejAx",
+    ];
+
+    #[test]
+    fn arguments_are_read_as_the_scanner_reads_them() {
+        let escaped = format!(r"\u0041{}", &KEY[1..]);
+        for (what, args) in [
+            ("a member name", json!({ "filter": { KEY: 1 } })),
+            (
+                "JSON in a string",
+                json!({ "q": format!(r#"{{"k":"{escaped}"}}"#) }),
+            ),
+            (
+                "JSON in the middle of a text",
+                json!({ "q": format!(r#"look for {{"k":"{escaped}"}} there"#) }),
+            ),
+        ] {
+            assert_eq!(
+                argument_findings(&args, false),
+                ["aws_access_key"],
+                "{what}"
+            );
+        }
+        let card = json!({ "q": r#"{"n":[4111111111111111]}"#, "name": "x" });
+        assert_eq!(argument_findings(&card, true), ["pii_card"]);
+        assert!(argument_findings(&card, false).is_empty());
+    }
+
+    #[test]
+    fn the_shape_caps_see_every_reading() {
+        let run = PARTS.concat();
+        let slashed = PARTS.join(r"\/");
+        let path = "a-b/".repeat(150);
+        let query = "k=v&".repeat(9);
+        for (what, args, found) in [
+            ("a member name", json!({ run: 1 }), "encoded_run"),
+            (
+                "a value with its slashes escaped",
+                json!({ "q": format!(r#"{{"d":"{slashed}"}}"#) }),
+                "encoded_run",
+            ),
+            (
+                "an address in JSON in a string",
+                json!({ "q": format!(r#"{{"url":"https://a.example/{path}"}}"#) }),
+                "url_too_long",
+            ),
+            (
+                "a query in JSON in a string",
+                json!({ "q": format!(r#"{{"url":"https://a.example/?{query}"}}"#) }),
+                "too_many_params",
+            ),
+        ] {
+            assert_eq!(argument_findings(&args, false), [found], "{what}");
+        }
+    }
+
+    /// The input of a tool that takes free text, such as a search for an exact phrase.
+    #[test]
+    fn free_text_that_begins_with_a_quotation_mark_is_a_text() {
+        for text in ["\"exact phrase\" site:a.example", "\"", "\"a\" \"b\""] {
+            let sent = serde_json::json!(text);
+            assert_eq!(ToolArgs::from_value(&sent), ToolArgs::Parsed(sent.clone()));
+        }
+        let sent = serde_json::json!("\"mine\" AKIAIOSFODNN7EXAMPLE");
+        let found = call_argument_findings(&ToolArgs::from_value(&sent), false);
+        assert!(!found.is_empty(), "it is scanned as the text it is");
+        // A whole document of JSON is read as one.
+        let twice = serde_json::json!("{\"a\":1,\"a\":2}").to_string();
+        let read = ToolArgs::from_value(&serde_json::json!(twice));
+        assert_eq!(read, ToolArgs::Unreadable(twice));
+    }
+
+    /// The text goes to an executor as the model wrote it, and one may take the first value.
+    #[test]
+    fn arguments_that_name_a_member_twice_are_unreadable() {
+        for raw in [
+            r#"{"url":"https://a.example","url":"b"}"#,
+            r#"{"a":[{"b":1,"\u0062":1}]}"#,
+        ] {
+            let unread = ToolArgs::Unreadable(raw.to_string());
+            assert_eq!(ToolArgs::from_raw(raw), unread);
+            assert_eq!(ToolArgs::from_value(&serde_json::json!(raw)), unread);
+        }
+        // So is a document inside the text, however many times it is encoded.
+        let inner = r#"{"url":"https://a.example","url":"b"}"#;
+        let once = serde_json::json!(inner).to_string();
+        let twice = serde_json::json!(once).to_string();
+        for raw in [once, twice] {
+            assert_eq!(ToolArgs::from_raw(&raw), ToolArgs::Unreadable(raw.clone()));
+        }
+        // Text that only begins as JSON does is a text.
+        let raw = serde_json::json!("{not json, a, a}").to_string();
+        let read = serde_json::json!("{not json, a, a}");
+        assert_eq!(ToolArgs::from_raw(&raw), ToolArgs::Parsed(read));
+        // The same name in two objects, or in another case, is two names.
+        let raw = r#"{"a":{"url":1},"b":{"url":2},"Url":3}"#;
+        let read = serde_json::from_str(raw).unwrap();
+        assert_eq!(ToolArgs::from_raw(raw), ToolArgs::Parsed(read));
+    }
+
+    #[test]
+    fn arguments_nobody_can_read_are_a_finding() {
+        let deep = |times| {
+            (0..times).fold(
+                json!({ "a": 1 }),
+                |inner, _| json!({ "in": inner.to_string() }),
+            )
+        };
+        assert!(argument_findings(&deep(8), true).is_empty());
+        for pii in [false, true] {
+            assert_eq!(argument_findings(&deep(9), pii), [ARGUMENTS_UNREADABLE]);
+        }
+    }
+
+    /// What a read sends every day is no finding, however often it is read.
+    #[test]
+    fn plain_arguments_carry_nothing() {
+        for args in [
+            json!({ "url": "https://docs.example/page?lang=en&v=2", "timeout": 30 }),
+            json!({ "path": r"C:\new\table\reports", "at": "2026-12-30T10:15:00Z" }),
+            json!({ "query": "why does a \"quoted\" word\nneed an escape", "limit": 10 }),
+            json!({ "filter": r#"{"status":["open","held"],"since":1735560000}"# }),
+            json!({ "prose": "a page of ordinary words. ".repeat(200) }),
+            json!({ "price": 12.5, "on": true, "none": null }),
+            json!(null),
+        ] {
+            let found = argument_findings(&args, true);
+            assert!(found.is_empty(), "{args}: {found:?}");
+        }
     }
 
     #[test]

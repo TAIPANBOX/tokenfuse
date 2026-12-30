@@ -78,6 +78,24 @@ pub fn scan_json(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, C
     Ok(find(text, secrets, pii, Work::on(text, MOST_WORK))?.found)
 }
 
+/// [`scan_json`] for a text of any kind: a document of JSON is read as one, and anything
+/// else as one string is, as it stands and with its escapes decoded. For what is scanned
+/// and not masked.
+pub fn scan_text(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, CannotMask> {
+    if is_json(text) {
+        return scan_json(text, secrets, pii);
+    }
+    let mut work = Work::on(text, MOST_WORK);
+    let mut found = JsonFindings::default();
+    if secrets {
+        (found.secrets, _) = secrets_in(text, 0, &mut work)?;
+    }
+    if pii {
+        found.pii = personal_data(text, 0, &mut work)?;
+    }
+    Ok(found)
+}
+
 /// Replace what [`scan_json`] finds with `[REDACTED:kind]`.
 pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotMask> {
     let Finder {
@@ -117,6 +135,41 @@ pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotM
     }
     out.push_str(&text[done..]);
     Ok(out)
+}
+
+/// Hand `each` every string and member name of a document in every way [`scan_json`]
+/// reads it: decoded, those of JSON inside a string on their own, and each once more
+/// with its escapes decoded where it has any. For a judge of a text's shape, who has
+/// to see what the scanner sees.
+pub fn each_reading(text: &str, each: impl FnMut(&str)) -> Result<(), CannotMask> {
+    if !is_json(text) {
+        return Err(CannotMask::NotJson);
+    }
+    let mut work = Work::on(text, MOST_WORK);
+    document(text, None, 0, &mut work, &mut Readings(each))
+}
+
+struct Readings<F>(F);
+
+impl<F: FnMut(&str)> Readings<F> {
+    fn read(&mut self, text: &str, depth: usize, work: &mut Work) -> Result<(), CannotMask> {
+        (self.0)(text);
+        if let Some((inner, step)) = read_again(text, depth, work)? {
+            self.read(&inner, depth + 1, work)?;
+            work.release(step.lines_up.holds);
+        }
+        Ok(())
+    }
+}
+
+impl<F: FnMut(&str)> Visitor for Readings<F> {
+    fn wants(&self, slot: Slot, _: usize) -> bool {
+        slot != Slot::Number
+    }
+
+    fn leaf(&mut self, leaf: &Leaf, work: &mut Work) -> Result<(), CannotMask> {
+        self.read(leaf.text, 0, work)
+    }
 }
 
 /// `masked` is every key a mask changes: its object, and how it will read.
@@ -456,7 +509,10 @@ fn string_end(bytes: &[u8], mut i: usize) -> usize {
 /// The content of a string with its escapes read, and how the two line up.
 fn decode<'a>(content: &'a str, work: &mut Work) -> Result<(Cow<'a, str>, LinesUp), CannotMask> {
     let mut lines_up = LinesUp::default();
-    if !content.contains('\\') {
+    // A text that is no JSON may have backslashes that are no escapes, and then what is
+    // read is what stands there: it takes no room.
+    let mut backslashes = content.match_indices('\\');
+    if !backslashes.any(|(i, _)| escape(&content.as_bytes()[i..]).is_some()) {
         return Ok((Cow::Borrowed(content), lines_up));
     }
     if u32::try_from(content.len()).is_err() {
@@ -594,9 +650,17 @@ impl Visitor for Finder {
 
     fn leaf(&mut self, leaf: &Leaf, work: &mut Work) -> Result<(), CannotMask> {
         if leaf.slot == Slot::Number {
-            if let Some(f) = scan_pii_up_to(leaf.text, 1).first() {
+            let written = scan_pii_up_to(leaf.text, 1).into_iter().next();
+            let by_value = || {
+                super::is_card_by_value(leaf.text).then_some(Finding {
+                    kind: "pii_card",
+                    start: 0,
+                    end: leaf.text.len(),
+                })
+            };
+            if let Some(f) = written.or_else(by_value) {
                 work.spend(FINDING)?;
-                let f = leaf.in_source(f);
+                let f = leaf.in_source(&f);
                 self.numbers.push((f.start, leaf.depth));
                 self.found.pii.push(f);
             }
@@ -745,7 +809,6 @@ fn read_again<'a>(
 ) -> Result<Option<(Cow<'a, str>, Step<'a>)>, CannotMask> {
     let (inner, lines_up) = decode(text, work)?;
     if !lines_up.escapes {
-        work.release(lines_up.holds);
         return Ok(None);
     }
     if depth == MAX_NESTING {
@@ -927,6 +990,22 @@ mod tests {
     }
 
     #[test]
+    fn each_reading_is_every_text_the_scanner_reads() {
+        let nested = json(json(serde_json::json!({ "in": "deep" })));
+        let text =
+            format!(r#"{{"name":["one","t\tw",12345678901234],"j":{nested},"q":"a \\n b"}}"#);
+        let mut seen = Vec::new();
+        each_reading(&text, |t| seen.push(t.to_string())).unwrap();
+        assert_eq!(
+            seen,
+            ["name", "one", "t\tw", "j", "in", "deep", "q", "a \\n b", "a \n b"]
+        );
+        assert_eq!(each_reading("{", |_| ()), Err(CannotMask::NotJson));
+        let deep = (0..9).fold(json("x"), |inner, _| json(inner));
+        assert_eq!(each_reading(&deep, |_| ()), Err(CannotMask::TooDeep));
+    }
+
+    #[test]
     fn a_masked_number_becomes_a_string() {
         assert_eq!(
             pii(&format!(r#"{{"card":{CARD},"n":[1, {CARD} ]}}"#)),
@@ -937,6 +1016,89 @@ mod tests {
         // A fraction is not a card (invariant 110).
         let fraction = r#"{"p":0.41935483870967744}"#;
         assert_eq!(pii(fraction), fraction);
+    }
+
+    /// A number is what it says, however it is written.
+    #[test]
+    fn a_card_is_a_card_however_the_number_is_written() {
+        for number in [
+            "4111111111111111",
+            "4111111111111111.0",
+            "4111111111111111.000",
+            "4.111111111111111e15",
+            "4.111111111111111E+15",
+            "4.111111111113e15",
+            "41111111111111110e-1",
+            "411111111111.1111e4",
+            "0.4111111111111111e16",
+            "-4111111111111111.0",
+            "4111111111111111e0",
+        ] {
+            let masked = pii(&format!(r#"{{"card":{number},"n":1}}"#));
+            assert_eq!(
+                masked, r#"{"card":"[REDACTED:pii_card]","n":1}"#,
+                "{number}"
+            );
+        }
+        assert_eq!(
+            super::super::scan_pii("card 4111111111111111.00 paid").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_amount_is_no_card() {
+        for number in [
+            // Fewer digits than a card has: a magnitude, whatever zeros it stands for.
+            "4.20000000e15",
+            "1.0000000000008e3",
+            // Its value is not whole, or is longer or shorter than a card.
+            "4111111111111111.5",
+            "4.111111111111111e14",
+            "4.111111111111111e25",
+            "4.111111111111111e99999999999999999999",
+            "4.111111111111111e-15",
+            "0.0000000000000000",
+            "4111111111111112.0",
+        ] {
+            let text = format!("[{number}]");
+            assert_eq!(pii(&text), text);
+        }
+        assert!(super::super::scan_pii("total 4111111111111111.05").is_empty());
+    }
+
+    /// A text that may be JSON is read as JSON, and any other in both of its readings.
+    #[test]
+    fn a_text_of_any_kind_is_read_as_a_value_is() {
+        for text in [
+            CARD.to_string(),
+            format!("card: {CARD}"),
+            r#"{"card":"\u0034111111111111111"}"#.to_string(),
+            "card: \"\\u0034111111111111111\"\nother: 1".to_string(),
+        ] {
+            let found = scan_text(&text, true, true).unwrap();
+            assert_eq!(found.pii.len(), 1, "{text}");
+            assert!(scan_text(&text, true, false).unwrap().pii.is_empty());
+        }
+        let read = scan_text("a: b\\c", true, true).unwrap();
+        assert_eq!(read, JsonFindings::default());
+        let deep = format!("a page of words {}", "\\".repeat(600));
+        assert_eq!(scan_text(&deep, true, true), Err(CannotMask::TooDeep));
+    }
+
+    /// A page about regular expressions, or a log with JSON escaped in JSON. Only what is
+    /// decoded once more takes room, and a backslash that is no escape is not.
+    #[test]
+    fn a_large_text_with_backslashes_in_it_is_read_to_its_end() {
+        let page = |more: &str| {
+            let words = "a line of plain words\n".repeat(5_000);
+            format!("{words}split(\"\\\\\\\\\") and \\d+ {more}\n")
+        };
+        assert!(page("").len() > 100_000);
+        let read = scan_text(&page(""), true, true);
+        assert_eq!(read, Ok(JsonFindings::default()));
+        let found = scan_text(&page(&format!("\\u0034{}", &CARD[1..])), true, true).unwrap();
+        assert_eq!(found.pii.len(), 1);
     }
 
     #[test]

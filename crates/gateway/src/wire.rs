@@ -204,10 +204,407 @@ pub(crate) fn concat_text_blocks(blocks: &[Value]) -> String {
     buf.trim().to_string()
 }
 
+/// Every member of a request, a message, a block and a tool that something here reads.
+const READ_MEMBERS: &[&str] = &[
+    "arguments",
+    "content",
+    "custom",
+    "data",
+    "file",
+    "file_data",
+    "function",
+    "function_call",
+    "functions",
+    "id",
+    "image_url",
+    "inference_geo",
+    "input",
+    "is_error",
+    "max_completion_tokens",
+    "max_tokens",
+    "media_type",
+    "messages",
+    "model",
+    "n",
+    "name",
+    "role",
+    "service_tier",
+    "source",
+    "speed",
+    "stream",
+    "stream_options",
+    "system",
+    "temperature",
+    "text",
+    "tool_call_id",
+    "tool_calls",
+    "tool_choice",
+    "tool_use_id",
+    "tools",
+    "top_p",
+    "type",
+    "url",
+];
+
+/// Those that hold more of the same. What a caller names itself is not among them: the
+/// arguments of a call, the schema of a tool and the metadata have any names they like.
+const HOLDERS: &[&str] = &[
+    "content",
+    "custom",
+    "file",
+    "function",
+    "function_call",
+    "functions",
+    "image_url",
+    "messages",
+    "source",
+    "system",
+    "tool_calls",
+    "tool_choice",
+    "tools",
+];
+
+/// The member that a request has in another letter case, where this gateway reads one. A
+/// provider that ignores case would read what was judged by nobody.
+pub(crate) fn other_spelling(of: &serde_json::Value) -> Option<&'static str> {
+    if let Some(items) = of.as_array() {
+        return items.iter().find_map(other_spelling);
+    }
+    tokenfuse_core::onereading::other_spelling(Some(of), READ_MEMBERS).or_else(|| {
+        HOLDERS
+            .iter()
+            .find_map(|name| other_spelling(of.get(name)?))
+    })
+}
+
+/// What a call carries beside the text of its body (invariant 200).
+#[derive(Debug, Default)]
+pub(crate) struct Beside {
+    /// The texts a scan of the body does not show: decoded documents and headers.
+    pub texts: Vec<String>,
+    /// Why one of them could not be read.
+    pub unread: Option<&'static str>,
+}
+
+const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
+
+/// The documents of a request that are written as data, as the texts they hold.
+///
+/// What its sender calls a text is always read. Anything else is told by its first bytes: a
+/// picture, a PDF, an archive and the like pass, unless they are a text for all that, and
+/// what is in them is not read. The rest is read in every encoding it may be in. Bytes that
+/// are a text in none of them, and letters that are no base64, can be read by nobody.
+pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
+    let mut out = Beside::default();
+    read_documents(request, &mut out);
+    out
+}
+
+/// The members in which a request, a message or a block holds a document. The arguments
+/// of a call are not among them: what looks like a document there is a value of a tool.
+const DOCUMENT_HOLDERS: &[&str] = &[
+    "content",
+    "file",
+    "image_url",
+    "messages",
+    "source",
+    "system",
+];
+
+/// The members that hold a document as an address, each read where it stands.
+const ADDRESSES: &[&str] = &["file_data", "url"];
+
+fn read_documents(of: &serde_json::Value, out: &mut Beside) {
+    if let Some(items) = of.as_array() {
+        items.iter().for_each(|item| read_documents(item, out));
+        return;
+    }
+    if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
+        if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
+            let kind = of.get("media_type").and_then(|v| v.as_str());
+            read_document(kind.unwrap_or_default(), data, out);
+        }
+    }
+    for name in ADDRESSES {
+        let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if let Some((kind, data)) = data_url(address) {
+            read_document(kind, data, out);
+        } else if *name == "file_data" {
+            // A file may be given as its base64 alone.
+            read_document("", address, out);
+        }
+    }
+    for name in DOCUMENT_HOLDERS {
+        if let Some(inner) = of.get(name) {
+            read_documents(inner, out);
+        }
+    }
+}
+
+/// What a `data:` address in base64 says that it holds, and its base64.
+fn data_url(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.trim_start().split_once(':')?;
+    let (says, data) = rest.split_once(',')?;
+    let (kind, how) = says.rsplit_once(';')?;
+    let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
+    is.then_some((kind, data))
+}
+
+/// Read a document written in base64, which its sender calls `kind`.
+fn read_document(kind: &str, data: &str, out: &mut Beside) {
+    // A large picture is told by its beginning, before the rest is decoded, and a large
+    // PDF by its first streams.
+    let begins = decoded(data, 24).unwrap_or_default();
+    let known = !is_declared_text(kind) && is_known_format(&begins);
+    if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
+        return;
+    }
+    let Some(bytes) = decoded(data, usize::MAX) else {
+        out.unread = Some(UNREAD_DOCUMENT);
+        return;
+    };
+    let utf8 = std::str::from_utf8(&bytes).is_ok();
+    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
+    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
+    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
+        // The first line of a PDF can be printed, and what follows it cannot.
+        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(&bytes)) {
+            return;
+        }
+        out.unread = Some(UNREAD_DOCUMENT);
+    }
+    // Bytes that are no UTF-8 may still have letters of it among them.
+    out.texts
+        .push(without_zeros(&String::from_utf8_lossy(&bytes)));
+    if utf8 && !bytes.contains(&0) {
+        return;
+    }
+    out.texts.extend([little, big]);
+    // Byte by byte, in the encodings that keep the letters of ASCII where they are. A
+    // higher byte is some letter of its own, which joins no number beside it.
+    let letters = bytes.iter().map(|b| match b {
+        0..=0x7f => char::from(*b),
+        _ => char::REPLACEMENT_CHARACTER,
+    });
+    out.texts.push(letters.filter(|c| *c != '\0').collect());
+}
+
+/// Whether the beginning of a document is one of a text in any encoding, as far as it goes.
+fn may_be_text(begins: &[u8]) -> bool {
+    (is_utf8_so_far(begins) && !begins.contains(&0))
+        || is_text_in_bytes(begins)
+        || utf16(begins, u16::from_le_bytes).1
+        || utf16(begins, u16::from_be_bytes).1
+}
+
+/// Whether bytes are UTF-8, but for a character that is cut at their end.
+fn is_utf8_so_far(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(why) => why.error_len().is_none(),
+    }
+}
+
+/// Whether a large document shows before its end that all of it is a text in no encoding.
+fn a_part_is_no_text(data: &str) -> bool {
+    std::iter::successors(Some(4096_usize), |most| most.checked_mul(4))
+        .take_while(|most| *most < data.len())
+        .filter_map(|most| decoded(data, most))
+        .any(|part| {
+            let control = |order: fn([u8; 2]) -> u16| {
+                let units = part.as_chunks::<2>().0.iter().map(|two| order(*two));
+                char::decode_utf16(units).flatten().any(is_control)
+            };
+            !is_utf8_so_far(&part)
+                && !is_text_in_bytes(&part)
+                && control(u16::from_le_bytes)
+                && control(u16::from_be_bytes)
+        })
+}
+
+/// A document from its mark on, where a few bytes stand before it: a byte order mark, white
+/// space, or before the mark of a PDF anything at all. Its readers pass over those.
+fn after_a_few_bytes(bytes: &[u8]) -> &[u8] {
+    const FEW: usize = 32;
+    let few = &bytes[..bytes.len().min(FEW)];
+    if let Some(at) = few.windows(5).position(|five| five == b"%PDF-") {
+        return &bytes[at..];
+    }
+    let rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let blank = rest
+        .iter()
+        .take(FEW)
+        .take_while(|b| b.is_ascii_whitespace());
+    &rest[blank.count()..]
+}
+
+fn without_zeros(text: &str) -> String {
+    text.replace('\0', "")
+}
+
+/// Whether its sender calls a document a text. Such a document is always read as one.
+fn is_declared_text(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or_default();
+    let kind = kind.trim().to_ascii_lowercase();
+    let ends = ["json", "xml", "yaml", "svg"];
+    kind.starts_with("text/") || ends.iter().any(|end| kind.ends_with(end))
+}
+
+/// Whether a document is of a known format that is no text, by its first bytes: a
+/// picture, a PDF, a sound, a film, an archive, or an office document in either form.
+fn is_known_format(bytes: &[u8]) -> bool {
+    let at = |from: usize, mark: &[u8]| {
+        let rest = bytes.get(from..);
+        rest.is_some_and(|rest| rest.starts_with(mark))
+    };
+    let first: [&[u8]; 29] = [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff",
+        b"GIF87a",
+        b"GIF89a",
+        b"%PDF-",
+        b"PK\x03\x04",
+        b"PK\x05\x06",
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        b"II*\0",
+        b"MM\0*",
+        b"\0\0\x01\0",
+        b"\x1a\x45\xdf\xa3",
+        b"OggS",
+        b"fLaC",
+        b"ID3\x02",
+        b"ID3\x03",
+        b"ID3\x04",
+        b"\xff\xfb",
+        b"\xff\xfa",
+        b"\xff\xf3",
+        b"\xff\xf2",
+        b"\xff\xf1",
+        b"\xff\xf9",
+        b"\x1f\x8b",
+        b"7z\xbc\xaf\x27\x1c",
+        b"\xfd7zXZ\0",
+        b"\x28\xb5\x2f\xfd",
+        b"Rar!\x1a\x07",
+        b"BZh91AY&SY",
+    ];
+    let riff = [&b"WEBP"[..], b"WAVE", b"AVI "]
+        .iter()
+        .any(|kind| at(8, kind));
+    first.iter().any(|mark| at(0, mark))
+        || (at(0, b"RIFF") && riff)
+        || (at(0, b"BM") && at(6, &[0; 4]))
+        || (at(0, b"\0") && at(4, b"ftyp"))
+}
+
+/// Whether every byte is one of a text: printable, a tab, the end of a line, or a letter
+/// of some encoding above ASCII.
+fn is_text_in_bytes(bytes: &[u8]) -> bool {
+    let of_a_text = |b: &u8| matches!(b, b'\t' | b'\n' | b'\r' | b' '..=b'~' | 0x80..);
+    bytes.iter().all(of_a_text)
+}
+
+/// Whether a character is a control that no text has.
+fn is_control(c: char) -> bool {
+    c.is_control() && !matches!(c, '\t' | '\n' | '\r')
+}
+
+/// The text that `bytes` are in UTF-16 of one order, a unit that is none being U+FFFD, and
+/// whether they look like one: they begin with the mark of that order or one unit in
+/// sixteen is of ASCII or Latin-1, none is a control, and hardly one is no letter at all.
+fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
+    let units = || bytes.as_chunks::<2>().0.iter().map(|two| order(*two));
+    let text: String = char::decode_utf16(units())
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    let no_letter = |c: &char| matches!(*c, '\u{e000}'..='\u{f8ff}' | char::REPLACEMENT_CHARACTER);
+    let all = bytes.len() / 2;
+    let narrow = units().filter(|unit| *unit < 0x100).count();
+    let marked = units().next() == Some(0xfeff);
+    let bad = text.chars().filter(no_letter).count();
+    let reads = (marked || narrow * 16 >= all) && !text.contains(is_control) && bad <= 1 + all / 32;
+    (without_zeros(&text), reads)
+}
+
+/// Base64 as the tolerant readers of it take it: of either alphabet, over several lines,
+/// with its padding or without. At most the first `most` letters, a multiple of four.
+fn decoded(data: &str, most: usize) -> Option<Vec<u8>> {
+    use base64::engine::{general_purpose, DecodePaddingMode, GeneralPurpose};
+    use base64::Engine as _;
+    let config = general_purpose::NO_PAD
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true);
+    let plain: Vec<u8> = data
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .take(most)
+        .map(|b| match b {
+            b'-' => b'+',
+            b'_' => b'/',
+            b => b,
+        })
+        .collect();
+    let engine = GeneralPurpose::new(&base64::alphabet::STANDARD, config);
+    engine.decode(plain).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A large PDF is told by its first streams. What is after them is not decoded, which
+    /// shows here because it cannot be.
+    #[test]
+    fn a_large_known_document_is_not_decoded_to_its_end() {
+        use base64::Engine as _;
+        let read = |bytes: &[u8]| {
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let data = format!("{data}{}", "!".repeat(40_000));
+            let source = json!({ "type": "base64", "media_type": "application/pdf", "data": data });
+            documents_of(&json!({ "content": [{ "type": "document", "source": source }] }))
+        };
+        let head = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\nstream\n";
+        let stream = [0x9c, 0, 1, 0xff, 0, 0x03].repeat(2_000);
+        let told = read(&[&head[..], &stream].concat());
+        assert_eq!((told.texts.len(), told.unread), (0, None));
+        // As far as it goes this one is a text, so all of it is looked at.
+        let words = b"BT (a note) Tj ET\n".repeat(700);
+        let told = read(&[&head[..], &words].concat());
+        assert_eq!(told.unread, Some(UNREAD_DOCUMENT));
+    }
+
+    /// Whatever a judge reads of a request by name has one spelling (invariant 198). The
+    /// names are taken from the sources, so a new one cannot be forgotten.
+    #[test]
+    fn every_name_that_is_read_has_one_spelling() {
+        let sources = [
+            include_str!("wire.rs"),
+            include_str!("pricemode.rs"),
+            include_str!("declaredscan.rs"),
+            include_str!("../../core/src/injection.rs"),
+            include_str!("../../core/src/loops.rs"),
+            include_str!("../../core/src/taint.rs"),
+        ];
+        // Members of an answer, which are the provider's.
+        let of_an_answer = ["annotations", "choices", "message", "usage"];
+        let mut names = std::collections::BTreeSet::new();
+        for source in sources {
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            for asks in ["get(\"", "text(\"", "pointer(\"/"] {
+                let asked = code.split(asks).skip(1);
+                let asked = asked.filter_map(|rest| rest.split('"').next());
+                names.extend(asked.flat_map(|name| name.split('/')));
+            }
+        }
+        assert!(names.contains("messages") && names.contains("data"));
+        names.retain(|name| !of_an_answer.contains(name));
+        for name in names.iter().chain(HOLDERS).chain(ADDRESSES) {
+            assert!(READ_MEMBERS.contains(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_anthropic_door_reads_max_tokens_and_never_asks_for_more_than_one_completion() {

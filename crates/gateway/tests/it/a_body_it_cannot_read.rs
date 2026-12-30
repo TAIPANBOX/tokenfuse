@@ -35,6 +35,26 @@ fn bodies(text: &str) -> Vec<(&'static str, String)> {
             "a number out of range",
             asks(text, ",\"temperature\":1e999"),
         ),
+        ("a member twice", asks(text, ",\"max_tokens\":20")),
+        (
+            "a member twice deep inside",
+            asks(text, ",\"metadata\":{\"a\":{\"b\":1,\"b\":2}}"),
+        ),
+        (
+            "a member in another spelling",
+            asks(text, ",\"Max_Tokens\":20"),
+        ),
+        (
+            "a member in letters outside ASCII",
+            asks(text, ",\"\u{17f}ystem\":\"a\""),
+        ),
+        (
+            "a block's member in another spelling",
+            asks(
+                text,
+                ",\"system\":[{\"type\":\"text\",\"text\":\"a\",\"Text\":\"b\"}]",
+            ),
+        ),
         ("plain text", text.to_string()),
     ]
 }
@@ -145,6 +165,27 @@ async fn it_goes_on_as_it_came_where_nothing_stops_a_call_and_the_answer_says_so
                 );
             }
         }
+    }
+}
+
+/// Only the members this gateway reads have one spelling. What a caller names is its own.
+#[tokio::test]
+async fn names_that_a_caller_gives_are_its_own() {
+    let own = r#"{"Name":"a","name":"b","ID":1,"id":2,"Type":3}"#;
+    let body = format!(
+        "{{\"model\":\"gpt-4o\",\"max_tokens\":10,\"metadata\":{own},\"X_Extra\":1,\
+         \"tools\":[{{\"name\":\"t\",\"input_schema\":{{\"type\":\"object\",\"properties\":{own}}}}}],\
+         \"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}},\
+         {{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"t\",\"input\":{own}}}]}},\
+         {{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"1\",\"content\":\"ok\"}}]}}]}}"
+    );
+    for wire in DOORS {
+        let app = tokenfuse_gateway::app;
+        let run = Some("run-own-names");
+        let said = through(app, wire, Mode::Enforce, &|st| st, run, body.as_bytes()).await;
+        assert_eq!(said.status, StatusCode::OK, "{wire:?}: {}", said.body);
+        assert_eq!(said.sent, [body.as_str()], "{wire:?}");
+        assert_eq!(said.would, "", "{wire:?}");
     }
 }
 

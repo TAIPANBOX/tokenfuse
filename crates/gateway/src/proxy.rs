@@ -1721,17 +1721,26 @@ async fn handle_call(
     // other scanner then refused is never reported as let through.
     let mut dlp_shadow: Vec<serde_json::Value> = Vec::new();
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        // Text the canonical body does not show a scanner (the decoded bytes of a
-        // text document on the Converse door) is scanned beside it. What is found
-        // there is never masked: there is nowhere in the body to mask it.
-        let beside: &[String] = conv.as_ref().map_or(&[], |c| &c.extra_scan_text[..]);
+        // Text the body does not show a scanner, the decoded bytes of a text document
+        // and the headers that go on with it, is scanned beside it (invariant 200).
+        // What is found there is never masked: there is nowhere in the body to mask it.
+        let mut beside = match conv.as_mut() {
+            Some(call) => crate::wire::Beside {
+                texts: std::mem::take(&mut call.extra_scan_text),
+                unread: None,
+            },
+            None => crate::wire::documents_of(&request),
+        };
+        beside
+            .texts
+            .extend(crate::provider::forwarded_texts(&headers));
         // Why the prompt goes no further, when a scanner refuses it.
         let mut refused: Option<String> = None;
 
         let secrets = if st.dlp == DlpMode::Off {
             Scanned::default()
         } else {
-            Scanned::secrets(&body, unread.is_none(), beside)
+            Scanned::secrets(&body, unread.is_none(), &beside)
         };
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
@@ -1769,13 +1778,13 @@ async fn handle_call(
         {
             Scanned::default()
         } else {
-            Scanned::pii(&body, unread.is_none(), beside)
+            Scanned::pii(&body, unread.is_none(), &beside)
         };
         let stopped = secrets
             .stops_unread(st.dlp)
             .or(pii.stops_unread(st.dlp_pii));
         if let Some(why) = stopped {
-            refused.get_or_insert_with(|| why_unread(why).to_string());
+            refused.get_or_insert_with(|| why.to_string());
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
@@ -1801,7 +1810,7 @@ async fn handle_call(
         // Only a shadow scanner is still here with a body it could not read, and it
         // says so: silence would read as nothing found (invariant 194).
         let unscanned = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
-        if let Some(why) = unscanned.map(why_unread) {
+        if let Some(why) = unscanned {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
             dlp_note = Some(match dlp_note.take() {
@@ -3301,6 +3310,15 @@ fn record_provider_tools(
     delta.carrying
 }
 
+/// Said once for an answer that is judged as a call nobody named, without its text.
+fn warn_unread(run_id: &str) {
+    tracing::warn!(
+        run_id = %crate::wardryx::quoted(run_id),
+        "the provider's answer holds something this gateway cannot read, so it is judged as a \
+         tool call nobody named"
+    );
+}
+
 /// Judge the tool calls a model's answer asks for against the run's taint,
 /// and record what was decided: one function for the buffered answer and the
 /// streamed one (invariant 104), so the two paths cannot drift apart.
@@ -3591,6 +3609,9 @@ fn stream_managed(
         drop(guard);
         if let Some(h) = hold {
             let held = h.finish();
+            if held.unread {
+                warn_unread(&ev_run_id);
+            }
             let chain = (!ev_chain.is_empty()).then(|| match ev_proof.as_ref() {
                 Some(p) => tokenfuse_core::agent_event::ChainOnRecord::proven(&ev_chain, p),
                 None => tokenfuse_core::agent_event::ChainOnRecord::claimed(&ev_chain),
@@ -3826,9 +3847,12 @@ async fn buffered_managed(
     // (`judge_model_tool_calls`, invariant 104).
     let mut firewall_note: Option<String> = None;
     if st.firewall.mode != FirewallMode::Off {
-        let parsed_json = serde_json::from_slice::<serde_json::Value>(&bytes);
-        let unreadable_answer = status.is_success() && !bytes.is_empty() && parsed_json.is_err();
-        let resp_json = parsed_json.unwrap_or(serde_json::Value::Null);
+        let answer = crate::streamgate::read_answer(&bytes);
+        let unreadable_answer = status.is_success() && !bytes.is_empty() && answer.is_none();
+        if unreadable_answer {
+            warn_unread(guard.run_id());
+        }
+        let resp_json = answer.unwrap_or(serde_json::Value::Null);
         // A Converse answer is read through its Anthropic-shaped view.
         let resp_json = if st.wire == Wire::Converse {
             crate::converse::answer_view(&resp_json)
@@ -3836,24 +3860,8 @@ async fn buffered_managed(
             resp_json
         };
         let provider_tools = taint::provider_tools_in(&resp_json);
-        let (resp_tools, resp_calls) = if unreadable_answer {
-            // A 2xx this gateway cannot parse (a tool input nested past the
-            // parser's depth, say) may still be a tool call a client reads and
-            // runs, so it is judged as a call nobody named carrying text nobody
-            // read: refused after untrusted input, never read as "no calls".
-            (
-                vec![String::new()],
-                vec![taint::ToolCall {
-                    name: String::new(),
-                    args: taint::ToolArgs::OverCap,
-                }],
-            )
-        } else {
-            (
-                taint::tool_names_in(&resp_json),
-                taint::tool_calls_in(&resp_json),
-            )
-        };
+        let (resp_tools, resp_calls) =
+            crate::streamgate::asked_by((!unreadable_answer).then_some(&resp_json));
         let verdict = judge_model_tool_calls(
             st,
             &firewall_labels,
@@ -4757,8 +4765,8 @@ struct Scanned {
     found: Vec<dlp::Finding>,
     /// Some of it stands where nothing can mask it.
     beside: bool,
-    /// Why the body could not be read to its end, when it could not.
-    unread: Option<dlp::CannotMask>,
+    /// Why the call could not be read to its end, when it could not.
+    unread: Option<&'static str>,
 }
 
 /// Why a scanner could not read a text to its end, in the words of a refusal and of
@@ -4775,9 +4783,16 @@ pub(crate) fn why_unread(why: dlp::CannotMask) -> &'static str {
 /// The body of a call at a JSON door, read for everything that judges it. This is the
 /// one place that says whether a body can be read (invariant 198): a scanner of its text
 /// takes more than this parser does, half of a surrogate pair for one, and what only the
-/// scanner reads would pass everybody else as an empty call.
+/// scanner reads would pass everybody else as an empty call. The provider gets the bytes
+/// and not this reading of them, so a body that has two readings has none.
 fn read_body(body: &[u8]) -> serde_json::Result<serde_json::Value> {
-    serde_json::from_slice(body)
+    let read = tokenfuse_core::onereading::parse(body)?;
+    match crate::wire::other_spelling(&read) {
+        None => Ok(read),
+        Some(name) => Err(serde::de::Error::custom(format!(
+            "a member is named as `{name}` in another letter case"
+        ))),
+    }
 }
 
 /// Whether something that judges what a call says can stop it (invariant 198). In its
@@ -4802,30 +4817,42 @@ fn json_text(body: &[u8], read: bool) -> Result<&str, dlp::CannotMask> {
 }
 
 impl Scanned {
-    fn secrets(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+    fn secrets(body: &[u8], read: bool, beside: &crate::wire::Beside) -> Scanned {
         let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, true, false));
         let in_body = in_body.map(|f| f.secrets);
-        Scanned::of(body, in_body, beside, dlp::scan)
+        let read = |text: &str| dlp::scan_text(text, true, false).map(|f| f.secrets);
+        Scanned::of(body, in_body, beside, read, dlp::scan)
     }
 
-    fn pii(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+    fn pii(body: &[u8], read: bool, beside: &crate::wire::Beside) -> Scanned {
         let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, false, true));
         let in_body = in_body.map(|f| f.pii);
-        Scanned::of(body, in_body, beside, dlp::scan_pii)
+        let read = |text: &str| dlp::scan_text(text, false, true).map(|f| f.pii);
+        Scanned::of(body, in_body, beside, read, dlp::scan_pii)
     }
 
-    /// `in_body`, or what `scan` finds in the text of a body whose values cannot be
-    /// read, and what it finds in the texts beside it.
+    /// `in_body`, and what `read` finds in the texts beside it. Of a text that cannot be
+    /// read to its end, what `scan` finds in it as it stands.
     fn of(
         body: &[u8],
         in_body: Result<Vec<dlp::Finding>, dlp::CannotMask>,
-        beside: &[String],
+        beside: &crate::wire::Beside,
+        read: impl Fn(&str) -> Result<Vec<dlp::Finding>, dlp::CannotMask>,
         scan: fn(&str) -> Vec<dlp::Finding>,
     ) -> Scanned {
-        let unread = in_body.as_ref().err().copied();
+        let mut unread = in_body.as_ref().err().copied().map(why_unread);
         let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
         let in_body = found.len();
-        found.extend(beside.iter().flat_map(|text| scan(text)));
+        for text in &beside.texts {
+            match read(text) {
+                Ok(there) => found.extend(there),
+                Err(why) => {
+                    unread = unread.or(Some(why_unread(why)));
+                    found.extend(scan(text));
+                }
+            }
+        }
+        unread = unread.or(beside.unread);
         Scanned {
             beside: found.len() > in_body,
             found,
@@ -4833,9 +4860,9 @@ impl Scanned {
         }
     }
 
-    /// Why a scanner in this `mode` stops the body unread: one that stops or masks
+    /// Why a scanner in this `mode` stops the call unread: one that stops or masks
     /// does not let through what it could not read.
-    fn stops_unread(&self, mode: DlpMode) -> Option<dlp::CannotMask> {
+    fn stops_unread(&self, mode: DlpMode) -> Option<&'static str> {
         self.unread
             .filter(|_| matches!(mode, DlpMode::Block | DlpMode::Mask))
     }

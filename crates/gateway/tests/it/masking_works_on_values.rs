@@ -111,7 +111,7 @@ impl EventSink for Rows {
 
 pub struct Said {
     pub status: StatusCode,
-    note: String,
+    pub note: String,
     /// What a mode that lets every call through says it would have stopped.
     pub would: String,
     pub body: Value,
@@ -135,7 +135,7 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
 }
 
 /// `body` at the door of `wire`, whose scanners are set to `dlp` and `pii`.
-async fn at_a_door(wire: Wire, dlp: DlpMode, pii: DlpMode, body: &[u8]) -> Said {
+pub async fn at_a_door(wire: Wire, dlp: DlpMode, pii: DlpMode, body: &[u8]) -> Said {
     at(tokenfuse_gateway::app, wire, dlp, pii, body).await
 }
 
@@ -393,7 +393,7 @@ pub fn assert_malformed(what: &str, wire: Wire, said: &Said) {
 
 /// Refused with nothing sent, one row in the trace and one event on the bus, and none of
 /// them shows what was found.
-fn assert_refused(what: &str, said: &Said) {
+pub fn assert_refused(what: &str, said: &Said) {
     assert_eq!(said.status, StatusCode::FORBIDDEN, "{what}: {}", said.body);
     assert!(said.sent.is_empty(), "{what}: {:?}", said.sent);
     let decisions: Vec<_> = said.rows.iter().map(|r| r["decision"].clone()).collect();
@@ -596,6 +596,33 @@ fn assert_told(what: &str, mode: DlpMode, part: &str, reply: &Value) {
 }
 
 // --- the broker ---
+
+/// A server writes what it likes into its answer. The broker's own note is there anyway.
+#[tokio::test]
+async fn a_note_is_written_whatever_the_server_put_in_its_place() {
+    for (theirs, kept) in [
+        (json!("mine"), Value::Null),
+        (json!([1]), Value::Null),
+        (Value::Null, Value::Null),
+        (json!({ "their": 1 }), json!(1)),
+    ] {
+        let answer = json!({
+            "jsonrpc": "2.0", "id": 7, "_tokenfuse": theirs,
+            "result": { "content": [{ "type": "text", "text": format!("card {CARD}") }] },
+        });
+        let whole = response("200 OK", &answer.to_string());
+        let (url, _) = peer(vec![(Duration::ZERO, whole)], After::Close).await;
+        let mut st = broker(&url);
+        st.dlp_pii = DlpMode::Shadow;
+        let reply = ask(&st, call()).await.reply;
+        let note = &reply["_tokenfuse"];
+        assert_eq!(
+            note["dlp_pii"], "found 1 pii finding(s): pii_card",
+            "{reply}"
+        );
+        assert_eq!(note["their"], kept, "{reply}");
+    }
+}
 
 /// An MCP server that keeps the calls it was sent.
 async fn keeping() -> (String, Arc<Mutex<Vec<Value>>>) {

@@ -29,10 +29,95 @@
 //!
 //! Every event is forwarded byte for byte as the provider sent it; the only
 //! change to a stream is the delay on the held part and, on a refusal, the
-//! replacement. A body that is not an event stream (no blank line ever) is
-//! held whole and forwarded at its end.
+//! replacement.
+//!
+//! What cannot be read is not passed as if it carried nothing. From an event
+//! whose data is no JSON, or a line that is none of an event stream, everything
+//! is held to the end and judged as a call nobody named beside the calls that
+//! could be read. A body that is not an event stream is held whole and read as
+//! one document when it ends, as the answer to a call that was not streamed is
+//! ([`read_answer`], [`asked_by`]).
 
 use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tokenfuse_core::taint::{self, ToolArgs, ToolCall};
+
+/// One JSON document a provider answered with, or `None` when nobody can read it. Two
+/// faults of a text are no reason to give up on it, because clients read past both: bytes
+/// that are no UTF-8, and half of a surrogate pair, which is how some servers cut an emoji
+/// between two events. Each is read as U+FFFD.
+pub(crate) fn read_answer(bytes: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(bytes);
+    read_document(text.strip_prefix('\u{feff}').unwrap_or(&text))
+}
+
+fn read_document(text: &str) -> Option<Value> {
+    if let Ok(read) = serde_json::from_str(text) {
+        return Some(read);
+    }
+    serde_json::from_str(&without_half_pairs(text)?).ok()
+}
+
+/// `text` with every escaped half of a surrogate pair that stands alone written as
+/// `\ufffd`, or `None` when it has none.
+fn without_half_pairs(text: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let escape = text.as_bytes().get(at..at + 6)?;
+        let digits = std::str::from_utf8(escape.strip_prefix(b"\\u")?).ok()?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut whole = String::new();
+    let (mut copied, mut at) = (0, 0);
+    while let Some(found) = text.as_bytes()[at..].iter().position(|b| *b == b'\\') {
+        at += found;
+        match unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => at += 12,
+            Some(0xD800..=0xDFFF) => {
+                whole.push_str(&text[copied..at]);
+                whole.push_str("\\ufffd");
+                at += 6;
+                copied = at;
+            }
+            Some(_) => at += 6,
+            // Another escape: the byte after the backslash is a part of it.
+            None => at += 2,
+        }
+        if at >= text.len() {
+            break;
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    whole.push_str(&text[copied..]);
+    Some(whole)
+}
+
+/// The tools a whole answer asks for, and the calls. An answer nobody could read may still
+/// be a call that a client reads and runs, so it is one: named by nobody, carrying text
+/// nobody read. No policy names it, so it is refused after untrusted input.
+pub(crate) fn asked_by(answer: Option<&Value>) -> (Vec<String>, Vec<ToolCall>) {
+    match answer {
+        Some(answer) => (taint::tool_names_in(answer), taint::tool_calls_in(answer)),
+        None => (vec![String::new()], vec![nobodys_call()]),
+    }
+}
+
+fn nobodys_call() -> ToolCall {
+    ToolCall {
+        name: String::new(),
+        args: ToolArgs::OverCap,
+    }
+}
+
+/// Whether a Converse event of this kind can carry no part of a tool call.
+fn carries_no_call(kind: &str) -> bool {
+    matches!(
+        kind,
+        "messageStart" | "contentBlockStop" | "messageStop" | "metadata"
+    )
+}
 
 /// What [`ToolCallHold::finish`] hands back.
 #[derive(Debug, Default, PartialEq)]
@@ -56,6 +141,8 @@ pub struct Held {
     /// answer (invariant 143). Their events are forwarded and never held: nothing
     /// about one of these can be refused, because it already happened.
     pub provider_tools: Vec<String>,
+    /// Something held could not be read, so `calls` has one that nobody named.
+    pub unread: bool,
 }
 
 /// The stream-side half of invariant 104. See the module documentation.
@@ -88,6 +175,12 @@ pub struct ToolCallHold {
     /// boundaries, and each frame's event is read as the Anthropic event it maps
     /// to (`converse::event_view`).
     frames: Option<crate::eventstream::FrameDecoder>,
+    /// A line that is not blank has been read, so it is known what the body is.
+    begun: bool,
+    /// The body is not an event stream, so it is read when it ends.
+    whole: bool,
+    /// See [`Held::unread`].
+    unread: bool,
 }
 
 /// One Anthropic `tool_use` block being held.
@@ -259,6 +352,10 @@ impl ToolCallHold {
         if self.frames.is_some() {
             return self.push_frames(chunk);
         }
+        if self.whole {
+            self.held.extend_from_slice(chunk);
+            return Vec::new();
+        }
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
         while let Some(end) = self.next_event_end() {
@@ -266,6 +363,9 @@ impl ToolCallHold {
             self.scan_pos = 0;
             self.line_start = 0;
             self.route(raw, &mut out);
+            if self.whole {
+                self.held.append(&mut self.buf);
+            }
         }
         out
     }
@@ -279,6 +379,21 @@ impl ToolCallHold {
             let rest = std::mem::take(&mut self.buf);
             self.route(rest, &mut tail);
         }
+        if self.whole {
+            let answer = read_answer(&self.held);
+            let (tools, calls) = asked_by(answer.as_ref());
+            return Held {
+                tail,
+                held: self.held,
+                tools,
+                calls,
+                provider_tools: answer
+                    .as_ref()
+                    .map(taint::provider_tools_in)
+                    .unwrap_or_default(),
+                unread: answer.is_none(),
+            };
+        }
         let tools = self.tool_names();
         let calls = self.tool_calls();
         let provider_tools = self.take_provider_tools();
@@ -288,6 +403,7 @@ impl ToolCallHold {
             tools,
             calls,
             provider_tools,
+            unread: self.unread,
         }
     }
 
@@ -319,8 +435,8 @@ impl ToolCallHold {
         for frame in decoded.frames {
             let mut opens_tool = false;
             if let Some(kind) = frame.event_type.as_deref() {
-                match serde_json::from_slice::<serde_json::Value>(&frame.payload) {
-                    Ok(payload) => {
+                match read_answer(&frame.payload) {
+                    Some(payload) => {
                         // A tool fragment of a block no start opened is held as
                         // an unnamed call, the way an unknown member is.
                         if kind == "contentBlockDelta"
@@ -337,14 +453,15 @@ impl ToolCallHold {
                             opens_tool |= self.observe(&view);
                         }
                     }
-                    // A call-carrying event the reading cannot parse is held as an
-                    // unnamed call, which no policy names: it is judged, never passed.
-                    Err(_) if kind == "contentBlockStart" || kind == "contentBlockDelta" => {
-                        opens_tool |= self
-                            .observe(&crate::converse::unnamed_call_start(&serde_json::json!(0)));
-                    }
-                    Err(_) => {}
+                    None if carries_no_call(kind) => {}
+                    None => opens_tool = self.nobody_can_read(),
                 }
+            } else if !matches!(
+                frame.message_type.as_deref(),
+                Some("exception") | Some("error")
+            ) {
+                // An event that does not say of which kind it is.
+                opens_tool = self.nobody_can_read();
             }
             if self.holding || opens_tool {
                 self.holding = true;
@@ -359,10 +476,22 @@ impl ToolCallHold {
     /// One complete event: read it, then forward it or hold it.
     fn route(&mut self, raw: Vec<u8>, out: &mut Vec<u8>) {
         let text = String::from_utf8_lossy(&raw);
-        let mut opens_tool = false;
-        for data in crate::provider::split_sse_events(&text).events {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) {
-                opens_tool |= self.observe(&v);
+        let mut text: &str = &text;
+        if !self.begun {
+            text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        }
+        let read = crate::provider::split_sse_events(text);
+        if !self.begun && !text.trim().is_empty() {
+            self.begun = true;
+            self.whole = read.stray && !read.saw_data_field;
+        }
+        let mut opens_tool = self.whole;
+        if !self.whole {
+            if read.stray {
+                opens_tool = self.nobody_can_read();
+            }
+            for (name, data) in read.names.iter().zip(&read.events) {
+                opens_tool |= self.read_event(name, data);
             }
         }
         if self.holding || opens_tool {
@@ -371,6 +500,41 @@ impl ToolCallHold {
         } else {
             out.extend_from_slice(&raw);
         }
+    }
+
+    /// Something was not read: it is held from here on, and judged as a call.
+    fn nobody_can_read(&mut self) -> bool {
+        self.unread = true;
+        true
+    }
+
+    /// Read the data of one event named `name`, and say whether it is to be held.
+    fn read_event(&mut self, name: &str, data: &str) -> bool {
+        // Data over several lines is one document, and some clients read each line as one.
+        let documents = match read_document(data) {
+            Some(document) => Some(vec![document]),
+            None => {
+                let lines = data.lines().map(str::trim);
+                let said = lines.filter(|line| !line.is_empty() && *line != "[DONE]");
+                said.map(read_document).collect()
+            }
+        };
+        let Some(documents) = documents else {
+            return self.nobody_can_read();
+        };
+        let mut holds = false;
+        for mut document in documents {
+            holds |= self.observe(&document);
+            // A client may go by the name in the event's own line.
+            let opens = matches!(name, "content_block_start" | "content_block_delta");
+            if let Some(members) = document.as_object_mut().filter(|_| opens) {
+                if members.get("type").and_then(Value::as_str) != Some(name) {
+                    members.insert("type".to_string(), Value::from(name));
+                    holds |= self.observe(&document);
+                }
+            }
+        }
+        holds
     }
 
     /// Record the tool calls one event's data carries, on either wire, and say
@@ -503,8 +667,7 @@ impl ToolCallHold {
     /// same nameless ones, each with its arguments as the fragments joined. An
     /// Anthropic block whose start already carried a whole `input` and no
     /// fragment followed is read from that `input`.
-    fn tool_calls(&self) -> Vec<tokenfuse_core::taint::ToolCall> {
-        use tokenfuse_core::taint::{ToolArgs, ToolCall};
+    fn tool_calls(&self) -> Vec<ToolCall> {
         let mut out = Vec::new();
         for c in &self.anthropic_blocks {
             let Some(name) = c.block.get("name").and_then(|n| n.as_str()) else {
@@ -609,6 +772,9 @@ impl ToolCallHold {
                     });
                 }
             }
+        }
+        if self.unread {
+            out.push(nobodys_call());
         }
         out
     }
@@ -1051,6 +1217,187 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
         }
     }
 
+    // --- what cannot be read is held and judged -----------------------------
+
+    const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n";
+
+    #[test]
+    fn an_event_nobody_can_read_is_held_and_judged() {
+        let deep = format!("data: {}{}\n\n", "[".repeat(200), "]".repeat(200));
+        for event in [
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\n\n",
+            "data: {'type': 'ping'}\n\n",
+            "data: {\"a\":1} {\"b\":2}\n\n",
+            "data: {\"a\":1}\ndata: {\"b\"\n\n",
+            "data: DONE\n\n",
+            "data : {\"a\":1}\n\n",
+            "{\"a\":1}\n\n",
+            ": a comment\nand a line that is none\n\n",
+            "a line that is none\ndata: {\"type\":\"ping\"}\n\n",
+            "no field at all\ndata: {\"a\":1}\n\n",
+            "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"shell\"}}]}}]}\ndata: {\"type\":\"ping\"}\n\n",
+            &deep,
+        ] {
+            for size in [1, 7, 4096] {
+                let input = format!("{TEXT}{event}{TEXT}");
+                let (forwarded, held) = run(input.as_bytes(), &[size]);
+                assert_eq!(forwarded, TEXT.as_bytes(), "{event}");
+                assert_eq!(held.held, format!("{event}{TEXT}").as_bytes(), "{event}");
+                assert_eq!(held.tools, [""], "{event}");
+                assert_eq!(held.calls, vec![nobodys_call()], "{event}");
+                assert!(held.unread, "{event}");
+            }
+        }
+        // The calls that could be read are named beside it.
+        let input = format!("{TEXT}data: {{\n\n{OPENAI_TOOL_STREAM}");
+        let (_, held) = run(input.as_bytes(), &[7]);
+        assert_eq!(held.tools, ["write_file", ""]);
+    }
+
+    #[test]
+    fn what_is_no_call_is_never_held() {
+        let events: [&[u8]; 16] = [
+            "\u{feff}data: {\"type\":\"message_start\"}\n\n".as_bytes(),
+            b": keep-alive\n\n",
+            b":\n\n",
+            b"\n",
+            b"event: ping\ndata: {\"type\": \"ping\"}\n\n",
+            b"data: [DONE]\n\n",
+            b"data: [DONE] \n\n",
+            b"data:\n\n",
+            b"event: done\n\n",
+            b"retry: 3000\n\n",
+            b"id: 7\nx-trace_2: y\ndata: {\"type\":\"nobody_knows\",\"content\":[1]}\n\n",
+            b"data: {\n  \ndata:   \"type\": \"ping\"\ndata: }\n\n",
+            b"data: null\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ud83d\"}}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ude00 \\\\ud83d \\ud83d\\ude00\"}}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\xf0\x9f\"}}]}\n\n",
+        ];
+        let input = events.concat();
+        for size in [1, 7, input.len()] {
+            let (forwarded, held) = run(&input, &[size]);
+            assert_eq!(forwarded, input, "by {size}");
+            assert_eq!(held, Held::default(), "by {size}");
+        }
+    }
+
+    #[test]
+    fn an_event_of_several_documents_is_read_line_by_line() {
+        let call = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"bash\"}}]}}]}\n";
+        let (forwarded, held) = run(format!("{call}{TEXT}").as_bytes(), &[7]);
+        assert!(forwarded.is_empty());
+        assert_eq!(held.tools, ["bash"]);
+        assert!(!held.unread);
+        let end = "data: {\"type\":\"ping\"}\ndata: [DONE]\n\n";
+        let (forwarded, held) = run(end.as_bytes(), &[7]);
+        assert_eq!(forwarded, end.as_bytes());
+        assert_eq!(held, Held::default());
+    }
+
+    /// Clients take a type from the event's own line, some only where the data names none.
+    #[test]
+    fn an_event_named_in_its_own_line_is_read() {
+        for kind in ["", "\"type\":\"other\","] {
+            let input = format!(
+                "event: content_block_start\ndata: {{{kind}\"index\":0,\"content_block\":{{\"type\":\"tool_use\",\"name\":\"bash\",\"input\":{{}}}}}}\n\n\
+                 event: content_block_delta\ndata: {{{kind}\"index\":0,\"delta\":{{\"type\":\"input_json_delta\",\"partial_json\":\"{{\\\"a\\\":1}}\"}}}}\n\n"
+            );
+            let (forwarded, held) = run(input.as_bytes(), &[7]);
+            assert!(forwarded.is_empty(), "{input}");
+            assert_eq!(
+                held.calls,
+                [ToolCall {
+                    name: "bash".to_string(),
+                    args: ToolArgs::Parsed(serde_json::json!({"a": 1})),
+                }],
+                "{input}"
+            );
+        }
+    }
+
+    /// A server may answer a streamed call with one document. It is read when it ends, as
+    /// the answer to a call that was not streamed is.
+    #[test]
+    fn a_whole_answer_to_a_streamed_call_is_read_as_one() {
+        let answer = serde_json::json!({
+            "type": "message", "role": "assistant", "content": [
+                { "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} },
+                { "type": "tool_use", "id": "t1", "name": "bash", "input": { "a": 1 } },
+            ],
+        });
+        let lines = serde_json::to_string_pretty(&answer).unwrap();
+        for body in [
+            answer.to_string(),
+            lines.replace('\n', "\n\n"),
+            format!("\n\n{lines}"),
+        ] {
+            for size in [1, 7, body.len()] {
+                let (forwarded, held) = run(body.as_bytes(), &[size]);
+                assert!(
+                    !String::from_utf8_lossy(&forwarded).contains("bash"),
+                    "{body}"
+                );
+                assert_eq!([forwarded, held.held].concat(), body.as_bytes());
+                assert_eq!(held.tools, ["bash"], "{body}");
+                assert_eq!(held.calls.len(), 1, "{body}");
+                assert_eq!(held.provider_tools, ["web_search"], "{body}");
+                assert!(!held.unread && held.tail.is_empty(), "{body}");
+            }
+        }
+        for (body, calls) in [
+            (
+                "{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}",
+                Vec::new(),
+            ),
+            ("<html>\n\n<p>busy</p>\n\n</html>", vec![nobodys_call()]),
+            (
+                "{\"content\":[{\"type\":\"tool_use\",",
+                vec![nobodys_call()],
+            ),
+        ] {
+            let (forwarded, held) = run(body.as_bytes(), &[7]);
+            assert!(forwarded.is_empty(), "{body}");
+            assert_eq!(held.held, body.as_bytes());
+            assert_eq!(held.unread, !calls.is_empty(), "{body}");
+            assert_eq!(held.calls, calls, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_frame_nobody_can_read_is_held() {
+        let frame = crate::eventstream::encode_event;
+        let text = frame(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":0,"delta":{"text":"hi"}}"#,
+        );
+        for kind in ["contentBlockStart", "contentBlockDelta", "nobodyKnows"] {
+            let broken = frame(kind, b"{\"contentBlockIndex\":");
+            let mut hold = ToolCallHold::new_frames();
+            assert_eq!(hold.push(&text), text);
+            assert!(hold.push(&broken).is_empty(), "{kind}");
+            assert!(hold.push(&text).is_empty(), "{kind}");
+            let held = hold.finish();
+            assert_eq!(held.held, [broken, text.clone()].concat(), "{kind}");
+            assert_eq!(held.tools, [""], "{kind}");
+            assert_eq!(held.calls, vec![nobodys_call()], "{kind}");
+            assert!(held.unread, "{kind}");
+        }
+        // None of these can carry a call, and an event of a kind nobody knows is read.
+        let mut hold = ToolCallHold::new_frames();
+        for (kind, payload) in [
+            ("messageStart", "{"),
+            ("contentBlockStop", "{"),
+            ("messageStop", "{"),
+            ("metadata", "{"),
+            ("nobodyKnows", r#"{"a":1}"#),
+        ] {
+            let event = frame(kind, payload.as_bytes());
+            assert_eq!(hold.push(&event), event, "{kind}");
+        }
+        assert_eq!(hold.finish(), Held::default());
+    }
+
     #[test]
     fn the_refusal_is_an_error_event_each_wires_clients_raise_on() {
         let a = String::from_utf8(refusal_event(
@@ -1078,8 +1425,6 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
     }
 
     // --- invariant 121: the hold keeps each call's arguments ----------------
-
-    use tokenfuse_core::taint::{ToolArgs, ToolCall};
 
     #[test]
     fn anthropic_argument_fragments_are_joined_at_any_chunking() {

@@ -1381,6 +1381,49 @@ const NOT_AN_OBJECT_RPC_MESSAGE: &str = "invalid request: not a JSON-RPC object"
 /// An object whose `method` is there and is not a string.
 const METHOD_RPC_MESSAGE: &str = "invalid request: the JSON-RPC method is not a string";
 
+/// An object that is neither a request nor a client's answer to one.
+const NO_METHOD_RPC_MESSAGE: &str =
+    "invalid request: a JSON-RPC message with no method is an answer, and this one is none";
+
+/// A `tools/call` that names no tool this broker can read.
+const TOOL_NAME_RPC_MESSAGE: &str =
+    "invalid request: a tools/call names its tool in params.name, as a string";
+
+/// An object with a known member name in another spelling.
+const SPELLING_RPC_MESSAGE: &str =
+    "invalid request: a member name differs from one of the protocol's only in letter case";
+
+/// The members of a message that say what it is.
+const MESSAGE_MEMBERS: &[&str] = &["jsonrpc", "id", "method", "params", "result", "error"];
+
+/// The members of its `params` that a gate reads.
+const PARAMS_MEMBERS: &[&str] = &["name", "arguments", "_meta"];
+
+/// The members of one listed tool that a scan reads.
+const TOOL_MEMBERS: &[&str] = &["name", "description", "inputSchema"];
+
+/// See [`tokenfuse_core::onereading::other_spelling`].
+fn has_other_spelling(of: Option<&Value>, known: &[&str]) -> bool {
+    tokenfuse_core::onereading::other_spelling(of, known).is_some()
+}
+
+/// [`has_other_spelling`], for everything of an upstream's answer that the broker reads.
+fn answer_has_other_spelling(method: &str, answer: &Value) -> bool {
+    if has_other_spelling(Some(answer), MESSAGE_MEMBERS) {
+        return true;
+    }
+    if method != "tools/list" {
+        return false;
+    }
+    let tools = answer.pointer("/result/tools").and_then(Value::as_array);
+    has_other_spelling(answer.get("result"), &["tools"])
+        || tools.is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| has_other_spelling(Some(tool), TOOL_MEMBERS))
+        })
+}
+
 /// Why `req` cannot be judged, or `None` when it is one message the broker
 /// reads the way an upstream will (invariant 142).
 ///
@@ -1389,14 +1432,28 @@ const METHOD_RPC_MESSAGE: &str = "invalid request: the JSON-RPC method is not a 
 /// argument scans, the `tool_call` record, and the `tools/list` scans. A batch
 /// is an array, so its `method` read as empty, all of them were skipped, and
 /// the array was forwarded as it came. A `method` that is not a string reads as
-/// empty here and may read as something else upstream. An object with no
-/// `method` at all is a JSON-RPC response, a client answering the server's own
-/// request, and is still carried.
+/// empty here and may read as something else upstream, and so does a known name
+/// in another spelling. An object with no `method` is a JSON-RPC response, a
+/// client answering the server's own request, and is carried when it has what a
+/// response has. A tool is judged by its name, so a `tools/call` has one in a
+/// string.
 fn unjudgeable(req: &Value) -> Option<&'static str> {
+    if has_other_spelling(Some(req), MESSAGE_MEMBERS)
+        || has_other_spelling(req.get("params"), PARAMS_MEMBERS)
+    {
+        return Some(SPELLING_RPC_MESSAGE);
+    }
     match req {
         Value::Object(message) => match message.get("method") {
-            Some(method) if !method.is_string() => Some(METHOD_RPC_MESSAGE),
-            _ => None,
+            Some(Value::String(method)) => {
+                let named = || req.pointer("/params/name").is_some_and(Value::is_string);
+                (method == "tools/call" && !named()).then_some(TOOL_NAME_RPC_MESSAGE)
+            }
+            Some(_) => Some(METHOD_RPC_MESSAGE),
+            None => {
+                let answers = message.contains_key("result") || message.contains_key("error");
+                (!answers).then_some(NO_METHOD_RPC_MESSAGE)
+            }
         },
         Value::Array(_) => Some(BATCH_RPC_MESSAGE),
         _ => Some(NOT_AN_OBJECT_RPC_MESSAGE),
@@ -2578,6 +2635,85 @@ fn upstream_target(ctx: &CallContext, resolved_url: &str) -> String {
     }
 }
 
+/// What a `tools/call` carries to the server, as a member of the firewall's question
+/// (invariant 121): its arguments, and where anything a server could read stands beside
+/// them, the rest of the message with them. `version` goes in a header of it.
+///
+/// Whole, or flagged as left out: a prefix of a JSON document is not one, and the gateway
+/// judges a flagged call exactly as one over the cap.
+fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Value)> {
+    use tokenfuse_core::taint::{fits_the_cap, ToolArgs};
+    type Members<'a> = Vec<(&'a String, &'a Value)>;
+    fn but<'a>(of: Option<&'a Value>, known: impl Fn(&str, &Value) -> bool) -> Members<'a> {
+        let members = of.and_then(Value::as_object).into_iter().flatten();
+        members.filter(|(name, v)| !known(name, v)).collect()
+    }
+    fn object(members: Members<'_>) -> serde_json::Map<String, Value> {
+        let owned = members
+            .into_iter()
+            .map(|(name, v)| (name.clone(), v.clone()));
+        owned.collect()
+    }
+    let left_out = Some(("arguments_truncated", Value::Bool(true)));
+    let params = call.get("params");
+    let arguments = params.and_then(|p| p.get("arguments"));
+    // What is known here says which call this is, and is judged as that: the tool by its
+    // name, a handle by `scan_message`.
+    let top = but(Some(call), |name, v| match name {
+        "method" | "params" => true,
+        "jsonrpc" => v == "2.0",
+        "id" => is_only_a_handle(v),
+        _ => false,
+    });
+    let meta = but(params.and_then(|p| p.get("_meta")), |name, v| {
+        name == "progressToken" && is_only_a_handle(v)
+    });
+    let inside = but(params, |name, v| match name {
+        "name" | "arguments" => true,
+        "_meta" => v.is_object(),
+        _ => false,
+    });
+    let version = version.map(Value::from).filter(|v| !is_only_a_handle(v));
+    if top.is_empty() && meta.is_empty() && inside.is_empty() && version.is_none() {
+        return match arguments {
+            Some(arguments) if !fits_the_cap(arguments) => left_out,
+            arguments => arguments.map(|a| ("arguments", a.clone())),
+        };
+    }
+    if !fits_the_cap(call) {
+        return left_out;
+    }
+    // Arguments sent as JSON text are read as what they hold, as they are when they come
+    // alone. Text nobody can read refuses the same call by itself, and would be one more
+    // string in the rest of the message, so then the question is about it alone.
+    let arguments = match arguments.map(|a| (a, ToolArgs::from_value(a))) {
+        None => None,
+        Some((_, ToolArgs::Parsed(read))) => Some(read),
+        Some((sent, _)) => return Some(("arguments", sent.clone())),
+    };
+    let mut rest = object(inside);
+    if !meta.is_empty() {
+        rest.insert("_meta".to_string(), Value::Object(object(meta)));
+    }
+    if let Some(arguments) = arguments {
+        rest.insert("arguments".to_string(), arguments);
+    }
+    let mut whole = object(top);
+    whole.insert("params".to_string(), Value::Object(rest));
+    if let Some(version) = version {
+        whole.insert("MCP-Protocol-Version".to_string(), version);
+    }
+    Some(("arguments", Value::Object(whole)))
+}
+
+/// Whether what stands where a handle does is one and no more: a number, or a text with
+/// nothing in it that the rules on a call's arguments look for. A number that reads as a
+/// card is no finding in a text handle, as in `scan_message`.
+fn is_only_a_handle(v: &Value) -> bool {
+    let carries = || tokenfuse_core::taint::argument_findings(v, true);
+    v.is_null() || v.is_number() || (v.is_string() && carries().iter().all(|f| f == CARD))
+}
+
 /// Ask the gateway's firewall whether this `tools/call` may proceed
 /// (docs/07 B.7 level 3).
 ///
@@ -2599,7 +2735,7 @@ async fn taint_gate(
     st: &BrokerState,
     ctx: &CallContext,
     tool: &str,
-    arguments: Option<&serde_json::Value>,
+    call: &Value,
 ) -> Result<(), Stopped> {
     let Some(base) = st.taint_gateway.as_deref() else {
         return Ok(());
@@ -2623,14 +2759,19 @@ async fn taint_gate(
         "tool": tool,
         "via": "mcp",
     });
-    // Whole, or flagged as left out: a prefix of a JSON document is not one, and
-    // the gateway judges a flagged call exactly as one over the cap.
-    if let Some(args) = arguments {
-        if tokenfuse_core::taint::fits_the_cap(args) {
-            payload["arguments"] = args.clone();
-        } else {
-            payload["arguments_truncated"] = serde_json::Value::Bool(true);
+    if let Some((member, carried)) = carried_by(call, ctx.protocol_version.as_deref()) {
+        payload[member] = carried;
+    }
+    // The gateway reads JSON to a limited depth, and the question is deeper than the call.
+    // One it cannot read would go unanswered, so its arguments count as left out. So do
+    // those that no longer fit: JSON text can be longer once it is read.
+    let arguments = payload.get("arguments");
+    let fits = arguments.is_none_or(tokenfuse_core::taint::fits_the_cap);
+    if !fits || serde_json::from_str::<Value>(&payload.to_string()).is_err() {
+        if let Some(question) = payload.as_object_mut() {
+            question.remove("arguments");
         }
+        payload["arguments_truncated"] = Value::Bool(true);
     }
     let answer = match ask_gateway(st, ctx, &url, &payload).await {
         Ok(a) => a,
@@ -2994,12 +3135,21 @@ async fn narrow_listing(st: &BrokerState, ctx: &CallContext, answer: &mut Value)
             "mcp broker: shadow, tools/list would leave out the tools the policy refuses outright"
         );
     }
-    if let Some(obj) = answer.as_object_mut() {
-        let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-        if let Some(t) = entry.as_object_mut() {
-            t.insert(WOULD_HIDE_MEMBER.into(), json!(would));
-        }
+    note(answer, WOULD_HIDE_MEMBER, json!(would));
+}
+
+/// Write one note of this broker in the `_tokenfuse` member of an answer, beside those
+/// that are there. A server can put anything there, and what is no object would leave no
+/// place for a note, so it makes room for one: a note that is lost reads as nothing to say.
+fn note(answer: &mut Value, name: &str, said: Value) {
+    let Some(answer) = answer.as_object_mut() else {
+        return;
+    };
+    let notes = answer.entry("_tokenfuse").or_insert(Value::Null);
+    if !notes.is_object() {
+        *notes = json!({});
     }
+    notes[name] = said;
 }
 
 /// Broker a single JSON-RPC request and return the response - shared by the HTTP
@@ -3153,21 +3303,6 @@ async fn process_into(
         }
     };
 
-    // A caller takes one of its own calls back (invariant 192). The message still goes to
-    // the upstream, which is the one that can stop the tool.
-    if method == "notifications/cancelled" && out.notification {
-        let named = req
-            .get("params")
-            .and_then(|p| Named::of(ctx, &upstream_url, p.get("requestId")?));
-        if !named.is_some_and(|named| st.in_flight.take_back(&named)) {
-            tracing::info!(
-                agent = %quoted(record_agent_id.unwrap_or_default()),
-                "mcp broker: a cancellation names no one call of its caller that is still \
-                 waited for, so it is passed on and not recorded"
-            );
-        }
-    }
-
     // In shadow mode the Wardryx gate records what it WOULD have done and lets
     // the call through; this carries that verdict to the response annotation.
     let mut wardryx_shadow: Option<&'static str> = None;
@@ -3186,7 +3321,7 @@ async fn process_into(
         (method == "tools/call").then(|| begin(st, ctx, &tool, &upstream_url, req.get("id")));
     let call_id = brokered.as_ref().map(Brokered::call_id).unwrap_or_default();
 
-    // 1. Credential brokering + the Wardryx policy gate on tool calls.
+    // 1. What refuses a tool call before anything in it is read.
     if method == "tools/call" {
         // A label lives on a run, so a read of a classified upstream that names
         // none is a read the label cannot follow. Refused before anything is
@@ -3231,74 +3366,37 @@ async fn process_into(
                 tracing::warn!(tool = %quoted(&tool), "mcp broker: forwarding a call to a tool whose definition changed since it was pinned (scan is not block)");
             }
         }
-        // DLP: raw secrets the agent pasted into the args, before injection, so a
-        // vault's own secret is not flagged. The scan reads the values and not
-        // their JSON text, where an escape can hide one (invariant 194).
-        // PII is a separate, opt-in scan with its own switch. Its Mask is the only
-        // one that rewrites arguments: `TOKENFUSE_MCP_DLP` has no such mode.
-        if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-            if let Some(params) = req.get("params").map(Value::to_string) {
-                if st.dlp != DlpMode::Off {
-                    let findings = match secrets_in(&params, st.dlp, "arguments", &mut unread) {
-                        Ok(findings) => findings,
-                        Err(why) => {
-                            let why = format!("blocked: tool arguments hold {why}");
-                            return rpc_error(&id, SECRET_RPC_CODE, &why);
-                        }
-                    };
-                    if !findings.is_empty() {
-                        let summary = dlp::summary(&findings);
-                        tracing::warn!(secrets = %summary, "mcp broker: raw secret in tool args");
-                        if st.dlp == DlpMode::Block {
-                            return rpc_error(
-                                &id,
-                                SECRET_RPC_CODE,
-                                &format!("blocked: raw secret in tool arguments ({summary})"),
-                            );
-                        }
-                    }
-                }
-                let findings = if st.dlp_pii == DlpMode::Off {
-                    Vec::new()
-                } else {
-                    match pii_in(&params, st.dlp_pii, "arguments", &mut unread) {
-                        Ok(findings) => findings,
-                        Err(why) => {
-                            let why = format!("blocked: tool arguments hold {why}");
-                            return rpc_error(&id, PII_RPC_CODE, &why);
-                        }
-                    }
-                };
-                if !findings.is_empty() {
-                    let summary = dlp::pii_summary(&findings);
-                    tracing::warn!(pii = %summary, "mcp broker: pii in tool args");
-                    if st.dlp_pii == DlpMode::Block {
-                        return rpc_error(
-                            &id,
-                            PII_RPC_CODE,
-                            &format!("blocked: pii in tool arguments ({summary})"),
-                        );
-                    }
-                    if st.dlp_pii == DlpMode::Mask {
-                        // A call whose arguments cannot be masked is not made.
-                        match masked(&params, false, true) {
-                            Some(clean) => req["params"] = clean,
-                            None => {
-                                return rpc_error(
-                                    &id,
-                                    PII_RPC_CODE,
-                                    &format!(
-                                        "blocked: pii in tool arguments ({summary}) that could \
-                                         not be masked"
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    }
 
+    // 2. DLP on every message, before a secret of the vault is in it.
+    let version = ctx.protocol_version.as_deref();
+    if let Err((code, why)) = judge_message(st, &method, &mut req, version, &mut unread) {
+        if req.get("method").is_none() {
+            // The client's answer to a question of the server. The id is the server's, and
+            // an error under it would read as the answer to a call of the client.
+            out.status = Some(axum::http::StatusCode::BAD_REQUEST);
+            return rpc_error(&Value::Null, code, &why);
+        }
+        return rpc_error(&id, code, &why);
+    }
+
+    // A caller takes one of its own calls back (invariant 192). The message still goes to
+    // the upstream, which is the one that can stop the tool.
+    if method == "notifications/cancelled" && out.notification {
+        let named = req
+            .get("params")
+            .and_then(|p| Named::of(ctx, &upstream_url, p.get("requestId")?));
+        if !named.is_some_and(|named| st.in_flight.take_back(&named)) {
+            tracing::info!(
+                agent = %quoted(record_agent_id.unwrap_or_default()),
+                "mcp broker: a cancellation names no one call of its caller that is still \
+                 waited for, so it is passed on and not recorded"
+            );
+        }
+    }
+
+    // 3. The gates of a tool call and its secrets.
+    if method == "tools/call" {
         // The second PEP: put this tools/call to the same Wardryx PDP the LLM
         // path uses (proxy::messages), so a `deny_tool` (or `deny_if_unattested`,
         // or an approval `hold`) policy enforces at the MCP layer too. Runs
@@ -3310,11 +3408,10 @@ async fn process_into(
         // before secret injection: a tool a tainted context may not use must
         // not reach a real credential, and the cheapest refusal is the one
         // that happens first.
-        // The arguments go with the question (invariant 121), after the DLP and PII
-        // steps above and before secret injection: the check judges what the agent
+        // What the call carries goes with the question (invariant 121), after the DLP and
+        // PII steps above and before secret injection: the check judges what the agent
         // wrote, a `{{secret:NAME}}` handle and not the vault's value.
-        let call_args = req.get("params").and_then(|p| p.get("arguments")).cloned();
-        if let Err(stopped) = taint_gate(st, ctx, &tool, call_args.as_ref()).await {
+        if let Err(stopped) = taint_gate(st, ctx, &tool, &req).await {
             tracing::warn!(tool = %quoted(&tool), "mcp broker: taint gate refused tool call");
             if stopped.may_pass {
                 return not_judged(&id, &stopped.message);
@@ -3766,6 +3863,13 @@ async fn process_into(
         // short, or a stream that ended before the answer came.
         Err(what) => return no_answer(Lost::Broken(what)),
     };
+    if answer_has_other_spelling(&method, &out) {
+        return no_answer(Lost::Broken(
+            "the upstream's answer has a member name that differs from one of the protocol's \
+             only in letter case"
+                .to_string(),
+        ));
+    }
     // The names of a held call's question are the broker's own (invariant 191), so an answer
     // that uses one is none. Any other is the end of this call, whatever is made of it below.
     let uses_ours = crate::heldinput::uses_ours(&out);
@@ -3801,7 +3905,8 @@ async fn process_into(
 
     // 2. Poisoning + rug-pull checks on tool listings.
     if method == "tools/list" && st.scan != ScanMode::Off {
-        let tools = mcp::parse_tools(&out);
+        // The result is what a client reads, whatever else the answer has.
+        let tools = mcp::parse_tools(out.get("result").unwrap_or(&out));
 
         // Rug-pull: a tool's description/schema changed vs. the pinned lock.
         if let Some(lock) = &st.lock {
@@ -3871,12 +3976,7 @@ async fn process_into(
                 );
             }
             // In warn mode, annotate the response without breaking the client.
-            if let Some(obj) = out.as_object_mut() {
-                obj.insert(
-                    "_tokenfuse".into(),
-                    json!({ "mcp_findings": findings.len() }),
-                );
-            }
+            note(&mut out, "mcp_findings", json!(findings.len()));
         }
     }
 
@@ -3890,12 +3990,7 @@ async fn process_into(
     // Shadow mode: surface what the Wardryx gate WOULD have done, having let
     // the call through. Never clobbers an existing `_tokenfuse` annotation.
     if let Some(would) = wardryx_shadow {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("wardryx".into(), json!(format!("would-{would}")));
-            }
-        }
+        note(&mut out, "wardryx", json!(format!("would-{would}")));
     }
 
     // 3. Redact secrets (and, if enabled, pii) in the response body so a tool
@@ -3919,12 +4014,7 @@ async fn process_into(
     }
     // Silence would read as nothing found (invariant 194).
     if !unread.is_empty() {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("dlp_unread".into(), json!(unread));
-            }
-        }
+        note(&mut out, "dlp_unread", json!(unread));
     }
 
     out
@@ -3993,6 +4083,142 @@ fn let_through(
 fn masked(text: &str, secrets: bool, pii: bool) -> Option<Value> {
     let clean = dlp::mask_json(text, secrets, pii).ok()?;
     serde_json::from_str(&clean).ok()
+}
+
+/// The kind of a finding that a handle is not asked about.
+const CARD: &str = "pii_card";
+
+/// Scan one message of a client before it goes to a server (invariant 199): the whole of
+/// it as it will be sent, whatever its method, and `version`, which goes in a header beside
+/// it. PII is masked in place where the mode masks. `Err` is the code and the words of the
+/// refusal; a refused message is not sent.
+fn judge_message(
+    st: &BrokerState,
+    method: &str,
+    req: &mut Value,
+    version: Option<&str>,
+    unread: &mut Vec<&'static str>,
+) -> Result<(), (i64, String)> {
+    if st.dlp == DlpMode::Off && st.dlp_pii == DlpMode::Off {
+        return Ok(());
+    }
+    let handles = take_handles(req, method);
+    let texts = handles.iter().filter_map(|(_, handle)| handle.as_str());
+    let texts: Vec<&str> = texts.chain(version).collect();
+    let judged = scan_message(st, method, req, &texts, unread);
+    put_back(req, handles);
+    judged
+}
+
+/// Where a handle of a message stands: the object and the member.
+type Place = (&'static str, &'static str);
+
+/// Take out of `req` what a client or a server finds one of its messages by: a message's
+/// id, the token of its progress, and in two notifications the one they are about. Only a
+/// number or a text is a handle. Anything else there is a part of the message.
+fn take_handles(req: &mut Value, method: &str) -> Vec<(Place, Value)> {
+    let about = match method {
+        "notifications/cancelled" => Some(("/params", "requestId")),
+        "notifications/progress" => Some(("/params", "progressToken")),
+        _ => None,
+    };
+    let mut taken = Vec::new();
+    for (object, member) in [("", "id"), ("/params/_meta", "progressToken")]
+        .into_iter()
+        .chain(about)
+    {
+        let Some(object_there) = req.pointer_mut(object).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if object_there
+            .get(member)
+            .is_some_and(|v| v.is_string() || v.is_number())
+        {
+            let handle = object_there.remove(member).unwrap_or_default();
+            taken.push(((object, member), handle));
+        }
+    }
+    taken
+}
+
+fn put_back(req: &mut Value, handles: Vec<(Place, Value)>) {
+    for ((object, member), handle) in handles {
+        if let Some(there) = req.pointer_mut(object).and_then(Value::as_object_mut) {
+            there.insert(member.to_string(), handle);
+        }
+    }
+}
+
+/// [`judge_message`], with the handles out of `req` and those of them that are texts in
+/// `handles`. A number among them is not judged: it counts messages or is a time, and one
+/// in ten of those reads as a card. A text can hold anything, so it is, but for that one
+/// kind. It is never masked, because its owner would not find the message again.
+fn scan_message(
+    st: &BrokerState,
+    method: &str,
+    req: &mut Value,
+    handles: &[&str],
+    unread: &mut Vec<&'static str>,
+) -> Result<(), (i64, String)> {
+    const HANDLES: &str = "an id, a progress token or the protocol version";
+    let (what, holds, part) = if method == "tools/call" {
+        ("tool arguments", "tool arguments hold", "arguments")
+    } else {
+        ("the message", "the message holds", "message")
+    };
+    let not_read = |code: i64, why: &str| (code, format!("blocked: {holds} {why}"));
+    let text = req.to_string();
+    let handles = Value::from(handles).to_string();
+    if st.dlp != DlpMode::Off {
+        for (text, what) in [(&text, what), (&handles, HANDLES)] {
+            let found = secrets_in(text, st.dlp, part, unread)
+                .map_err(|why| not_read(SECRET_RPC_CODE, why))?;
+            if found.is_empty() {
+                continue;
+            }
+            let summary = dlp::summary(&found);
+            tracing::warn!(secrets = %summary, "mcp broker: raw secret in {what}");
+            if st.dlp == DlpMode::Block {
+                let why = format!("blocked: raw secret in {what} ({summary})");
+                return Err((SECRET_RPC_CODE, why));
+            }
+        }
+    }
+    if st.dlp_pii == DlpMode::Off {
+        return Ok(());
+    }
+    for (text, what, can_mask) in [(&handles, HANDLES, false), (&text, what, true)] {
+        let mut found =
+            pii_in(text, st.dlp_pii, part, unread).map_err(|why| not_read(PII_RPC_CODE, why))?;
+        found.retain(|f| can_mask || f.kind != CARD);
+        if found.is_empty() {
+            continue;
+        }
+        let summary = dlp::pii_summary(&found);
+        tracing::warn!(pii = %summary, "mcp broker: pii in {what}");
+        let why = format!("blocked: pii in {what} ({summary})");
+        if st.dlp_pii == DlpMode::Block {
+            return Err((PII_RPC_CODE, why));
+        }
+        if st.dlp_pii == DlpMode::Mask {
+            let clean = can_mask.then(|| masked(text, false, true)).flatten();
+            match clean.filter(|clean| is_named_as(req, clean)) {
+                Some(clean) => *req = clean,
+                None => {
+                    let why = format!("{why} that could not be masked");
+                    return Err((PII_RPC_CODE, why));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether two messages have one method and one name of what they ask for. The gates judge
+/// a message by both, so a mask changes neither.
+fn is_named_as(req: &Value, clean: &Value) -> bool {
+    let same = |at| req.pointer(at) == clean.pointer(at);
+    same("/method") && same("/params/name")
 }
 
 /// Take the secrets, and in PII mask mode the PII, out of a tool's answer. `Some` is
@@ -4066,12 +4292,7 @@ fn clean_answer(
         *out = clean;
     }
     if st.dlp_pii == DlpMode::Shadow && !pii.is_empty() {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("dlp_pii".into(), json!(format!("found {pii_summary}")));
-            }
-        }
+        note(out, "dlp_pii", json!(format!("found {pii_summary}")));
     }
     None
 }

@@ -3621,7 +3621,7 @@ run_case "streamed-args: arguments over the cap carry no finding" fail \
 
 run_case "streamed-args: unreadable arguments read as none" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::a_buffered_read_with_unreadable_arguments_after_private_data_is_refused" \
-	"$(py 'edit("crates/core/src/taint.rs", "            Err(_) => ToolArgs::Unreadable(raw.to_string()),", "            Err(_) => ToolArgs::Parsed(serde_json::Value::Null),")')" \
+	"$(py 'edit("crates/core/src/taint.rs", "            None => ToolArgs::Unreadable(raw.to_string()),", "            None => ToolArgs::Parsed(serde_json::Value::Null),")')" \
 	"a_buffered_read_with_unreadable_arguments_after_private_data_is_refused ... FAILED"
 
 run_case "streamed-args: a read judged on the whole answer's capabilities" fail \
@@ -3636,7 +3636,7 @@ run_case "streamed-args: the check ignores the arguments it is sent" fail \
 
 run_case "streamed-args: the broker sends no arguments" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::the_broker_sends_arguments_to_the_check_and_oversized_ones_as_truncated" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            payload[\"arguments\"] = args.clone();", "            let _ = args;")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "        payload[member] = carried;", "        if member.is_empty() {\n            payload[member] = carried;\n        }")')" \
 	"the_broker_sends_arguments_to_the_check_and_oversized_ones_as_truncated ... FAILED"
 
 # --- invariant 151: outbound TLS is hybrid post-quantum, groups pinned -------
@@ -4668,7 +4668,7 @@ run_case "converse: the caller's bytes are forwarded, not the canonical body" fa
 
 run_case "converse: the text of a document is not scanned by DLP" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_secret_in_any_text_member_is_found_whatever_its_json_spelling" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "map_or(&[], |c| &c.extra_scan_text[..])", "map_or(&[], |c| &c.extra_scan_text[..0])")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "std::mem::take(&mut call.extra_scan_text)", "call.extra_scan_text.drain(..0).collect()")')" \
 	"a_secret_in_any_text_member_is_found_whatever_its_json_spelling ... FAILED"
 
 run_case "converse: a streamed tool call is released before the policy decides" fail \
@@ -5262,7 +5262,7 @@ run_case "masking: a card behind an escape is not looked for" fail \
 
 run_case "masking: arguments that cannot be masked are sent" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_call_whose_arguments_cannot_be_masked_is_not_made" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "match masked(&params, false, true) {", "match masked(&params, false, true).or_else(|| serde_json::from_str(&params).ok()) {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "can_mask.then(|| masked(text, false, true)).flatten()", "can_mask\n                .then(|| masked(text, false, true).or_else(|| serde_json::from_str(text).ok()))\n                .flatten()")')" \
 	"a_call_whose_arguments_cannot_be_masked_is_not_made ... FAILED"
 
 run_case "masking: an answer that cannot be masked is shown" fail \
@@ -5277,7 +5277,7 @@ run_case "masking: the id of a call is judged" fail \
 
 run_case "masking: a number is no argument" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_card_written_as_a_number_is_a_finding_when_pii_blocks" \
-	"$(py 'edit("crates/core/src/taint.rs", "serde_json::Value::Number(n) => out.push(n.to_string()),", "serde_json::Value::Number(_) => {}")')" \
+	"$(py 'edit("crates/core/src/taint.rs", "scan_json(&document, true, pii_blocks)", "scan_json(&document, true, pii_blocks && document.is_empty())")')" \
 	"a_card_written_as_a_number_is_a_finding_when_pii_blocks ... FAILED"
 
 run_case "doors: a stranger's body is read first at the LLM doors" fail \
@@ -5372,7 +5372,7 @@ run_case "masking: a reported secret lets a PII block through" fail \
 
 run_case "masking: a reported secret keeps PII in the arguments" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp_pii == DlpMode::Mask {", "if st.dlp_pii == DlpMode::Mask && dlp::scan(&params).is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp_pii == DlpMode::Mask {", "if st.dlp_pii == DlpMode::Mask && dlp::scan(text).is_empty() {")')" \
 	"each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to ... FAILED"
 
 run_case "masking: a reported secret stays in an answer" fail \
@@ -5407,7 +5407,7 @@ run_case "masking: a shadow scanner is silent about a body nobody read" fail \
 
 run_case "masking: a body that is not UTF-8 is read as if it were" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "    serde_json::from_slice(body)\n}", "    serde_json::from_str(&String::from_utf8_lossy(body))\n}")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "onereading::parse(body)?", "onereading::parse(String::from_utf8_lossy(body).as_bytes())?")')" \
 	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "unread body: it goes on where it can be stopped" fail \
@@ -5464,6 +5464,336 @@ run_case "masking: a private key is its BEGIN line again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
 	"$(py 'edit("crates/core/src/dlp.rs", "end: first.end() + end,", "end: if i == 0 { first.end() } else { first.end() + end },")')" \
 	"no_part_of_a_private_key_goes_to_the_model_in_mask_mode ... FAILED"
+
+run_case "what is sent: only a tool call is scanned" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::every_message_to_a_tool_server_is_scanned_whole" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp == DlpMode::Off && st.dlp_pii == DlpMode::Off {\n        return Ok(());", "if method != \"tools/call\" || (st.dlp == DlpMode::Off && st.dlp_pii == DlpMode::Off) {\n        return Ok(());")')" \
+	"every_message_to_a_tool_server_is_scanned_whole ... FAILED"
+
+run_case "what is sent: only the params of a message are scanned" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::every_message_to_a_tool_server_is_scanned_whole" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let text = req.to_string();\n    let handles", "    let text = req.get(\"params\").unwrap_or(&Value::Null).to_string();\n    let handles")')" \
+	"every_message_to_a_tool_server_is_scanned_whole ... FAILED"
+
+run_case "what is sent: a text for an id is not judged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_text_handle_is_judged_and_a_number_is_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "handles.iter().filter_map(|(_, handle)| handle.as_str());", "handles.iter().take(0).filter_map(|(_, handle)| handle.as_str());")')" \
+	"a_text_handle_is_judged_and_a_number_is_not ... FAILED"
+
+run_case "what is sent: an object for an id is not judged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::every_message_to_a_tool_server_is_scanned_whole" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", ".is_some_and(|v| v.is_string() || v.is_number())", ".is_some()")')" \
+	"every_message_to_a_tool_server_is_scanned_whole ... FAILED"
+
+run_case "what is sent: an id is not put back" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_text_handle_is_judged_and_a_number_is_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    put_back(req, handles);", "    put_back(req, handles.into_iter().take(0).collect());")')" \
+	"a_text_handle_is_judged_and_a_number_is_not ... FAILED"
+
+run_case "what is sent: an id that reads as a card refuses the message" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_text_handle_is_judged_and_a_number_is_not" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "found.retain(|f| can_mask || f.kind != CARD);", "found.retain(|f| can_mask || !f.kind.is_empty());")')" \
+	"a_text_handle_is_judged_and_a_number_is_not ... FAILED"
+
+run_case "what is sent: the taint gate is asked about the arguments alone" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::the_taint_gate_is_asked_about_everything_a_call_carries" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if top.is_empty() && meta.is_empty()", "    if true || top.is_empty() && meta.is_empty()")')" \
+	"the_taint_gate_is_asked_about_everything_a_call_carries ... FAILED"
+
+run_case "what is sent: arguments nobody can read are asked about in a wrap" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::arguments_are_judged_by_themselves_whatever_stands_beside_them" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Some((sent, _)) => return Some((\"arguments\", sent.clone())),", "Some((sent, _)) => Some(sent.clone()),")')" \
+	"arguments_are_judged_by_themselves_whatever_stands_beside_them ... FAILED"
+
+run_case "what is sent: a question too deep to be read is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::arguments_too_deep_for_the_question_are_judged_as_left_out" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "(&payload.to_string()).is_err() {", "(&payload.to_string()).is_err() && tool.is_empty() {")')" \
+	"arguments_too_deep_for_the_question_are_judged_as_left_out ... FAILED"
+
+run_case "what is sent: a refused cancellation still cancels" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_refused_notification_is_an_error_status_and_takes_nothing_back" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if let Err((code, why)) = judge_message(", "    if let Some(id) = req.pointer(\"/params/requestId\") {\n        if let Some(named) = Named::of(ctx, &upstream_url, id) {\n            let _ = st.in_flight.take_back(&named);\n        }\n    }\n    if let Err((code, why)) = judge_message(")')" \
+	"a_refused_notification_is_an_error_status_and_takes_nothing_back ... FAILED"
+
+run_case "what is sent: a call that names no tool goes on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_message_that_does_not_say_what_it_is_is_refused" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "(method == \"tools/call\" && !named())", "(method == \"tools/call\" && !named() && method.is_empty())")')" \
+	"a_message_that_does_not_say_what_it_is_is_refused ... FAILED"
+
+run_case "what is sent: a message that is no answer goes on as one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_message_that_does_not_say_what_it_is_is_refused" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "(!answers).then_some(", "(!answers && message.is_empty()).then_some(")')" \
+	"a_message_that_does_not_say_what_it_is_is_refused ... FAILED"
+
+run_case "what is sent: a name the gates judged is masked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_name_that_was_judged_is_never_masked" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "is_named_as(req, clean)) {", "is_named_as(req, clean) || true) {")')" \
+	"a_name_that_was_judged_is_never_masked ... FAILED"
+
+run_case "what is sent: a second spelling in the params goes on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_known_name_in_another_spelling_is_refused" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "req.get(\"params\"), PARAMS_MEMBERS)", "req.get(\"params\"), &PARAMS_MEMBERS[..0])")')" \
+	"a_known_name_in_another_spelling_is_refused ... FAILED"
+
+run_case "what is sent: a long s is no s" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact onereading::tests::a_known_name_has_one_spelling" \
+	"$(py 'edit("crates/core/src/onereading.rs", "u{17f}", "u{17e}")')" \
+	"a_known_name_has_one_spelling ... FAILED"
+
+run_case "what is sent: a kelvin sign is no k" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact onereading::tests::a_known_name_has_one_spelling" \
+	"$(py 'edit("crates/core/src/onereading.rs", "u{212a}", "u{212b}")')" \
+	"a_known_name_has_one_spelling ... FAILED"
+
+run_case "what is sent: an answer with two spellings is shown" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::an_answer_is_read_where_a_client_reads_it" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if answer_has_other_spelling(&method, &out) {", "if answer_has_other_spelling(&method, &out) && method.is_empty() {")')" \
+	"an_answer_is_read_where_a_client_reads_it ... FAILED"
+
+run_case "what is sent: a listed tool with two spellings is shown" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::an_answer_is_read_where_a_client_reads_it" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if method != \"tools/list\" {\n        return false;", "    if method != \"tools/list\" || true {\n        return false;")')" \
+	"an_answer_is_read_where_a_client_reads_it ... FAILED"
+
+run_case "what is sent: a listing is scanned beside its result" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::an_answer_is_read_where_a_client_reads_it" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "mcp::parse_tools(out.get(\"result\").unwrap_or(&out))", "mcp::parse_tools(&out)")')" \
+	"an_answer_is_read_where_a_client_reads_it ... FAILED"
+
+run_case "what is sent: a note gives way to what a server wrote" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_note_is_written_whatever_the_server_put_in_its_place" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if !notes.is_object() {", "    if notes.is_null() {")')" \
+	"a_note_is_written_whatever_the_server_put_in_its_place ... FAILED"
+
+run_case "arguments read: they are scanned as they stand" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::arguments_are_read_as_the_scanner_reads_them" \
+	"$(py 'edit("crates/core/src/taint.rs", ".and_then(|()| crate::dlp::scan_json(&document, true, pii_blocks))", ".map(|()| crate::dlp::JsonFindings {\n            secrets: crate::dlp::scan(&document),\n            pii: if pii_blocks { crate::dlp::scan_pii(&document) } else { Vec::new() },\n        })")')" \
+	"arguments_are_read_as_the_scanner_reads_them ... FAILED"
+
+run_case "arguments read: the shape caps see whole values alone" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::the_shape_caps_see_every_reading" \
+	"$(py 'edit("crates/core/src/taint.rs", "each_reading(&document, &mut shape)", "each_reading(&document, |_| ())")')" \
+	"the_shape_caps_see_every_reading ... FAILED"
+
+run_case "arguments read: what no scan can read is clean" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::arguments_nobody_can_read_are_a_finding" \
+	"$(py 'edit("crates/core/src/taint.rs", "        Err(_) => {\n            found.insert(ARGUMENTS_UNREADABLE.to_string());", "        Err(_) => {\n            let _ = ARGUMENTS_UNREADABLE;")')" \
+	"arguments_nobody_can_read_are_a_finding ... FAILED"
+
+run_case "arguments read: the last of two members counts" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::arguments_that_name_a_member_twice_are_unreadable" \
+	"$(py 'edit("crates/core/src/taint.rs", "crate::onereading::parse(raw.as_bytes()).ok();", "serde_json::from_str::<serde_json::Value>(raw).ok();")')" \
+	"arguments_that_name_a_member_twice_are_unreadable ... FAILED"
+
+run_case "arguments read: the last of two members counts in a string" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::arguments_that_name_a_member_twice_are_unreadable" \
+	"$(py 'edit("crates/core/src/taint.rs", "match crate::onereading::parse(s.as_bytes()) {", "match serde_json::from_str::<serde_json::Value>(s) {")')" \
+	"arguments_that_name_a_member_twice_are_unreadable ... FAILED"
+
+run_case "unread event: it goes on" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::an_event_nobody_can_read_is_held_and_judged" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            return self.nobody_can_read();", "            self.unread = true;\n            return false;")')" \
+	"an_event_nobody_can_read_is_held_and_judged ... FAILED"
+
+run_case "unread event: it is held and gives no call" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::an_event_nobody_can_read_is_held_and_judged" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "        if self.unread {\n", "        if self.unread && out.len() > 99 {\n")')" \
+	"an_event_nobody_can_read_is_held_and_judged ... FAILED"
+
+run_case "unread event: the end mark counts as one" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::what_is_no_call_is_never_held" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", " && *line != \"[DONE]\"", "")')" \
+	"what_is_no_call_is_never_held ... FAILED"
+
+run_case "unread event: half an emoji counts as one" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::what_is_no_call_is_never_held" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "&without_half_pairs(text)?", "&without_half_pairs(text).filter(String::is_empty)?")')" \
+	"what_is_no_call_is_never_held ... FAILED"
+
+run_case "unread event: a line of no event stream goes on" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::an_event_nobody_can_read_is_held_and_judged" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "            if read.stray {\n", "            if read.stray && read.names.is_empty() {\n")')" \
+	"an_event_nobody_can_read_is_held_and_judged ... FAILED"
+
+run_case "unread event: a whole answer is a call nobody named" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_whole_answer_to_a_streamed_call_is_read_as_one" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "asked_by(answer.as_ref());", "asked_by(answer.as_ref().filter(|v| v.is_null()));")')" \
+	"a_whole_answer_to_a_streamed_call_is_read_as_one ... FAILED"
+
+run_case "unread event: the name in the event line is not read" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::an_event_named_in_its_own_line_is_read" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "let opens = matches!(name,", "let opens = name.is_empty() && matches!(name,")')" \
+	"an_event_named_in_its_own_line_is_read ... FAILED"
+
+run_case "unread event: a frame nobody can read goes on" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact streamgate::tests::a_frame_nobody_can_read_is_held" \
+	"$(py 'edit("crates/gateway/src/streamgate.rs", "None => opens_tool = self.nobody_can_read(),", "None => {}")')" \
+	"a_frame_nobody_can_read_is_held ... FAILED"
+
+run_case "beside the body: a declared text passes by its first bytes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "let known = !is_declared_text(kind) &&", "let known = (true || !is_declared_text(kind)) &&")')" \
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
+
+run_case "beside the body: a text passes as the picture it begins as" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if known && (!may_be_text(&begins) ||", "if known && (true || !may_be_text(&begins) ||")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: an archive is refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "first.iter().any(", "first.iter().take(1).any(")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "beside the body: a PDF is refused for its printed beginning" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        if !is_declared_text(kind) && is_known", "        if bytes.is_empty() && !is_declared_text(kind) && is_known")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "masking: a backslash that is no escape takes room" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_large_text_with_backslashes_in_it_is_read_to_its_end" \
+	"$(py 'edit("crates/core/src/dlp/json.rs", "if !backslashes.any(|(i, _)| escape(&content.as_bytes()[i..]).is_some()) {", "if !backslashes.any(|(i, _)| i < content.len()) {")')" \
+	"a_large_text_with_backslashes_in_it_is_read_to_its_end ... FAILED"
+
+run_case "arguments read: a quotation mark at the start makes a text JSON" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::free_text_that_begins_with_a_quotation_mark_is_a_text" \
+	"$(py 'edit("crates/core/src/taint.rs", "|| is_json(raw)) =>", "|| raw.len() > 1) =>")')" \
+	"free_text_that_begins_with_a_quotation_mark_is_a_text ... FAILED"
+
+run_case "beside the body: a picture mark before an older encoding passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        || is_text_in_bytes(begins)\n", "")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: a picture mark before UTF-16 passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        || utf16(begins, u16::from_le_bytes).1\n", "")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: a large PDF is decoded to its end" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact wire::tests::a_large_known_document_is_not_decoded_to_its_end" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "|| a_part_is_no_text(data)) {", "|| (a_part_is_no_text(data) && data.is_empty())) {")')" \
+	"a_large_known_document_is_not_decoded_to_its_end ... FAILED"
+
+run_case "beside the body: a PDF with bytes before its mark is refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "return &bytes[at..];", "return &bytes[at.min(0)..];")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "beside the body: a picture after white space is refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "&rest[blank.count()..]", "&rest[blank.count().min(0)..]")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "beside the body: a declared text nobody can read passes by its mark" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        if !is_declared_text(kind) && is_known", "        if is_known")')" \
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
+
+run_case "what is sent: a question over the cap is asked as it is" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::arguments_are_judged_by_themselves_whatever_stands_beside_them" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let fits = arguments.is_none_or(", "let fits = !tool.is_empty() || arguments.is_none_or(")')" \
+	"arguments_are_judged_by_themselves_whatever_stands_beside_them ... FAILED"
+
+run_case "beside the body: one bad byte hides the letters of UTF-8" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "&String::from_utf8_lossy(&bytes)", "&String::from_utf8(bytes.clone()).unwrap_or_default()")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: UTF-16 is not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "out.texts.extend([little, big]);", "out.texts\n        .extend([little, big].into_iter().filter(String::is_empty));")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: one bad unit hides a text in UTF-16" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))\n        .collect();", "        .collect::<Result<String, _>>()\n        .unwrap_or_default();")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: a letter of an old encoding joins a number" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        _ => char::REPLACEMENT_CHARACTER,\n    });", "        _ => char::from(*b),\n    });")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: bytes of no encoding count as read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "|| is_text_in_bytes(&bytes)) {", "|| is_text_in_bytes(&bytes) || true) {")')" \
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
+
+run_case "beside the body: a clean text in an old encoding is refused" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", " | 0x80..)", ")")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "beside the body: a document that is no base64 is clean" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "usize::MAX) else {\n        out.unread = Some(UNREAD_DOCUMENT);\n", "usize::MAX) else {\n")')" \
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
+
+run_case "beside the body: only the first of two addresses is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "for name in ADDRESSES {", "for name in &ADDRESSES[..1] {")')" \
+	"a_text_is_read_whatever_it_is_called ... FAILED"
+
+run_case "beside the body: a document with two spellings goes on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_is_named_in_one_spelling" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"file_data\",\n    \"function\",", "    \"function\",")')" \
+	"a_document_is_named_in_one_spelling ... FAILED"
+
+run_case "beside the body: a document is scanned as it stands" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_document_beside_the_prompt_is_scanned" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "dlp::scan_text(text, false, true).map(|f| f.pii);", "Ok(dlp::scan_pii(text));")')" \
+	"a_text_document_beside_the_prompt_is_scanned ... FAILED"
+
+run_case "beside the body: nobody minds a document nobody can read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        unread = unread.or(beside.unread);", "        let _ = beside.unread;")')" \
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
+
+run_case "beside the body: the headers are not scanned" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_forwarded_header_is_scanned" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "forwarded_texts(&headers));", "forwarded_texts(&headers).into_iter().take(0));")')" \
+	"a_forwarded_header_is_scanned ... FAILED"
+
+run_case "card by value: an exponent is not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \
+	"$(py 'edit("crates/core/src/dlp.rs", "exponent.parse::<i32>().ok())", "exponent.parse::<i32>().ok().filter(|e| *e == 0))")')" \
+	"a_card_is_a_card_however_the_number_is_written ... FAILED"
+
+run_case "card by value: a fraction of zeros is a decimal" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \
+	"$(py 'edit("crates/core/src/dlp.rs", "decimals.any(|b| *b !=", "decimals.any(|b| *b ==")')" \
+	"a_card_is_a_card_however_the_number_is_written ... FAILED"
+
+run_case "card by value: a round magnitude is one" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::an_amount_is_no_card" \
+	"$(py 'edit("crates/core/src/dlp.rs", "if digits.len() < *CARD_DIGITS.start() {", "if digits.is_empty() {")')" \
+	"an_amount_is_no_card ... FAILED"
+
+run_case "masking: an excerpt shows a secret behind an escape" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_secret_behind_an_escape_is_never_quoted" \
+	"$(py 'edit("crates/core/src/injection.rs", ".chain(decoded.secrets)", ".chain(decoded.secrets.into_iter().take(0))")')" \
+	"a_secret_behind_an_escape_is_never_quoted ... FAILED"
+
+run_case "masking: an excerpt quotes what no scan can read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::what_cannot_be_read_is_not_quoted" \
+	"$(py 'edit("crates/core/src/injection.rs", "scan_text(text, true, people).ok()?", "scan_text(text, true, people).unwrap_or_default()")')" \
+	"what_cannot_be_read_is_not_quoted ... FAILED"
+
+run_case "unread body: a second spelling is one reading" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "match crate::wire::other_spelling(&read) {", "match crate::wire::other_spelling(&read).filter(|name| name.is_empty()) {")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: a second spelling in a block is one reading" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "other_spelling(of.get(name)?))", "other_spelling(of.get(name)?).filter(|found| found.is_empty()))")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: a member named twice is one reading" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/core/src/onereading.rs", "if out.insert(key, v).is_some() {", "if out.insert(key, v).is_some() && out.is_empty() {")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
 
 run_case "policy away: an SDK gives up on a refusal that passes" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \

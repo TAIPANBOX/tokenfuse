@@ -1082,3 +1082,69 @@
 8	30	unread body: a loaded policy does not mind it
 5	30	unread body: it goes on in silence
 11	30	unread body: the cache answers it
+6	27	what is sent: only a tool call is scanned
+2	27	what is sent: only the params of a message are scanned
+10	27	what is sent: a text for an id is not judged
+5	27	what is sent: an object for an id is not judged
+6	27	what is sent: an id is not put back
+7	27	what is sent: an id that reads as a card refuses the message
+2	27	what is sent: the taint gate is asked about the arguments alone
+3	27	what is sent: arguments nobody can read are asked about in a wrap
+1	27	what is sent: a refused cancellation still cancels
+4	27	what is sent: a call that names no tool goes on
+9	27	what is sent: a message that is no answer goes on as one
+10	27	what is sent: a name the gates judged is masked
+12	27	what is sent: a second spelling in the params goes on
+8	27	what is sent: a long s is no s
+11	27	what is sent: a kelvin sign is no k
+5	27	what is sent: an answer with two spellings is shown
+6	27	what is sent: a listed tool with two spellings is shown
+7	27	what is sent: a listing is scanned beside its result
+2	27	what is sent: a note gives way to what a server wrote
+3	27	arguments read: they are scanned as they stand
+1	27	arguments read: the shape caps see whole values alone
+4	27	arguments read: what no scan can read is clean
+9	27	arguments read: the last of two members counts
+10	27	arguments read: the last of two members counts in a string
+12	27	unread event: it goes on
+8	27	unread event: it is held and gives no call
+11	27	unread event: the end mark counts as one
+5	27	unread event: half an emoji counts as one
+6	27	unread event: a line of no event stream goes on
+7	27	unread event: a whole answer is a call nobody named
+2	27	unread event: the name in the event line is not read
+3	27	unread event: a frame nobody can read goes on
+1	27	beside the body: a declared text passes by its first bytes
+4	27	beside the body: a text passes as the picture it begins as
+9	27	beside the body: an archive is refused
+10	27	beside the body: a PDF is refused for its printed beginning
+12	27	beside the body: one bad byte hides the letters of UTF-8
+8	27	beside the body: UTF-16 is not read
+11	27	beside the body: one bad unit hides a text in UTF-16
+5	27	beside the body: a letter of an old encoding joins a number
+6	27	beside the body: bytes of no encoding count as read
+7	27	beside the body: a clean text in an old encoding is refused
+2	27	beside the body: a document that is no base64 is clean
+3	27	beside the body: only the first of two addresses is read
+1	27	beside the body: a document with two spellings goes on
+4	27	beside the body: a document is scanned as it stands
+9	27	beside the body: nobody minds a document nobody can read
+10	27	beside the body: the headers are not scanned
+12	27	card by value: an exponent is not read
+8	27	card by value: a fraction of zeros is a decimal
+11	27	card by value: a round magnitude is one
+5	27	masking: an excerpt shows a secret behind an escape
+6	27	masking: an excerpt quotes what no scan can read
+7	27	unread body: a second spelling is one reading
+2	27	unread body: a second spelling in a block is one reading
+3	27	unread body: a member named twice is one reading
+1	27	what is sent: a question too deep to be read is asked
+4	27	masking: a backslash that is no escape takes room
+9	27	arguments read: a quotation mark at the start makes a text JSON
+10	27	beside the body: a picture mark before an older encoding passes
+12	27	beside the body: a picture mark before UTF-16 passes
+8	27	beside the body: a large PDF is decoded to its end
+11	27	beside the body: a PDF with bytes before its mark is refused
+5	27	beside the body: a picture after white space is refused
+6	27	beside the body: a declared text nobody can read passes by its mark
+7	27	what is sent: a question over the cap is asked as it is

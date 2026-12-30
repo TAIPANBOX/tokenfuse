@@ -20,6 +20,7 @@ pub mod mcp;
 pub mod mcpexposure;
 pub mod mcpreport;
 pub mod money;
+pub mod onereading;
 pub mod outcomes;
 pub mod policy;
 pub mod pricing;

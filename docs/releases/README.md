@@ -2,9 +2,11 @@
 
 The current release and what came before it, newest first.
 
-The newest tag, [v1.41.0](v1.41.0.md), is a minor release about the MCP secret broker: the event bus says how a tool call ended when there was no answer, the broker knows its caller before it reads the body of a call, and a user's "no" to a held call withdraws the approval in Wardryx. Read "Before you upgrade" in its notes first.
+The newest tag, [v1.41.1](v1.41.1.md), is a patch release: masking works on the values of a call, a door that knows its caller from the headers no longer reads a stranger's body, a refusal says whether waiting is enough, and a failed report has a failing exit code. Read "Before you upgrade" in its notes first.
 
-Before it, [v1.40.0](v1.40.0.md), is a minor release about agent skills: `tokenfuse skill-scan` compares each skill with the digest somebody reviewed and shows known signs of trouble in it, `tokenfuse skill-verify` checks one before an agent loads it, and the GitHub Action does the same for a repository. Nothing changes for a running gateway.
+Before it, [v1.41.0](v1.41.0.md), is a minor release about the MCP secret broker: the event bus says how a tool call ended when there was no answer, the broker knows its caller before it reads the body of a call, and a user's "no" to a held call withdraws the approval in Wardryx. Read "Before you upgrade" in its notes first.
+
+Before that, [v1.40.0](v1.40.0.md), is a minor release about agent skills: `tokenfuse skill-scan` compares each skill with the digest somebody reviewed and shows known signs of trouble in it, `tokenfuse skill-verify` checks one before an agent loads it, and the GitHub Action does the same for a repository. Nothing changes for a running gateway.
 
 Before that, [v1.39.0](v1.39.0.md), is a minor release about naming what is asked and not waiting for ever: the MCP secret broker no longer guesses which server a call is for (breaking for a broker with two or more upstreams and no default), every server gives up on a client that does not finish its request, the FOCUS 1.5 export has a price list, and a held tool call can be put to the client's user. Read "Before you upgrade" in its notes first.
 

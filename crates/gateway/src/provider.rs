@@ -191,7 +191,11 @@ pub trait Provider: Send + Sync {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SseEvents {
     pub(crate) events: Vec<String>,
+    /// The `event` field of each of `events`, empty where it had none.
+    pub(crate) names: Vec<String>,
     pub(crate) saw_data_field: bool,
+    /// Some line begins with no field name, so it is not one of an event stream.
+    pub(crate) stray: bool,
 }
 
 pub(crate) fn split_sse_events(text: &str) -> SseEvents {
@@ -199,6 +203,7 @@ pub(crate) fn split_sse_events(text: &str) -> SseEvents {
     // The data buffer. Every appended value is followed by one LF; `dispatch` removes the
     // last one, which is why a buffer holding exactly "\n" dispatches nothing.
     let mut data = String::new();
+    let mut event = String::new();
     let mut rest = text;
     loop {
         // One line: up to the first CR or LF, with CRLF read as one terminator. Text after
@@ -220,7 +225,7 @@ pub(crate) fn split_sse_events(text: &str) -> SseEvents {
             break;
         }
         if line.is_empty() {
-            dispatch(&mut data, &mut out.events);
+            dispatch(&mut data, &mut event, &mut out);
         } else if line.starts_with(':') {
             // A comment. With `split_once` below this arm is defence in depth (a line
             // starting with a colon has an empty field name, which nothing reads); it is
@@ -235,12 +240,19 @@ pub(crate) fn split_sse_events(text: &str) -> SseEvents {
             // indent a field, and a test pins the tolerance). A whitespace-only line is then
             // a field line with an empty name, not a blank line, so it dispatches nothing and
             // never splits an event.
-            if field.trim_start() == "data" {
-                out.saw_data_field = true;
-                data.push_str(value);
-                data.push('\n');
+            match field.trim_start() {
+                "data" => {
+                    out.saw_data_field = true;
+                    data.push_str(value);
+                    data.push('\n');
+                }
+                "event" => event = value.to_string(),
+                // `id`, `retry` and any other field: no effect on an event.
+                name => {
+                    let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+                    out.stray |= !name.bytes().all(is_name);
+                }
             }
-            // `event`, `id`, `retry` and any other field: no effect on the data buffer.
         }
         match next {
             Some(n) => rest = n,
@@ -248,13 +260,14 @@ pub(crate) fn split_sse_events(text: &str) -> SseEvents {
         }
     }
     // The first departure: an unterminated final event is dispatched, not discarded.
-    dispatch(&mut data, &mut out.events);
+    dispatch(&mut data, &mut event, &mut out);
     out
 }
 
 /// Dispatch: remove the trailing LF the last `data` line appended; an empty buffer, before or
 /// after that, dispatches nothing. The buffer is empty afterwards either way.
-fn dispatch(data: &mut String, events: &mut Vec<String>) {
+fn dispatch(data: &mut String, event: &mut String, out: &mut SseEvents) {
+    let name = std::mem::take(event);
     if data.is_empty() {
         return;
     }
@@ -262,7 +275,8 @@ fn dispatch(data: &mut String, events: &mut Vec<String>) {
     if data.is_empty() {
         return;
     }
-    events.push(std::mem::take(data));
+    out.events.push(std::mem::take(data));
+    out.names.push(name);
 }
 
 /// Extracts token usage from a response body, whether SSE (streaming) or a
@@ -1154,6 +1168,17 @@ impl UpstreamKey {
 /// The headers that carry a provider credential. A brokered gateway forwards neither (invariant
 /// 122); `FORWARD_HEADERS` still names them, so the unbrokered path is unchanged.
 const PROVIDER_CREDENTIAL_HEADERS: &[&str] = &["authorization", "x-api-key"];
+
+/// The values of the headers a provider is sent as the caller wrote them, but for its
+/// credential, as texts to scan (invariant 200).
+pub(crate) fn forwarded_texts(headers: &axum::http::HeaderMap) -> Vec<String> {
+    FORWARD_HEADERS
+        .iter()
+        .filter(|name| !PROVIDER_CREDENTIAL_HEADERS.contains(name))
+        .filter_map(|name| headers.get(*name))
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .collect()
+}
 
 /// The warning a gateway prints, and its health detail carries, when it forwards the caller's
 /// provider credential (invariant 122). One line, so a search for it finds it.
@@ -3076,6 +3101,7 @@ mod tests {
             SseEvents {
                 events: vec![],
                 saw_data_field: true,
+                ..Default::default()
             }
         );
         let mut p = UsageParser::new();
