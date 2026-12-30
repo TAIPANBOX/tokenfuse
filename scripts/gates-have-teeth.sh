@@ -5335,6 +5335,51 @@ run_case "exit code: a query that failed exits 0" fail \
 	"$(py 'edit("crates/gateway/src/main.rs", "eprintln!(\"sql error: {e}\");\n                std::process::exit(1);", "eprintln!(\"sql error: {e}\");")')" \
 	"a_report_that_failed_exits_non_zero_and_one_that_did_not_exits_0 ... FAILED"
 
+run_case "exit code: damaged savings read as none" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/savingscli.rs", "load_trace(dir, None, None).await?.unwrap_or_default();", "load_trace(dir, None, None).await.unwrap_or_default().unwrap_or_default();")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "exit code: a damaged file is not named" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "            Ok(_) => continue,", "            Ok(_) | Err(_) if !file.is_empty() => continue,\n            Ok(_) => continue,")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "exit code: an empty file is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "about.is_file() && about.len() == 0", "about.is_file() && about.len() == 0 && file.to_string().is_empty()")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "masking: a shadow door is silent about what it could not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if refused.is_none() && (secrets.unread || pii.unread) {", "if refused.is_none() && secrets.unread && pii.unread {")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a shadow broker is silent about what it could not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if through && !unread.contains(&part) {", "if through && unread.contains(&part) {")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a reported secret keeps PII in a prompt" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty() && secrets.found.is_empty();")')" \
+	"each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret lets a PII block through" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let mode = pii.mode(st.dlp_pii);", "let mode = if secrets.found.is_empty() { pii.mode(st.dlp_pii) } else { DlpMode::Shadow };")')" \
+	"each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret keeps PII in the arguments" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp_pii == DlpMode::Mask {", "if st.dlp_pii == DlpMode::Mask && dlp::scan(&params).is_empty() {")')" \
+	"each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret stays in an answer" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, st.dlp == DlpMode::Block, mask_pii) else {")')" \
+	"each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
 run_case "held question: a declined approval stays pending" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if let Some(state) = &brought.declined {", "if let Some(state) = brought.declined.as_ref().filter(|_| false) {")')" \

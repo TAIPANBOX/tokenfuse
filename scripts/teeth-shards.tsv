@@ -1054,3 +1054,12 @@
 5	25	policy away: a wrong key says that it passes
 6	25	policy away: a silent taint gate is a verdict
 3	25	exit code: a query that failed exits 0
+4	25	exit code: damaged savings read as none
+9	25	exit code: a damaged file is not named
+1	25	exit code: an empty file is passed over
+2	25	masking: a shadow door is silent about what it could not read
+12	25	masking: a shadow broker is silent about what it could not read
+10	25	masking: a reported secret keeps PII in a prompt
+8	25	masking: a reported secret lets a PII block through
+7	25	masking: a reported secret keeps PII in the arguments
+5	25	masking: a reported secret stays in an answer

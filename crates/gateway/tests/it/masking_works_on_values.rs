@@ -107,6 +107,7 @@ impl EventSink for Rows {
 
 struct Said {
     status: StatusCode,
+    note: String,
     body: Value,
     sent: Vec<String>,
     rows: Vec<Value>,
@@ -151,6 +152,8 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
         .unwrap();
     let resp = tokenfuse_gateway::app(st).oneshot(asked).await.unwrap();
     let status = resp.status();
+    let note = resp.headers().get("x-fuse-dlp");
+    let note = note.map_or("", |v| v.to_str().unwrap()).to_string();
     let said = resp.into_body().collect().await.unwrap().to_bytes();
     let bus = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = std::fs::remove_file(&path);
@@ -158,6 +161,7 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
     let rows = rows.0.lock().unwrap().clone();
     Said {
         status,
+        note,
         body: serde_json::from_slice(&said).unwrap_or(Value::Null),
         sent,
         rows,
@@ -286,6 +290,8 @@ async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
             if passes {
                 assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
                 assert_eq!(said.sent, [body.as_str()], "{what}");
+                let told = said.note.contains("not scanned to its end");
+                assert_eq!(told, mode == DlpMode::Shadow, "{what}: {}", said.note);
             } else {
                 assert_refused(&what, &said);
             }
@@ -297,6 +303,7 @@ async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
         let out = ask(&st, call_with(nested(depth))).await;
         assert_eq!(out.reply.get("result").is_some(), passes, "{what}");
         assert_eq!(kept.lock().unwrap().len(), usize::from(passes), "{what}");
+        assert_told(&what, mode, "arguments", &out.reply);
 
         let result = json!({ "structuredContent": nested(depth) }).to_string();
         let reply = format!("{{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{result}}}");
@@ -308,7 +315,18 @@ async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
             let words = out.reply["error"]["message"].as_str().unwrap();
             assert!(words.contains("has run"), "{what}: {words}");
         }
+        assert_told(&what, mode, "answer", &out.reply);
     }
+}
+
+/// Shadow says which part it let through unread, and no other mode has one to name.
+fn assert_told(what: &str, mode: DlpMode, part: &str, reply: &Value) {
+    let told = if mode == DlpMode::Shadow {
+        json!([part])
+    } else {
+        Value::Null
+    };
+    assert_eq!(reply["_tokenfuse"]["dlp_unread"], told, "{what}: {reply}");
 }
 
 // --- the broker ---
@@ -455,5 +473,106 @@ async fn the_id_of_a_call_is_never_masked_or_judged() {
             out.reply,
             json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [] } })
         );
+    }
+}
+
+// --- both scanners over one value ---
+
+const PII_MODES: [DlpMode; 4] = [DlpMode::Off, DlpMode::Shadow, DlpMode::Mask, DlpMode::Block];
+/// The broker's secret scanner has no `mask`: `TOKENFUSE_MCP_DLP` refuses the word.
+const BROKER_SECRET_MODES: [DlpMode; 3] = [DlpMode::Off, DlpMode::Shadow, DlpMode::Block];
+
+/// An invented token with a card in it, so that one finding lies over the other.
+fn token_with(card: &str) -> String {
+    format!("Bearer made-up-token-{card}-of-a-test")
+}
+
+/// What becomes of [`token_with`] a card when each finding is masked or left.
+fn left(secret_masked: bool, card_masked: bool) -> String {
+    if secret_masked {
+        "[REDACTED:bearer_token]".to_string()
+    } else if card_masked {
+        token_with(MASKED_CARD)
+    } else {
+        token_with(CARD)
+    }
+}
+
+/// A finding that is only reported must not keep the other one from being masked or from
+/// stopping the call.
+#[tokio::test]
+async fn each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to() {
+    for dlp in PII_MODES {
+        for pii in PII_MODES {
+            let what = format!("secrets {dlp:?}, PII {pii:?}");
+            let body = |note: String| with_input(&json!({ "note": note }).to_string());
+            let said = prompt(dlp, pii, &body(token_with(CARD))).await;
+            if dlp == DlpMode::Block || pii == DlpMode::Block {
+                assert_refused(&what, &said);
+            } else {
+                assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+                let goes = body(left(dlp == DlpMode::Mask, pii == DlpMode::Mask));
+                assert_eq!(said.sent, [goes], "{what}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to() {
+    for dlp in BROKER_SECRET_MODES {
+        for pii in PII_MODES {
+            let what = format!("secrets {dlp:?}, PII {pii:?}");
+            let (url, kept) = keeping().await;
+            let mut st = broker(&url);
+            st.dlp = dlp;
+            st.dlp_pii = pii;
+            let out = ask(&st, call_with(json!({ "note": token_with(CARD) }))).await;
+            let kept = kept.lock().unwrap();
+            if dlp == DlpMode::Block || pii == DlpMode::Block {
+                let code = if dlp == DlpMode::Block {
+                    -32002
+                } else {
+                    -32006
+                };
+                assert_eq!(out.reply["error"]["code"], code, "{what}: {}", out.reply);
+                assert!(!out.reply.to_string().contains(CARD), "{what}");
+                assert!(kept.is_empty(), "{what}");
+            } else {
+                assert_eq!(
+                    kept[0]["params"]["arguments"]["note"],
+                    json!(left(false, pii == DlpMode::Mask)),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
+/// A secret in an answer is masked in `shadow` and `block` alike.
+#[tokio::test]
+async fn each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to() {
+    let result = json!({ "content": [{ "type": "text", "text": token_with(CARD) }] });
+    for dlp in BROKER_SECRET_MODES {
+        for pii in PII_MODES {
+            for (how, url) in both_ways(&result).await {
+                let what = format!("secrets {dlp:?}, PII {pii:?}, {how}");
+                let mut st = broker(&url);
+                st.dlp = dlp;
+                st.dlp_pii = pii;
+                let out = ask(&st, call()).await;
+                if pii == DlpMode::Block {
+                    let code = &out.reply["error"]["code"];
+                    assert_eq!(code, -32006, "{what}: {}", out.reply);
+                    assert!(!out.reply.to_string().contains(CARD), "{what}");
+                } else {
+                    assert_eq!(
+                        out.reply["result"]["content"][0]["text"],
+                        json!(left(dlp != DlpMode::Off, pii == DlpMode::Mask)),
+                        "{what}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -10,8 +10,14 @@ Feature: Masking works on values
     When a prompt holds a card as text, as a number or behind an escape
     Then the provider gets the same prompt with the card replaced, and nothing else changed
 
-  # @test:a_prompt_that_cannot_be_masked_is_refused_and_recorded
   # @test:what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only
+  Scenario: A body is too deep to be read
+    Given JSON written inside strings of JSON more than eight times over
+    When a scanner that masks or blocks meets it
+    Then the call is refused
+    But a scanner in shadow mode lets it through and says that it was not read to its end
+
+  # @test:a_prompt_that_cannot_be_masked_is_refused_and_recorded
   # @test:a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret
   Scenario: A prompt is refused
     Given a gateway that masks or blocks
@@ -42,3 +48,12 @@ Feature: Masking works on values
     Given a scanner that is on
     When a prompt or a tool's answer holds a private key
     Then neither its body nor its last line goes on
+
+  # @test:each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to
+  # @test:each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to
+  # @test:each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to
+  Scenario: A secret and a card stand in the same place
+    Given both scanners, each set to any of its modes
+    When a call holds a token with a card in it
+    Then each scanner masks, stops or reports what it found as if it were alone
+    But where both mask, the mask of the secret stands for both

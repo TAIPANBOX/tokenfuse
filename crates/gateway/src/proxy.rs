@@ -1783,6 +1783,17 @@ async fn handle_call(
             }
         }
 
+        // Only a shadow scanner is still here with a body it could not read, and it
+        // says so: silence would read as nothing found (invariant 194).
+        if refused.is_none() && (secrets.unread || pii.unread) {
+            tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {UNREAD}");
+            let note = format!("not scanned to its end: {UNREAD}");
+            dlp_note = Some(match dlp_note.take() {
+                Some(existing) => format!("{existing}; {note}"),
+                None => note,
+            });
+        }
+
         // One pass for both, on the values of the body and not on its text
         // (invariant 194). A body that cannot be masked does not go: it still
         // holds what was found.

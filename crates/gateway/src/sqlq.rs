@@ -5,6 +5,8 @@
 //!   tokenfuse sql "select run_id, sum(cost_microusd)/1e6 as usd \
 //!                  from calls group by run_id order by usd desc"
 
+use std::path::PathBuf;
+
 use datafusion::arrow::array::{Array, Int64Array, StringArray, StringViewArray};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::util::pretty::pretty_format_batches;
@@ -91,12 +93,73 @@ pub fn str_at(col: &dyn Array, i: usize) -> String {
     String::new()
 }
 
+/// The Parquet files of the trace in `dir`, in order of their names, or `None` when
+/// there is no such directory: nothing was recorded yet. A file with nothing in it is
+/// an error, because DataFusion passes over it and counts the rest (invariant 197).
+pub fn trace_files(dir: &str) -> Result<Option<Vec<PathBuf>>, Box<dyn std::error::Error>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("the trace at {dir} cannot be read: {e}").into()),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("the trace at {dir} cannot be read: {e}"))?
+            .path();
+        if path.extension().is_none_or(|ext| ext != "parquet") {
+            continue;
+        }
+        let file = path.display();
+        let about = std::fs::metadata(&path)
+            .map_err(|e| format!("the trace file {file} cannot be read: {e}"))?;
+        if about.is_file() && about.len() == 0 {
+            return Err(format!("the trace file {file} is damaged: it is empty").into());
+        }
+        files.push(path);
+    }
+    files.sort();
+    Ok(Some(files))
+}
+
+/// `failed`, a read of the whole trace, with the name of the file it failed on.
+/// Parquet has no lines, so the file is all there is to name.
+pub async fn name_the_file(files: &[PathBuf], failed: String) -> String {
+    for path in files {
+        let file = path.display().to_string();
+        let why = match query("select * from calls", &file).await {
+            Ok(_) => continue,
+            Err(e) => e.to_string(),
+        };
+        return format!("the trace file {file} cannot be read: {why}");
+    }
+    failed
+}
+
+/// [`load_calls`] for a report: `None` when nothing was recorded yet, and an error
+/// that names the file when one of the trace cannot be read.
+pub async fn load_trace(
+    dir: &str,
+    since: Option<i64>,
+    until: Option<i64>,
+) -> Result<Option<Vec<Call>>, Box<dyn std::error::Error>> {
+    let files = trace_files(dir)?.unwrap_or_default();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let failed = match load_calls(dir, since, until).await {
+        Ok(calls) => return Ok(Some(calls)),
+        Err(e) => e.to_string(),
+    };
+    Err(name_the_file(&files, failed).await.into())
+}
+
 /// Load `run_id`, `decision`, `cost_microusd`, `saved_microusd` from the trace
 /// as [`tokenfuse_core::savings::Call`] rows, optionally filtered to a
 /// `[since, until]` `ts_millis` window (pass `None, None` for the whole trace).
 ///
-/// The shared loader behind `tokenfuse savings` (calls with `None, None`) and
-/// `tokenfuse compliance` (which passes its `--since`/`--until` window). Both
+/// The shared loader, through [`load_trace`], behind `tokenfuse savings` (calls with
+/// `None, None`) and `tokenfuse compliance` (which passes its `--since`/`--until` window). Both
 /// read the same `calls` rows into the same `Call` type; only the time filter
 /// differed, so it lives here once. `since`/`until` are parsed `i64` literals,
 /// so inlining them into the WHERE clause is injection-safe.

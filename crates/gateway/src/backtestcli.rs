@@ -5,7 +5,7 @@ use datafusion::arrow::array::Int64Array;
 use tokenfuse_core::backtest::{backtest, BacktestPolicy, Call};
 use tokenfuse_core::outcomes::is_cost_only_decision;
 
-use crate::sqlq::{query, str_at};
+use crate::sqlq::{name_the_file, query, str_at, trace_files};
 
 /// Load the trace, run the backtest, and print the report.
 pub async fn run(dir: &str, policy: BacktestPolicy) -> Result<(), Box<dyn std::error::Error>> {
@@ -14,7 +14,12 @@ pub async fn run(dir: &str, policy: BacktestPolicy) -> Result<(), Box<dyn std::e
         return Ok(());
     }
 
-    let calls = load_calls(dir).await?;
+    let files = trace_files(dir)?.ok_or_else(|| format!("no trace yet at {dir}"))?;
+    let loaded = load_calls(dir).await.map_err(|e| e.to_string());
+    let calls = match loaded {
+        Ok(calls) => calls,
+        Err(e) => return Err(name_the_file(&files, e).await.into()),
+    };
     if calls.is_empty() {
         println!("no calls in the trace at {dir}");
         return Ok(());

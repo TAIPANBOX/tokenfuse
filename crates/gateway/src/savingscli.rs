@@ -10,7 +10,7 @@
 use tokenfuse_core::savings::compute_savings;
 use tokenfuse_core::Microusd;
 
-use crate::sqlq::load_calls;
+use crate::sqlq::load_trace;
 
 /// Load the trace, aggregate the savings, and print the report.
 ///
@@ -18,16 +18,9 @@ use crate::sqlq::load_calls;
 /// hint and exits 0, so `tokenfuse savings` is safe to wire into a dashboard or
 /// CI step before any traffic has been recorded.
 pub async fn run(dir: &str) -> Result<(), Box<dyn std::error::Error>> {
-    // A missing dir (nothing recorded yet) makes DataFusion error on register;
-    // treat that the same as an empty trace rather than surfacing a stack of
-    // Parquet internals to someone who just hasn't sent traffic yet.
-    let calls = match load_calls(dir, None, None).await {
-        Ok(calls) => calls,
-        Err(_) => {
-            print_empty(dir);
-            return Ok(());
-        }
-    };
+    // A trace nobody has written yet is an empty one. A trace that is there and cannot
+    // be read is not: its savings would read as none (invariant 197).
+    let calls = load_trace(dir, None, None).await?.unwrap_or_default();
     if calls.is_empty() {
         print_empty(dir);
         return Ok(());
