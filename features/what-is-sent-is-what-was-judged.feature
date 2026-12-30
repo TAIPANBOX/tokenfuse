@@ -66,8 +66,9 @@ Feature: What is sent is what was judged
     Then the call is refused, because nothing can be masked there
 
   # @test:a_document_with_nothing_to_find_goes_on_as_it_came
+  # @test:a_large_converse_document_with_backslashes_goes_on
   Scenario: A document has nothing in it to find
-    When a picture, an archive, an office document or a clean text in any encoding comes
+    When a picture, an archive, an office document or a clean text comes, large or small
     Then it goes on as it came
 
   # @test:a_document_nobody_can_read_is_let_through_in_shadow_only
