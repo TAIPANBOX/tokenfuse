@@ -473,7 +473,7 @@ fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
     let text: String = char::decode_utf16(units())
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
-    let of_no_text = |c: &char| match c {
+    let of_no_text = |c: &char| match *c {
         '\t' | '\n' | '\r' => false,
         '\u{e000}'..='\u{f8ff}' | char::REPLACEMENT_CHARACTER => true,
         c => c.is_control(),
