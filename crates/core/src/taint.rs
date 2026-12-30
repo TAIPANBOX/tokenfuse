@@ -606,9 +606,10 @@ impl ToolArgs {
         if raw.trim().is_empty() {
             return ToolArgs::Parsed(serde_json::Value::Null);
         }
-        match crate::onereading::parse(raw.as_bytes()) {
-            Ok(v) => ToolArgs::Parsed(unwrap_encoded(v, 2)),
-            Err(_) => ToolArgs::Unreadable(raw.to_string()),
+        let read = crate::onereading::parse(raw.as_bytes()).ok();
+        match read.and_then(|v| unwrap_encoded(v, 2)) {
+            Some(v) => ToolArgs::Parsed(v),
+            None => ToolArgs::Unreadable(raw.to_string()),
         }
     }
 
@@ -635,17 +636,19 @@ fn looks_like_json(s: &str) -> bool {
 
 /// Arguments encoded twice (a JSON string holding JSON text) are read as the
 /// object they hold, up to `depth` times, so the URL caps see the URL rather
-/// than one string that does not start with `http`. Text that does not parse
-/// stays the string it was, which is still scanned.
-fn unwrap_encoded(v: serde_json::Value, depth: u8) -> serde_json::Value {
+/// than one string that does not start with `http`. Text that is no JSON stays
+/// the string it was, which is still scanned. `None` for JSON that this gateway
+/// cannot read, or can read in two ways: an executor may read it.
+fn unwrap_encoded(v: serde_json::Value, depth: u8) -> Option<serde_json::Value> {
     match v {
         serde_json::Value::String(ref s) if depth > 0 && looks_like_json(s) => {
-            match serde_json::from_str(s) {
+            match crate::onereading::parse(s.as_bytes()) {
                 Ok(inner) => unwrap_encoded(inner, depth - 1),
-                Err(_) => v,
+                Err(_) if serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok() => None,
+                Err(_) => Some(v),
             }
         }
-        other => other,
+        other => Some(other),
     }
 }
 
