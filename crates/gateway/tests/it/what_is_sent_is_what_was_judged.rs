@@ -81,10 +81,19 @@ fn carrying(text: &str) -> Vec<(&'static str, Value)> {
         ("a call, in _meta", meta),
         ("a call, an object for a progress token", token),
         ("a call, an object for an id", id),
-        ("a resource", asks("resources/read", json!({ "uri": format!("file:///{text}") }))),
+        (
+            "a resource",
+            asks(
+                "resources/read",
+                json!({ "uri": format!("file:///{text}") }),
+            ),
+        ),
         (
             "a prompt",
-            asks("prompts/get", json!({ "name": "mail", "arguments": { "to": text } })),
+            asks(
+                "prompts/get",
+                json!({ "name": "mail", "arguments": { "to": text } }),
+            ),
         ),
         (
             "a completion",
@@ -93,14 +102,23 @@ fn carrying(text: &str) -> Vec<(&'static str, Value)> {
                 json!({ "ref": { "type": "ref/prompt", "name": "mail" }, "argument": { "name": "to", "value": text } }),
             ),
         ),
-        ("a method nobody knows", asks("acme/annotate", json!([1, text]))),
+        (
+            "a method nobody knows",
+            asks("acme/annotate", json!([1, text])),
+        ),
         (
             "a notification",
-            tells("notifications/progress", json!({ "progressToken": 4, "progress": 1, "message": text })),
+            tells(
+                "notifications/progress",
+                json!({ "progressToken": 4, "progress": 1, "message": text }),
+            ),
         ),
         (
             "a cancellation",
-            tells("notifications/cancelled", json!({ "requestId": 99, "reason": text })),
+            tells(
+                "notifications/cancelled",
+                json!({ "requestId": 99, "reason": text }),
+            ),
         ),
         (
             "an answer of the client",
@@ -153,7 +171,11 @@ async fn every_message_to_a_tool_server_is_scanned_whole() {
 async fn a_card_anywhere_in_a_message_is_masked() {
     for (what, message) in carrying(EMAIL) {
         let (url, kept) = tools().await;
-        ask(&scanning(&url, DlpMode::Off, DlpMode::Mask), message.clone()).await;
+        ask(
+            &scanning(&url, DlpMode::Off, DlpMode::Mask),
+            message.clone(),
+        )
+        .await;
         let masked = message.to_string().replace(EMAIL, MASKED_EMAIL);
         let masked: Value = serde_json::from_str(&masked).unwrap();
         assert_eq!(sent(&kept), [masked], "{what}");
@@ -213,7 +235,11 @@ async fn a_text_handle_is_judged_and_a_number_is_not() {
         };
         let st = scanning(&url, dlp, pii);
         let out = within("the version", process_call(&st, call(), &ctx)).await;
-        assert_eq!(out.reply["error"]["code"], code, "the version: {}", out.reply);
+        assert_eq!(
+            out.reply["error"]["code"], code,
+            "the version: {}",
+            out.reply
+        );
         assert!(sent(&kept).is_empty(), "the version");
     }
 }
@@ -276,7 +302,11 @@ async fn a_refused_notification_is_an_error_status_and_takes_nothing_back() {
         let said = said.into_body().collect().await.unwrap().to_bytes();
         let said: Value = serde_json::from_slice(&said).unwrap();
         assert_eq!(said["error"]["code"], SECRET_CODE, "{what}: {said}");
-        let id = if answered { &message["id"] } else { &Value::Null };
+        let id = if answered {
+            &message["id"]
+        } else {
+            &Value::Null
+        };
         assert_eq!(&said["id"], id, "{what}: {said}");
     }
 
@@ -367,21 +397,34 @@ async fn a_name_that_was_judged_is_never_masked() {
     let method = json!({ "jsonrpc": "2.0", "id": 7, "method": format!("mail/{EMAIL}") });
     for message in [tool, method] {
         let (url, kept) = tools().await;
-        let out = ask(&scanning(&url, DlpMode::Off, DlpMode::Mask), message.clone()).await;
-        assert_eq!(out.reply["error"]["code"], PII_CODE, "{message}: {}", out.reply);
+        let out = ask(
+            &scanning(&url, DlpMode::Off, DlpMode::Mask),
+            message.clone(),
+        )
+        .await;
+        assert_eq!(
+            out.reply["error"]["code"], PII_CODE,
+            "{message}: {}",
+            out.reply
+        );
         assert!(sent(&kept).is_empty(), "{message}");
     }
 }
 
-/// What the taint gate is asked about, one call after another.
-async fn asked_about(messages: &[Value]) -> Vec<Value> {
+/// What the taint gate is asked about, one call after another, each with `version` in its
+/// header.
+async fn asked_about(version: &str, messages: &[Value]) -> Vec<Value> {
     let (url, kept) = tools().await;
     let allow = |_: &Value| json!({ "decision": "allow", "governed": true });
     let (gateway, asked) = server("/v1/fuse/check-tool-call", allow).await;
     let mut st = broker(&url);
     st.taint_gateway = Some(gateway);
+    let ctx = CallContext {
+        protocol_version: Some(version.to_string()),
+        ..caller()
+    };
     for message in messages {
-        ask(&st, message.clone()).await;
+        within("the call", process_call(&st, message.clone(), &ctx)).await;
     }
     assert_eq!(sent(&kept), messages, "the server gets them as they came");
     sent(&asked)
@@ -395,8 +438,9 @@ async fn the_taint_gate_is_asked_about_everything_a_call_carries() {
     handles["params"]["_meta"] = json!({ "progressToken": 1_735_560_000_006_u64 });
     let mut none = call();
     none["params"].as_object_mut().unwrap().remove("arguments");
-    let asked = asked_about(&[call(), handles, none]).await;
-    let alone = json!({ "run_id": "run-7", "tool": "deploy", "via": "mcp", "arguments": arguments });
+    let asked = asked_about("2025-06-18", &[call(), handles, none]).await;
+    let alone =
+        json!({ "run_id": "run-7", "tool": "deploy", "via": "mcp", "arguments": arguments });
     assert_eq!(asked[0], alone);
     assert_eq!(asked[1], alone, "handles are not a part of the question");
     assert!(asked[2].get("arguments").is_none(), "{}", asked[2]);
@@ -410,13 +454,19 @@ async fn the_taint_gate_is_asked_about_everything_a_call_carries() {
     beside["note"] = json!("c");
     let mut id = call();
     id["id"] = json!(format!("req {KEY}"));
-    let asked = asked_about(&[meta, state, beside, id]).await;
+    let asked = asked_about("2025-06-18", &[meta, state, beside, id]).await;
     let about = |more: Value| {
         let mut params = json!({ "arguments": arguments });
-        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
         json!({ "params": params })
     };
-    assert_eq!(asked[0]["arguments"], about(json!({ "_meta": { "note": "a" } })));
+    assert_eq!(
+        asked[0]["arguments"],
+        about(json!({ "_meta": { "note": "a" } }))
+    );
     assert_eq!(
         asked[1]["arguments"],
         about(json!({ "requestState": "b", "inputResponses": { "q": { "action": "accept" } } }))
@@ -428,5 +478,10 @@ async fn the_taint_gate_is_asked_about_everything_a_call_carries() {
     assert_eq!(
         asked[3]["arguments"],
         json!({ "params": { "arguments": arguments }, "id": format!("req {KEY}") })
+    );
+    let asked = asked_about(KEY, &[call()]).await;
+    assert_eq!(
+        asked[0]["arguments"],
+        json!({ "params": { "arguments": arguments }, "MCP-Protocol-Version": KEY })
     );
 }
