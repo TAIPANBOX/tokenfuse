@@ -509,7 +509,10 @@ fn string_end(bytes: &[u8], mut i: usize) -> usize {
 /// The content of a string with its escapes read, and how the two line up.
 fn decode<'a>(content: &'a str, work: &mut Work) -> Result<(Cow<'a, str>, LinesUp), CannotMask> {
     let mut lines_up = LinesUp::default();
-    if !content.contains('\\') {
+    // A text that is no JSON may have backslashes that are no escapes, and then what is
+    // read is what stands there: it takes no room.
+    let mut backslashes = content.match_indices('\\');
+    if !backslashes.any(|(i, _)| escape(&content.as_bytes()[i..]).is_some()) {
         return Ok((Cow::Borrowed(content), lines_up));
     }
     if u32::try_from(content.len()).is_err() {
@@ -806,7 +809,6 @@ fn read_again<'a>(
 ) -> Result<Option<(Cow<'a, str>, Step<'a>)>, CannotMask> {
     let (inner, lines_up) = decode(text, work)?;
     if !lines_up.escapes {
-        work.release(lines_up.holds);
         return Ok(None);
     }
     if depth == MAX_NESTING {

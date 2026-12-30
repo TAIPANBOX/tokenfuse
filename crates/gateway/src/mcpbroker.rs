@@ -2763,8 +2763,11 @@ async fn taint_gate(
         payload[member] = carried;
     }
     // The gateway reads JSON to a limited depth, and the question is deeper than the call.
-    // One it cannot read would go unanswered, so its arguments count as left out.
-    if serde_json::from_str::<Value>(&payload.to_string()).is_err() {
+    // One it cannot read would go unanswered, so its arguments count as left out. So do
+    // those that no longer fit: JSON text can be longer once it is read.
+    let arguments = payload.get("arguments");
+    let fits = arguments.is_none_or(tokenfuse_core::taint::fits_the_cap);
+    if !fits || serde_json::from_str::<Value>(&payload.to_string()).is_err() {
         if let Some(question) = payload.as_object_mut() {
             question.remove("arguments");
         }

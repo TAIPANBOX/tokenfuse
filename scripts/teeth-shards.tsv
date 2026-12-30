@@ -1139,3 +1139,12 @@
 2	27	unread body: a second spelling in a block is one reading
 3	27	unread body: a member named twice is one reading
 1	27	what is sent: a question too deep to be read is asked
+4	27	masking: a backslash that is no escape takes room
+9	27	arguments read: a quotation mark at the start makes a text JSON
+10	27	beside the body: a picture mark before an older encoding passes
+12	27	beside the body: a picture mark before UTF-16 passes
+8	27	beside the body: a large PDF is decoded to its end
+11	27	beside the body: a PDF with bytes before its mark is refused
+5	27	beside the body: a picture after white space is refused
+6	27	beside the body: a declared text nobody can read passes by its mark
+7	27	what is sent: a question over the cap is asked as it is

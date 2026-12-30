@@ -292,9 +292,8 @@ const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 ///
 /// What its sender calls a text is always read. Anything else is told by its first bytes: a
 /// picture, a PDF, an archive and the like pass, unless they are a text for all that, and
-/// what is in them is not read. The rest
-/// is read in every encoding it may be in. Bytes that are a text in none of them, and
-/// letters that are no base64, can be read by nobody.
+/// what is in them is not read. The rest is read in every encoding it may be in. Bytes that
+/// are a text in none of them, and letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
     read_documents(request, &mut out);
@@ -355,10 +354,11 @@ fn data_url(url: &str) -> Option<(&str, &str)> {
 
 /// Read a document written in base64, which its sender calls `kind`.
 fn read_document(kind: &str, data: &str, out: &mut Beside) {
-    // A large picture is told by its beginning, before the rest is decoded.
+    // A large picture is told by its beginning, before the rest is decoded, and a large
+    // PDF by its first streams.
     let begins = decoded(data, 24).unwrap_or_default();
     let known = !is_declared_text(kind) && is_known_format(&begins);
-    if known && !may_be_text(&begins) {
+    if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
@@ -369,8 +369,8 @@ fn read_document(kind: &str, data: &str, out: &mut Beside) {
     let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
     let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
     if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
-        if known {
-            // The first line of a PDF can be printed, and what follows it cannot.
+        // The first line of a PDF can be printed, and what follows it cannot.
+        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(&bytes)) {
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
@@ -391,13 +391,53 @@ fn read_document(kind: &str, data: &str, out: &mut Beside) {
     out.texts.push(letters.filter(|c| *c != '\0').collect());
 }
 
-/// Whether the beginning of a document is one of a text, as far as it goes.
+/// Whether the beginning of a document is one of a text in any encoding, as far as it goes.
 fn may_be_text(begins: &[u8]) -> bool {
-    let cut_short = match std::str::from_utf8(begins) {
+    (is_utf8_so_far(begins) && !begins.contains(&0))
+        || is_text_in_bytes(begins)
+        || utf16(begins, u16::from_le_bytes).1
+        || utf16(begins, u16::from_be_bytes).1
+}
+
+/// Whether bytes are UTF-8, but for a character that is cut at their end.
+fn is_utf8_so_far(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
         Ok(_) => true,
         Err(why) => why.error_len().is_none(),
-    };
-    cut_short && !begins.contains(&0)
+    }
+}
+
+/// Whether a large document shows before its end that all of it is a text in no encoding.
+fn a_part_is_no_text(data: &str) -> bool {
+    std::iter::successors(Some(4096_usize), |most| most.checked_mul(4))
+        .take_while(|most| *most < data.len())
+        .filter_map(|most| decoded(data, most))
+        .any(|part| {
+            let control = |order: fn([u8; 2]) -> u16| {
+                let units = part.as_chunks::<2>().0.iter().map(|two| order(*two));
+                char::decode_utf16(units).flatten().any(is_control)
+            };
+            !is_utf8_so_far(&part)
+                && !is_text_in_bytes(&part)
+                && control(u16::from_le_bytes)
+                && control(u16::from_be_bytes)
+        })
+}
+
+/// A document from its mark on, where a few bytes stand before it: a byte order mark, white
+/// space, or before the mark of a PDF anything at all. Its readers pass over those.
+fn after_a_few_bytes(bytes: &[u8]) -> &[u8] {
+    const FEW: usize = 32;
+    let few = &bytes[..bytes.len().min(FEW)];
+    if let Some(at) = few.windows(5).position(|five| five == b"%PDF-") {
+        return &bytes[at..];
+    }
+    let rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let blank = rest
+        .iter()
+        .take(FEW)
+        .take_while(|b| b.is_ascii_whitespace());
+    &rest[blank.count()..]
 }
 
 fn without_zeros(text: &str) -> String {
@@ -419,7 +459,7 @@ fn is_known_format(bytes: &[u8]) -> bool {
         let rest = bytes.get(from..);
         rest.is_some_and(|rest| rest.starts_with(mark))
     };
-    let first: [&[u8]; 28] = [
+    let first: [&[u8]; 29] = [
         b"\x89PNG\r\n\x1a\n",
         b"\xff\xd8\xff",
         b"GIF87a",
@@ -438,6 +478,7 @@ fn is_known_format(bytes: &[u8]) -> bool {
         b"ID3\x03",
         b"ID3\x04",
         b"\xff\xfb",
+        b"\xff\xfa",
         b"\xff\xf3",
         b"\xff\xf2",
         b"\xff\xf1",
@@ -465,6 +506,11 @@ fn is_text_in_bytes(bytes: &[u8]) -> bool {
     bytes.iter().all(of_a_text)
 }
 
+/// Whether a character is a control that no text has.
+fn is_control(c: char) -> bool {
+    c.is_control() && !matches!(c, '\t' | '\n' | '\r')
+}
+
 /// The text that `bytes` are in UTF-16 of one order, a unit that is none being U+FFFD, and
 /// whether they look like one: they begin with the mark of that order or one unit in
 /// sixteen is of ASCII or Latin-1, none is a control, and hardly one is no letter at all.
@@ -473,13 +519,12 @@ fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
     let text: String = char::decode_utf16(units())
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
-    let control = |c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r');
     let no_letter = |c: &char| matches!(*c, '\u{e000}'..='\u{f8ff}' | char::REPLACEMENT_CHARACTER);
     let all = bytes.len() / 2;
     let narrow = units().filter(|unit| *unit < 0x100).count();
     let marked = units().next() == Some(0xfeff);
     let bad = text.chars().filter(no_letter).count();
-    let reads = (marked || narrow * 16 >= all) && !text.contains(control) && bad <= 1 + all / 32;
+    let reads = (marked || narrow * 16 >= all) && !text.contains(is_control) && bad <= 1 + all / 32;
     (without_zeros(&text), reads)
 }
 

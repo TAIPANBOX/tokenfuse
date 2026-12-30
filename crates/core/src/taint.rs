@@ -623,7 +623,12 @@ impl ToolArgs {
         match v {
             // Arguments sent as their JSON text (an executor forwarding an
             // OpenAI `function.arguments` string) are read as that text is.
-            serde_json::Value::String(raw) if looks_like_json(raw) => ToolArgs::from_raw(raw),
+            // Free text may begin with a quotation mark and is then no JSON.
+            serde_json::Value::String(raw)
+                if looks_like_json(raw) && (!raw.trim_start().starts_with('"') || is_json(raw)) =>
+            {
+                ToolArgs::from_raw(raw)
+            }
             _ => ToolArgs::Parsed(v.clone()),
         }
     }
@@ -632,6 +637,11 @@ impl ToolArgs {
 /// Whether a string is JSON text of an object, an array or one more string.
 fn looks_like_json(s: &str) -> bool {
     matches!(s.trim_start().as_bytes().first(), Some(b'{' | b'[' | b'"'))
+}
+
+/// Whether a string is one whole document of JSON, however deep it is.
+fn is_json(s: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
 }
 
 /// Arguments encoded twice (a JSON string holding JSON text) are read as the
@@ -644,7 +654,7 @@ fn unwrap_encoded(v: serde_json::Value, depth: u8) -> Option<serde_json::Value> 
         serde_json::Value::String(ref s) if depth > 0 && looks_like_json(s) => {
             match crate::onereading::parse(s.as_bytes()) {
                 Ok(inner) => unwrap_encoded(inner, depth - 1),
-                Err(_) if serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok() => None,
+                Err(_) if is_json(s) => None,
                 Err(_) => Some(v),
             }
         }

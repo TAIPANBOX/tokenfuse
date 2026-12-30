@@ -692,7 +692,13 @@ async fn arguments_too_deep_for_the_question_are_judged_as_left_out() {
         ("a secret", carrying.clone(), "", "", false),
         ("a secret, more", carrying.clone(), note, meta, false),
         ("a secret as text", as_text(&carrying), "", "", false),
-        ("a secret as text, more", as_text(&carrying), "", meta, false),
+        (
+            "a secret as text, more",
+            as_text(&carrying),
+            "",
+            meta,
+            false,
+        ),
     ] {
         let message = format!(
             r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call"{beside},"params":{{"name":"fetch_url","arguments":{arguments}{inside}}}}}"#

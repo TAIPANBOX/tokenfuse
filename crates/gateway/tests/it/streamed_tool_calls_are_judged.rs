@@ -642,9 +642,8 @@ async fn a_streamed_event_the_gateway_cannot_read_is_refused_after_untrusted_inp
 
         // A line of no event stream beside an event that can be read.
         let call = r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"MARK"}}]}}]}"#;
-        let answer: &'static str = Box::leak(
-            format!("{before}{call}\ndata: {{\"type\":\"ping\"}}\n\n").into_boxed_str(),
-        );
+        let answer: &'static str =
+            Box::leak(format!("{before}{call}\ndata: {{\"type\":\"ping\"}}\n\n").into_boxed_str());
         let (st, _) = gateway(wire, FirewallMode::Enforce, &[answer, answer], "stray");
         let (_, body) = post(&st, wire, "run-stray", true, Some("web")).await;
         assert!(body.contains("Writing it now."), "{wire:?}: {body}");
