@@ -1735,6 +1735,23 @@ mod tests {
         }
     }
 
+    /// The text goes to an executor as the model wrote it, and one may take the first value.
+    #[test]
+    fn arguments_that_name_a_member_twice_are_unreadable() {
+        for raw in [
+            r#"{"url":"https://a.example","url":"b"}"#,
+            r#"{"a":[{"b":1,"\u0062":1}]}"#,
+        ] {
+            let unread = ToolArgs::Unreadable(raw.to_string());
+            assert_eq!(ToolArgs::from_raw(raw), unread);
+            assert_eq!(ToolArgs::from_value(&serde_json::json!(raw)), unread);
+        }
+        // The same name in two objects, or in another case, is two names.
+        let raw = r#"{"a":{"url":1},"b":{"url":2},"Url":3}"#;
+        let read = serde_json::from_str(raw).unwrap();
+        assert_eq!(ToolArgs::from_raw(raw), ToolArgs::Parsed(read));
+    }
+
     #[test]
     fn arguments_nobody_can_read_are_a_finding() {
         let deep = |times| {
