@@ -1721,7 +1721,7 @@ async fn handle_call(
             Scanned::secrets(&body, beside)
         };
         if let Some(why) = secrets.stops_unread(st.dlp) {
-            refused = Some(why.to_string());
+            refused = Some(why_unread(why).to_string());
         }
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
@@ -1759,7 +1759,15 @@ async fn handle_call(
             Scanned::pii(&body, beside)
         };
         if let Some(why) = pii.stops_unread(st.dlp_pii) {
-            refused = Some(why.to_string());
+            refused = Some(why_unread(why).to_string());
+        }
+        // A broken client and not a leak: no record says that DLP blocked something.
+        let stopped = secrets
+            .stops_unread(st.dlp)
+            .or(pii.stops_unread(st.dlp_pii));
+        if stopped == Some(dlp::CannotMask::NotJson) {
+            tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "refused a prompt that is not one JSON document in UTF-8");
+            return not_json_refused(wire, &run_id);
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
@@ -1785,7 +1793,7 @@ async fn handle_call(
         // Only a shadow scanner is still here with a body it could not read, and it
         // says so: silence would read as nothing found (invariant 194).
         let unread = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
-        if let Some(why) = unread {
+        if let Some(why) = unread.map(why_unread) {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
             dlp_note = Some(match dlp_note.take() {
@@ -4739,7 +4747,7 @@ struct Scanned {
     /// Some of it stands where nothing can mask it.
     beside: bool,
     /// Why the body could not be read to its end, when it could not.
-    unread: Option<&'static str>,
+    unread: Option<dlp::CannotMask>,
 }
 
 /// Why a scanner could not read a text to its end, in the words of a refusal and of
@@ -4778,7 +4786,7 @@ impl Scanned {
         beside: &[String],
         scan: fn(&str) -> Vec<dlp::Finding>,
     ) -> Scanned {
-        let unread = in_body.as_ref().err().map(|why| why_unread(*why));
+        let unread = in_body.as_ref().err().copied();
         let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
         let in_body = found.len();
         found.extend(beside.iter().flat_map(|text| scan(text)));
@@ -4791,7 +4799,7 @@ impl Scanned {
 
     /// Why a scanner in this `mode` stops the body unread: one that stops or masks
     /// does not let through what it could not read.
-    fn stops_unread(&self, mode: DlpMode) -> Option<&'static str> {
+    fn stops_unread(&self, mode: DlpMode) -> Option<dlp::CannotMask> {
         self.unread
             .filter(|_| matches!(mode, DlpMode::Block | DlpMode::Mask))
     }
@@ -4804,6 +4812,35 @@ impl Scanned {
             mode
         }
     }
+}
+
+/// 400 for a body no scanner can read because it is not one JSON document in UTF-8
+/// (invariant 194), in the shape the clients of `wire` read an error in.
+fn not_json_refused(wire: Wire, run_id: &str) -> Response {
+    let mut body = serde_json::json!({
+        "error": {
+            "type": "invalid_request_error",
+            "message": "the request body is not one JSON document in UTF-8, so it was not \
+                        scanned and not sent on",
+            "run_id": run_id,
+            "retryable": false,
+        }
+    });
+    match wire {
+        Wire::OpenAi => {
+            body["error"]["code"] = serde_json::Value::Null;
+            body["error"]["param"] = serde_json::Value::Null;
+        }
+        // The Converse door has refused such a body before, and dresses what it sends.
+        Wire::Anthropic | Wire::Converse => body["type"] = "error".into(),
+    }
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .header("content-type", "application/json")
+        .header("x-fuse", "blocked")
+        .header("x-fuse-run-id", run_id)
+        .body(Body::from(body.to_string()))
+        .expect("valid response")
 }
 
 fn dlp_block(run_id: &str, summary: &str) -> Response {

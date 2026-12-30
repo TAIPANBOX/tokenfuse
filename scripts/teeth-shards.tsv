@@ -1073,3 +1073,4 @@
 10	25	masking: a private key is its BEGIN line again
 8	25	policy away: an SDK gives up on a refusal that passes
 11	25	policy away: an SDK repeats a call that was denied
+3	25	masking: a malformed request is on record as a DLP block

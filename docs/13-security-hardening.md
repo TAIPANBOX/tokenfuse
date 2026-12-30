@@ -78,7 +78,8 @@ names and numbers. In `mask` a number that holds a finding becomes the string
 `[REDACTED:pii_card]`, a member name is masked too, and masking changes
 nothing else in the body. What cannot be masked is refused as in `block`. A body
 at an LLM door that is not one JSON document in UTF-8 cannot be read, so `mask`
-and `block` refuse it and `shadow` says that it was not read. Since invariant 194.
+and `block` answer it 400, with no DLP record, and `shadow` says that it was not
+read. Since invariant 194.
 
 Four kinds, all pattern-based:
 

@@ -21,7 +21,8 @@ Feature: Masking works on values
   Scenario: A prompt is not one JSON document in UTF-8
     Given a gateway with a scanner that masks or blocks
     When a prompt comes in another encoding, as plain text or as two documents
-    Then the call is refused with that reason, whether or not something was found
+    Then it is a malformed request: the caller gets 400 with that reason and the provider nothing
+    And no record says that DLP blocked something
     But a scanner in shadow mode sends it as it came and says that it was not read to its end
 
   # @test:a_prompt_that_cannot_be_masked_is_refused_and_recorded

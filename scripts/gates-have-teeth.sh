@@ -5402,7 +5402,12 @@ run_case "exit code: a reader that panics is not caught" fail \
 
 run_case "masking: a body that is not JSON is scanned as text and sent" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().map(|why|", "in_body.as_ref().err().filter(|why| **why != dlp::CannotMask::NotJson).map(|why|")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::NotJson)")')" \
+	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a malformed request is on record as a DLP block" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if stopped == Some(dlp::CannotMask::NotJson) {", "if stopped == Some(dlp::CannotMask::SameKeys) {")')" \
 	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "masking: a body that is not UTF-8 is read as if it were" fail \
@@ -5412,7 +5417,7 @@ run_case "masking: a body that is not UTF-8 is read as if it were" fail \
 
 run_case "masking: JSON nested too deep is read as text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().map(|why|", "in_body.as_ref().err().filter(|why| **why != dlp::CannotMask::TooDeep).map(|why|")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::TooDeep)")')" \
 	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "masking: a private key is its BEGIN line again" fail \

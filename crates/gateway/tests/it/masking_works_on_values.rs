@@ -224,7 +224,8 @@ async fn a_prompt_that_cannot_be_masked_is_refused_and_recorded() {
 
 /// One document of JSON in UTF-8 is what a scanner reads, so a door with a scanner that
 /// masks or blocks takes nothing else, whether or not a scan of the text would find
-/// something. A shadow door takes it, unchanged, and says that it was not read.
+/// something. It is a malformed request and no finding, so nothing records a block. A
+/// shadow door takes it, unchanged, and says that it was not read.
 #[tokio::test]
 async fn a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only() {
     let prompt = with_input("{}");
@@ -255,17 +256,7 @@ async fn a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_on
                         let note = &said.note;
                         assert!(note.contains("not scanned to its end"), "{what}: {note}");
                     } else {
-                        assert_refused(&what, &said);
-                        let why = said.body["error"]["reason"].as_str().unwrap();
-                        // A block names what the text shows, when it shows something.
-                        if pii == DlpMode::Block && body.ends_with(CARD.as_bytes()) {
-                            assert!(why.contains("pii_card"), "{what}: {why}");
-                        } else {
-                            assert_eq!(
-                                why, "text that is not one JSON document in UTF-8",
-                                "{what}"
-                            );
-                        }
+                        assert_malformed(&what, wire, &said);
                     }
                 }
             }
@@ -281,6 +272,38 @@ async fn a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret() {
     let body = with_input(&json!({ "tls": key("\n") }).to_string());
     let said = prompt(DlpMode::Block, DlpMode::Off, &body).await;
     assert_refused("a secret", &said);
+}
+
+/// Refused with 400 in the shape of the door, with nothing sent and nothing recorded.
+fn assert_malformed(what: &str, wire: Wire, said: &Said) {
+    assert_eq!(
+        said.status,
+        StatusCode::BAD_REQUEST,
+        "{what}: {}",
+        said.body
+    );
+    assert!(said.sent.is_empty(), "{what}: {:?}", said.sent);
+    assert!(said.rows.is_empty(), "{what}: {:?}", said.rows);
+    assert!(said.bus.is_empty(), "{what}: {:?}", said.bus);
+    assert_eq!(said.note, "", "{what}");
+    let error = said.body["error"].as_object().unwrap();
+    assert_eq!(error["type"], "invalid_request_error", "{what}");
+    let why = error["message"].as_str().unwrap();
+    assert!(
+        why.contains("not one JSON document in UTF-8"),
+        "{what}: {why}"
+    );
+    assert_eq!(error.contains_key("code"), wire == Wire::OpenAi, "{what}");
+    assert_eq!(
+        said.body["type"] == "error",
+        wire == Wire::Anthropic,
+        "{what}"
+    );
+    assert!(
+        !said.body.to_string().contains(CARD),
+        "{what}: {}",
+        said.body
+    );
 }
 
 /// Refused with nothing sent, one row in the trace and one event on the bus, and none of
