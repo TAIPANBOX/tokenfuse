@@ -119,7 +119,7 @@ async fn a_text_is_read_whatever_it_is_called() {
             "image/svg+xml",
             format!("<svg><text>{CARD}</text></svg>").into_bytes(),
         ),
-        ("text/plain", little),
+        ("text/plain", little.clone()),
         ("application/x-acme", wide(&text, u16::to_be_bytes)),
         ("image/png", marked),
         ("image/png", one_bad_byte.clone()),
