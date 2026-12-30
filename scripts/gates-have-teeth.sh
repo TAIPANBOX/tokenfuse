@@ -5356,7 +5356,7 @@ run_case "pinned-installs: the validator list is installed without hashes" fail 
 
 run_case "sku price: two prices for one id are written" fail \
 	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::two_prices_for_one_id_stop_the_listing" \
-	"$(py 'edit("crates/gateway/src/skuprice.rs", "if *held != (end, rates) {", "if false {")')" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if *held != (end, rates) {", "if *held != (end, rates) && false {")')" \
 	"two_prices_for_one_id_stop_the_listing ... FAILED"
 
 run_case "sku price: a cut starts when a raise would" fail \

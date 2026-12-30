@@ -216,9 +216,10 @@ def conditions_of(rule_id):
 everything, passed = read(sys.argv[1])
 completed, passed_completed = read(sys.argv[2])
 print(f"{passed} rules passed on the file, {passed_completed} with the absent columns added")
+# Listed with the other problems, not instead of them: a fault that takes a
+# column away also takes the passed count under the floor.
 if passed < FLOOR or passed_completed < FLOOR:
-    print(f"FAIL: this check measured nothing: fewer than {FLOOR} rules passed")
-    sys.exit(1)
+    problems.append(f"this check measured nothing: fewer than {FLOOR} rules passed")
 for rule, message in sorted(everything.items()):
     if rule not in waived:
         problems.append(f"{rule} fails and is not waived: {message}")

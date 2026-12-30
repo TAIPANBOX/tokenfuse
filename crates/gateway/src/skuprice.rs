@@ -452,7 +452,11 @@ mod tests {
             periods,
             [
                 (i64::MIN, cut.latest_millis(), "2".to_string()),
-                (cut.latest_millis(), raise.earliest_millis(), "1".to_string()),
+                (
+                    cut.latest_millis(),
+                    raise.earliest_millis(),
+                    "1".to_string()
+                ),
                 (raise.earliest_millis(), i64::MAX, "3".to_string()),
             ]
         );
@@ -466,6 +470,10 @@ mod tests {
             entry(&listing, &id).description.clone()
         };
         assert!(says("x").contains("not in the price book"), "{}", says("x"));
-        assert!(!says("m").contains("not in the price book"), "{}", says("m"));
+        assert!(
+            !says("m").contains("not in the price book"),
+            "{}",
+            says("m")
+        );
     }
 }
