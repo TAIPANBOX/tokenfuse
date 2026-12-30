@@ -1067,3 +1067,9 @@
 3	25	masking: an excerpt is scanned without its document
 4	25	masking: an excerpt is cut inside a card
 1	25	exit code: a reader that panics is not caught
+9	25	masking: a body that is not JSON is scanned as text and sent
+2	25	masking: a body that is not UTF-8 is read as if it were
+12	25	masking: JSON nested too deep is read as text
+10	25	masking: a private key is its BEGIN line again
+8	25	policy away: an SDK gives up on a refusal that passes
+11	25	policy away: an SDK repeats a call that was denied
