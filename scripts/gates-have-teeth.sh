@@ -5402,7 +5402,7 @@ run_case "skill pin: a .git that came after the review is not a change" fail \
 
 run_case "skill pin: a link into what is left out counts as inside" fail \
 	"$skill_pin" \
-	"$(py 'edit("crates/core/src/skill/reach.rs", "return Reach::LeftOut;", "return Reach::Inside;")')" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "return Reach::LeftOut;", "return if true { Reach::Inside } else { Reach::LeftOut };")')" \
 	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
 
 run_case "skill pin: a link into .git in other letters counts as inside" fail \
