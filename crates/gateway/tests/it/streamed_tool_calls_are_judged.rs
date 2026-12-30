@@ -617,6 +617,88 @@ async fn a_buffered_answer_the_gateway_cannot_parse_is_refused_after_untrusted_i
     );
 }
 
+/// The same for a streamed answer: what cannot be read is held with what follows it, and
+/// judged as a call nobody named.
+#[tokio::test]
+async fn a_streamed_event_the_gateway_cannot_read_is_refused_after_untrusted_input() {
+    for (wire, answer) in [
+        (Wire::Anthropic, ANTHROPIC_WRITE),
+        (Wire::OpenAi, OPENAI_WRITE),
+    ] {
+        let (text, call) = answer.split_at(answer.find("write_file").unwrap());
+        let (before, opened) = text.split_at(text.rfind("data: ").unwrap());
+        let answer: &'static str =
+            Box::leak(format!("{before}data: MARK {}{call}", &opened[6..]).into_boxed_str());
+        let (st, bus) = gateway(wire, FirewallMode::Enforce, &[answer, answer], "unread");
+        let (status, body) = post(&st, wire, "run-unread", true, Some("web")).await;
+        assert_eq!(status, StatusCode::OK, "the stream had opened: {body}");
+        assert!(body.contains("Writing it now."), "{wire:?}: {body}");
+        assert!(body.contains("taint_blocked"), "{wire:?}: {body}");
+        assert!(!body.contains("MARK"), "{wire:?}: {body}");
+        assert!(!body.contains("write_file"), "{wire:?}: {body}");
+        assert_eq!(on_bus(&bus, "taint_block").len(), 1, "{wire:?}");
+        let (_, body) = post(&st, wire, "run-unread-clean", true, None).await;
+        assert_eq!(body, answer, "{wire:?}: with no untrusted input");
+    }
+}
+
+#[tokio::test]
+async fn a_streamed_call_answered_with_one_document_is_judged() {
+    let answers = [OPENAI_EXEC_BUFFERED, OPENAI_EXEC_BUFFERED];
+    let (st, bus) = gateway(
+        Wire::OpenAi,
+        FirewallMode::Enforce,
+        &answers,
+        "one-document",
+    );
+    let (_, body) = post(&st, Wire::OpenAi, "run-one", true, Some("web")).await;
+    assert!(body.contains("taint_blocked"), "{body}");
+    assert!(!body.contains("run_shell"), "{body}");
+    let blocks = on_bus(&bus, "taint_block");
+    assert_eq!(blocks[0]["data"]["tools"], serde_json::json!(["run_shell"]));
+    let (_, body) = post(&st, Wire::OpenAi, "run-one-clean", true, None).await;
+    assert_eq!(body, OPENAI_EXEC_BUFFERED);
+}
+
+/// A secret in JSON inside a string, the way a tool that takes a query as text is sent it.
+#[tokio::test]
+async fn each_door_judges_the_same_reading_of_the_arguments() {
+    let carrying = r#"{"query": "{\"k\": \"\\u0041KIAIOSFODNN7EXAMPLE\"}"}"#;
+    let clean = r#"{"query": "{\"k\": \"\\u0041 page about keys\"}"}"#;
+    let whole = |arguments: &str| -> &'static str {
+        Box::leak(
+            serde_json::json!({
+                "id": "c", "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "tool_calls": [
+                    {"id": "c1", "type": "function",
+                     "function": {"name": "fetch_url", "arguments": arguments}},
+                ]}, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+            })
+            .to_string()
+            .into_boxed_str(),
+        )
+    };
+    for (arguments, refused) in [(carrying, 1), (clean, 0)] {
+        for (what, wire, stream, answer) in [
+            ("a", Wire::Anthropic, true, anthropic_fetch(&[arguments])),
+            ("o", Wire::OpenAi, true, openai_fetch(&[arguments])),
+            ("w", Wire::OpenAi, false, whole(arguments)),
+        ] {
+            let tag = format!("reading-{what}-{refused}");
+            let (st, bus) = gateway(wire, FirewallMode::Enforce, &[answer], &tag);
+            let (_, body) = post(&st, wire, "run-reading", stream, Some("file")).await;
+            assert_eq!(
+                body.contains("taint_blocked"),
+                refused == 1,
+                "{tag}: {body}"
+            );
+            assert_eq!(body.contains("fetch_url"), refused == 0, "{tag}: {body}");
+            assert_eq!(on_bus(&bus, "taint_block").len(), refused, "{tag}");
+        }
+    }
+}
+
 // --- invariant 162: a refusal the provider was already paid for names its price ---
 
 /// One call on `run`, as [`post`], with the answer's headers kept.

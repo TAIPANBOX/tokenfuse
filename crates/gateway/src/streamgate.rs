@@ -1051,6 +1051,189 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
         }
     }
 
+    // --- what cannot be read is held and judged -----------------------------
+
+    const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n";
+
+    /// A call nobody could name, carrying text nobody could read.
+    fn nobodys_call() -> Vec<ToolCall> {
+        vec![ToolCall {
+            name: String::new(),
+            args: ToolArgs::OverCap,
+        }]
+    }
+
+    #[test]
+    fn an_event_nobody_can_read_is_held_and_judged() {
+        let deep = format!("data: {}{}\n\n", "[".repeat(200), "]".repeat(200));
+        for event in [
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[\n\n",
+            "data: {'type': 'ping'}\n\n",
+            "data: {\"a\":1} {\"b\":2}\n\n",
+            "data: {\"a\":1}\ndata: {\"b\"\n\n",
+            "data: DONE\n\n",
+            "data : {\"a\":1}\n\n",
+            "{\"a\":1}\n\n",
+            ": a comment\nand a line that is none\n\n",
+            &deep,
+        ] {
+            for size in [1, 7, 4096] {
+                let input = format!("{TEXT}{event}{TEXT}");
+                let (forwarded, held) = run(input.as_bytes(), &[size]);
+                assert_eq!(forwarded, TEXT.as_bytes(), "{event}");
+                assert_eq!(held.held, format!("{event}{TEXT}").as_bytes(), "{event}");
+                assert_eq!(held.tools, [""], "{event}");
+                assert_eq!(held.calls, nobodys_call(), "{event}");
+                assert!(held.unread, "{event}");
+            }
+        }
+        // The calls that could be read are named beside it.
+        let input = format!("{TEXT}data: {{\n\n{OPENAI_TOOL_STREAM}");
+        let (_, held) = run(input.as_bytes(), &[7]);
+        assert_eq!(held.tools, ["write_file", ""]);
+    }
+
+    #[test]
+    fn what_is_no_call_is_never_held() {
+        let events: [&[u8]; 16] = [
+            "\u{feff}data: {\"type\":\"message_start\"}\n\n".as_bytes(),
+            b": keep-alive\n\n",
+            b":\n\n",
+            b"\n",
+            b"event: ping\ndata: {\"type\": \"ping\"}\n\n",
+            b"data: [DONE]\n\n",
+            b"data: [DONE] \n\n",
+            b"data:\n\n",
+            b"event: done\n\n",
+            b"retry: 3000\n\n",
+            b"id: 7\nx-trace_2: y\ndata: {\"type\":\"nobody_knows\",\"content\":[1]}\n\n",
+            b"data: {\n  \ndata:   \"type\": \"ping\"\ndata: }\n\n",
+            b"data: null\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ud83d\"}}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ude00 \\\\ud83d \\ud83d\\ude00\"}}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\xf0\x9f\"}}]}\n\n",
+        ];
+        let input = events.concat();
+        for size in [1, 7, input.len()] {
+            let (forwarded, held) = run(&input, &[size]);
+            assert_eq!(forwarded, input, "by {size}");
+            assert_eq!(held, Held::default(), "by {size}");
+        }
+    }
+
+    #[test]
+    fn an_event_of_several_documents_is_read_line_by_line() {
+        let call = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"bash\"}}]}}]}\n";
+        let (forwarded, held) = run(format!("{call}{TEXT}").as_bytes(), &[7]);
+        assert!(forwarded.is_empty());
+        assert_eq!(held.tools, ["bash"]);
+        assert!(!held.unread);
+        let end = "data: {\"type\":\"ping\"}\ndata: [DONE]\n\n";
+        let (forwarded, held) = run(end.as_bytes(), &[7]);
+        assert_eq!(forwarded, end.as_bytes());
+        assert_eq!(held, Held::default());
+    }
+
+    /// Clients take a type from the event's own line, some only where the data names none.
+    #[test]
+    fn an_event_named_in_its_own_line_is_read() {
+        for kind in ["", "\"type\":\"other\","] {
+            let input = format!(
+                "event: content_block_start\ndata: {{{kind}\"index\":0,\"content_block\":{{\"type\":\"tool_use\",\"name\":\"bash\",\"input\":{{}}}}}}\n\n\
+                 event: content_block_delta\ndata: {{{kind}\"index\":0,\"delta\":{{\"type\":\"input_json_delta\",\"partial_json\":\"{{\\\"a\\\":1}}\"}}}}\n\n"
+            );
+            let (forwarded, held) = run(input.as_bytes(), &[7]);
+            assert!(forwarded.is_empty(), "{input}");
+            assert_eq!(
+                held.calls,
+                [ToolCall {
+                    name: "bash".to_string(),
+                    args: ToolArgs::Parsed(serde_json::json!({"a": 1})),
+                }],
+                "{input}"
+            );
+        }
+    }
+
+    /// A server may answer a streamed call with one document. It is read when it ends, as
+    /// the answer to a call that was not streamed is.
+    #[test]
+    fn a_whole_answer_to_a_streamed_call_is_read_as_one() {
+        let answer = serde_json::json!({
+            "type": "message", "role": "assistant", "content": [
+                { "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} },
+                { "type": "tool_use", "id": "t1", "name": "bash", "input": { "a": 1 } },
+            ],
+        });
+        let lines = serde_json::to_string_pretty(&answer).unwrap();
+        for body in [
+            answer.to_string(),
+            lines.replace('\n', "\n\n"),
+            format!("\n\n{lines}"),
+        ] {
+            for size in [1, 7, body.len()] {
+                let (forwarded, held) = run(body.as_bytes(), &[size]);
+                assert!(
+                    !String::from_utf8_lossy(&forwarded).contains("bash"),
+                    "{body}"
+                );
+                assert_eq!([forwarded, held.held].concat(), body.as_bytes());
+                assert_eq!(held.tools, ["bash"], "{body}");
+                assert_eq!(held.calls.len(), 1, "{body}");
+                assert_eq!(held.provider_tools, ["web_search"], "{body}");
+                assert!(!held.unread && held.tail.is_empty(), "{body}");
+            }
+        }
+        for (body, calls) in [
+            (
+                "{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}",
+                Vec::new(),
+            ),
+            ("<html>\n\n<p>busy</p>\n\n</html>", nobodys_call()),
+            ("{\"content\":[{\"type\":\"tool_use\",", nobodys_call()),
+        ] {
+            let (forwarded, held) = run(body.as_bytes(), &[7]);
+            assert!(forwarded.is_empty(), "{body}");
+            assert_eq!(held.held, body.as_bytes());
+            assert_eq!(held.unread, !calls.is_empty(), "{body}");
+            assert_eq!(held.calls, calls, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_frame_nobody_can_read_is_held() {
+        let frame = crate::eventstream::encode_event;
+        let text = frame(
+            "contentBlockDelta",
+            br#"{"contentBlockIndex":0,"delta":{"text":"hi"}}"#,
+        );
+        for kind in ["contentBlockStart", "contentBlockDelta", "nobodyKnows"] {
+            let broken = frame(kind, b"{\"contentBlockIndex\":");
+            let mut hold = ToolCallHold::new_frames();
+            assert_eq!(hold.push(&text), text);
+            assert!(hold.push(&broken).is_empty(), "{kind}");
+            assert!(hold.push(&text).is_empty(), "{kind}");
+            let held = hold.finish();
+            assert_eq!(held.held, [broken, text.clone()].concat(), "{kind}");
+            assert_eq!(held.tools, [""], "{kind}");
+            assert_eq!(held.calls, nobodys_call(), "{kind}");
+            assert!(held.unread, "{kind}");
+        }
+        // None of these can carry a call, and an event of a kind nobody knows is read.
+        let mut hold = ToolCallHold::new_frames();
+        for (kind, payload) in [
+            ("messageStart", "{"),
+            ("contentBlockStop", "{"),
+            ("messageStop", "{"),
+            ("metadata", "{"),
+            ("nobodyKnows", r#"{"a":1}"#),
+        ] {
+            let event = frame(kind, payload.as_bytes());
+            assert_eq!(hold.push(&event), event, "{kind}");
+        }
+        assert_eq!(hold.finish(), Held::default());
+    }
+
     #[test]
     fn the_refusal_is_an_error_event_each_wires_clients_raise_on() {
         let a = String::from_utf8(refusal_event(
