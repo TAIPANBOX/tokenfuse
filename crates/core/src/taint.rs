@@ -578,8 +578,9 @@ pub const TOOL_ARGUMENTS_CAP_BYTES: usize = 64 * 1024;
 /// The finding for a call whose arguments are over [`TOOL_ARGUMENTS_CAP_BYTES`].
 pub const ARGUMENTS_OVER_CAP: &str = "arguments_over_cap";
 
-/// The finding for a call whose arguments are text that does not parse as JSON.
-/// A client with a lenient parser may still run what this gateway could not read.
+/// The finding for a call whose arguments are text that does not parse as JSON, or
+/// JSON the scanner cannot read to its end. A client with a lenient parser may still
+/// run what this gateway could not read.
 pub const ARGUMENTS_UNREADABLE: &str = "arguments_unreadable";
 
 /// The arguments of one tool call, as far as this gateway could read them.
@@ -677,17 +678,6 @@ pub struct ToolCall {
     pub args: ToolArgs,
 }
 
-/// The text of every number in a JSON document, at any depth. A card written as a
-/// number is a card (invariant 194).
-fn numbers_in(v: &serde_json::Value, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::Number(n) => out.push(n.to_string()),
-        serde_json::Value::Array(items) => items.iter().for_each(|i| numbers_in(i, out)),
-        serde_json::Value::Object(map) => map.values().for_each(|i| numbers_in(i, out)),
-        _ => {}
-    }
-}
-
 /// Every string value in a JSON document, at any depth. Object keys are not
 /// values, so they are not read.
 fn strings_in(v: &serde_json::Value, out: &mut Vec<String>) {
@@ -751,27 +741,18 @@ fn has_encoded_run(text: &str) -> bool {
     false
 }
 
-/// What a read's arguments carry, by name: a secret kind from `dlp` (every
-/// string, at any depth), a PII kind when `pii_blocks` says PII is refused, or
-/// one of `url_too_long`, `encoded_run` and `too_many_params`. Empty when the
-/// arguments carry nothing. The names, never the text.
+/// What a read's arguments carry, by name: a secret kind from `dlp`, a PII kind
+/// when `pii_blocks` says PII is refused, or one of `url_too_long`, `encoded_run` and
+/// `too_many_params`. Empty when the arguments carry nothing. The names, never the text.
+///
+/// The arguments are one document, read as the scanner of a prompt reads one
+/// (`dlp::scan_json`): member names, numbers and JSON inside a string included. The
+/// caps on a text's shape hold for each of those readings (`dlp::each_reading`), and
+/// for every string value as it stands. Arguments the scanner cannot read to their
+/// end are [`ARGUMENTS_UNREADABLE`], never clean.
 pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<String> {
-    let mut texts = Vec::new();
-    strings_in(args, &mut texts);
     let mut found = BTreeSet::new();
-    for text in &texts {
-        found.extend(
-            crate::dlp::scan(text)
-                .into_iter()
-                .map(|f| f.kind.to_string()),
-        );
-        if pii_blocks {
-            found.extend(
-                crate::dlp::scan_pii(text)
-                    .into_iter()
-                    .map(|f| f.kind.to_string()),
-            );
-        }
+    let mut shape = |text: &str| {
         if let Some(pq) = path_and_query(text) {
             if pq.len() > READ_URL_CAP_BYTES {
                 found.insert("url_too_long".to_string());
@@ -783,13 +764,20 @@ pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<Stri
         if has_encoded_run(text) {
             found.insert("encoded_run".to_string());
         }
-    }
-    if pii_blocks {
-        let mut numbers = Vec::new();
-        numbers_in(args, &mut numbers);
-        for number in &numbers {
-            let people = crate::dlp::scan_pii(number);
-            found.extend(people.into_iter().map(|f| f.kind.to_string()));
+    };
+    let mut whole = Vec::new();
+    strings_in(args, &mut whole);
+    whole.iter().for_each(|text| shape(text));
+    let document = args.to_string();
+    let read = crate::dlp::each_reading(&document, &mut shape)
+        .and_then(|()| crate::dlp::scan_json(&document, true, pii_blocks));
+    match read {
+        Ok(carried) => {
+            let carried = carried.secrets.into_iter().chain(carried.pii);
+            found.extend(carried.map(|f| f.kind.to_string()));
+        }
+        Err(_) => {
+            found.insert(ARGUMENTS_UNREADABLE.to_string());
         }
     }
     found.into_iter().collect()

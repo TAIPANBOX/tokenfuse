@@ -119,6 +119,41 @@ pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotM
     Ok(out)
 }
 
+/// Hand `each` every string and member name of a document in every way [`scan_json`]
+/// reads it: decoded, those of JSON inside a string on their own, and each once more
+/// with its escapes decoded where it has any. For a judge of a text's shape, who has
+/// to see what the scanner sees.
+pub fn each_reading(text: &str, each: impl FnMut(&str)) -> Result<(), CannotMask> {
+    if !is_json(text) {
+        return Err(CannotMask::NotJson);
+    }
+    let mut work = Work::on(text, MOST_WORK);
+    document(text, None, 0, &mut work, &mut Readings(each))
+}
+
+struct Readings<F>(F);
+
+impl<F: FnMut(&str)> Readings<F> {
+    fn read(&mut self, text: &str, depth: usize, work: &mut Work) -> Result<(), CannotMask> {
+        (self.0)(text);
+        if let Some((inner, step)) = read_again(text, depth, work)? {
+            self.read(&inner, depth + 1, work)?;
+            work.release(step.lines_up.holds);
+        }
+        Ok(())
+    }
+}
+
+impl<F: FnMut(&str)> Visitor for Readings<F> {
+    fn wants(&self, slot: Slot, _: usize) -> bool {
+        slot != Slot::Number
+    }
+
+    fn leaf(&mut self, leaf: &Leaf, work: &mut Work) -> Result<(), CannotMask> {
+        self.read(leaf.text, 0, work)
+    }
+}
+
 /// `masked` is every key a mask changes: its object, and how it will read.
 fn keys_stay_apart(text: &str, masked: Vec<(Object, String)>) -> Result<(), CannotMask> {
     let objects: HashSet<Object> = masked.iter().map(|(object, _)| *object).collect();
@@ -924,6 +959,22 @@ mod tests {
         ] {
             assert_eq!(pii(text), masked);
         }
+    }
+
+    #[test]
+    fn each_reading_is_every_text_the_scanner_reads() {
+        let nested = json(json(serde_json::json!({ "in": "deep" })));
+        let text =
+            format!(r#"{{"name":["one","t\tw",12345678901234],"j":{nested},"q":"a \\n b"}}"#);
+        let mut seen = Vec::new();
+        each_reading(&text, |t| seen.push(t.to_string())).unwrap();
+        assert_eq!(
+            seen,
+            ["name", "one", "t\tw", "j", "in", "deep", "q", "a \\n b", "a \n b"]
+        );
+        assert_eq!(each_reading("{", |_| ()), Err(CannotMask::NotJson));
+        let deep = (0..9).fold(json("x"), |inner, _| json(inner));
+        assert_eq!(each_reading(&deep, |_| ()), Err(CannotMask::TooDeep));
     }
 
     #[test]

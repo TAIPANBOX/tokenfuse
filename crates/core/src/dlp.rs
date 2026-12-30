@@ -30,7 +30,7 @@ use std::sync::OnceLock;
 
 mod json;
 
-pub use json::{mask_json, scan_json, CannotMask, JsonFindings, MAX_NESTING};
+pub use json::{each_reading, mask_json, scan_json, CannotMask, JsonFindings, MAX_NESTING};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
