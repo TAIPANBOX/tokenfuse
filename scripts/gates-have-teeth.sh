@@ -1333,7 +1333,7 @@ run_case "D9: a refused connection retained" fail "./scripts/d9-send-retention.s
     "$(py 'edit("crates/gateway/src/provider.rs", "if e.is_connect() {", "if false {")')" \
     "    send_failure_retention::a_refused_connection_on_the_only_hop_releases_both_ledgers"
 run_case "D9: request-build failure retained" fail "./scripts/d9-send-retention.sh" \
-    "$(py 'edit("crates/gateway/src/provider.rs", "ProviderError::NotSent(e.to_string())", "ProviderError::Upstream(e.to_string())")')" \
+    "$(py 'edit("crates/gateway/src/provider.rs", "ProviderError::NotSent(e.without_url().to_string())", "ProviderError::Upstream(e.without_url().to_string())")')" \
     "    send_failure_retention::a_request_that_cannot_be_built_releases_both_ledgers"
 run_case "D9: harmless source comment" pass "./scripts/d9-send-retention.sh" \
     "$(py 'edit("crates/gateway/src/provider.rs", "pub enum ProviderError {", "pub enum ProviderError { // harmless comment")')"
@@ -2877,7 +2877,7 @@ run_case "tool-check: another key's run is described" fail \
 
 run_case "tool-check: the broker reads a refusal as an answer" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_check_the_gateway_refuses_to_answer_is_not_read_as_permission" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Ok(r) if r.status().is_success() => r", "Ok(r) if true || r.status().is_success() => r")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Ok(r) if r.status().is_success() => {\n            let body", "Ok(r) if true || r.status().is_success() => {\n            let body")')" \
 	"a_check_the_gateway_refuses_to_answer_is_not_read_as_permission ... FAILED"
 
 run_case "open-bind: the warning is never printed" fail \
@@ -5000,6 +5000,151 @@ run_case "silent peer: a withheld answer reads as a call that never ran" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "&format!(\x22{msg}; the call has run and its answer is withheld\x22)", "&msg")')" \
 	"an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run ... FAILED"
 
+run_case "slow client: a request's head waited for without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_connection_that_does_not_finish_a_head_is_ended" \
+	"$(py 'edit("crates/inbound/src/lib.rs", ".header_read_timeout(limits.head)", ".header_read_timeout(limits.head * 1000)")')" \
+	"a_connection_that_does_not_finish_a_head_is_ended ... FAILED"
+
+run_case "slow client: a request's body waited for without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_body_that_does_not_end_in_time_is_answered_408" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(limit)", "tokio::time::sleep(limit * 1000)")')" \
+	"a_body_that_does_not_end_in_time_is_answered_408 ... FAILED"
+
+run_case "slow client: an answer nobody takes is kept without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_client_that_takes_nothing_of_its_answer_is_given_up_on" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(patience)", "tokio::time::sleep(patience * 1000)")')" \
+	"a_client_that_takes_nothing_of_its_answer_is_given_up_on ... FAILED"
+
+run_case "silent peer: a decision of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_endless_decision_is_no_decision" \
+	"$(py 'edit("crates/gateway/src/wardryx.rs", "        let bytes = crate::peer::read_capped(resp, ANSWER_MAX_BYTES, timeout)\n            .await\n            .map_err(WardryxError::Transport)?;\n        let wire: DecideWireResponse", "        let bytes = crate::peer::read_capped(resp, usize::MAX, timeout)\n            .await\n            .map_err(WardryxError::Transport)?;\n        let wire: DecideWireResponse")')" \
+	"an_endless_decision_is_no_decision ... FAILED"
+
+run_case "broker ceiling: any number of calls at once" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Semaphore::new(state.limits.calls)", "Semaphore::new(1000)")')" \
+	"a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it ... FAILED"
+
+run_case "broker ceiling: a place is free before its answer has gone out" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_place_is_kept_until_the_client_has_taken_the_answer" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    http_answer(out, &ctx.principal, slot, st.limits.client_takes)", "    drop(slot);\n    http_answer(out, &ctx.principal, (), st.limits.client_takes)")')" \
+	"a_place_is_kept_until_the_client_has_taken_the_answer ... FAILED"
+
+run_case "held question: a user who said no is asked again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_user_who_declines_or_cancels_ends_the_call" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if brought.refused && method", "if !brought.refused && method")')" \
+	"a_user_who_declines_or_cancels_ends_the_call ... FAILED"
+
+run_case "held question: our entry is forwarded to the upstream" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_repeat_is_judged_as_any_call_and_our_keys_go_no_further" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "responses.remove(KEY)", "responses.get(KEY).cloned()")')" \
+	"a_repeat_is_judged_as_any_call_and_our_keys_go_no_further ... FAILED"
+
+run_case "held question: asked where a repeat would not open the call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && ctx.approval_token.is_none()\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: an id with a path makes an address" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::hostile_input_never_opens_a_call_or_shapes_an_address" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "approval_id.bytes().all(word)", "approval_id.bytes().any(word)")')" \
+	"hostile_input_never_opens_a_call_or_shapes_an_address ... FAILED"
+
+run_case "slow client: an answer nobody takes over HTTP/2 keeps its place" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::an_http2_stream_whose_client_takes_nothing_gives_its_answer_up" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "            if now == last {", "            if now == last && idle.is_zero() {")')" \
+	"an_http2_stream_whose_client_takes_nothing_gives_its_answer_up ... FAILED"
+
+run_case "slow client: a queued piece keeps the whole answer in memory" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_piece_that_is_queued_does_not_keep_the_answer_in_memory" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "Bytes::copy_from_slice(&rest.split_to(n))", "rest.split_to(n)")')" \
+	"a_piece_that_is_queued_does_not_keep_the_answer_in_memory ... FAILED"
+
+run_case "slow client: a connection that never says its version is kept" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_connection_that_does_not_finish_a_head_is_ended" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(limits.head)", "tokio::time::sleep(limits.head * 1000)")')" \
+	"a_connection_that_does_not_finish_a_head_is_ended ... FAILED"
+
+run_case "slow client: a late body is answered as a broken one" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_body_that_does_not_end_in_time_is_answered_408" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "self.late.store(true, Ordering::Relaxed)", "self.late.store(false, Ordering::Relaxed)")')" \
+	"a_body_that_does_not_end_in_time_is_answered_408 ... FAILED"
+
+run_case "broker ceiling: a place is kept for a client that takes nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_http2_client_that_takes_no_answer_gives_its_place_back" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "slot, st.limits.client_takes)", "slot, st.limits.client_takes * 1000)")')" \
+	"an_http2_client_that_takes_no_answer_gives_its_place_back ... FAILED"
+
+run_case "held question: a client that accepted is asked again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !brought.asked\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: asked in the middle of the upstream's own round" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !brought.of_others\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: a notification is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && !out.notification;", ";")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: an older revision is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "v >= SINCE", "v >= \"2000-01-01\"")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: any word about addresses is a yes" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact heldinput::tests::a_client_that_did_not_say_it_can_be_asked_is_not" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", ".is_some_and(Value::is_object);", ".is_some();")')" \
+	"a_client_that_did_not_say_it_can_be_asked_is_not ... FAILED"
+
+run_case "held question: our state is forwarded to the upstream" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_repeat_is_judged_as_any_call_and_our_keys_go_no_further" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", ".is_some_and(is_ours) {", ".is_some_and(|s| is_ours(s) && s.is_null()) {")')" \
+	"a_repeat_is_judged_as_any_call_and_our_keys_go_no_further ... FAILED"
+
+run_case "held question: an upstream speaks under our key" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::an_upstream_that_uses_our_names_is_not_relayed" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if crate::heldinput::uses_ours(&out) {", "if crate::heldinput::uses_ours(&Value::Null) {")')" \
+	"an_upstream_that_uses_our_names_is_not_relayed ... FAILED"
+
+run_case "silent peer: a control plane list of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::an_endless_answer_to_a_poll_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/gateway/src/cloudsink.rs", "read_capped(resp, list.cap, POLL_LIMIT)", "read_capped(resp, list.cap * 1000, POLL_LIMIT)")')" \
+	"an_endless_answer_to_a_poll_is_read_no_further_than_its_cap ... FAILED"
+
+run_case "silent peer: the list of kills has the cap of the budgets" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact cloudsink::tests::an_endless_answer_to_a_poll_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/gateway/src/cloudsink.rs", "    cap: 64 << 20,", "    cap: SEED_MAX_BODY_BYTES,")')" \
+	"an_endless_answer_to_a_poll_is_read_no_further_than_its_cap ... FAILED"
+
+run_case "silent peer: a taint answer of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_endless_decision_is_no_decision" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "read_capped(r, GATEWAY_ANSWER_MAX, ", "read_capped(r, GATEWAY_ANSWER_MAX * 1000, ")')" \
+	"an_endless_decision_is_no_decision ... FAILED"
+
+run_case "silent peer: a cluster node waited for without end" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read" \
+	"$(py 'edit("crates/cluster/src/server.rs", "ANSWER_LIMIT: Duration = Duration::from_secs(10)", "ANSWER_LIMIT: Duration = Duration::from_secs(10_000)")')" \
+	"a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read ... FAILED"
+
+run_case "silent peer: a write on a leader without a quorum waits for ever" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read" \
+	"$(py 'edit("crates/cluster/src/server.rs", "quorum_within(limit, self.raft.client_write(req.clone()))", "quorum_within(limit * 1000, self.raft.client_write(req.clone()))")')" \
+	"a_leader_without_a_quorum_gives_up_on_a_write_and_on_a_read ... FAILED"
+
+run_case "silent peer: a settle is given up on as soon as a reserve" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --test it -- --exact answer_limits::a_settle_outlasts_a_slow_leader_and_a_reserve_does_not" \
+	"$(py 'edit("crates/cluster/src/server.rs", "Request::Settle { .. } => self.settle,", "Request::Settle { .. } => self.answer.min(self.settle),")')" \
+	"a_settle_outlasts_a_slow_leader_and_a_reserve_does_not ... FAILED"
+
+run_case "silent peer: a cluster peer's answer of any size is held" fail \
+	"cargo test --manifest-path crates/cluster/Cargo.toml --lib -- --exact net_http::tests::an_endless_answer_of_a_peer_is_read_no_further_than_its_cap" \
+	"$(py 'edit("crates/cluster/src/net_http.rs", "body.len() + piece.len() > MAX_ANSWER_BYTES", "body.len() + piece.len() > MAX_ANSWER_BYTES * 1000")')" \
+	"an_endless_answer_of_a_peer_is_read_no_further_than_its_cap ... FAILED"
+
 run_case "silent peer: a revocation fetch with no limit" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \
 	"$(py 'edit("crates/gateway/src/revocations.rs", ".timeout(limit)", ".timeout(limit * 1000)")')" \
@@ -5208,6 +5353,298 @@ run_case "outcome-fixture: expected.json gone, so it measured nothing" fail \
 	"$(py 'import os; os.remove("contracts/fixtures/outcomes/expected.json")')" \
 	"expected.json is missing"
 
+# --- invariant 184: a skill folder is pinned by its bytes ----------------------
+#
+# The canonical form cannot change without a version 2, so each of these is a way
+# to change it, or to pin less than the whole folder, without meaning to. Held by
+# cargo test, not by a script.
+skill_pin="cargo test -p tokenfuse-core --lib -- skill::tests"
+
+run_case "skill pin: the exec bit drops out of the frame" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "if entry.x { b\x27x\x27 } else { b\x27-\x27 }", "if entry.x && entry.path.is_empty() { b\x27x\x27 } else { b\x27-\x27 }")')" \
+	"thread 'skill::tests::one_changed_byte_a_flipped_exec_bit_a_retargeted_symlink_and_a_renamed_file_each_change_the_digest'"
+
+run_case "skill pin: a link is followed" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk/sys.rs", "flags::NOFOLLOW | flags::NONBLOCK", "(flags::NOFOLLOW & 0) | flags::NONBLOCK")')" \
+	"thread 'skill::tests::a_link_is_its_target_and_what_it_points_at_is_never_read'"
+
+run_case "skill pin: the path is resolved again for every file" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "walk.visit(&level.dir, path, &raw, depth)?", "walk.visit(&File::open(root.join(&level.path)).map_err(unreadable(\"\"))?, path, &raw, depth)?")')" \
+	"thread 'skill::tests::what_is_read_is_below_the_folder_that_was_opened'"
+
+run_case "skill pin: paths are sorted as a locale sorts them" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "a.path.as_bytes().cmp(b.path.as_bytes())", "a.path.to_lowercase().cmp(&b.path.to_lowercase())")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: paths are sorted directory by directory" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "a.path.as_bytes().cmp(b.path.as_bytes())", "a.path.split(\x27/\x27).cmp(b.path.split(\x27/\x27))")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: the length of a path is not in the frame" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "    out.extend_from_slice(&(entry.path.len() as u64).to_le_bytes());\n", "")')" \
+	"thread 'skill::tests::a_path_cannot_run_into_the_bytes_that_follow_it'"
+
+run_case "skill pin: the length of a path is written the other way round" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "to_le_bytes()", "to_be_bytes()")')" \
+	"thread 'skill::tests::a_path_cannot_run_into_the_bytes_that_follow_it'"
+
+run_case "skill pin: a link is framed as a file" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "EntryKind::Link => b\x27l\x27", "EntryKind::Link => b\x27f\x27")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: the domain is another one" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "\"tokenfuse.skill.digest.v1\"", "\"tokenfuse.skill.digest.v2\"")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: any exec bit counts, not the owner's" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "stamp.mode & 0o100 != 0", "stamp.mode & 0o111 != 0")')" \
+	"thread 'skill::tests::the_owners_exec_bit_is_the_only_mode_bit_in_the_digest'"
+
+run_case "skill pin: an unreadable entry is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "walk.visit(&level.dir, path, &raw, depth)?", "match walk.visit(&level.dir, path, &raw, depth) { Err(SkillError::Unreadable { .. }) => None, other => other? }")')" \
+	"thread 'skill::tests::an_entry_that_cannot_be_read_is_an_error_and_never_left_out'"
+
+run_case "skill pin: an empty directory is not said" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if names.is_empty() && !path.is_empty() {", "if false && names.is_empty() && !path.is_empty() {")')" \
+	"thread 'skill::tests::an_empty_directory_is_an_entry_and_a_full_one_is_not'"
+
+run_case "skill pin: every .git is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path == EXCLUDED_AT_ROOT", "path.ends_with(EXCLUDED_AT_ROOT)")')" \
+	"thread 'skill::tests::only_the_git_directly_in_the_folder_is_left_out_and_it_is_said'"
+
+run_case "skill pin: what is left out is not said" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "self.excluded.push(Excluded { path, kind });", "if false { self.excluded.push(Excluded { path, kind }); }")')" \
+	"thread 'skill::tests::only_the_git_directly_in_the_folder_is_left_out_and_it_is_said'"
+
+run_case "skill pin: a pipe put in the place of a file is read" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if !kind.is_file() {", "if false && !kind.is_file() {")')" \
+	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
+
+run_case "skill pin: a socket that only the open tells is unreadable" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if sys::has_no_content(&e) {", "if false && sys::has_no_content(&e) {")')" \
+	"thread 'skill::tests::a_pipe_a_socket_and_a_device_have_no_digest'"
+
+run_case "skill pin: a directory that changed while it was read passes" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if Stamp::of(&level.dir, &level.path)? != level.stamp {", "if false && Stamp::of(&level.dir, &level.path)? != level.stamp {")')" \
+	"thread 'skill::tests::a_file_added_after_the_listing_is_not_missed_in_silence'"
+
+run_case "skill pin: a file rewritten while it was read passes" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if size != stamp.size || Stamp::of(&file, path)? != stamp {", "if size != stamp.size || Stamp::of(&file, path)?.size != stamp.size {")')" \
+	"thread 'skill::tests::a_file_that_changes_while_it_is_read_has_no_digest'"
+
+run_case "skill pin: only the time a writer can set back is looked at" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "changed: (m.ctime(), m.ctime_nsec()),", "changed: (0, 0),")')" \
+	"thread 'skill::tests::a_file_that_changes_while_it_is_read_has_no_digest'"
+
+run_case "skill pin: a folder may be one level too deep" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "depth > self.limits.depth", "depth > self.limits.depth + 1")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a path of the longest length is refused" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path.len() > self.limits.path_bytes", "path.len() >= self.limits.path_bytes")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a growing file is refused by another name" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "                    self.count(n as u64, path)?;\n", "")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a long link target is cut" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk/sys.rs", "if n < buf.len() {", "if n <= buf.len() {")')" \
+	"thread 'skill::tests::a_long_link_target_is_read_whole'"
+
+run_case "skill pin: two names that differ only in case pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "seen.insert(key(name), name)", "seen.insert(Cow::Borrowed(name), name)")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: two spellings of one accent pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "(hangul(c), table.decomposition.get(&c))", "(hangul(c), None::<&Vec<char>>)")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: two orders of one letter's marks pass" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/names.rs", "marks.sort_by_key(|c| table.class(*c));", "let _ = marks;")')" \
+	"thread 'skill::tests::names_another_machine_takes_for_one_are_found_and_others_are_not'"
+
+run_case "skill pin: a platform without an exec bit is served" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill.rs", "(\"macos\", _) |", "(\"macos\" | \"windows\", _) |")')" \
+	"thread 'skill::tests::a_platform_without_an_exec_bit_is_refused'"
+
+run_case "skill pin: a lock of another version is compared" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "            || head.version != Some(json!(LOCK_VERSION))\n", "")')" \
+	"thread 'skill::tests::a_lock_of_another_form_is_not_comparable_and_never_a_change'"
+
+run_case "skill pin: a skill that is pinned twice keeps the last pin" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if out.contains_key(&id) {", "if false && out.contains_key(&id) {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: a pin whose files make another digest is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if digest != pin.digest {", "if false && digest != pin.digest {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: a path that climbs out of the folder is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if !path.split(\x27/\x27).all(is_id) {", "if false && !path.split(\x27/\x27).all(is_id) {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: one of two folders with one id keeps the pin" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "            self.skills.remove(first);\n", "")')" \
+	"thread 'skill::tests::two_folders_with_one_id_are_both_without_a_pin'"
+
+run_case "skill pin: a lost exec bit is not named in the change" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "(was, is) if was != is =>", "(was, is) if was.map(|e| e.sha256) != is.map(|e| e.sha256) =>")')" \
+	"thread 'skill::tests::a_change_names_every_path_that_changed_was_added_or_is_gone'"
+
+run_case "skill pin: the lock is written in place" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "fs::rename(&temporary, path)", "fs::write(path, lock.to_json()).and_then(|()| fs::remove_file(&temporary))")')" \
+	"thread 'skill::tests::the_same_skills_are_written_as_the_same_bytes'"
+
+run_case "skill pin: a failed write leaves its file behind" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "        let _ = fs::remove_file(&temporary);\n", "")')" \
+	"thread 'skill::tests::a_lock_that_cannot_be_written_leaves_the_old_one_and_nothing_beside_it'"
+
+run_case "skill pin: a skill with a .git left out reads as pinned" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "match skill.uncovered() {", "match skill.uncovered().into_iter().filter(|u| !matches!(u, Uncovered::LeftOut(_))).collect::<Vec<_>>() {")')" \
+	"thread 'skill::tests::a_skill_with_a_git_or_a_link_past_the_pin_is_never_simply_pinned'"
+
+run_case "skill pin: a .git that came after the review is not a change" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", ".filter(|e| !pin.excluded.contains(e))", ".filter(|e| false && !pin.excluded.contains(e))")')" \
+	"thread 'skill::tests::a_git_that_was_not_there_at_the_review_is_a_change'"
+
+run_case "skill pin: a link into what is left out counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "return Reach::LeftOut;", "return if true { Reach::Inside } else { Reach::LeftOut };")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link into .git in other letters counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "here.push(names::key(name).into_owned())", "here.push(name.to_string())")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link that leads on through another is not followed" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "self.links.get(&here.join(\"/\"))", "self.links.get(&here.join(\"/\")).filter(|_| seen == 0)")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link out of the folder counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "                    if here.pop().is_none() {\n                        return Reach::Out;", "                    if here.pop().is_none() {\n                        return Reach::Inside;")')" \
+	"thread 'skill::tests::a_link_out_of_the_folder_is_not_covered_and_one_inside_is'"
+
+run_case "skill pin: a folder of links has no end of steps" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "if self.steps > MAX_STEPS {", "if false && self.steps > MAX_STEPS {")')" \
+	"thread 'skill::tests::a_folder_of_links_that_takes_too_many_steps_counts_as_leading_out'"
+
+run_case "skill pin: .git in other letters is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path == EXCLUDED_AT_ROOT", "path.eq_ignore_ascii_case(EXCLUDED_AT_ROOT)")')" \
+	"thread 'skill::tests::only_the_exact_name_git_is_left_out'"
+
+run_case "skill pin: one digest of the vector file is another one" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/testdata/skill-digest-vectors.json", "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee", "026fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee")')" \
+	"thread 'skill::tests::every_published_vector_is_reproduced_from_a_real_folder'"
+
+run_case "skill pin: a path in a lock has no longest length" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if path.len() > LIMITS.path_bytes || path.split(\x27/\x27).count() > LIMITS.depth {", "if false && (path.len() > LIMITS.path_bytes || path.split(\x27/\x27).count() > LIMITS.depth) {")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: a record of the lock may have another shape" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if given != meant {", "if false && given != meant {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: a field of a pin nobody knows is passed over" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "#[serde(deny_unknown_fields)]\npub struct SkillPin {", "pub struct SkillPin {")')" \
+	"thread 'skill::tests::a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error'"
+
+run_case "skill pin: an entry below a file is taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", ".find(|a| paths.contains(a))", ".find(|a| false && paths.contains(a))")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: entries out of order are taken" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "if last.is_some_and(", "if false && last.is_some_and(")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: an entry below .git is taken as a link" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "path == EXCLUDED_AT_ROOT && entry.kind == EntryKind::Link", "entry.kind == EntryKind::Link")')" \
+	"thread 'skill::tests::a_lock_that_does_not_add_up_is_an_error'"
+
+run_case "skill pin: an absolute target counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "seen > MAX_LINKS")')" \
+	"thread 'skill::tests::a_link_out_of_the_folder_is_not_covered_and_one_inside_is'"
+
+run_case "skill pin: a chain of links may be one longer" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "target.starts_with(\x27/\x27) || seen > MAX_LINKS", "target.starts_with(\x27/\x27) || seen > MAX_LINKS + 1")')" \
+	"thread 'skill::tests::a_chain_of_forty_links_is_followed_and_one_of_forty_one_is_not'"
+
+run_case "skill pin: a .GIT in the digest counts as left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "&& !self.git_is_an_entry", "&& (true || self.git_is_an_entry)")')" \
+	"thread 'skill::tests::a_git_link_is_followed_like_any_other_and_another_spelling_is_an_entry'"
+
+run_case "skill pin: the names of a target are one step" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "self.steps += ahead.len() - before;", "self.steps += (ahead.len() - before).min(1);")')" \
+	"thread 'skill::tests::links_of_many_names_are_counted_by_their_names'"
+
+run_case "skill pin: a skill with no digest reads as gone" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "out.insert(id.clone(), SkillState::Unreadable { code, path });", "out.entry(id.clone()).or_insert(SkillState::Unreadable { code, path });")')" \
+	"thread 'skill::tests::a_skill_that_has_no_digest_is_not_one_that_is_gone'"
+
+run_case "skill pin: a folder has no most names" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "if listed.len() > left {", "if false && listed.len() > left {")')" \
+	"thread 'skill::tests::a_folder_past_a_limit_has_no_digest_and_the_limit_is_named'"
+
+run_case "skill pin: a name that is not UTF-8 is read as another" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "let Ok(name) = raw.to_str() else {", "let text = raw.to_string_lossy();\n            let Ok(name) = Ok::<&str, ()>(&text) else {")')" \
+	"thread 'skill::tests::every_published_refusal_is_refused_by_its_name'"
+
 # --- invariant 182: what a run cost, by component ----------------------------
 #
 # genaryx and costcrew read these figures. Held by cargo test, not by a script.
@@ -5268,6 +5705,123 @@ run_case "run-cost: expected.json gone, so it measured nothing" fail \
 	"$run_cost_it run_cost::the_published_run_cost_fixture_is_what_the_binary_prints" \
 	"$(py 'import os; os.remove("contracts/fixtures/run-cost/expected.json")')" \
 	"expected.json is missing"
+
+run_case "sku price: only a short prompt is priced" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::every_sku_price_id_in_a_cost_file_is_in_the_price_file" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "for length in &lengths {", "for length in lengths.iter().take(1) {")')" \
+	"every_sku_price_id_in_a_cost_file_is_in_the_price_file ... FAILED"
+
+run_case "sku price: a dated change of price is not a period" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::a_price_change_inside_the_period_is_two_periods_that_touch" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", ".chain(bounds).collect();", ".chain(bounds.into_iter().take(0)).collect();")')" \
+	"a_price_change_inside_the_period_is_two_periods_that_touch ... FAILED"
+
+run_case "sku price: equal neighbouring periods are not one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::a_price_change_inside_the_period_is_two_periods_that_touch" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "last.2 == price(rates) =>", "last.2 == price(rates) && *start == *end =>")')" \
+	"a_price_change_inside_the_period_is_two_periods_that_touch ... FAILED"
+
+run_case "sku price: the contracted price is left out" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::an_operators_row_is_listed_as_a_contracted_price" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if contracted {", "if contracted && seller.is_empty() {")')" \
+	"an_operators_row_is_listed_as_a_contracted_price ... FAILED"
+
+run_case "sku price: the configured seller is ignored" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::the_price_file_needs_no_trace_and_names_the_configured_seller" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "seller.map_or_else(", "seller.filter(|_| false).map_or_else(")')" \
+	"the_price_file_needs_no_trace_and_names_the_configured_seller ... FAILED"
+
+run_case "sku price: the trace adds no id" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_price_file_answers_the_cost_file::every_sku_price_id_in_a_cost_file_is_in_the_price_file" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if let Some(traces) = traces {", "if let Some(traces) = traces.filter(|_| false) {")')" \
+	"every_sku_price_id_in_a_cost_file_is_in_the_price_file ... FAILED"
+
+run_case "focus validator: a service category FOCUS does not name" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")')" \
+	"fails and is not waived"
+
+run_case "focus validator: ListCost gone from the file" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "return Ok((0..HEADER_1_5.len()).collect());", "return Ok((0..HEADER_1_5.len()).filter(|i| HEADER_1_5[*i] != \"ListCost\").collect());")')" \
+	"fails and is not waived"
+
+run_case "focus validator: a waiver that no longer fires" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-BilledCost-C-000-M | absent-column | planted\n")')" \
+	"is waived and no longer fires"
+
+run_case "focus validator: a rule set that is not the pinned one" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "RULES_SHA256=\"a0719758", "RULES_SHA256=\"b0719758")')" \
+	"measured nothing"
+
+run_case "focus validator: a work directory others can write" fail_env \
+	'd=$(mktemp -d) && chmod 0777 "$d" && FOCUS_VALIDATOR_DIR="$d" ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is writable by group or others"
+
+run_case "focus validator: a work directory that is a link" fail_env \
+	'd=$(mktemp -d) && mkdir -m 0700 "$d/real" && ln -s real "$d/link" && FOCUS_VALIDATOR_DIR="$d/link" ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is a symbolic link"
+
+run_case "focus validator: a work directory another user owns" fail_env \
+	'FOCUS_VALIDATOR_DIR=/usr ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is owned by another user"
+
+run_case "pinned-installs: the validator builds with whatever pip fetches" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", " --no-build-isolation \\\n", " \\\n")')" \
+	"lost --no-build-isolation"
+
+run_case "pinned-installs: the validator takes dependencies nobody listed" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", " --no-deps --no-build-isolation", " --no-build-isolation")')" \
+	"lost --no-deps"
+
+run_case "pinned-installs: the validator's build tools may come as source" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "--require-hashes --only-binary :all: -r", "--require-hashes -r")')" \
+	"lost --only-binary :all:"
+
+run_case "pinned-installs: the validator list is installed without hashes" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "--retries 8 --require-hashes --no-deps", "--retries 8 --no-deps")')" \
+	"lost --require-hashes"
+
+run_case "sku price: two prices for one id are written" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::two_prices_for_one_id_stop_the_listing" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if *held != (end, rates) {", "if *held != (end, rates) && false {")')" \
+	"two_prices_for_one_id_stop_the_listing ... FAILED"
+
+run_case "sku price: a cut starts when a raise would" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_cut_starts_at_the_latest_instant_and_a_raise_at_the_earliest" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "day.earliest_millis(), day.latest_millis()", "day.earliest_millis()")')" \
+	"a_cut_starts_at_the_latest_instant_and_a_raise_at_the_earliest ... FAILED"
+
+run_case "sku price: a tier only the charged book has shares an id" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_tier_only_the_charged_book_has_is_an_id_of_its_own" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "tiered(book) || tiered(&prices.charged);", "tiered(book);")')" \
+	"a_tier_only_the_charged_book_has_is_an_id_of_its_own ... FAILED"
+
+run_case "sku price: an unlisted model does not say so" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_model_neither_book_lists_says_so" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if unlisted {", "if unlisted && long {")')" \
+	"a_model_neither_book_lists_says_so ... FAILED"
+
+run_case "focus validator: a real fault waived as an absent column" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")
+edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | absent-column | planted\n")')" \
+	"fails with the absent columns added"
+
+run_case "focus validator: a rule waived as unnamed-condition that is about no pricing currency" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")
+edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | unnamed-condition | planted\n")')" \
+	"is not about a PricingCurrency column"
 
 if [ -n "$phase" ]; then
 	exit 0

@@ -1477,7 +1477,7 @@ impl HttpProvider {
         // Building is proof that no bytes were dispatched.
         let mut request = req
             .build()
-            .map_err(|e| ProviderError::NotSent(e.to_string()))?;
+            .map_err(|e| ProviderError::NotSent(e.without_url().to_string()))?;
         // Signed last, over the request as it will go out (invariant 167).
         if let Some((role, creds)) = signer {
             let content_type = request
@@ -1511,9 +1511,9 @@ impl HttpProvider {
         // a timeout awaiting the head) may have reached the provider.
         let resp = self.client.execute(request).await.map_err(|e| {
             if e.is_connect() {
-                ProviderError::NotSent(e.to_string())
+                ProviderError::NotSent(e.without_url().to_string())
             } else {
-                ProviderError::Upstream(e.to_string())
+                ProviderError::Upstream(e.without_url().to_string())
             }
         })?;
         let status = resp.status().as_u16();
@@ -1563,7 +1563,7 @@ impl HttpProvider {
                 while let Some(chunk) = upstream.next().await {
                     let chunk = chunk.map_err(|e| {
                         *usage_writer.lock().unwrap() = Some(tap.finish());
-                        ProviderError::Upstream(e.to_string())
+                        ProviderError::Upstream(e.without_url().to_string())
                     })?;
                     let (pieces, failed) = tap.feed(&chunk);
                     for piece in pieces {
@@ -1585,7 +1585,7 @@ impl HttpProvider {
                 while let Some(chunk) = upstream.next().await {
                     let chunk = chunk.map_err(|e| {
                         *usage_writer.lock().unwrap() = Some(parser.finish());
-                        ProviderError::Upstream(e.to_string())
+                        ProviderError::Upstream(e.without_url().to_string())
                     })?;
                     parser.feed(&chunk);
                     yield chunk;

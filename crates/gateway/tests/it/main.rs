@@ -106,6 +106,7 @@ mod stub_wire_mismatch;
 mod the_bedrock_converse_door;
 mod the_estimate_never_goes_negative;
 mod the_gateway_holds_the_provider_key;
+mod the_price_file_answers_the_cost_file;
 mod tool_result_tokens_are_an_estimate;
 mod unmapped_tool_after_untrusted;
 mod unnamed_call_names_a_server;

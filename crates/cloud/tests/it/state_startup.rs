@@ -291,7 +291,12 @@ fn a_first_start_and_an_existing_good_file_start_as_before() {
 
 /// A control plane that is listening, on a port of its own.
 fn run(data: &Path) -> (Child, String) {
+    run_with(data, &[])
+}
+
+fn run_with(data: &Path, more: &[(&str, &str)]) -> (Child, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tokenfuse-cloud"))
+        .envs(more.iter().copied())
         .env_remove("TOKENFUSE_CLOUD_CORS_ORIGINS")
         .env_remove(FLAG)
         .env("TOKENFUSE_CLOUD_KEYS", "k1:acme:admin")
@@ -466,4 +471,35 @@ fn a_corrupt_file_that_cannot_be_set_aside_refuses_even_with_the_flag() {
         assert!(log.contains("by hand"), "says what to do:\n{log}");
     }
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// A client that opens a connection and never finishes a request's head is given up on, at
+/// the limit the operator set (gateway CLAUDE.md invariant 189). Without that wiring the
+/// connection is there until the client goes, so the read is bounded.
+#[test]
+fn a_connection_that_never_finishes_a_head_is_ended() {
+    const LIMIT: &str = "TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS";
+    let data = scratch("slow-head").join("state.json");
+    let refused = Command::new(env!("CARGO_BIN_EXE_tokenfuse-cloud"))
+        .env("TOKENFUSE_CLOUD_DATA", &data)
+        .env("PORT", "0")
+        .env(LIMIT, "soon")
+        .output()
+        .expect("spawn tokenfuse-cloud");
+    assert_eq!(refused.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains(LIMIT) && said.contains("soon"), "{said}");
+
+    let (mut child, addr) = run_with(&data, &[(LIMIT, "1")]);
+    let mut slow = TcpStream::connect(&addr).expect("connect");
+    slow.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a bound");
+    write!(slow, "GET /healthz HTTP/1.1\r\nHost: ").expect("send");
+    let ended = match slow.read_to_end(&mut Vec::new()) {
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ended, "the connection is still open");
 }

@@ -1,6 +1,7 @@
 //! TokenFuse core domain: money, pricing, the reserve/settle ledger, and policy
 //! evaluation. Pure logic with no I/O — the gateway and future packs build on
-//! this. See `docs/02-architecture.md` for the design and ADRs.
+//! this. The one exception is [`skill`], which reads the folder it takes the
+//! digest of and writes its lock (invariant 184). See `docs/02-architecture.md` for the design and ADRs.
 
 pub mod agent_event;
 pub mod audit;
@@ -25,6 +26,7 @@ pub mod pricing;
 pub mod runcost;
 pub mod savings;
 pub mod secretbroker;
+pub mod skill;
 pub mod taint;
 pub mod timefmt;
 

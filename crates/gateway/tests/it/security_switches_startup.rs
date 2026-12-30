@@ -181,6 +181,9 @@ fn an_unreadable_upstream_limit_stops_the_broker_before_it_serves() {
         ("TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS", "seconds"),
         ("TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS", "seconds"),
         ("TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES", "bytes"),
+        ("TOKENFUSE_MCP_MAX_CONCURRENT_CALLS", "calls"),
+        ("TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS", "seconds"),
+        ("TOKENFUSE_REQUEST_BODY_TIMEOUT_SECS", "seconds"),
     ] {
         for bad in ["soon", "0"] {
             let child = spawn(broker(&[(name, bad)]));
@@ -289,4 +292,62 @@ fn a_key_in_an_upstreams_url_reaches_no_log_answer_or_record() {
     for (what, text) in [("answer", &reply), ("log", &wrote), ("record", &bus)] {
         assert!(!text.contains(MARK), "the {what} holds the key: {text}");
     }
+}
+
+/// Invariant 189. Both servers of this binary give up on a client that opens a connection
+/// and never finishes a request's head, at the limit the operator set. Without that wiring
+/// the connection is there until the client goes, so the read is bounded.
+#[test]
+fn both_servers_end_a_connection_that_never_finishes_a_head() {
+    let limit = ("TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS", "1");
+    let child = spawn(gateway(&[(limit.0, "0")]));
+    assert_refused(child, limit.0, "0", "a positive whole number of seconds");
+    for (listening, name) in [
+        (GATEWAY_LISTENING, "TOKENFUSE_ADDR"),
+        (BROKER_LISTENING, "TOKENFUSE_MCP_ADDR"),
+    ] {
+        let addr = free_addr();
+        let env = [limit, (name, addr.as_str())];
+        let mut child = spawn(if listening == GATEWAY_LISTENING {
+            gateway(&env)
+        } else {
+            broker(&env)
+        });
+        let started = listens_within(&mut child, listening);
+        let ended = started && {
+            let mut sock = std::net::TcpStream::connect(&addr).unwrap();
+            sock.set_read_timeout(Some(CEILING)).unwrap();
+            std::io::Write::write_all(&mut sock, b"POST / HTTP/1.1\r\nhost: ").unwrap();
+            // The end of the stream and a reset are both an end; a timeout of the read is not.
+            match sock.read_to_end(&mut Vec::new()) {
+                Ok(_) => true,
+                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+            }
+        };
+        child.kill().ok();
+        child.wait().ok();
+        assert!(started, "{name}: never listened");
+        assert!(ended, "{name}: the connection is still open");
+    }
+}
+
+/// Invariant 191. A base that could not stand in front of an approval's page stops the
+/// broker, without the value in what it says; a good one starts it.
+#[test]
+fn an_approval_page_base_that_is_no_plain_address_stops_the_broker() {
+    const BASE: &str = "TOKENFUSE_APPROVAL_URL_BASE";
+    for bad in ["https://u:MARK@console.example", "console.example/MARK"] {
+        let mut child = spawn(broker(&[(BASE, bad)]));
+        let status = exits_within(&mut child);
+        child.kill().ok();
+        child.wait().ok();
+        let said = stderr_of(&mut child);
+        assert_eq!(status.and_then(|s| s.code()), Some(2), "{bad}: {said}");
+        assert!(said.contains(BASE) && !said.contains("MARK"), "{said}");
+    }
+    let mut child = spawn(broker(&[(BASE, "https://console.example")]));
+    let started = listens_within(&mut child, BROKER_LISTENING);
+    child.kill().ok();
+    child.wait().ok();
+    assert!(started, "a plain https base starts the broker");
 }

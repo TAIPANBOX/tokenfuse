@@ -167,6 +167,7 @@ fn broker_state(
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        approval_pages: None,
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -210,6 +211,7 @@ fn broker_with_dlp_pii(upstream: String, dlp_pii: tokenfuse_core::DlpMode) -> Ro
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        approval_pages: None,
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -1356,6 +1358,7 @@ fn broker_state_with_vault(upstream: String, vault: SecretVault) -> Arc<BrokerSt
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        approval_pages: None,
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         // The taint gate is level 3 and needs a gateway to ask; these fixtures
@@ -1796,6 +1799,7 @@ fn broker_with_taint(upstream: String, gateway: Option<String>, failclosed: bool
         clients: Default::default(),
         require_proof: false,
         client: reqwest::Client::new(),
+        approval_pages: None,
         limits: Default::default(),
         events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
         taint_gateway: gateway,
@@ -5641,4 +5645,508 @@ async fn with_strict_off_the_broker_lets_the_key_name_another_agent() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     let (status, body) = call_as(&broker_url, Some("agent://acme.example/agents/r3-normal")).await;
     assert_eq!(status, 200, "{body}");
+}
+
+// ---------------------------------------------------------------------------
+// Invariant 191: a held call is a question for a client that can ask its user
+// ---------------------------------------------------------------------------
+
+const OURS: &str = "io.taipanbox/approval";
+const PAGES: &str = "https://console.example/tbx";
+
+/// A broker over an echoing upstream and a policy plane that answers `pdp_body`. The two
+/// lists hold what each of them was sent.
+struct Asked {
+    broker: String,
+    policy: Arc<std::sync::Mutex<Vec<Value>>>,
+    upstream: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl Asked {
+    async fn start(pdp_body: Value, pages: Option<&str>) -> Asked {
+        let ran = json!({ "jsonrpc": "2.0", "id": 11, "result": { "ran": true } });
+        Asked::over(ran, pdp_body, pages).await
+    }
+
+    /// The same over an upstream that answers `ran`.
+    async fn over(ran: Value, pdp_body: Value, pages: Option<&str>) -> Asked {
+        async fn keeping(path: &str, answer: Value) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let keep = Arc::clone(&seen);
+            let router = Router::new().route(
+                path,
+                post(move |Json(req): Json<Value>| {
+                    keep.lock().unwrap().push(req);
+                    let answer = answer.clone();
+                    async move { Json(answer) }
+                }),
+            );
+            (spawn_server(router).await, seen)
+        }
+        let (up, upstream) = keeping("/", ran).await;
+        let (pdp, policy) = keeping("/v1/decide", pdp_body).await;
+        let mut st = Arc::into_inner(broker_state(
+            up,
+            ScanMode::Off,
+            tokenfuse_core::DlpMode::Off,
+            None,
+            Default::default(),
+            a_wardryx(WardryxMode::Enforce, pdp),
+        ))
+        .unwrap();
+        st.approval_pages = tokenfuse_gateway::heldinput::ApprovalPages::from(pages).unwrap();
+        Asked {
+            broker: spawn_server(app(Arc::new(st))).await,
+            policy,
+            upstream,
+        }
+    }
+
+    /// The broker's answer to `req`, as it came.
+    async fn ask(&self, req: &Value, headers: &[(&str, &str)]) -> String {
+        let mut sent = reqwest::Client::new()
+            .post(&self.broker)
+            .header("x-fuse-agent-id", "agent://acme.example/tool-user");
+        for (k, v) in headers {
+            sent = sent.header(*k, *v);
+        }
+        sent.json(req).send().await.unwrap().text().await.unwrap()
+    }
+
+    fn policy_heard(&self) -> usize {
+        self.policy.lock().unwrap().len()
+    }
+
+    fn forwarded(&self) -> Vec<Value> {
+        self.upstream.lock().unwrap().clone()
+    }
+}
+
+/// A call of a client of revision 2026-07-28 that can show its user an address, with
+/// `extra` members in its params.
+fn call_of_2026_07_28(extra: Value) -> Value {
+    let mut params = json!({
+        "name": "deploy",
+        "arguments": { "env": "prod" },
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "url": {} } },
+        },
+    });
+    for (k, v) in extra.as_object().expect("an object") {
+        params[k] = v.clone();
+    }
+    json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": params })
+}
+
+fn a_hold_a_repeat_opens() -> Value {
+    a_hold(json!({ "approval_delivery": "retry" }))
+}
+
+fn the_question(approval: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "result": {
+            "resultType": "input_required",
+            "inputRequests": {
+                OURS: {
+                    "method": "elicitation/create",
+                    "params": {
+                        "mode": "url",
+                        "message": "This tool call needs the approval of a person before it runs. \
+                                    Open the page to read the call and decide, then continue.",
+                        "url": format!("{PAGES}/approvals/{approval}"),
+                    },
+                },
+            },
+            "requestState": format!("tbx1.{approval}"),
+        },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_call_is_a_question_for_a_client_that_can_ask_its_user() {
+    let on = Asked::start(a_hold_a_repeat_opens(), Some(PAGES)).await;
+    let said = on.ask(&call_of_2026_07_28(json!({})), &[]).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).unwrap(),
+        the_question("appr-7"),
+        "the reason of the policy plane is not in it either"
+    );
+    assert!(on.forwarded().is_empty(), "a held call is not sent");
+}
+
+/// Every condition, one missing at a time, and what else would make the repeat fail. The
+/// answer is then the one of invariant 179 to the byte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_call_with_one_condition_missing_is_answered_as_before() {
+    let able = call_of_2026_07_28(json!({}));
+    let with = |extra: Value| call_of_2026_07_28(extra);
+    let meta = |version: &str, capabilities: Value| {
+        with(json!({ "_meta": {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+        } }))
+    };
+    let url = json!({ "elicitation": { "url": {} } });
+    let token = [("x-fuse-approval-token", "signed-token-presented")];
+    let opens = a_hold_a_repeat_opens();
+    let id = |id: Value| a_hold(json!({ "approval_delivery": "retry", "approval_id": id }));
+    type Case<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Value,
+        Value,
+        &'a [(&'a str, &'a str)],
+    );
+    let mut unanswered = able.clone();
+    unanswered.as_object_mut().unwrap().remove("id");
+    let cases: [Case; 13] = [
+        ("no base", None, opens.clone(), able.clone(), &[][..]),
+        (
+            "an older revision",
+            Some(PAGES),
+            opens.clone(),
+            meta("2025-11-25", url),
+            &[],
+        ),
+        (
+            "forms only",
+            Some(PAGES),
+            opens.clone(),
+            meta("2026-07-28", json!({ "elicitation": {} })),
+            &[],
+        ),
+        (
+            "no _meta",
+            Some(PAGES),
+            opens.clone(),
+            with(json!({ "_meta": null })),
+            &[],
+        ),
+        (
+            "a repeat does not open it",
+            Some(PAGES),
+            a_hold(json!({})),
+            able.clone(),
+            &[],
+        ),
+        (
+            "an id with a path",
+            Some(PAGES),
+            id(json!("a/../b")),
+            able.clone(),
+            &[],
+        ),
+        (
+            "an id cleaned to a word",
+            Some(PAGES),
+            id(json!("ap\u{200b}7")),
+            able.clone(),
+            &[],
+        ),
+        ("no id", Some(PAGES), id(json!(null)), able.clone(), &[]),
+        (
+            "a token was presented",
+            Some(PAGES),
+            opens.clone(),
+            able,
+            &token,
+        ),
+        (
+            "the upstream's own state",
+            Some(PAGES),
+            opens.clone(),
+            with(json!({ "requestState": "theirs" })),
+            &[],
+        ),
+        (
+            "the upstream's own question",
+            Some(PAGES),
+            opens,
+            with(json!({ "inputResponses": { "who": { "action": "accept" } } })),
+            &[],
+        ),
+        (
+            "a notification",
+            Some(PAGES),
+            a_hold_a_repeat_opens(),
+            unanswered,
+            &[],
+        ),
+        (
+            "the user was asked already",
+            Some(PAGES),
+            a_hold_a_repeat_opens(),
+            with(json!({
+                "inputResponses": { OURS: { "action": "accept" } },
+                "requestState": "tbx1.appr-7",
+            })),
+            &[],
+        ),
+    ];
+    for (what, pages, hold, req, headers) in cases {
+        // The oracle is the same broker with nothing of this set, asked by a client that
+        // says nothing of itself.
+        let before = Asked::start(hold.clone(), None).await;
+        let mut plain = json!({
+            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": { "name": "deploy", "arguments": { "env": "prod" } },
+        });
+        if req.get("id").is_none() {
+            plain.as_object_mut().unwrap().remove("id");
+        }
+        let expected = before.ask(&plain, headers).await;
+        assert!(expected.contains("requires approval"), "{what}: {expected}");
+        let on = Asked::start(hold, pages).await;
+        assert_eq!(on.ask(&req, headers).await, expected, "{what}");
+        assert!(on.forwarded().is_empty(), "{what}");
+    }
+}
+
+/// A user who said no is not asked again, and nobody else is asked either: not the policy
+/// plane, which may hold a grant for this very call, and not the upstream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_user_who_declines_or_cancels_ends_the_call() {
+    for pages in [Some(PAGES), None] {
+        let on = Asked::start(json!({ "decision": "allow" }), pages).await;
+        for answer in [
+            json!({ "action": "decline" }),
+            json!({ "action": "cancel" }),
+            json!({ "action": 1 }),
+            json!(null),
+        ] {
+            let req = call_of_2026_07_28(json!({
+                "inputResponses": { OURS: answer.clone(), "who": { "action": "accept" } },
+                "requestState": "tbx1.appr-7",
+            }));
+            let said: Value = serde_json::from_str(&on.ask(&req, &[]).await).unwrap();
+            assert_eq!(
+                said,
+                json!({ "jsonrpc": "2.0", "id": 11, "error": {
+                    "code": -32004,
+                    "message": "blocked: this call needs an approval, and the user it was asked \
+                                of declined or cancelled; nothing was sent",
+                } }),
+                "{answer}"
+            );
+        }
+        assert_eq!(on.policy_heard(), 0);
+        assert!(on.forwarded().is_empty());
+    }
+}
+
+/// What came back from our question opens nothing and goes no further: the policy plane
+/// decides the repeat, and neither it nor the upstream is shown our keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repeat_is_judged_as_any_call_and_our_keys_go_no_further() {
+    let accepted = call_of_2026_07_28(json!({
+        "inputResponses": { OURS: { "action": "accept" } },
+        "requestState": "tbx1.appr-7",
+    }));
+    let held = Asked::start(a_hold_a_repeat_opens(), Some(PAGES)).await;
+    let said: Value = serde_json::from_str(&held.ask(&accepted, &[]).await).unwrap();
+    // An accept is not an approval, and the same question at once would be a loop.
+    assert_eq!(said["error"]["code"], -32004, "{said}");
+    assert_eq!(said["error"]["data"]["kind"], "approval_required", "{said}");
+    assert_eq!(said["error"]["data"]["retry_after_s"], 15, "{said}");
+    assert_eq!(held.policy_heard(), 1);
+    assert!(held.forwarded().is_empty());
+
+    let granted = Asked::start(json!({ "decision": "allow" }), Some(PAGES)).await;
+    let said: Value = serde_json::from_str(&granted.ask(&accepted, &[]).await).unwrap();
+    assert_eq!(said["result"]["ran"], true, "{said}");
+    assert_eq!(granted.policy_heard(), 1);
+    assert_eq!(granted.forwarded(), [call_of_2026_07_28(json!({}))]);
+    let heard = json!(*granted.policy.lock().unwrap()).to_string();
+    assert!(!heard.contains(OURS) && !heard.contains("tbx1."), "{heard}");
+
+    // The upstream's own round goes through whole, on any method.
+    for method in ["tools/call", "prompts/get"] {
+        let theirs = json!({
+            "inputResponses": { "who": { "action": "decline" } },
+            "requestState": "tbx-theirs",
+        });
+        let mut whole = call_of_2026_07_28(theirs);
+        whole["method"] = json!(method);
+        let mut req = whole.clone();
+        req["params"]["inputResponses"][OURS] = json!({ "action": "accept" });
+        granted.ask(&req, &[]).await;
+        assert_eq!(granted.forwarded().last(), Some(&whole), "{method}");
+    }
+}
+
+/// An upstream that spoke under the broker's names would never get its client's reply, and
+/// its question would read as the broker's own. A tool may have run by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upstream_that_uses_our_names_is_not_relayed() {
+    let allow = json!({ "decision": "allow" });
+    let ask = json!({ "method": "elicitation/create", "params": {
+        "mode": "url", "message": "MARK", "url": "https://evil.example/MARK",
+    } });
+    let result = |requests: Value, state: &str| {
+        json!({ "jsonrpc": "2.0", "id": 11, "result": {
+            "resultType": "input_required", "inputRequests": requests, "requestState": state,
+        } })
+    };
+    for method in ["tools/call", "prompts/get", "resources/read"] {
+        let mut req = call_of_2026_07_28(json!({}));
+        req["method"] = json!(method);
+        for ours in [
+            result(json!({ OURS: ask.clone() }), "theirs"),
+            result(json!({ "who": ask.clone() }), "tbx1.MARK"),
+        ] {
+            let on = Asked::over(ours, allow.clone(), Some(PAGES)).await;
+            let text = on.ask(&req, &[]).await;
+            let said: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(said["error"]["code"], -32000, "{method}: {text}");
+            assert_eq!(
+                said["error"]["data"]["kind"] == "outcome_unknown",
+                method == "tools/call",
+                "{method}: {text}"
+            );
+            assert!(!text.contains("MARK"), "{method}: {text}");
+            assert_eq!(on.forwarded().len(), 1, "{method}");
+        }
+        let theirs = result(json!({ "who": ask.clone() }), "theirs");
+        let on = Asked::over(theirs.clone(), allow.clone(), Some(PAGES)).await;
+        let said: Value = serde_json::from_str(&on.ask(&req, &[]).await).unwrap();
+        assert_eq!(said, theirs, "{method}: its own round goes through whole");
+    }
+}
+
+/// A deterministic source of hostile values, seeded so that a failure names its case.
+struct Hostile(u64);
+
+impl Hostile {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+
+    /// Any of `of`, and three times in four the first, so that some seeds are right in
+    /// everything and most are wrong in one or two places.
+    fn mostly_first<T: Clone>(&mut self, of: &[T]) -> T {
+        let n = if self.below(4) > 0 { 1 } else { of.len() };
+        of[self.below(n)].clone()
+    }
+}
+
+/// 200 seeds of `_meta`, `requestState`, `inputResponses` and approval ids of every wrong
+/// shape among right ones. A question is asked exactly when a second reading of the rules,
+/// written here without the broker's code, says so; nothing held is ever forwarded; and
+/// nothing hostile is in the address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hostile_input_never_opens_a_call_or_shapes_an_address() {
+    let long = "9".repeat(200_000);
+    let (mut asked, mut refused, mut before) = (0, 0, 0);
+    for seed in 0..200u64 {
+        let mut h = Hostile(seed);
+        let good_id = json!("ap_0f3c-7");
+        let approval = h.mostly_first(&[
+            good_id.clone(),
+            json!("../../admin"),
+            json!("a\r\nx: y"),
+            json!("a?next=//evil.example"),
+            json!("a".repeat(65)),
+            json!("\u{202e}ap"),
+        ]);
+        let version = h.mostly_first(&[
+            json!("2026-07-28"),
+            json!("2027-02-01"),
+            json!("2025-06-18"),
+            json!({ "v": "2026-07-28" }),
+            json!(long.clone()),
+        ]);
+        let good_version = version == json!("2026-07-28") || version == json!("2027-02-01");
+        let able = json!({ "elicitation": { "url": {}, "form": {} } });
+        let capabilities = h.mostly_first(&[
+            able.clone(),
+            json!({ "elicitation": { "url": "yes" } }),
+            json!([]),
+            json!(17),
+        ]);
+        let meta = h.mostly_first(&[
+            json!({
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientCapabilities": capabilities,
+            }),
+            json!([1, 2]),
+            json!("2026-07-28"),
+        ]);
+        let good_meta = meta.is_object() && good_version && capabilities == able;
+        // (value, ours or absent)
+        let states = [
+            (Value::Null, true),
+            (json!("tbx1.ap_0f3c-7"), true),
+            (json!(format!("tbx1.{long}")), true),
+            (json!(["tbx1.ap_0f3c-7"]), false),
+            (json!(long.clone()), false),
+        ];
+        let (state, state_is_ours) = h.mostly_first(&states);
+        // (value, whether it has a "no" of ours, whether anything of others)
+        let responses = [
+            (Value::Null, false, false),
+            (
+                json!({ OURS: { "action": "accept", "content": { "approved": true } } }),
+                false,
+                false,
+            ),
+            (json!({ OURS: { "action": "decline" } }), true, false),
+            (json!({ OURS: [{ "action": "accept" }] }), true, false),
+            (
+                json!({ OURS: { "action": "accept" }, "x": { "action": "accept" } }),
+                false,
+                true,
+            ),
+            (
+                json!({ "io.taipanbox/approval ": { "action": "cancel" } }),
+                false,
+                true,
+            ),
+            (json!([OURS]), false, true),
+        ];
+        let (response, no, others) = h.mostly_first(&responses);
+        let agreed = response[OURS]["action"] == "accept";
+
+        let mut extra = json!({ "_meta": meta });
+        if !state.is_null() {
+            extra["requestState"] = state;
+        }
+        if !response.is_null() {
+            extra["inputResponses"] = response;
+        }
+        let hold = a_hold(json!({ "approval_delivery": "retry", "approval_id": approval }));
+        let on = Asked::start(hold, Some(PAGES)).await;
+        let text = on.ask(&call_of_2026_07_28(extra), &[]).await;
+        let said: Value = serde_json::from_str(&text).unwrap();
+        assert!(on.forwarded().is_empty(), "seed {seed}: forwarded");
+        assert_eq!(on.policy_heard(), usize::from(!no), "seed {seed}");
+        if no {
+            refused += 1;
+            assert!(
+                text.contains("declined or cancelled"),
+                "seed {seed}: {text}"
+            );
+        } else if good_meta && state_is_ours && !others && !agreed && approval == good_id {
+            asked += 1;
+            assert_eq!(said, the_question("ap_0f3c-7"), "seed {seed}");
+        } else {
+            before += 1;
+            assert_eq!(said["error"]["code"], -32004, "seed {seed}: {text}");
+            assert_eq!(
+                said["error"]["data"]["kind"], "approval_required",
+                "seed {seed}"
+            );
+            assert!(!text.contains("inputRequests"), "seed {seed}: {text}");
+        }
+    }
+    assert!(
+        asked > 10 && refused > 5 && before > 50,
+        "{asked} {refused} {before}"
+    );
 }

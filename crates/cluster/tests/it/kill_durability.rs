@@ -202,3 +202,80 @@ fn a_budget_survives_a_process_that_was_killed_rather_than_stopped() {
     node.kill();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A client that opens a connection and never finishes a request's head is given up on, at
+/// the limit the operator set (gateway CLAUDE.md invariant 189). Over TLS as well, where
+/// the server is another one.
+#[test]
+fn a_connection_that_never_finishes_a_head_is_ended() {
+    use std::io::Write;
+    use std::sync::Arc;
+    let dir = temp_dir("slow-head");
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).expect("a directory for the certificate");
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    std::fs::write(&cert, made.cert.pem()).unwrap();
+    std::fs::write(&key, made.key_pair.serialize_pem()).unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(made.cert.der().clone()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let config = Arc::new(config);
+
+    for tls in [false, true] {
+        let port = free_port();
+        let mut cmd = Command::new(binary());
+        cmd.args(["serve", "--id", "1", "--http"])
+            .arg(format!("127.0.0.1:{port}"))
+            .env("TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS", "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if tls {
+            cmd.arg("--tls-cert").arg(&cert).arg("--tls-key").arg(&key);
+        }
+        let node = Node(cmd.spawn().expect("the cluster binary starts"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let tcp = loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(tcp) => break Some(tcp),
+                Err(_) if Instant::now() > deadline => break None,
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        // `None` when it never listened; otherwise whether the server ended the connection.
+        // Under the ten seconds axum-server gives a handshake, so it is not that limit.
+        let ended = tcp.map(|mut tcp| {
+            tcp.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+            let slow = b"GET /healthz HTTP/1.1\r\nhost: ";
+            let read = if tls {
+                let name = "localhost".try_into().unwrap();
+                let mut conn = rustls::ClientConnection::new(Arc::clone(&config), name).unwrap();
+                let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
+                stream.write_all(slow).unwrap();
+                stream.read(&mut [0u8; 64])
+            } else {
+                tcp.write_all(slow).unwrap();
+                tcp.read(&mut [0u8; 64])
+            };
+            match read {
+                Ok(_) => true,
+                Err(e) => !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ),
+            }
+        });
+        node.kill();
+        assert_eq!(
+            ended,
+            Some(true),
+            "tls {tls}: ended, None is never listened"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

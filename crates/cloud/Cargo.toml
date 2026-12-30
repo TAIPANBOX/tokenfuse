@@ -16,6 +16,7 @@ tokenfuse-core.workspace = true
 # shared with the gateway rather than copied into it (invariant 29).
 tokenfuse-dpop.workspace = true
 tokenfuse-delegation.workspace = true
+tokenfuse-inbound.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 axum.workspace = true

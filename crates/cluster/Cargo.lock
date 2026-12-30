@@ -1825,11 +1825,23 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "tokenfuse-inbound",
  "tokio",
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "webpki-roots",
+]
+
+[[package]]
+name = "tokenfuse-inbound"
+version = "0.0.1"
+dependencies = [
+ "axum",
+ "bytes",
+ "http-body",
+ "hyper-util",
+ "tokio",
 ]
 
 [[package]]

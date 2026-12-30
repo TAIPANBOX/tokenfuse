@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Request as HttpRequest, State};
 use axum::http::{header::AUTHORIZATION, StatusCode};
@@ -27,7 +28,7 @@ use openraft::raft::{
 use openraft::{BasicNode, Raft};
 use serde::{Deserialize, Serialize};
 
-use crate::net_http::{HttpNetwork, Peers};
+use crate::net_http::{ask, HttpNetwork, NoAnswer, Peers};
 use crate::redbstore::{open_node_db, RedbLogStore, RedbStateMachineStore};
 use crate::store::{LedgerReader, LogStore, StateMachineStore};
 use crate::types::{NodeId, Request, Response, RunState, TypeConfig};
@@ -142,8 +143,17 @@ impl HttpNode {
     /// follower. Stronger than [`sm.read_run`](crate::store::LedgerReader), which
     /// is an eventually-consistent local read.
     pub async fn read_run_linearizable(&self, run: &str) -> Result<Option<RunState>, String> {
+        self.read_run_linearizable_within(run, ANSWER_LIMIT).await
+    }
+
+    /// The same with a limit of the caller's on this node's own wait for a quorum.
+    pub async fn read_run_linearizable_within(
+        &self,
+        run: &str,
+        limit: Duration,
+    ) -> Result<Option<RunState>, String> {
         use openraft::error::{CheckIsLeaderError, ForwardToLeader, RaftError};
-        match self.raft.ensure_linearizable().await {
+        match quorum_within(limit, self.raft.ensure_linearizable()).await? {
             Ok(_) => Ok(self.sm.read_run(run).await),
             Err(RaftError::APIError(CheckIsLeaderError::ForwardToLeader(ForwardToLeader {
                 leader_id: Some(leader),
@@ -167,14 +177,26 @@ impl HttpNode {
     /// human-readable error. This keeps all openraft error handling inside the
     /// cluster crate so embedders (the gateway) need only its public API.
     pub async fn submit(&self, req: Request) -> Result<Response, String> {
+        self.submit_within(req, WriteLimits::default()).await
+    }
+
+    /// The same with limits of the caller's: on this node's own wait for a quorum, and on
+    /// the answer of the leader it forwards to.
+    pub async fn submit_within(
+        &self,
+        req: Request,
+        limits: WriteLimits,
+    ) -> Result<Response, String> {
         use openraft::error::{ClientWriteError, RaftError};
-        match self.raft.client_write(req.clone()).await {
+        let limit = limits.of(&req);
+        match quorum_within(limit, self.raft.client_write(req.clone())).await? {
             Ok(r) => Ok(r.data),
             Err(RaftError::APIError(ClientWriteError::ForwardToLeader(f))) => match f.leader_id {
                 Some(leader) if leader != self.id => match self.peers.get(&leader) {
                     Some(base) => {
                         let tok = self.token.as_ref().map(|t| t.to_string());
-                        match Client::with_token(base.clone(), tok).write(&req).await {
+                        let leader = Client::with_token(base.clone(), tok);
+                        match leader.write_within(&req, limit).await {
                             Ok(inner) => inner,
                             Err(e) => Err(e.to_string()),
                         }
@@ -256,7 +278,62 @@ pub async fn serve_on(
     node: Arc<HttpNode>,
     listener: tokio::net::TcpListener,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(node)).await
+    let limits = inbound_limits()?;
+    tokenfuse_inbound::serve(listener, router(node), limits, std::future::pending()).await;
+    Ok(())
+}
+
+/// How long this server waits for a slow client (gateway CLAUDE.md invariant 189).
+fn inbound_limits() -> std::io::Result<tokenfuse_inbound::Limits> {
+    tokenfuse_inbound::Limits::from_env()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
+}
+
+/// Serve this node over TLS, within the same limits. The handshake has axum-server's own,
+/// ten seconds.
+async fn serve_over_tls(
+    node: Arc<HttpNode>,
+    addr: SocketAddr,
+    config: rustls::ServerConfig,
+) -> std::io::Result<()> {
+    let limits = inbound_limits()?;
+    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config));
+    let mut server =
+        axum_server::bind_rustls(addr, config).map(|inner| WatchedAcceptor { inner, limits });
+    tokenfuse_inbound::configure(server.http_builder(), limits);
+    server
+        .serve(tokenfuse_inbound::bounded(router(node), limits).into_make_service())
+        .await
+}
+
+/// An acceptor whose connections are [`tokenfuse_inbound::Watched`].
+#[derive(Clone)]
+struct WatchedAcceptor<A> {
+    inner: A,
+    limits: tokenfuse_inbound::Limits,
+}
+
+impl<I, S, A> axum_server::accept::Accept<I, S> for WatchedAcceptor<A>
+where
+    A: axum_server::accept::Accept<I, S>,
+    A::Future: Send + 'static,
+{
+    type Stream = tokenfuse_inbound::Watched<A::Stream>;
+    type Service = A::Service;
+    type Future = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::io::Result<(Self::Stream, Self::Service)>> + Send,
+        >,
+    >;
+
+    fn accept(&self, stream: I, service: S) -> Self::Future {
+        let accepted = self.inner.accept(stream, service);
+        let limits = self.limits;
+        Box::pin(async move {
+            let (stream, service) = accepted.await?;
+            Ok((tokenfuse_inbound::Watched::new(stream, limits), service))
+        })
+    }
 }
 
 /// Serve this node over **HTTPS** with the given PEM cert + key. Peer/admin URLs
@@ -270,10 +347,7 @@ pub async fn serve_tls(
 ) -> std::io::Result<()> {
     crate::tls::install_crypto_provider();
     let server_config = crate::tls::server_config(&cert_pem, &key_pem, None)?;
-    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
-    axum_server::bind_rustls(addr, config)
-        .serve(router(node).into_make_service())
-        .await
+    serve_over_tls(node, addr, server_config).await
 }
 
 /// Serve over **mutual TLS**: in addition to presenting `cert_pem`/`key_pem`, the
@@ -290,10 +364,7 @@ pub async fn serve_mtls(
 ) -> std::io::Result<()> {
     crate::tls::install_crypto_provider();
     let server_config = crate::tls::server_config(&cert_pem, &key_pem, Some(&client_ca_pem))?;
-    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
-    axum_server::bind_rustls(addr, config)
-        .serve(router(node).into_make_service())
-        .await
+    serve_over_tls(node, addr, server_config).await
 }
 
 // ---- raft RPC endpoints ---------------------------------------------------
@@ -364,13 +435,11 @@ async fn a_write(
     State(n): State<Arc<HttpNode>>,
     Json(req): Json<Request>,
 ) -> Json<Result<Response, String>> {
-    Json(
-        n.raft
-            .client_write(req)
-            .await
-            .map(|r| r.data)
-            .map_err(|e| e.to_string()),
-    )
+    let limit = WriteLimits::default().of(&req);
+    Json(match quorum_within(limit, n.raft.client_write(req)).await {
+        Ok(written) => written.map(|r| r.data).map_err(|e| e.to_string()),
+        Err(why) => Err(why),
+    })
 }
 
 async fn a_read(State(n): State<Arc<HttpNode>>, Path(run): Path<String>) -> Json<Option<RunState>> {
@@ -386,7 +455,59 @@ async fn a_read_linear(
 
 // ---- thin client (for the demo binary and tests) --------------------------
 
-/// A minimal HTTP client for a node's management + application API.
+/// How long a node may take to answer a read or a write. A write that a follower passes to
+/// a silent leader ends by it, and the gateway then does what it does for any cluster that
+/// cannot be asked (`raft_ledger`): a leader is replaced within a second, so ten is an
+/// outage and not a slow election.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
+/// The same for a management call. Adding a node waits until it has caught up.
+pub const MANAGEMENT_LIMIT: Duration = Duration::from_secs(600);
+
+/// The same for a settle. No call waits for one, and one that is lost leaves its reservation
+/// open and its spend uncounted for the life of the run, so it is given time to outlast an
+/// outage.
+pub const SETTLE_LIMIT: Duration = Duration::from_secs(600);
+
+/// How long a write may take, by what it is.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteLimits {
+    /// An open or a reserve: a call waits for it.
+    pub answer: Duration,
+    pub settle: Duration,
+}
+
+impl Default for WriteLimits {
+    fn default() -> Self {
+        WriteLimits {
+            answer: ANSWER_LIMIT,
+            settle: SETTLE_LIMIT,
+        }
+    }
+}
+
+impl WriteLimits {
+    fn of(&self, req: &Request) -> Duration {
+        match req {
+            Request::Settle { .. } => self.settle,
+            Request::Open { .. } | Request::Reserve { .. } => self.answer,
+        }
+    }
+}
+
+/// `asked`, which waits for a quorum, or an error after `limit`. A leader that lost its
+/// quorum goes on believing that it leads, and waits without end.
+async fn quorum_within<T>(
+    limit: Duration,
+    asked: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    tokio::time::timeout(limit, asked)
+        .await
+        .map_err(|_| format!("no quorum within {limit:?}"))
+}
+
+/// A minimal HTTP client for a node's management + application API. Every call ends within
+/// [`ANSWER_LIMIT`], [`SETTLE_LIMIT`] or [`MANAGEMENT_LIMIT`].
 pub struct Client {
     base: String,
     http: reqwest::Client,
@@ -423,63 +544,59 @@ impl Client {
         }
     }
 
-    pub async fn init(&self) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/init").send().await?.json().await
+    pub async fn init(&self) -> Result<Result<(), String>, NoAnswer> {
+        ask(self.post("/mgmt/init"), MANAGEMENT_LIMIT).await
     }
 
-    pub async fn init_single(&self) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/init-single").send().await?.json().await
+    pub async fn init_single(&self) -> Result<Result<(), String>, NoAnswer> {
+        ask(self.post("/mgmt/init-single"), MANAGEMENT_LIMIT).await
     }
 
     pub async fn add_learner(
         &self,
         id: NodeId,
         addr: &str,
-    ) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/add-learner")
-            .json(&serde_json::json!({ "id": id, "addr": addr }))
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<(), String>, NoAnswer> {
+        let body = serde_json::json!({ "id": id, "addr": addr });
+        ask(self.post("/mgmt/add-learner").json(&body), MANAGEMENT_LIMIT).await
     }
 
     pub async fn change_membership(
         &self,
         voters: &BTreeSet<NodeId>,
-    ) -> Result<Result<(), String>, reqwest::Error> {
-        self.post("/mgmt/change-membership")
-            .json(voters)
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<(), String>, NoAnswer> {
+        ask(
+            self.post("/mgmt/change-membership").json(voters),
+            MANAGEMENT_LIMIT,
+        )
+        .await
     }
 
-    pub async fn metrics(&self) -> Result<MetricsSummary, reqwest::Error> {
-        self.get("/mgmt/metrics").send().await?.json().await
+    pub async fn metrics(&self) -> Result<MetricsSummary, NoAnswer> {
+        ask(self.get("/mgmt/metrics"), ANSWER_LIMIT).await
     }
 
-    pub async fn write(&self, req: &Request) -> Result<Result<Response, String>, reqwest::Error> {
-        self.post("/api/write").json(req).send().await?.json().await
+    pub async fn write(&self, req: &Request) -> Result<Result<Response, String>, NoAnswer> {
+        self.write_within(req, WriteLimits::default().of(req)).await
     }
 
-    pub async fn read(&self, run: &str) -> Result<Option<RunState>, reqwest::Error> {
-        self.get(&format!("/api/read/{run}"))
-            .send()
-            .await?
-            .json()
-            .await
+    /// The same with a limit of the caller's.
+    pub async fn write_within(
+        &self,
+        req: &Request,
+        limit: Duration,
+    ) -> Result<Result<Response, String>, NoAnswer> {
+        ask(self.post("/api/write").json(req), limit).await
+    }
+
+    pub async fn read(&self, run: &str) -> Result<Option<RunState>, NoAnswer> {
+        ask(self.get(&format!("/api/read/{run}")), ANSWER_LIMIT).await
     }
 
     pub async fn read_linear(
         &self,
         run: &str,
-    ) -> Result<Result<Option<RunState>, String>, reqwest::Error> {
-        self.get(&format!("/api/read-linear/{run}"))
-            .send()
-            .await?
-            .json()
-            .await
+    ) -> Result<Result<Option<RunState>, String>, NoAnswer> {
+        ask(self.get(&format!("/api/read-linear/{run}")), ANSWER_LIMIT).await
     }
 }

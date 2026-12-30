@@ -2,7 +2,6 @@
 //! durable persistence; mutations, pairing, the alert pipeline and the OpenAPI
 //! contract landed in A4 to A9.
 
-use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -331,6 +330,14 @@ async fn main() {
              tunnel, not a raw open port."
         );
     }
+    // How long this server waits for a slow client (gateway CLAUDE.md invariant 189).
+    let inbound = match tokenfuse_inbound::Limits::from_env() {
+        Ok(limits) => limits,
+        Err(e) => {
+            eprintln!("tokenfuse-cloud: {e}");
+            std::process::exit(2);
+        }
+    };
     let addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -344,12 +351,12 @@ async fn main() {
     tracing::info!("tokenfuse cloud control plane listening on {addr} ({key_count} org key(s))");
 
     let (draining, drain_started) = tokio::sync::oneshot::channel();
-    let server = axum::serve(listener, app(app_state)).with_graceful_shutdown(async move {
+    let server = tokenfuse_inbound::serve(listener, app(app_state), inbound, async move {
         stop.await;
         let _ = draining.send(());
     });
     tokio::select! {
-        served = server.into_future() => served.expect("serve control plane"),
+        () = server => {}
         // An event stream never ends on its own: give requests a moment and
         // then stop anyway, inside a supervisor's ten seconds.
         _ = async {

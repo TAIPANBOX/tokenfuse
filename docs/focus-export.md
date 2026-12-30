@@ -7,8 +7,10 @@ default shape, one row per call under FOCUS 1.2 names, and that file does not ch
 ```
 tokenfuse focus-export --spec 1.5 --traces <dir-or-glob> --out <file.csv> \
   --billing-account-id [<invoice issuer>=]<id> [--billing-account-name [<invoice issuer>=]<name>] \
-  [--from <rfc3339>] [--to <rfc3339>] [--columns <A,B,C>]
+  [--from <rfc3339>] [--to <rfc3339>] [--columns <A,B,C>] [--dataset cost-and-usage]
 ```
+
+`--dataset sku-price` writes the price list instead: [The price list](#the-price-list---dataset-sku-price).
 
 The rules are read from the ratified text: `FinOps-Open-Cost-and-Usage-Spec/FOCUS_Spec`, tag `v1.5`, commit
 `09d09ab07fbbb098eea09452222154c5d14eb407`, Cost and Usage dataset, read 2026-12-29 (invariant 178). The
@@ -131,8 +133,10 @@ Each of these is a rule of the text, or a reading of one, that a validator or a 
 1. **A charge with no count.** The text wants a SKU price and a quantity on every usage row. A guardrail's charge
    and a call without usage in its answer have neither in the trace. They are all the rows with an empty
    `SkuPriceId`, and their `ListCost` and `ContractedCost` are the recorded cost.
-2. **"SkuPriceId MUST reference a SKU Price in a price list".** There is no price list file beside this one to look
-   the id up in. The id's parts are in `SkuPriceDetails` and its price is on the row.
+2. **"SkuPriceId MUST reference a SKU Price in a price list".** The text resolves a contract price through
+   `ContractApplied`, which the cost file does not write. The list is a file of its own, written by
+   `--dataset sku-price` (below). The cost file does not name it, so keep the two from the same gateway version,
+   price book and seller. The id's parts are also in `SkuPriceDetails` and its price is on the row.
 3. **`EffectiveCost` equal to `BilledCost`.** The text asks it of usage that no other charge covers. Here the charge
    that covers the call is the provider's invoice, which is in the provider's file and not in this one. For a set that
    holds one side of such a pair the text lets the two sums differ.
@@ -154,6 +158,37 @@ Their conditions do not hold for this gateway: commitment discounts, capacity re
 (`InvoiceId`, `InvoiceDetailId`), regions and availability zones, tags, a pricing currency apart from the billing
 one, billing account types, sub accounts (a run is not an account a provider bills under; it is `x_run_id`) and
 split cost allocation. Run a validator with those operating-model conditions off.
+
+## The price list: `--dataset sku-price`
+
+```
+tokenfuse focus-export --spec 1.5 --dataset sku-price --out prices.csv [--traces <dir-or-glob> [--from ..] [--to ..]]
+```
+
+This writes FOCUS 1.5's SKU Price dataset, which that version of the text calls a preview: one row per
+`SkuPriceId`, price type and period, with the 17 columns the text makes mandatory, in alphabetical order.
+`--dataset cost-and-usage`, the default, is the cost file. The billing account flags and `--columns` do not apply to the
+price list and are refused.
+
+- **Rows.** A `List` row for every id; its `UnitPrice` is what the cost file writes as `ListUnitPrice`. A `Contracted`
+  row, with `ContractId` `tokenfuse-price-book-file`, where the operator has a price-book row of their own or the
+  contracted price stands apart from the list one. A `Contracted` row's eligibility is `IsComplexScope`: the file
+  does not know which billing accounts the operator's row covers. A mode row of a model whose vendor sells no such
+  mode (`fast` on a Gemini id) is the gateway's own multiple, listed because a call may be charged at it.
+- **Periods.** `SkuPriceEffectiveStart` is inside a period and `SkuPriceEffectiveEnd` is not; an empty cell is no bound.
+  A dated change of price is two periods that touch. Equal neighbours are one period. A dated price has no time zone:
+  a raise starts at the first instant the date begins anywhere (10:00 UTC the day before) and a cut at the instant it
+  has begun everywhere (12:00 UTC that day), as the charge does (invariant 156); between the two, the listed price is
+  the dearer side.
+- **Finding the price of a cost row.** Match `ServiceProviderName`, `SkuPriceId` and `UnitPriceType`, then take the
+  period that holds the row's `ChargePeriodStart`. There is exactly one `List` row, and one `Contracted` row or none;
+  none means the contracted price is the list price.
+- **The seller** is the configured upstream (`TOKENFUSE_UPSTREAM_PROVIDER`, else `TOKENFUSE_UPSTREAM`), else the
+  model's maker. With `--traces`, the sellers the trace names are listed too.
+- **With `--traces`** the list also covers what only a trace can say: a model the book does not list, a call charged
+  at the fallback rate, a price mode this version does not know, a seller other than the configured one. Without it,
+  the list is the book's. Export it with the `--from` and `--to` of the cost file, or with neither.
+- `SkuPriceCreated` and `SkuPriceLastUpdated` are the time of the export: the book keeps no publication date per row.
 
 ## This gateway's own columns
 
@@ -212,3 +247,16 @@ text does not allow an empty one, so its `ListCost` can be below its `EffectiveC
   current book's for that date.
 - Trace rows older than the cache columns carry the uncached count only, so a long prompt read mostly from the
   cache is priced there as a short one.
+
+## Checked by the official validator
+
+The `focus-validator` CI job exports a trace with every kind of row and reads the file with FinOps Foundation's
+focus-validator against the FOCUS 1.5 rule set (`scripts/focus-validator.sh`, invariant 183). The validator and the
+rule set are pinned by hash; what it may report is `scripts/focus-validator-waivers.txt`, each line in one of two
+checked classes: a rule that fails only because a conditional column is absent, and a rule about a `PricingCurrency`
+column, which the validator runs although the model has no consumption currency. The validator is run with
+provisioned resources and multiple pricing categories off, so it does not run its rules for `ResourceId`,
+`ResourceName` and `PricingCategory`; this repository's tests hold those columns.
+
+`BillingAccountName` must not be empty where the invoice issuer lets an account be named: pass
+`--billing-account-name`, as the CI job does, or the validator reports it.

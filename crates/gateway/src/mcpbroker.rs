@@ -178,6 +178,8 @@ pub struct BrokerState {
     /// whole life of the cache: they passed a literal `false`.
     pub revocations: crate::revocations::Feed,
     pub client: reqwest::Client,
+    /// Where a person approves a held call, when the operator said (invariant 191).
+    pub approval_pages: Option<crate::heldinput::ApprovalPages>,
     /// How long this broker waits for a peer that says nothing (invariant 187).
     pub limits: Limits,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled by
@@ -240,9 +242,18 @@ pub const DEFAULT_UPSTREAM_TOTAL: Duration = Duration::from_secs(4 * 60 * 60);
 /// gateway takes as a request.
 pub const DEFAULT_UPSTREAM_BODY: usize = 64 * 1024 * 1024;
 
+/// How many calls the HTTP transport works on at once, when
+/// `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` names no other number. With the body cap it is the
+/// ceiling on what upstream answers can hold: 128 of 64 MiB.
+pub const DEFAULT_CALLS: usize = 128;
+
 /// How long the taint gateway may take over one question. It answers from its own
 /// memory, so this is long already; past it the gate's failmode decides.
 pub const DEFAULT_GATEWAY_ANSWER: Duration = Duration::from_secs(5);
+
+/// The most bytes of one answer of the taint gateway that are held (invariant 189). It is a
+/// decision and a sentence; more than this is no answer, and the gate's failmode decides.
+pub const GATEWAY_ANSWER_MAX: usize = 1024 * 1024;
 
 /// The broker's waits on its peers (invariant 187). Wardryx has its own
 /// ([`Wardryx`]), and the connection itself is [`crate::tls::CONNECT_LIMIT`].
@@ -261,6 +272,12 @@ pub struct Limits {
     pub upstream_body: usize,
     /// The longest one question to the taint gateway may take, its answer included.
     pub gateway_answer: Duration,
+    /// The most calls [`app`] works on at once (invariant 190). A call counts until its
+    /// answer has gone out. stdio works on one at a time whatever this says.
+    pub calls: usize,
+    /// How long [`app`] keeps an answer, and the place of its call, for a client that takes
+    /// nothing of it. The limit every server has (invariant 189), here for an HTTP/2 stream.
+    pub client_takes: Duration,
 }
 
 impl Default for Limits {
@@ -270,6 +287,8 @@ impl Default for Limits {
             upstream_total: DEFAULT_UPSTREAM_TOTAL,
             upstream_body: DEFAULT_UPSTREAM_BODY,
             gateway_answer: DEFAULT_GATEWAY_ANSWER,
+            calls: DEFAULT_CALLS,
+            client_takes: tokenfuse_inbound::DEFAULT_BODY,
         }
     }
 }
@@ -617,6 +636,29 @@ pub struct Outcome {
     pub upstream_session: Option<(String, String)>,
 }
 
+/// JSON-RPC code for a call refused because the broker is at [`Limits::calls`].
+const BUSY_RPC_CODE: i64 = -32011;
+
+/// The places for calls at once, one set per [`app`].
+type Slots = Arc<tokio::sync::Semaphore>;
+
+/// The answer to a call over [`Limits::calls`] (invariant 190). It says that nothing was
+/// sent, because the other error with no answer, `outcome_unknown`, says the opposite.
+fn busy(id: &Value, calls: usize) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": BUSY_RPC_CODE,
+            "message": format!(
+                "the broker is at its limit of {calls} calls at once; this call was not sent, \
+                 so it can be repeated in a moment"
+            ),
+            "data": { "kind": "busy", "may_have_run": false, "retry_after_s": 1 },
+        },
+    })
+}
+
 /// JSON-RPC code for a session this broker cannot carry: one it did not issue
 /// for this upstream and credential, or one the upstream no longer knows.
 const SESSION_RPC_CODE: i64 = -32010;
@@ -627,6 +669,7 @@ pub fn app(state: Arc<BrokerState>) -> Router {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(16 * 1024 * 1024);
+    let slots: Slots = Arc::new(tokio::sync::Semaphore::new(state.limits.calls));
     let mut router = Router::new()
         .route("/", post(handle))
         .route("/mcp", post(handle))
@@ -659,6 +702,7 @@ pub fn app(state: Arc<BrokerState>) -> Router {
     }
     router
         .layer(axum::extract::DefaultBodyLimit::max(max_body))
+        .layer(axum::Extension(slots))
         .with_state(state)
 }
 
@@ -1756,7 +1800,7 @@ fn declared_chain_or_refuse(
 /// The identity checks and the forward, shared by every door that reaches
 /// this far: `handle`'s classic-door tail and its XAA branch both build a
 /// [`CallContext`] their own way and then call this once.
-async fn finish(st: &BrokerState, req: Value, ctx: CallContext) -> Response {
+async fn finish(st: &BrokerState, slots: &Slots, req: Value, ctx: CallContext) -> Response {
     // Refused here rather than inside `process` so the answer is the LLM
     // path's own 400, produced by the LLM path's own function. `process`
     // refuses too (it is `pub` and stdio calls it directly); this only
@@ -1793,16 +1837,39 @@ async fn finish(st: &BrokerState, req: Value, ctx: CallContext) -> Response {
             return crate::proxy::identity_block(ctx.run_id.as_deref().unwrap_or_default(), reason);
         }
     }
+    // Before the policy is asked: a grant is spent on the call it opens (invariant 179), and
+    // a call refused here must not spend one. Taken without waiting, so what is over the
+    // limit is refused and never queued.
+    let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
+        tracing::warn!(
+            limit = st.limits.calls,
+            "mcp broker: refused a call over TOKENFUSE_MCP_MAX_CONCURRENT_CALLS; nothing was sent"
+        );
+        let notification = req.get("method").is_some() && req.get("id").is_none();
+        let out = Outcome {
+            reply: busy(req.get("id").unwrap_or(&Value::Null), st.limits.calls),
+            notification,
+            status: notification.then_some(axum::http::StatusCode::SERVICE_UNAVAILABLE),
+            upstream_session: None,
+        };
+        return http_answer(out, &ctx.principal, (), st.limits.client_takes);
+    };
     let out = process_call(st, req, &ctx).await;
-    http_answer(out, &ctx.principal)
+    http_answer(out, &ctx.principal, slot, st.limits.client_takes)
 }
 
 /// The HTTP shape of an [`Outcome`] (invariant 77): an accepted notification
 /// is `202` with no body; any other notification is an error status, since it
 /// has no id to put an error under; a request is its JSON-RPC answer, `200`
 /// unless the outcome named a status. A session the upstream named goes back
-/// bound to that upstream and to `principal`.
-fn http_answer(out: Outcome, principal: &str) -> Response {
+/// bound to that upstream and to `principal`. `slot` is kept until the client has taken the
+/// answer, because until then this process holds it; both go when it takes nothing for `idle`.
+fn http_answer<S: Send + 'static>(
+    out: Outcome,
+    principal: &str,
+    slot: S,
+    idle: Duration,
+) -> Response {
     let mut resp = if out.notification && out.reply.is_null() {
         axum::http::StatusCode::ACCEPTED.into_response()
     } else {
@@ -1811,7 +1878,9 @@ fn http_answer(out: Outcome, principal: &str) -> Response {
             None if out.notification => axum::http::StatusCode::BAD_REQUEST,
             None => axum::http::StatusCode::OK,
         };
-        (status, Json(out.reply)).into_response()
+        let body = tokenfuse_inbound::held(out.reply.to_string().into(), slot, idle);
+        let json = [(axum::http::header::CONTENT_TYPE, "application/json")];
+        (status, json, body).into_response()
     };
     if let Some((upstream, sid)) = out.upstream_session {
         let binding = crate::mcpsession::Binding {
@@ -1846,6 +1915,7 @@ fn http_answer(out: Outcome, principal: &str) -> Response {
 /// existing one.
 async fn handle(
     State(st): State<Arc<BrokerState>>,
+    axum::Extension(slots): axum::Extension<Slots>,
     uri: axum::http::Uri,
     headers: axum::http::HeaderMap,
     Json(req): Json<Value>,
@@ -1946,7 +2016,7 @@ async fn handle(
                 agent_token: pdp_token,
                 agent_dpop_proof: pdp_proof,
             };
-            return finish(&st, req, ctx).await;
+            return finish(&st, &slots, req, ctx).await;
         }
         crate::agenttoken::Door::NotPresented => {}
     }
@@ -2038,7 +2108,7 @@ async fn handle(
                 agent_token: None,
                 agent_dpop_proof: None,
             };
-            return finish(&st, req, ctx).await;
+            return finish(&st, &slots, req, ctx).await;
         }
     }
 
@@ -2187,7 +2257,7 @@ async fn handle(
         agent_token: None,
         agent_dpop_proof: None,
     };
-    finish(&st, req, ctx).await
+    finish(&st, &slots, req, ctx).await
 }
 
 /// The names a caller may put in `X-Fuse-Mcp-Upstream`, quoted and sorted. Names
@@ -2390,12 +2460,13 @@ async fn ask_gateway_unbounded(
     // `decision`, so it was taken for "not deny" and the call went through
     // with nothing recorded (invariant 118).
     match req.send().await {
-        Ok(r) if r.status().is_success() => r
-            .text()
-            .await
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .ok_or_else(|| "answered with a body that is not JSON".to_string()),
+        Ok(r) if r.status().is_success() => {
+            let body = crate::peer::read_capped(r, GATEWAY_ANSWER_MAX, st.limits.gateway_answer)
+                .await
+                .map_err(|what| format!("answered and the answer could not be used: {what}"))?;
+            serde_json::from_slice(&body)
+                .map_err(|_| "answered with a body that is not JSON".to_string())
+        }
         Ok(r) => Err(format!("answered {}", r.status().as_u16())),
         Err(_) => Err("could not be reached".to_string()),
     }
@@ -2743,6 +2814,9 @@ async fn process_into(
             );
         }
     }
+    // What a client brings back from a held call's question (invariant 191) is taken out
+    // before anything reads or forwards the message.
+    let brought = crate::heldinput::take_ours(&mut req);
     // The tool this call names, read once here so both the Wardryx gate
     // below and secret-scope resolution at the injection step (which runs
     // whether or not Wardryx is configured) see the same value. Empty when
@@ -2754,6 +2828,21 @@ async fn process_into(
         .and_then(|n| n.as_str())
         .unwrap_or("")
         .to_string();
+    // It opens nothing; a "no" ends this request, with the gate off too, because the client
+    // said that its user does not want the call.
+    if brought.refused && method == "tools/call" {
+        tracing::warn!(
+            agent = record_agent_id.unwrap_or_default(),
+            tool = %tool,
+            "mcp broker: the client's user did not approve a held tool call"
+        );
+        return rpc_error(
+            &id,
+            -32004,
+            "blocked: this call needs an approval, and the user it was asked of declined or \
+             cancelled; nothing was sent",
+        );
+    }
 
     // Which real MCP server this request forwards to. Resolved up front so an
     // unknown named upstream is refused before any secret is injected.
@@ -3031,6 +3120,32 @@ async fn process_into(
                                     "blocked: tool {tool:?} requires approval{appr}{}",
                                     reason_suffix(&outcome.reason)
                                 );
+                                // Only when repeating the call as it was opens it: with no
+                                // token, which would keep the grant from the repeat, and
+                                // with nothing of the upstream's own rounds, which this
+                                // answer has no place to give back. And once per call: a
+                                // client that agreed to open the page is told to wait, or
+                                // one that agrees by itself would come back without a pause.
+                                let repeat_opens = outcome.retry_same_call
+                                    && ctx.approval_token.is_none()
+                                    && !brought.of_others
+                                    && !brought.asked
+                                    && !out.notification;
+                                if let Some(question) = outcome
+                                    .approval_id
+                                    .as_deref()
+                                    .filter(|_| repeat_opens)
+                                    .and_then(|a| {
+                                        crate::heldinput::ask_the_user(
+                                            st.approval_pages.as_ref(),
+                                            &req,
+                                            &id,
+                                            a,
+                                        )
+                                    })
+                                {
+                                    return question;
+                                }
                                 return match approval {
                                     Some(approval) if outcome.retry_same_call => held_for_a_repeat(
                                         &id,
@@ -3336,6 +3451,14 @@ async fn process_into(
                 &format!("{msg}; the call has run and its answer is withheld"),
             );
         }
+    }
+
+    // The names of a held call's question are the broker's own (invariant 191).
+    if crate::heldinput::uses_ours(&out) {
+        let what = "the upstream's answer uses a name that is reserved for the broker";
+        let lost = Lost::Broken(what.to_string());
+        log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+        return lost_answer(&id, &method, &lost);
     }
 
     // 2. Poisoning + rug-pull checks on tool listings.

@@ -375,7 +375,7 @@ pub(crate) fn list_multiple(label: &str, model: &str, at_millis: i64) -> (i128, 
 }
 
 /// The first day the introductory Ultrafast rate no longer applies.
-const ULTRAFAST_STANDARD_FROM: Day = Day::new(2027, 3, 1);
+pub(crate) const ULTRAFAST_STANDARD_FROM: Day = Day::new(2027, 3, 1);
 
 /// A price book read through a [`PriceMode`]. The dated prices, the only ones
 /// production charges (invariant 156), carry the mode; everything else about

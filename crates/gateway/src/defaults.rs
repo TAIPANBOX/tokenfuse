@@ -455,7 +455,9 @@ pub fn mcp_taint_failclosed_from_env() -> bool {
 /// The broker's limits on an upstream (invariant 187):
 /// `TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS`, how long it may send nothing;
 /// `TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS`, how long one request may take in all; and
-/// `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES`, how much of its answer is held.
+/// `TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES`, how much of its answer is held. And
+/// `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` (invariant 190), how many such answers may be held at
+/// once.
 ///
 /// Unset or blank is the default. A value that is not a positive whole number is refused,
 /// zero included: there is no "no limit". So is a total shorter than the silence it has to
@@ -493,6 +495,12 @@ pub fn mcp_upstream_limits_from(
         default.upstream_body as u64,
         "bytes",
     )?;
+    let calls = positive(
+        "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS",
+        default.calls as u64,
+        "calls",
+    )?;
+    let clients = tokenfuse_inbound::Limits::from(&get)?;
     if total < silence {
         return Err(format!(
             "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS ({total}) is less than \
@@ -504,8 +512,19 @@ pub fn mcp_upstream_limits_from(
         upstream_silence: Duration::from_secs(silence),
         upstream_total: Duration::from_secs(total),
         upstream_body: usize::try_from(body).unwrap_or(usize::MAX),
+        // No machine holds more than the semaphore can count.
+        calls: usize::try_from(calls)
+            .unwrap_or(usize::MAX)
+            .min(tokio::sync::Semaphore::MAX_PERMITS),
+        client_takes: clients.body,
         ..default
     })
+}
+
+/// How long this process waits for a slow client (invariant 189), against the process
+/// environment.
+pub fn inbound_limits_from_env() -> tokenfuse_inbound::Limits {
+    exit_on_refusal(tokenfuse_inbound::Limits::from_env())
 }
 
 /// [`mcp_upstream_limits_from`] against the process environment.
@@ -1575,6 +1594,7 @@ mod tests {
         const SILENCE: &str = "TOKENFUSE_MCP_UPSTREAM_TIMEOUT_SECS";
         const TOTAL: &str = "TOKENFUSE_MCP_UPSTREAM_TOTAL_TIMEOUT_SECS";
         const BODY: &str = "TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES";
+        const CALLS: &str = "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS";
         let read = |set: &[(&str, &str)]| {
             mcp_upstream_limits_from(|name| {
                 set.iter()
@@ -1586,21 +1606,36 @@ mod tests {
         assert_eq!(default.upstream_silence, Duration::from_secs(600));
         assert_eq!(default.upstream_total, Duration::from_secs(14_400));
         assert_eq!(default.upstream_body, 67_108_864);
+        assert_eq!(default.calls, 128);
+        assert_eq!(default.client_takes, Duration::from_secs(300));
         assert_eq!(read(&[]), Ok(default));
         assert_eq!(
             read(&[(SILENCE, ""), (TOTAL, "  "), (BODY, "")]),
             Ok(default)
         );
         assert_eq!(
-            read(&[(SILENCE, " 45 "), (TOTAL, "45"), (BODY, "1024")]),
+            read(&[
+                (SILENCE, " 45 "),
+                (TOTAL, "45"),
+                (BODY, "1024"),
+                (CALLS, "3"),
+                (tokenfuse_inbound::BODY_VAR, "9")
+            ]),
             Ok(Limits {
                 upstream_silence: Duration::from_secs(45),
                 upstream_total: Duration::from_secs(45),
                 upstream_body: 1024,
+                calls: 3,
+                client_takes: Duration::from_secs(9),
                 ..default
             })
         );
-        for name in [SILENCE, TOTAL, BODY] {
+        // More than a semaphore can count is that many, and not a panic at the start.
+        assert_eq!(
+            read(&[(CALLS, "18446744073709551615")]).unwrap().calls,
+            tokio::sync::Semaphore::MAX_PERMITS
+        );
+        for name in [SILENCE, TOTAL, BODY, CALLS] {
             for bad in ["0", "-5", "1.5", "10m", "soon"] {
                 let refused = read(&[(name, bad)]);
                 let Err(why) = refused else {

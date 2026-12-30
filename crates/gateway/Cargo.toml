@@ -16,6 +16,7 @@ tokenfuse-core.workspace = true
 # shared with crates/cloud rather than copied (CLAUDE.md invariant 29).
 tokenfuse-dpop.workspace = true
 tokenfuse-delegation.workspace = true
+tokenfuse-inbound.workspace = true
 thiserror.workspace = true
 # Constant-time bearer-key comparison for the observability/kill routes' admin
 # gate (crate::adminkeys). Already resolved at 2.6.1 in Cargo.lock as a

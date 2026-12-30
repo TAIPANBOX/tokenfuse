@@ -5,7 +5,7 @@
 //! live run needs an Apple Developer key + a real device.
 
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
@@ -13,6 +13,11 @@ use p256::pkcs8::DecodePrivateKey;
 use serde_json::json;
 
 use crate::push::{ActivityUpdate, Push, PushSender};
+
+/// How long a connection to APNs may take, and one push in all (gateway CLAUDE.md invariant
+/// 189). Past it the push is lost, as it is with APNs out of reach; nothing waits for it.
+const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+const SEND_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct ApnsSender {
     inner: Arc<ApnsInner>,
@@ -50,6 +55,8 @@ impl ApnsSender {
         let signing_key = SigningKey::from(secret);
         let client = reqwest::Client::builder()
             .http2_prior_knowledge()
+            .connect_timeout(CONNECT_LIMIT)
+            .timeout(SEND_LIMIT)
             .build()
             .ok()?;
 

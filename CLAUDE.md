@@ -130,6 +130,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 6 Telemetry evolves append-only.
 - 14 A value another repository has to agree with is published, not retyped.
 - 44 The surface `compat/1.0.json` promises is present in the code, and `COMPATIBILITY.md` is rendered from it, never typed.
+- 184 A skill is pinned by one digest over every entry of its folder, in one form that does not change, and a folder that cannot be read whole has no digest.
 
 ### Budgets, reservations and the ledger
 
@@ -185,7 +186,9 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 177 A call's row says the price mode it was priced in.
 - 178 `--spec 1.5` writes the FOCUS 1.5 columns, and every rule of the text it does not keep is listed.
 - 181 The gateway's span reads by the old and by the current GenAI names, and a name whose meaning changed changes only when the operator switches.
+- 180 Every `SkuPriceId` of a cost file is in the price file once, at the price of that row's time.
 - 182 The components of a run add up to its cost, and what tool results cost stands beside them as an estimate and in no sum.
+- 183 The `--spec 1.5` file is checked by the official FOCUS validator, and a waiver that no longer fires fails.
 
 ### Control plane, telemetry and the fleet view
 
@@ -301,10 +304,13 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 108 A brokered call's `tool_call` record names the run the caller named.
 - 142 A message the MCP broker cannot judge is refused whole and never forwarded: a JSON-RPC batch, anything that is not one JSON object, and an object whose `method` is not a string.
 - 146 The MCP broker's `tools/list` leaves out the tools wardryx refuses the calling agent outright, under `deny_tool` or outside an `allow_tool` list, and nothing else.
+- 154 An operator's pin acknowledges the declared-tools scan's findings on one exact text, and never hidden text or a credential.
 - 179 A held tool call says to repeat it only when the policy plane said a repeat opens it, and the model path never does.
 - 187 A peer that says nothing does not hold the broker: every connection, poll and wait for an upstream has a limit in time and in bytes, a tool call that got no answer is said to have an unknown outcome, and no log line, record or error shows a credential of a peer's URL.
 - 188 A call that names no MCP server goes to the default or to the only named one, and is refused with the names otherwise.
-- 154 An operator's pin acknowledges the declared-tools scan's findings on one exact text, and never hidden text or a credential.
+- 189 Nothing outside the broker waits for a silent or slow peer without end either: every outward call has a limit in time and in bytes, every server gives up on a client that does not finish its request (over HTTP/2, its body), and a model's stream is never cut by a limit on its length.
+- 190 The broker works on no more calls at once than its operator allows, and a call over that is refused before the policy plane or the upstream hears of it.
+- 191 A held call is a question to the user of a client that can ask one, and nothing that client sends back opens the call.
 
 ### Provider doors, TLS and defaults
 

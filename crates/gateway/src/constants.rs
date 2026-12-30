@@ -368,6 +368,12 @@ fn focus_export() -> serde_json::Value {
             "status": "FOCUS 1.5 (the specification repository's v1.5 tag, commit 09d09ab, read 2026-12-29)",
             "rows": "one per token kind of a call: input uncached, input cache read, input cache write (5m), input cache write (1h), output; one with zero quantity for a call never sent; one with no SKU and no quantity for a charge the trace holds no count for",
             "columns": crate::focusexport::columns_1_5(),
+            // Invariant 180, additive: the price list beside the cost file.
+            "sku_price": {
+                "flag": "--spec 1.5 --dataset sku-price",
+                "columns": crate::skuprice::columns(),
+                "operator_contract_id": crate::skuprice::OPERATOR_CONTRACT_ID,
+            },
         },
     })
 }

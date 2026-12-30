@@ -1,0 +1,45 @@
+# What the official FOCUS validator reports on the --spec 1.5 file and why that is
+# not a fault of the file, read by scripts/focus-validator.sh (invariant 183).
+#
+#   <rule id> | <class> | <reason>
+#
+# The script checks each class:
+#   absent-column      the rule passes on a copy of the file that has the
+#                      conditional columns this gateway does not write, empty
+#   unnamed-condition  the rule's own text is about a PricingCurrency column,
+#                      which only an operating model with a consumption currency
+#                      has, and that condition is not named to the validator
+# A line that no longer fires fails the script.
+
+CAU-AllocatedMethodDetailsObject-O-000-M | absent-column | a JSON schema rule on AllocatedMethodDetails, which is not written without split cost allocation (validator issue 207)
+CAU-AllocatedMethodDetailsObject-O-025-M | absent-column | a JSON schema rule on AllocatedMethodDetails, which is not written without split cost allocation (validator issue 207)
+CAU-CommitmentProgramEligibilityDetailsObject-O-001-M | absent-column | a JSON schema rule on a column not written without commitment programs (validator issue 207)
+CAU-ConsumedQuantity-C-000-C | absent-column | the rule reads CommitmentDiscountStatus, which is written only where there are commitment discounts
+CAU-ConsumedQuantity-C-003-C | absent-column | the rule reads CommitmentDiscountStatus, which is written only where there are commitment discounts
+CAU-ConsumedQuantity-C-005-C | absent-column | the rule reads CommitmentDiscountStatus, which is written only where there are commitment discounts
+CAU-ConsumedQuantity-C-006-C | absent-column | the rule reads CommitmentDiscountStatus, which is written only where there are commitment discounts
+CAU-ContractAppliedObject-O-067-M | absent-column | a JSON schema rule on ContractApplied, which is not written without contract commitments (validator issue 207)
+CAU-CostAndUsage-D-046-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-047-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-048-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs pricing and billing currency differences too
+CAU-CostAndUsage-D-054-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-055-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-CostAndUsage-D-056-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs pricing and billing currency differences too
+CAU-PricingCurrencyContractedUnitPrice-C-000-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-001-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-002-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-003-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-004-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-005-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-011-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyContractedUnitPrice-C-012-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-000-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-001-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-002-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-003-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-004-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-005-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-007-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-008-M | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-011-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too
+CAU-PricingCurrencyListUnitPrice-C-012-C | unnamed-condition | the validator runs a rule when any of its conditions is named; this one needs a consumption currency too

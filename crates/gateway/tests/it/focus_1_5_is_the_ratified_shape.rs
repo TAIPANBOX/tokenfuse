@@ -13,12 +13,12 @@ use std::process::{Command, Output};
 use tokenfuse_gateway::sink::{CallRecord, EventSink, ParquetSink};
 
 /// 2026-12-24T12:00:00.250Z.
-const TS: i64 = 1_798_113_600_250;
+pub(crate) const TS: i64 = 1_798_113_600_250;
 /// 2027-01-20T12:00:00Z, after every dated step of `google/gemini-4-neon`.
-const LATER: i64 = 1_800_446_400_000;
+pub(crate) const LATER: i64 = 1_800_446_400_000;
 
 /// A call sent and settled on known counts, `[input, read, write, 1h, output]`.
-fn sent(run: &str, model: &str, mode: &str, counts: [u64; 5], cost: i64) -> CallRecord {
+pub(crate) fn sent(run: &str, model: &str, mode: &str, counts: [u64; 5], cost: i64) -> CallRecord {
     CallRecord {
         input_tokens: counts[0],
         cache_read_tokens: Some(counts[1]),
@@ -34,7 +34,7 @@ fn sent(run: &str, model: &str, mode: &str, counts: [u64; 5], cost: i64) -> Call
 }
 
 /// A row with nothing on it but who, when and what became of the call.
-fn unsent(run: &str, model: &str, decision: &str) -> CallRecord {
+pub(crate) fn unsent(run: &str, model: &str, decision: &str) -> CallRecord {
     CallRecord {
         ts_millis: TS,
         run_id: run.into(),
@@ -72,7 +72,7 @@ fn unsent(run: &str, model: &str, decision: &str) -> CallRecord {
     }
 }
 
-fn traced(tag: &str, records: Vec<CallRecord>) -> PathBuf {
+pub(crate) fn traced(tag: &str, records: Vec<CallRecord>) -> PathBuf {
     let dir = scratch(tag);
     let sink = ParquetSink::new(dir.join("traces").to_str().unwrap(), 1_000).unwrap();
     for r in records {
@@ -106,7 +106,7 @@ fn run_with(dir: &std::path::Path, flags: &[&str]) -> Output {
 }
 
 /// The rows of a file, by column name.
-fn rows_in(csv: &str) -> Vec<Row> {
+pub(crate) fn rows_in(csv: &str) -> Vec<Row> {
     let mut lines = csv.lines();
     let header = fields(lines.next().expect("a header"));
     lines
@@ -115,7 +115,7 @@ fn rows_in(csv: &str) -> Vec<Row> {
 }
 
 /// One call of every kind the trace holds.
-fn every_kind_of_row() -> Vec<CallRecord> {
+pub(crate) fn every_kind_of_row() -> Vec<CallRecord> {
     let haiku = "claude-haiku-4-5";
     let mut never_sent: Vec<CallRecord> = [
         "cache_hit",
