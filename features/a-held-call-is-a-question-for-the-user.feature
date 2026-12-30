@@ -24,7 +24,22 @@ Feature: A held call is a question for the user of a client that can ask one
   Scenario: The user says no
     Given a user who declined or cancelled
     When the client sends the call again
-    Then the call is refused, and neither the policy plane nor the tool server hears of it
+    Then the call is refused, and neither the policy plane nor the tool server is asked about it
+
+  # @test:a_decline_withdraws_the_approval_it_names_and_nothing_else_does
+  # @test:a_key_that_does_not_speak_for_the_agent_withdraws_nothing
+  Scenario: The user's no withdraws the approval
+    Given a user who declined a held call, and an agent the approval was asked for
+    When the client sends the call again
+    Then that approval is withdrawn at the policy plane
+    And a page that was closed, a forged id or another agent withdraws nothing
+
+  # @test:a_withdrawal_that_fails_is_a_warning_and_a_missing_route_is_said_once
+  # @test:a_policy_plane_that_hangs_does_not_delay_the_refusal
+  Scenario: The policy plane cannot withdraw it
+    Given a policy plane that is slow, refuses, or does not know how to withdraw
+    When a user declines
+    Then the agent is refused as fast as before, and the log names the agent and the tool
 
   # @test:a_repeat_is_judged_as_any_call_and_our_keys_go_no_further
   # @test:hostile_input_never_opens_a_call_or_shapes_an_address

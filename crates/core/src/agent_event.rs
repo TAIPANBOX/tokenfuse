@@ -387,6 +387,77 @@ pub enum EventType {
     ///
     /// `data` is [`price_fallback_data`].
     PriceFallback,
+
+    /// The caller took a brokered `tools/call` back while the MCP broker was
+    /// still busy with it (MCP `notifications/cancelled` naming that request).
+    /// A further record about a call that has its `tool_call`, never a second
+    /// call, and no evidence that the tool stopped (invariant 192).
+    ///
+    /// `low`, fixed, by agent-passport SPEC 6.2. `data` is
+    /// [`tool_call_cancelled_data`]; the caller's free-text reason is not in it.
+    ToolCallCancelled,
+
+    /// A brokered `tools/call` the server may have received ended with no
+    /// answer from it (invariant 192). Once per call, and none for a call that
+    /// was answered, refused by its server or never reached one, so its absence
+    /// is not a claim of success.
+    ///
+    /// `medium`, fixed, by agent-passport SPEC 6.2: the tool may have run, and
+    /// a person may need to check before it is run again. `data` is
+    /// [`tool_call_outcome_data`].
+    ToolCallOutcome,
+}
+
+/// How a brokered call ended with no answer (agent-passport SPEC 6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// The broker waited, got nothing that is an answer, and told the caller.
+    Unknown,
+    /// The broker stopped waiting because the caller left or had cancelled, so
+    /// no one was told the result.
+    Abandoned,
+}
+
+impl NoAnswer {
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            NoAnswer::Unknown => "unknown",
+            NoAnswer::Abandoned => "abandoned",
+        }
+    }
+}
+
+/// `data` for [`EventType::ToolCallCancelled`] (agent-passport SPEC 6.2).
+/// `may_have_run` is true once the request may have left the broker.
+pub fn tool_call_cancelled_data(
+    call_id: &str,
+    tool: &str,
+    upstream: &str,
+    may_have_run: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "call_id": call_id,
+        "tool": tool,
+        "upstream": upstream,
+        "may_have_run": may_have_run,
+    })
+}
+
+/// `data` for [`EventType::ToolCallOutcome`] (agent-passport SPEC 6.2).
+/// `may_have_run` is always true: a call that never left has no outcome.
+pub fn tool_call_outcome_data(
+    call_id: &str,
+    tool: &str,
+    upstream: &str,
+    outcome: NoAnswer,
+) -> serde_json::Value {
+    serde_json::json!({
+        "call_id": call_id,
+        "tool": tool,
+        "upstream": upstream,
+        "may_have_run": true,
+        "outcome": outcome.as_wire_str(),
+    })
 }
 
 /// `data` for [`EventType::RateLimited`] (agent-passport SPEC 6.2). `limit` is
@@ -1022,6 +1093,8 @@ impl EventType {
             EventType::DlpShadow => "dlp_shadow",
             EventType::RateLimited => "rate_limited",
             EventType::PriceFallback => "price_fallback",
+            EventType::ToolCallCancelled => "tool_call_cancelled",
+            EventType::ToolCallOutcome => "tool_call_outcome",
         }
     }
 
@@ -1032,9 +1105,9 @@ impl EventType {
     /// `taint_block` / `identity_mismatch` (docs/20) / `run_killed` /
     /// `unit_cap_exceeded` / `policy_deny` / `dependency_failed` = `high`;
     /// `budget_threshold` / `breaker_tripped` / `taint_shadow` / `run_stalled` /
-    /// `call_retained` / `dlp_shadow` / `rate_limited` = `medium`;
+    /// `call_retained` / `dlp_shadow` / `rate_limited` / `tool_call_outcome` = `medium`;
     /// `taint_cleared` / `retained_closed` = `high`;
-    /// `tool_call` / `taint_raised` / `price_fallback` = `low`.
+    /// `tool_call` / `taint_raised` / `price_fallback` / `tool_call_cancelled` = `low`.
     ///
     /// `breaker_tripped` was `critical` until 2026-08-03, which meant every
     /// enforced 402 paged a human at the top band. A refused call is this
@@ -1098,16 +1171,21 @@ impl EventType {
             | EventType::DlpShadow
             // And a call refused for its own per-key limit: refused, not
             // forwarded, and the limit protects the gateway, not a budget.
-            | EventType::RateLimited => Severity::Medium,
+            | EventType::RateLimited
+            // And a tool call that ended with no answer: it may have run, so
+            // somebody may have to look before it is run again.
+            | EventType::ToolCallOutcome => Severity::Medium,
             // A per-action audit signal, not an alert: the allow/deny/hold is
             // in `data.decision`, so allowed calls do not page like incidents.
             // Taint acquisition sits here for the same reason: a run reading
             // the web is normal, and only what it does next may not be.
             // And a call priced at the fallback: served and charged, possibly
             // at the wrong price, which the price book corrects.
-            EventType::ToolCall | EventType::TaintRaised | EventType::PriceFallback => {
-                Severity::Low
-            }
+            // And a caller that took its own tool call back.
+            EventType::ToolCall
+            | EventType::TaintRaised
+            | EventType::PriceFallback
+            | EventType::ToolCallCancelled => Severity::Low,
         }
     }
 }
@@ -1973,6 +2051,8 @@ mod tests {
             (EventType::DlpShadow, "dlp_shadow"),
             (EventType::RateLimited, "rate_limited"),
             (EventType::PriceFallback, "price_fallback"),
+            (EventType::ToolCallCancelled, "tool_call_cancelled"),
+            (EventType::ToolCallOutcome, "tool_call_outcome"),
         ];
         for (t, s) in cases {
             assert_eq!(t.as_wire_str(), s);
@@ -2022,6 +2102,33 @@ mod tests {
         let mut keys: Vec<&str> = p.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["door", "fallback_rates", "model"]);
+    }
+
+    /// Invariant 192, agent-passport SPEC 6.2: the two bands, and exactly the
+    /// SPEC's members and words.
+    #[test]
+    fn the_two_records_about_a_brokered_call_are_the_specs() {
+        assert_eq!(EventType::ToolCallCancelled.severity(), Severity::Low);
+        assert_eq!(EventType::ToolCallOutcome.severity(), Severity::Medium);
+        assert_eq!(
+            tool_call_cancelled_data("c1", "deploy", "http://s/mcp", false),
+            serde_json::json!({
+                "call_id": "c1", "tool": "deploy", "upstream": "http://s/mcp",
+                "may_have_run": false,
+            })
+        );
+        for (outcome, word) in [
+            (NoAnswer::Unknown, "unknown"),
+            (NoAnswer::Abandoned, "abandoned"),
+        ] {
+            assert_eq!(
+                tool_call_outcome_data("c1", "deploy", "http://s/mcp", outcome),
+                serde_json::json!({
+                    "call_id": "c1", "tool": "deploy", "upstream": "http://s/mcp",
+                    "may_have_run": true, "outcome": word,
+                })
+            );
+        }
     }
 
     /// Invariant 114, agent-passport SPEC 6.2: a finding let through is a

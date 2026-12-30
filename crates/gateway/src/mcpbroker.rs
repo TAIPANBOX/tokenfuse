@@ -62,7 +62,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{FromRequest, Request, State};
 use axum::http::header::WWW_AUTHENTICATE;
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
@@ -73,8 +73,11 @@ use tokenfuse_core::agent_event::{EventType, Exporter as EventExporter};
 use tokenfuse_core::mcp::{self, Lock};
 use tokenfuse_core::{dlp, inject_secrets, DlpMode, SecretVault};
 
+use crate::brokeredcall::{Brokered, InFlight, Named, Record};
 use crate::clientkeys::{ClientKeys, CLIENT_KEY_HEADER};
-use crate::wardryx::{DecideContext, ListAnswer, ToolCall, Wardryx, WardryxDecision, WardryxMode};
+use crate::wardryx::{
+    DecideContext, ListAnswer, ToolCall, Wardryx, WardryxDecision, WardryxMode, Withdrawal,
+};
 use tokenfuse_core::agent_event::{
     dependency_failed_data, Dependency, DependencyEffect, DependencyStage,
 };
@@ -182,6 +185,8 @@ pub struct BrokerState {
     pub approval_pages: Option<crate::heldinput::ApprovalPages>,
     /// How long this broker waits for a peer that says nothing (invariant 187).
     pub limits: Limits,
+    /// The tool calls under way, for a cancellation to name (invariant 192).
+    pub in_flight: InFlight,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled by
     /// default; see `crate::events::from_env`. Emits `mcp_drift` (rug-pull) and
     /// `tool_call` (one per Wardryx-gated `tools/call`) -- see [`process`].
@@ -255,6 +260,16 @@ pub const DEFAULT_GATEWAY_ANSWER: Duration = Duration::from_secs(5);
 /// decision and a sentence; more than this is no answer, and the gate's failmode decides.
 pub const GATEWAY_ANSWER_MAX: usize = 1024 * 1024;
 
+/// How long the broker still waits for the answer to a call its caller cancelled (invariant
+/// 192). A server may have been done already; past this nobody is waiting, and the place
+/// is free for another call.
+pub const DEFAULT_AFTER_CANCEL: Duration = Duration::from_secs(5);
+
+/// How much of a call over [`Limits::calls`] is read, and for how long, to find the id its
+/// refusal answers (invariant 193). No place is held for it.
+const REFUSED_BODY_MAX: usize = 64 * 1024;
+const REFUSED_BODY_WAIT: Duration = Duration::from_secs(5);
+
 /// The broker's waits on its peers (invariant 187). Wardryx has its own
 /// ([`Wardryx`]), and the connection itself is [`crate::tls::CONNECT_LIMIT`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +293,8 @@ pub struct Limits {
     /// How long [`app`] keeps an answer, and the place of its call, for a client that takes
     /// nothing of it. The limit every server has (invariant 189), here for an HTTP/2 stream.
     pub client_takes: Duration,
+    /// How long the answer to a cancelled call is still waited for.
+    pub after_cancel: Duration,
 }
 
 impl Default for Limits {
@@ -289,6 +306,7 @@ impl Default for Limits {
             gateway_answer: DEFAULT_GATEWAY_ANSWER,
             calls: DEFAULT_CALLS,
             client_takes: tokenfuse_inbound::DEFAULT_BODY,
+            after_cancel: DEFAULT_AFTER_CANCEL,
         }
     }
 }
@@ -1075,6 +1093,8 @@ enum Lost {
     /// The exchange broke after it may have begun, or ended with something that is not
     /// an answer.
     Broken(String),
+    /// Its caller cancelled the call, and this long after that there was no answer.
+    TakenBack(Duration),
 }
 
 impl Lost {
@@ -1108,6 +1128,10 @@ impl Lost {
                 "the upstream did not finish in time: its answer was not whole after {limit:?}"
             ),
             Lost::TooLarge(cap) => format!("the upstream's answer is over the {cap}-byte cap"),
+            Lost::TakenBack(grace) => format!(
+                "the caller cancelled this call, and the upstream did not answer within {grace:?} \
+                 of that"
+            ),
         }
     }
 }
@@ -1137,9 +1161,24 @@ fn lost_answer(id: &Value, method: &str, lost: &Lost) -> Value {
     })
 }
 
-/// A lost answer in the broker's own log. The `tool_call` record on the bus is written
-/// before the request goes out and has no member for how the call ended, so this line is
-/// where an operator reads it. `upstream` is [`upstream_target`]'s name and never the URL.
+/// `wait` on the upstream, or its end once the caller has cancelled the call and `grace` has
+/// passed (invariant 192). Only a `tools/call` can be cancelled.
+async fn unless_taken_back<T>(
+    call: Option<&Brokered<'_>>,
+    grace: Duration,
+    wait: impl std::future::Future<Output = Result<T, Lost>>,
+) -> Result<T, Lost> {
+    let Some(call) = call else {
+        return wait.await;
+    };
+    tokio::select! {
+        biased;
+        ended = wait => ended,
+        () = call.taken_back(grace) => Err(Lost::TakenBack(grace)),
+    }
+}
+
+/// A lost answer in the broker's own log, which is there when the bus is not. `upstream` is [`upstream_target`]'s name and never the URL.
 fn log_lost(tool: &str, method: &str, upstream: &str, lost: &Lost) {
     tracing::warn!(
         tool = %tool,
@@ -1416,6 +1455,7 @@ impl DriftedTools {
 /// than a PDP's.
 fn emit_tool_call_refused(
     st: &BrokerState,
+    call_id: &str,
     agent_id: Option<&str>,
     run_id: Option<&str>,
     chain: Option<tokenfuse_core::agent_event::ChainOnRecord<'_>>,
@@ -1428,7 +1468,12 @@ fn emit_tool_call_refused(
         agent_id,
         run_id,
         chain,
-        json!({ "tool": tool, "upstream": crate::peer::shown_url(upstream), "decision": DRIFT_DECISION }),
+        json!({
+            "call_id": call_id,
+            "tool": tool,
+            "upstream": crate::peer::shown_url(upstream),
+            "decision": DRIFT_DECISION,
+        }),
     );
     crate::events::log_outcome(EventType::ToolCall, outcome);
 }
@@ -1450,6 +1495,8 @@ fn emit_tool_call_refused(
 #[allow(clippy::too_many_arguments)]
 fn emit_tool_call(
     st: &BrokerState,
+    // What joins this record to the two that may follow it (invariant 192).
+    call_id: &str,
     agent_id: Option<&str>,
     // Invariant 108: the run the caller named in `x-fuse-run-id`, so a per-run
     // or per-agent egress policy can be written from the bus; `None` when the
@@ -1480,9 +1527,77 @@ fn emit_tool_call(
         // was told the whole chain. The per-action audit record of a DELEGATED
         // tool call said nothing about whose delegation it was.
         chain,
-        json!({ "tool": tool, "upstream": crate::peer::shown_url(upstream), "decision": decision_str }),
+        json!({
+            "call_id": call_id,
+            "tool": tool,
+            "upstream": crate::peer::shown_url(upstream),
+            "decision": decision_str,
+        }),
     );
     crate::events::log_outcome(EventType::ToolCall, outcome);
+}
+
+/// Take up a `tools/call` (invariant 192). Its further records have the envelope of its
+/// `tool_call` record. `id` is `None` for a notification, which nobody can cancel.
+fn begin<'a>(
+    st: &'a BrokerState,
+    ctx: &CallContext,
+    tool: &str,
+    upstream_url: &str,
+    id: Option<&Value>,
+) -> Brokered<'a> {
+    st.in_flight.begin(
+        id.and_then(|id| Named::of(ctx, upstream_url, id)),
+        Arc::clone(&st.events),
+        Record {
+            agent: ctx
+                .event_agent_id
+                .as_deref()
+                .or(attributed_agent(ctx))
+                .map(str::to_string),
+            run: record_run_id(ctx).map(str::to_string),
+            on_behalf_of: ctx.on_behalf_of.clone(),
+            proof: ctx.delegation_proof.clone(),
+            tool: tool.to_string(),
+            upstream: crate::peer::shown_url(upstream_url),
+        },
+    )
+}
+
+/// The run the policy plane is asked under: the broker has no run of its own, and a hold
+/// is withdrawn under the run it was made for.
+fn policy_run(agent_id: &str) -> String {
+    format!("mcp:{agent_id}")
+}
+
+/// Withdraw the approval a user declined (invariant 191). The client wrote its id, so it
+/// goes to the policy plane under the agent this call was admitted for, and the policy
+/// plane withdraws a hold of that agent and that run and no other. A caller whose
+/// credential does not speak for the agent it names withdraws nothing, in every mode.
+fn withdraw_declined(st: &BrokerState, ctx: &CallContext, approval_id: &str, tool: &str) {
+    if st.wardryx.mode != WardryxMode::Enforce {
+        return;
+    }
+    let Some(agent_id) = attributed_agent(ctx) else {
+        return;
+    };
+    if identity_contradicted(ctx) || key_binding_mismatch(st, ctx).is_some() {
+        tracing::warn!(
+            agent = %agent_id,
+            tool = %tool,
+            "mcp broker: a declined approval was not withdrawn: the credential of this call \
+             does not speak for the agent it names"
+        );
+        return;
+    }
+    st.wardryx.withdraw_in_background(Withdrawal {
+        approval_id: approval_id.to_string(),
+        agent_id: agent_id.to_string(),
+        run_id: policy_run(agent_id),
+        agent_token: ctx.agent_token.clone(),
+        agent_dpop_proof: ctx.agent_dpop_proof.clone(),
+        tool: tool.to_string(),
+    });
 }
 
 /// The run a `tool_call` record names (invariant 108): the caller's
@@ -1800,7 +1915,53 @@ fn declared_chain_or_refuse(
 /// The identity checks and the forward, shared by every door that reaches
 /// this far: `handle`'s classic-door tail and its XAA branch both build a
 /// [`CallContext`] their own way and then call this once.
-async fn finish(st: &BrokerState, slots: &Slots, req: Value, ctx: CallContext) -> Response {
+///
+/// The body has not been read when this begins: the door judged the headers alone
+/// (invariant 193).
+async fn finish(st: &BrokerState, slots: &Slots, req: Request, ctx: CallContext) -> Response {
+    // The HTTP shape of the contradiction, so a caller of this transport gets a
+    // 403 with both names rather than a JSON-RPC envelope. `process` still
+    // makes the record and answers stdio, and its check runs whichever way the
+    // call arrives: this only upgrades the refusal, the same way
+    // `needs_identity` below upgrades the no-identity one.
+    if identity_contradicted(&ctx) && st.identity_strict == crate::identitymap::StrictMode::Enforce
+    {
+        record_identity_contradiction(st, &ctx);
+        return crate::proxy::identity_contradicted(
+            attributed_agent(&ctx).unwrap_or_default(),
+            ctx.proven_actor.as_deref().unwrap_or_default(),
+        );
+    }
+    // With the policy gate enforcing, a call that names no agent is refused in one of two
+    // ways by its method, so what its key may speak for is asked once that is known.
+    let method_decides =
+        st.wardryx.mode == WardryxMode::Enforce && attributed_agent(&ctx).is_none();
+    if !method_decides {
+        if let Some(refused) = key_refusal(st, &ctx) {
+            return refused;
+        }
+    }
+    // Before the body, so that what callers send is bounded as what upstreams answer is, and
+    // before the policy is asked: a grant is spent on the call it opens (invariant 179), and
+    // a call refused here must not spend one. Taken without waiting, so what is over the
+    // limit is refused and never queued.
+    let slot = Arc::clone(slots).try_acquire_owned().ok();
+    let req = if slot.is_some() {
+        Some(req)
+    } else {
+        if_short(req).await
+    };
+    let Some(req) = req else {
+        // No id to answer under, and no word on whether it was a notification: the status
+        // says it.
+        let status = Some(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        return over_the_limit(st, &ctx, &Value::Null, false, status);
+    };
+    // axum's own refusals of a body: its type, its size and its JSON.
+    let req = match Json::<Value>::from_request(req, &()).await {
+        Ok(Json(req)) => req,
+        Err(refused) => return refused.into_response(),
+    };
     // Refused here rather than inside `process` so the answer is the LLM
     // path's own 400, produced by the LLM path's own function. `process`
     // refuses too (it is `pub` and stdio calls it directly); this only
@@ -1813,49 +1974,64 @@ async fn finish(st: &BrokerState, slots: &Slots, req: Value, ctx: CallContext) -
         );
         return crate::proxy::identity_required();
     }
-    // The HTTP shape of the contradiction, so a caller of this transport gets a
-    // 403 with both names rather than a JSON-RPC envelope. `process` still
-    // makes the record and answers stdio, and its check runs whichever way the
-    // call arrives: this only upgrades the refusal, the same way
-    // `needs_identity` above upgrades the no-identity one.
-    if identity_contradicted(&ctx) && st.identity_strict == crate::identitymap::StrictMode::Enforce
-    {
-        record_identity_contradiction(st, &ctx);
-        return crate::proxy::identity_contradicted(
-            attributed_agent(&ctx).unwrap_or_default(),
-            ctx.proven_actor.as_deref().unwrap_or_default(),
-        );
-    }
-    // Invariant 159: a static key speaks only for the agents its map entry
-    // names, before the policy is asked about the agent it named or anything
-    // is forwarded. The LLM door's own 403 and the same strict dial.
-    if let Some(reason) = key_binding_mismatch(st, &ctx) {
-        if st.identity_strict != crate::identitymap::StrictMode::Off {
-            record_key_binding_mismatch(st, &ctx, reason);
-        }
-        if st.identity_strict == crate::identitymap::StrictMode::Enforce {
-            return crate::proxy::identity_block(ctx.run_id.as_deref().unwrap_or_default(), reason);
+    if method_decides {
+        if let Some(refused) = key_refusal(st, &ctx) {
+            return refused;
         }
     }
-    // Before the policy is asked: a grant is spent on the call it opens (invariant 179), and
-    // a call refused here must not spend one. Taken without waiting, so what is over the
-    // limit is refused and never queued.
-    let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
-        tracing::warn!(
-            limit = st.limits.calls,
-            "mcp broker: refused a call over TOKENFUSE_MCP_MAX_CONCURRENT_CALLS; nothing was sent"
-        );
+    let Some(slot) = slot else {
+        let id = req.get("id").unwrap_or(&Value::Null);
         let notification = req.get("method").is_some() && req.get("id").is_none();
-        let out = Outcome {
-            reply: busy(req.get("id").unwrap_or(&Value::Null), st.limits.calls),
-            notification,
-            status: notification.then_some(axum::http::StatusCode::SERVICE_UNAVAILABLE),
-            upstream_session: None,
-        };
-        return http_answer(out, &ctx.principal, (), st.limits.client_takes);
+        let status = notification.then_some(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        return over_the_limit(st, &ctx, id, notification, status);
     };
     let out = process_call(st, req, &ctx).await;
     http_answer(out, &ctx.principal, slot, st.limits.client_takes)
+}
+
+/// Invariant 159: a static key speaks only for the agents its map entry
+/// names, before the policy is asked about the agent it named or anything
+/// is forwarded. The LLM door's own 403 and the same strict dial.
+fn key_refusal(st: &BrokerState, ctx: &CallContext) -> Option<Response> {
+    let reason = key_binding_mismatch(st, ctx)?;
+    if st.identity_strict != crate::identitymap::StrictMode::Off {
+        record_key_binding_mismatch(st, ctx, reason);
+    }
+    (st.identity_strict == crate::identitymap::StrictMode::Enforce)
+        .then(|| crate::proxy::identity_block(ctx.run_id.as_deref().unwrap_or_default(), reason))
+}
+
+/// The refusal of a call over [`Limits::calls`] (invariant 190).
+fn over_the_limit(
+    st: &BrokerState,
+    ctx: &CallContext,
+    id: &Value,
+    notification: bool,
+    status: Option<axum::http::StatusCode>,
+) -> Response {
+    tracing::warn!(
+        limit = st.limits.calls,
+        "mcp broker: refused a call over TOKENFUSE_MCP_MAX_CONCURRENT_CALLS; nothing was sent"
+    );
+    let out = Outcome {
+        reply: busy(id, st.limits.calls),
+        notification,
+        status,
+        upstream_session: None,
+    };
+    http_answer(out, &ctx.principal, (), st.limits.client_takes)
+}
+
+/// `req` with its body in memory, or `None` when that is not both small and here soon
+/// (invariant 193). For a call that is refused whatever it says.
+async fn if_short(req: Request) -> Option<Request> {
+    let (parts, body) = req.into_parts();
+    let whole = axum::body::to_bytes(body, REFUSED_BODY_MAX);
+    let body = tokio::time::timeout(REFUSED_BODY_WAIT, whole)
+        .await
+        .ok()?
+        .ok()?;
+    Some(Request::from_parts(parts, body.into()))
 }
 
 /// The HTTP shape of an [`Outcome`] (invariant 77): an accepted notification
@@ -1916,10 +2092,10 @@ fn http_answer<S: Send + 'static>(
 async fn handle(
     State(st): State<Arc<BrokerState>>,
     axum::Extension(slots): axum::Extension<Slots>,
-    uri: axum::http::Uri,
-    headers: axum::http::HeaderMap,
-    Json(req): Json<Value>,
+    req: Request,
 ) -> Response {
+    // The body stays unread until the caller is known: `finish` reads it (invariant 193).
+    let (uri, headers) = (req.uri().clone(), req.headers().clone());
     let header = |name: &str| {
         headers
             .get(name)
@@ -2116,10 +2292,8 @@ async fn handle(
     // unauthenticated caller must reach no vault, no upstream and no scanner.
     //
     // Off unless `TOKENFUSE_MCP_KEYS` is configured, so a loopback deployment
-    // is untouched. The body has already been buffered by the time this runs
-    // (the extractor consumes it), which is bounded by the same
-    // `TOKENFUSE_MAX_BODY_BYTES` limit `app` puts on every route; the check
-    // lives here rather than in a `route_layer` so a future route reaching
+    // is untouched. No byte of the body has been read by the time this runs
+    // (invariant 193). The check lives here rather than in a `route_layer` so a future route reaching
     // this handler cannot be added without it.
     // `door_proof`: whether the door itself verified a proof of possession on
     // this request, one of the two facts the attestation method is derived
@@ -2836,6 +3010,9 @@ async fn process_into(
             tool = %tool,
             "mcp broker: the client's user did not approve a held tool call"
         );
+        if let Some(approval_id) = &brought.declined {
+            withdraw_declined(st, ctx, approval_id, &tool);
+        }
         return rpc_error(
             &id,
             -32004,
@@ -2882,6 +3059,17 @@ async fn process_into(
         }
     };
 
+    // A caller takes one of its own calls back (invariant 192). The message still goes to
+    // the upstream, which is the one that can stop the tool.
+    if method == "notifications/cancelled" && out.notification {
+        if let Some(named) = req
+            .get("params")
+            .and_then(|p| Named::of(ctx, &upstream_url, p.get("requestId")?))
+        {
+            st.in_flight.take_back(&named);
+        }
+    }
+
     // In shadow mode the Wardryx gate records what it WOULD have done and lets
     // the call through; this carries that verdict to the response annotation.
     let mut wardryx_shadow: Option<&'static str> = None;
@@ -2891,6 +3079,12 @@ async fn process_into(
     let observed = (method == "tools/call")
         .then(|| classified(st, &upstream_url))
         .flatten();
+
+    // From here to the end of the wait for the upstream, however that comes: dropped with
+    // this future, it says that the caller left.
+    let brokered =
+        (method == "tools/call").then(|| begin(st, ctx, &tool, &upstream_url, req.get("id")));
+    let call_id = brokered.as_ref().map(Brokered::call_id).unwrap_or_default();
 
     // 1. Credential brokering + the Wardryx policy gate on tool calls.
     if method == "tools/call" {
@@ -2917,6 +3111,7 @@ async fn process_into(
                 tracing::warn!(tool = %tool, "mcp broker: refused a call to a tool whose definition changed since it was pinned");
                 emit_tool_call_refused(
                     st,
+                    call_id,
                     record_agent_id,
                     record_run_id(ctx),
                     chain_on_record(ctx),
@@ -3046,7 +3241,7 @@ async fn process_into(
                         // run. Cost/steps/model/domains have no broker-side
                         // equivalent and are sent empty (Wardryx reads empty as
                         // "nothing to restrict", never as a denial).
-                        run_id: format!("mcp:{aid}"),
+                        run_id: policy_run(aid),
                         on_behalf_of: ctx.on_behalf_of.clone(),
                         chain_proven: ctx.chain_proven,
                         tool_names: if tool.is_empty() {
@@ -3076,6 +3271,7 @@ async fn process_into(
                     let outcome = st.wardryx.decide(dctx).await;
                     emit_tool_call(
                         st,
+                        call_id,
                         record_agent_id,
                         record_run_id(ctx),
                         chain_on_record(ctx),
@@ -3282,12 +3478,12 @@ async fn process_into(
         // hold, an unknown named upstream, a scope-denied secret), so no record
         // written here says a call happened that did not. What it does not
         // cover, and what the gated site above does not cover either, is a
-        // forward that fails at the transport: this is written before the POST,
-        // so the record reads as "brokered" for a call the upstream never
-        // answered.
+        // forward that fails at the transport: this is written before the POST.
+        // How such a call ended is a record of its own (invariant 192).
         if !judged_and_recorded {
             emit_tool_call(
                 st,
+                call_id,
                 record_agent_id,
                 record_run_id(ctx),
                 chain_on_record(ctx),
@@ -3335,23 +3531,55 @@ async fn process_into(
             forward = forward.header("x-fuse-run-id", run);
         }
     }
+    // Cancelled while it was being judged: it has not left, and it does not leave now.
+    if brokered.as_ref().is_some_and(|call| !call.leave()) {
+        return rpc_error(
+            &id,
+            -32000,
+            "the caller cancelled this call before it was sent; nothing was sent",
+        );
+    }
+    // Every wait on the upstream that ends with no answer ends here: in the log, on the
+    // bus, and in what the agent is told.
+    let no_answer = |lost: Lost| {
+        log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
+        if let Some(call) = &brokered {
+            if lost.may_have_run(&method) {
+                call.lost();
+            } else {
+                call.over();
+            }
+        }
+        lost_answer(&id, &method, &lost)
+    };
+    let after_cancel = st.limits.after_cancel;
     let deadline = st.limits.deadline();
     let wait = st.limits.upstream_silence.min(st.limits.upstream_total);
-    let sent = match tokio::time::timeout(wait, forward.body(payload).send()).await {
-        Ok(Ok(r)) => Ok(r),
-        Ok(Err(e)) => Err(Lost::from_send(e)),
-        Err(_) => Err(st.limits.expired(deadline)),
+    let send = async {
+        match tokio::time::timeout(wait, forward.body(payload).send()).await {
+            Ok(Ok(r)) => Ok(r),
+            Ok(Err(e)) => Err(Lost::from_send(e)),
+            Err(_) => Err(st.limits.expired(deadline)),
+        }
     };
-    let upstream = match sent {
+    let upstream = match unless_taken_back(brokered.as_ref(), after_cancel, send).await {
         Ok(r) => r,
         Err(lost) => {
-            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
             if out.notification {
                 out.status = Some(axum::http::StatusCode::BAD_GATEWAY);
             }
-            return lost_answer(&id, &method, &lost);
+            return no_answer(lost);
         }
     };
+    // A refusal is an answer, and a notification gets no other than its status.
+    let status = upstream.status();
+    let refused = !status.is_success() && !may_have_run_behind(status);
+    if let Some(call) = brokered
+        .as_ref()
+        .filter(|_| refused || (out.notification && status.is_success()))
+    {
+        call.over();
+    }
     // Relayed whenever the upstream names one, which the SDK does on every
     // response of a session, not only on `initialize`.
     if let Some(sid) = upstream
@@ -3400,9 +3628,7 @@ async fn process_into(
         }
         let refused = format!("upstream error: {}", e.without_url());
         if may_have_run_behind(status) {
-            let lost = Lost::Broken(refused);
-            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
-            return lost_answer(&id, &method, &lost);
+            return no_answer(Lost::Broken(refused));
         }
         return rpc_error(&id, -32000, &refused);
     }
@@ -3418,23 +3644,26 @@ async fn process_into(
         .unwrap_or("")
         .to_string();
     let answer = collect_body(upstream, &st.limits, deadline, &content_type, &id);
-    let bytes = match answer.await {
+    let bytes = match unless_taken_back(brokered.as_ref(), after_cancel, answer).await {
         Ok(b) => b,
-        Err(lost) => {
-            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
-            return lost_answer(&id, &method, &lost);
-        }
+        Err(lost) => return no_answer(lost),
     };
     let mut out: Value = match upstream_reply(&content_type, &bytes, &id) {
         Ok(v) => v,
         // It took the request and what it sent back is not an answer: a document cut
         // short, or a stream that ended before the answer came.
-        Err(what) => {
-            let lost = Lost::Broken(what);
-            log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
-            return lost_answer(&id, &method, &lost);
-        }
+        Err(what) => return no_answer(Lost::Broken(what)),
     };
+    // The names of a held call's question are the broker's own (invariant 191), so an answer
+    // that uses one is none. Any other is the end of this call, whatever is made of it below.
+    let uses_ours = crate::heldinput::uses_ours(&out);
+    if let Some(call) = &brokered {
+        if uses_ours {
+            call.lost();
+        } else {
+            call.over();
+        }
+    }
 
     // The act the agent cannot rename: this server answered this call, so the run
     // carries what its output carries before the answer leaves this process. Any
@@ -3453,12 +3682,9 @@ async fn process_into(
         }
     }
 
-    // The names of a held call's question are the broker's own (invariant 191).
-    if crate::heldinput::uses_ours(&out) {
+    if uses_ours {
         let what = "the upstream's answer uses a name that is reserved for the broker";
-        let lost = Lost::Broken(what.to_string());
-        log_lost(&tool, &method, &upstream_target(ctx, &upstream_url), &lost);
-        return lost_answer(&id, &method, &lost);
+        return no_answer(Lost::Broken(what.to_string()));
     }
 
     // 2. Poisoning + rug-pull checks on tool listings.

@@ -997,3 +997,26 @@
 4	9	skill scan: the mark of UTF-32 settles the encoding
 8	9	skill scan: only the tools of the report are looked at
 12	9	skill scan: a package without a version hides one from an address
+7	25	broker outcome: a call that got no answer leaves no word
+5	25	broker outcome: a call that got no answer is said twice
+6	25	broker outcome: a call that reached nobody is said to have run
+3	25	broker outcome: an answered call is abandoned
+4	25	broker outcome: a caller that left leaves no word
+2	25	broker outcome: the records of a call do not share its id
+12	25	broker outcome: a caller cancels a call of another credential
+10	25	broker outcome: a caller cancels a call of another session
+8	25	broker outcome: one of two calls with one name is picked
+7	25	broker outcome: a caller nobody can tell apart cancels
+5	25	broker outcome: a call cancelled before it left is sent
+6	25	broker outcome: a cancelled call keeps its place
+3	25	broker door: a stranger's body is read first
+4	25	broker door: a call over the limit is read to the end
+9	25	broker door: a call that names no agent is refused by its key first
+1	25	held question: a declined approval stays pending
+2	25	held question: a page the user closed withdraws the approval
+12	25	held question: an id the client made up is withdrawn
+10	25	held question: a shadow gate withdraws
+8	25	held question: a key withdraws what another agent asked for
+7	25	held question: a missing withdraw route is said at every decline
+5	25	held question: a policy plane that hangs is sent any number of withdrawals
+3	25	broker outcome: a call that is over stays in memory

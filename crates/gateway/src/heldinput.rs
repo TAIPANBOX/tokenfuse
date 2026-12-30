@@ -78,10 +78,14 @@ impl ApprovalPages {
     /// The page of one approval, or `None` for an id that is not a plain word: it stands in
     /// an address a person is asked to open.
     fn page(&self, approval_id: &str) -> Option<String> {
-        let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-        let plain = (1..=64).contains(&approval_id.len()) && approval_id.bytes().all(word);
-        plain.then(|| format!("{}/approvals/{approval_id}", self.base))
+        plain(approval_id).then(|| format!("{}/approvals/{approval_id}", self.base))
     }
+}
+
+/// Whether an approval id is a plain word, so it can stand in an address.
+fn plain(approval_id: &str) -> bool {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    (1..=64).contains(&approval_id.len()) && approval_id.bytes().all(word)
 }
 
 /// What a request brought back from an earlier answer of ours.
@@ -89,6 +93,9 @@ impl ApprovalPages {
 pub struct Brought {
     /// The user was asked and did not agree.
     pub refused: bool,
+    /// The approval the user declined, when they said so in that word and our state names
+    /// one. The client wrote both, so it is a claim about an approval and not a right to it.
+    pub declined: Option<String>,
     /// The user was asked and agreed to open the page. Not an approval.
     pub asked: bool,
     /// Something of the same kind that is not ours, so the upstream's.
@@ -100,12 +107,14 @@ pub struct Brought {
 pub fn take_ours(req: &mut Value) -> Brought {
     let mut brought = Brought {
         refused: false,
+        declined: None,
         asked: false,
         of_others: false,
     };
     let Some(params) = req.get_mut("params").and_then(Value::as_object_mut) else {
         return brought;
     };
+    let mut declined = false;
     if let Some(responses) = params
         .get_mut("inputResponses")
         .and_then(Value::as_object_mut)
@@ -113,15 +122,19 @@ pub fn take_ours(req: &mut Value) -> Brought {
         if let Some(ours) = responses.remove(KEY) {
             // Only the one word that is a yes. A client that says anything else did not
             // bring one, and asking again would ask its user for ever.
-            brought.asked = ours.get("action").and_then(Value::as_str) == Some("accept");
+            let action = ours.get("action").and_then(Value::as_str);
+            brought.asked = action == Some("accept");
             brought.refused = !brought.asked;
+            declined = action == Some("decline");
             if responses.is_empty() {
                 params.remove("inputResponses");
             }
         }
     }
     if params.get("requestState").is_some_and(is_ours) {
-        params.remove("requestState");
+        let state = params.remove("requestState");
+        let named = state.as_ref().and_then(|s| s.as_str()?.strip_prefix(STATE));
+        brought.declined = named.filter(|a| declined && plain(a)).map(str::to_string);
     }
     brought.of_others =
         params.contains_key("inputResponses") || params.contains_key("requestState");
@@ -449,6 +462,38 @@ mod tests {
         assert!(asked(json!({ KEY: { "action": "accept" } })));
         assert!(!asked(json!({ KEY: { "action": "cancel" } })));
         assert!(!asked(json!({ "who": { "action": "accept" } })));
+    }
+
+    #[test]
+    fn only_a_decline_beside_our_state_names_an_approval() {
+        let declined = |answer: Value, state: Value| {
+            take_ours(&mut json!({ "params": {
+                "inputResponses": { KEY: answer }, "requestState": state,
+            } }))
+            .declined
+        };
+        let no = || json!({ "action": "decline" });
+        assert_eq!(declined(no(), json!("tbx1.ap_7f")), Some("ap_7f".into()));
+        // A dismissed page is not a no, and neither is a word this build does not know.
+        for answer in ["cancel", "accept", "Decline", ""] {
+            let answer = json!({ "action": answer });
+            assert_eq!(declined(answer, json!("tbx1.ap_7f")), None);
+        }
+        for state in [
+            json!("tbx1."),
+            json!("tbx1.../x"),
+            json!("tbx1.a/b"),
+            json!("tbx1.a?b"),
+            json!("tbx1.a%2f"),
+            json!("ap_7f"),
+            json!(format!("tbx1.{}", "a".repeat(65))),
+            json!(["tbx1.ap_7f"]),
+            json!(null),
+        ] {
+            assert_eq!(declined(no(), state.clone()), None, "{state}");
+        }
+        let mut alone = json!({ "params": { "requestState": "tbx1.ap_7f" } });
+        assert_eq!(take_ours(&mut alone).declined, None);
     }
 
     #[test]

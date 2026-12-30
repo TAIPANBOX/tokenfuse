@@ -102,6 +102,14 @@
       {
         "severity": "low",
         "type": "price_fallback"
+      },
+      {
+        "severity": "low",
+        "type": "tool_call_cancelled"
+      },
+      {
+        "severity": "medium",
+        "type": "tool_call_outcome"
       }
     ]
   },

@@ -9,6 +9,7 @@ pub mod attestation;
 pub mod awsauth;
 pub mod backtestcli;
 pub mod billingparty;
+pub mod brokeredcall;
 pub mod cachefloor;
 pub mod chainproof;
 pub mod checkpoints;
