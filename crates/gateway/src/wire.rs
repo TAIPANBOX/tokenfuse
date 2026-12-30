@@ -222,6 +222,7 @@ const READ_MEMBERS: &[&str] = &[
     "is_error",
     "max_completion_tokens",
     "max_tokens",
+    "media_type",
     "messages",
     "model",
     "n",
@@ -285,13 +286,14 @@ pub(crate) struct Beside {
     pub unread: Option<&'static str>,
 }
 
-const UNREAD_DOCUMENT: &str = "a document that cannot be read as base64";
+const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 
 /// The documents of a request that are written as data, as the texts they hold.
 ///
-/// What its sender calls a document changes nothing: every text that its bytes may be is
-/// scanned. What is compressed inside a PDF, an office document or an archive is not read,
-/// and neither is a picture. Letters that are no base64 can be read by nobody.
+/// What its sender calls a text is always read. Anything else is told by its first bytes: a
+/// picture, a PDF, an archive and the like pass, and what is in them is not read. The rest
+/// is read in every encoding it may be in. Bytes that are a text in none of them, and
+/// letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
     read_documents(request, &mut out);
@@ -319,18 +321,19 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
     }
     if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
         if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
-            read_document(data, out);
+            let kind = of.get("media_type").and_then(|v| v.as_str());
+            read_document(kind.unwrap_or_default(), data, out);
         }
     }
     for name in ADDRESSES {
         let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
             continue;
         };
-        if let Some(data) = data_url(address) {
-            read_document(data, out);
+        if let Some((kind, data)) = data_url(address) {
+            read_document(kind, data, out);
         } else if *name == "file_data" {
             // A file may be given as its base64 alone.
-            read_document(address, out);
+            read_document("", address, out);
         }
     }
     for name in DOCUMENT_HOLDERS {
@@ -340,60 +343,75 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
     }
 }
 
-/// The base64 of a `data:` address.
-fn data_url(url: &str) -> Option<&str> {
+/// What a `data:` address in base64 says that it holds, and its base64.
+fn data_url(url: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = url.trim_start().split_once(':')?;
     let (says, data) = rest.split_once(',')?;
-    let (_, how) = says.rsplit_once(';')?;
+    let (kind, how) = says.rsplit_once(';')?;
     let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
-    is.then_some(data)
+    is.then_some((kind, data))
 }
 
-/// Read a document written in base64.
-fn read_document(data: &str, out: &mut Beside) {
+/// Read a document written in base64, which its sender calls `kind`.
+fn read_document(kind: &str, data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded.
     let begins = decoded(data, 24).unwrap_or_default();
-    if is_binary_format(&begins) && !may_be_text(&begins) {
+    if !is_declared_text(kind) && is_known_format(&begins) {
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
         out.unread = Some(UNREAD_DOCUMENT);
         return;
     };
-    let bytes = match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => return out.texts.push(text),
-        Ok(text) => text.into_bytes(),
-        Err(why) => why.into_bytes(),
-    };
-    out.texts.extend(utf16(&bytes));
-    // Byte by byte, as Latin-1: every byte is a letter there. The letters of ASCII stand
-    // where they do in most other encodings.
-    let bytes = bytes.iter().filter(|b| **b != 0);
-    out.texts.push(bytes.map(|b| char::from(*b)).collect());
+    let utf8 = std::str::from_utf8(&bytes).is_ok();
+    // Bytes that are no UTF-8 may still have letters of it among them.
+    out.texts
+        .push(without_zeros(&String::from_utf8_lossy(&bytes)));
+    if utf8 && !bytes.contains(&0) {
+        return;
+    }
+    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
+    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
+    out.texts.extend([little, big]);
+    // Byte by byte, in the encodings that keep the letters of ASCII where they are. A
+    // higher byte is some letter of its own, which joins no number beside it.
+    let letters = bytes.iter().map(|b| match b {
+        0..=0x7f => char::from(*b),
+        _ => char::REPLACEMENT_CHARACTER,
+    });
+    out.texts.push(letters.filter(|c| *c != '\0').collect());
+    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
+        out.unread = Some(UNREAD_DOCUMENT);
+    }
 }
 
-/// Whether the beginning of a document is one of a text, as far as it goes.
-fn may_be_text(begins: &[u8]) -> bool {
-    let cut_short = match std::str::from_utf8(begins) {
-        Ok(_) => true,
-        Err(why) => why.error_len().is_none(),
-    };
-    cut_short && !begins.contains(&0)
+fn without_zeros(text: &str) -> String {
+    text.replace('\0', "")
+}
+
+/// Whether its sender calls a document a text. Such a document is always read as one.
+fn is_declared_text(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or_default();
+    let kind = kind.trim().to_ascii_lowercase();
+    let ends = ["json", "xml", "yaml", "svg"];
+    kind.starts_with("text/") || ends.iter().any(|end| kind.ends_with(end))
 }
 
 /// Whether a document is of a known format that is no text, by its first bytes: a
-/// picture, a PDF, a sound, a film, or an office document in either of its two forms.
-fn is_binary_format(bytes: &[u8]) -> bool {
+/// picture, a PDF, a sound, a film, an archive, or an office document in either form.
+fn is_known_format(bytes: &[u8]) -> bool {
     let at = |from: usize, mark: &[u8]| {
         let rest = bytes.get(from..);
         rest.is_some_and(|rest| rest.starts_with(mark))
     };
-    let first: [&[u8]; 17] = [
+    let first: [&[u8]; 28] = [
         b"\x89PNG\r\n\x1a\n",
         b"\xff\xd8\xff",
-        b"GIF8",
+        b"GIF87a",
+        b"GIF89a",
         b"%PDF-",
         b"PK\x03\x04",
+        b"PK\x05\x06",
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
         b"II*\0",
         b"MM\0*",
@@ -401,11 +419,20 @@ fn is_binary_format(bytes: &[u8]) -> bool {
         b"\x1a\x45\xdf\xa3",
         b"OggS",
         b"fLaC",
-        b"ID3",
+        b"ID3\x02",
+        b"ID3\x03",
+        b"ID3\x04",
         b"\xff\xfb",
         b"\xff\xf3",
         b"\xff\xf2",
         b"\xff\xf1",
+        b"\xff\xf9",
+        b"\x1f\x8b",
+        b"7z\xbc\xaf\x27\x1c",
+        b"\xfd7zXZ\0",
+        b"\x28\xb5\x2f\xfd",
+        b"Rar!\x1a\x07",
+        b"BZh91AY&SY",
     ];
     let riff = [&b"WEBP"[..], b"WAVE", b"AVI "]
         .iter()
@@ -413,28 +440,35 @@ fn is_binary_format(bytes: &[u8]) -> bool {
     first.iter().any(|mark| at(0, mark))
         || (at(0, b"RIFF") && riff)
         || (at(0, b"BM") && at(6, &[0; 4]))
-        || at(4, b"ftyp")
+        || (at(0, b"\0") && at(4, b"ftyp"))
 }
 
-/// The texts that `bytes` are in UTF-16: in the order of bytes that they begin with, or in
-/// each where they have a zero among them and no such mark.
-fn utf16(bytes: &[u8]) -> Vec<String> {
-    if bytes.len() % 2 != 0 {
-        return Vec::new();
-    }
-    let (little, big) = match bytes {
-        [0xff, 0xfe, ..] => (true, false),
-        [0xfe, 0xff, ..] => (false, true),
-        _ => (bytes.contains(&0), bytes.contains(&0)),
+/// Whether every byte is one of a text: printable, a tab, the end of a line, or a letter
+/// of some encoding above ASCII.
+fn is_text_in_bytes(bytes: &[u8]) -> bool {
+    let of_a_text = |b: &u8| matches!(b, b'\t' | b'\n' | b'\r' | b' '..=b'~' | 0x80..);
+    bytes.iter().all(of_a_text)
+}
+
+/// The text that `bytes` are in UTF-16 of one order, a unit that is none being U+FFFD, and
+/// whether they look like one: they begin with the mark of that order or one unit in
+/// sixteen is of ASCII or Latin-1, and hardly a unit is what no text has.
+fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
+    let units = || bytes.chunks_exact(2).map(|two| order([two[0], two[1]]));
+    let text: String = char::decode_utf16(units())
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    let of_no_text = |c: &char| match c {
+        '\t' | '\n' | '\r' => false,
+        '\u{e000}'..='\u{f8ff}' | char::REPLACEMENT_CHARACTER => true,
+        c => c.is_control(),
     };
-    let read = |order: fn([u8; 2]) -> u16| {
-        let units = bytes.chunks_exact(2).map(|two| order([two[0], two[1]]));
-        let text: Result<String, _> = char::decode_utf16(units).collect();
-        text.ok().filter(|text| !text.contains('\0'))
-    };
-    let little = little.then(|| read(u16::from_le_bytes)).flatten();
-    let big = big.then(|| read(u16::from_be_bytes)).flatten();
-    little.into_iter().chain(big).collect()
+    let all = bytes.len() / 2;
+    let narrow = units().filter(|unit| *unit < 0x100).count();
+    let marked = units().next() == Some(0xfeff);
+    let bad = text.chars().filter(of_no_text).count();
+    let reads = (marked || narrow * 16 >= all) && bad <= 1 + all / 32;
+    (without_zeros(&text), reads)
 }
 
 /// Base64 as the tolerant readers of it take it: of either alphabet, over several lines,

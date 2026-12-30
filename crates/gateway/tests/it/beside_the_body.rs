@@ -93,37 +93,67 @@ async fn a_text_document_beside_the_prompt_is_scanned() {
     assert_refused("bare", &said);
 }
 
-/// What the sender calls a document does not decide whether it is read.
+/// Text in UTF-16 of either order.
+fn wide(text: &str, order: fn(u16) -> [u8; 2]) -> Vec<u8> {
+    text.encode_utf16().flat_map(order).collect()
+}
+
+/// Whatever it is called and whatever encoding it is in.
 #[tokio::test]
 async fn a_text_is_read_whatever_it_is_called() {
     let text = format!("the card is {CARD}");
-    let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let big_endian: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
-    let marked = [&[0xff, 0xfe][..], &utf16].concat();
-    let svg = format!("<svg><text>{CARD}</text></svg>");
+    let little = wide(&text, u16::to_le_bytes);
+    let marked = [&[0xff, 0xfe][..], &little].concat();
     let one_bad_byte = [text.as_bytes(), &[0xff]].concat();
-    for (kind, data) in [
-        ("image/png", encoded(&text)),
-        ("application/pdf", encoded(&text)),
-        ("audio/wav", encoded(format!("GIF89a {text}"))),
-        ("image/svg+xml", encoded(svg)),
-        ("text/plain", encoded(&utf16)),
-        ("application/octet-stream", encoded(big_endian)),
-        ("image/png", encoded(marked)),
-        ("image/png", encoded(&one_bad_byte)),
-        ("application/octet-stream", encoded(&one_bad_byte)),
-        ("text/plain", encoded(&one_bad_byte)),
+    // The digits of full width, which only a reading in the right encoding shows.
+    let full = CARD.replace('4', "\u{ff14}").replace('1', "\u{ff11}");
+    let full_and_a_bad_byte = [full.as_bytes(), &[b' ', 0xff]].concat();
+    let one_bad_unit = |order: fn(u16) -> [u8; 2]| {
+        let bad = order(0xd800);
+        [wide(&format!("\u{feff}{full} a"), order), bad.to_vec()].concat()
+    };
+    let mut documents = vec![
+        ("image/png", text.clone().into_bytes()),
+        ("application/pdf", text.clone().into_bytes()),
         (
-            "image/gif",
-            encoded([&b"GIF89a "[..], &one_bad_byte].concat()),
+            "image/svg+xml",
+            format!("<svg><text>{CARD}</text></svg>").into_bytes(),
         ),
-    ] {
-        for (wire, body) in placed(kind, &data) {
-            let what = format!("{kind}, {wire:?}");
+        ("text/plain", little),
+        ("application/x-acme", wide(&text, u16::to_be_bytes)),
+        ("image/png", marked),
+        ("image/png", one_bad_byte.clone()),
+        ("application/octet-stream", one_bad_byte.clone()),
+        ("text/plain", one_bad_byte.clone()),
+        ("text/plain", full_and_a_bad_byte.clone()),
+        ("application/x-acme", full_and_a_bad_byte),
+        ("text/plain", one_bad_unit(u16::to_le_bytes)),
+        ("application/x-acme", one_bad_unit(u16::to_be_bytes)),
+        // Declared as a text, so read as one whatever it begins with.
+        ("text/plain", format!("GIF89a {text}").into_bytes()),
+        ("TEXT/csv; header=no", format!("%PDF- {text}").into_bytes()),
+        ("application/json", format!("GIF89a {text}").into_bytes()),
+        ("application/x-yaml", format!("GIF89a {text}").into_bytes()),
+        ("image/svg+xml", format!("GIF89a {text}").into_bytes()),
+        ("text/plain", [&b"GIF89a "[..], &one_bad_byte[..]].concat()),
+    ];
+    // A letter of an older encoding right before and after what is to be found. The last
+    // two are a letter in UTF-8 too, and the byte at the end is not.
+    for found in [CARD, "GB82WEST12345698765432", "+442071838750"] {
+        for letter in [&[0xe9][..], &[0xa0], &[0xc3, 0xa9]] {
+            let found = found.as_bytes();
+            let before = [&b"a "[..], letter, found, b" b \xff"].concat();
+            let after = [&b"a "[..], found, letter, b" b \xff"].concat();
+            documents.extend([("text/plain", before), ("application/x-acme", after)]);
+        }
+    }
+    for (kind, bytes) in documents {
+        for (wire, body) in placed(kind, &encoded(&bytes)) {
+            let what = format!("{kind}, {wire:?}, {bytes:?}");
             let said = scanned(wire, DlpMode::Shadow, &body).await;
             assert_eq!(said.sent, [body.clone()], "{what}");
             let note = &said.note;
-            assert!(note.contains("pii_card"), "{what}: {note}");
+            assert!(note.contains("pii finding(s)"), "{what}: {note}");
             assert_refused(&what, &scanned(wire, DlpMode::Mask, &body).await);
         }
     }
@@ -168,12 +198,22 @@ async fn a_document_is_named_in_one_spelling() {
 
 #[tokio::test]
 async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
-    for (kind, data) in [
+    let mut documents = vec![
         ("text/plain", "%%%%".to_string()),
         ("application/octet-stream", "not base64!".to_string()),
         ("image/png", "not base64!".to_string()),
         ("", "not base64!".to_string()),
-    ] {
+        // It says that it is a text, and it is none.
+        ("text/plain", encoded(PNG)),
+        ("text/csv", encoded(GZIP)),
+    ];
+    // Bytes of no known format that are a text in no encoding.
+    let mixed: Vec<u8> = (0..96u32).map(|i| (i * i * 37 + i * 91) as u8).collect();
+    for kind in ["text/csv", "image/x-raw", "application/x-acme", ""] {
+        documents.push((kind, encoded([0x01, 0xff, 0xfe, 0x41, 0x9d])));
+        documents.push((kind, encoded(&mixed)));
+    }
+    for (kind, data) in documents {
         for (wire, body) in placed(kind, &data) {
             for mode in MODES {
                 let what = format!("{kind}, {wire:?}, {mode:?}");
@@ -190,7 +230,8 @@ async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
     }
 }
 
-/// The first bytes of a picture.
+/// The first bytes of an archive and of a picture.
+const GZIP: &[u8] = b"\x1f\x8b\x08\0\xff\xfe\x41";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 /// A clean document goes on in every mode, whatever it is written in, and what is only a
@@ -198,23 +239,22 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 #[tokio::test]
 async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
     let mut bodies = Vec::new();
-    for kind in ["image/png", "text/plain", "application/octet-stream", ""] {
+    for kind in ["image/png", "application/octet-stream", ""] {
         bodies.extend(placed(kind, &encoded(PNG)));
     }
-    // Neither UTF-8 nor UTF-16, and with nothing in it to find.
-    let unknown = encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]);
-    let of_windows = encoded(b"caf\xe9, 12,50 \x80");
-    let archive = encoded(b"\x1f\x8b\x08\0\xff\xfe\x41");
-    for kind in [
-        "text/csv",
-        "image/x-raw",
-        "application/pdf",
-        "application/x-acme",
-        "",
-    ] {
-        bodies.extend(placed(kind, &unknown));
+    let of_windows = encoded(b"Caf\xe9, 12,50 \x80\r\n\tM\xfcller");
+    let letter = "\u{442}\u{430}\u{43a}, caf\u{e9} 12,50";
+    let marked = format!("\u{feff}{letter}");
+    for kind in ["text/csv", "image/x-raw", "application/x-acme", ""] {
         bodies.extend(placed(kind, &of_windows));
-        bodies.extend(placed(kind, &archive));
+        for text in [letter, &marked] {
+            bodies.extend(placed(kind, &encoded(wide(text, u16::to_le_bytes))));
+            bodies.extend(placed(kind, &encoded(wide(text, u16::to_be_bytes))));
+        }
+    }
+    for kind in ["application/gzip", "application/x-acme", ""] {
+        bodies.extend(placed(kind, &encoded(GZIP)));
+        bodies.extend(placed(kind, &encoded(b"7z\xbc\xaf\x27\x1c\0\x04")));
     }
     // An office document in each of its two forms.
     bodies.extend(placed(
@@ -227,11 +267,8 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
         &encoded(zip),
     ));
     bodies.extend(placed("text/plain", &encoded("a clean note")));
-    let wide: Vec<u8> = "a clean note"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    bodies.extend(placed("text/plain", &encoded(wide)));
+    let zeros = wide("a clean note", u16::to_le_bytes);
+    bodies.extend(placed("text/plain", &encoded(zeros)));
     let call = json!({ "type": "tool_use", "id": "t", "name": "save", "input": {
         "type": "base64", "media_type": "text/plain", "data": "%%%%",
         "url": "data:text/plain;base64,%%%%",
