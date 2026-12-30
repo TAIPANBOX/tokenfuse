@@ -4756,6 +4756,7 @@ pub(crate) fn why_unread(why: dlp::CannotMask) -> &'static str {
     match why {
         dlp::CannotMask::NotJson => "text that is not one JSON document in UTF-8",
         dlp::CannotMask::TooDeep => "JSON nested in strings too deep to be scanned",
+        dlp::CannotMask::TooMany => "JSON with too many parts to be scanned",
         dlp::CannotMask::SameKeys => "JSON with names that would be one once masked",
     }
 }

@@ -5420,6 +5420,11 @@ run_case "masking: JSON nested too deep is read as text" fail \
 	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::TooDeep)")')" \
 	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
 
+run_case "masking: JSON with too many parts is read as text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_has_too_many_parts_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::TooMany)")')" \
+	"what_has_too_many_parts_is_let_through_in_shadow_mode_only ... FAILED"
+
 run_case "masking: a private key is its BEGIN line again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
 	"$(py 'edit("crates/core/src/dlp.rs", "            start: first.start(),\n            end: to,", "            start: first.start(),\n            end: to.min(first.end()),")')" \

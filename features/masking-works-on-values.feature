@@ -11,8 +11,9 @@ Feature: Masking works on values
     Then the provider gets the same prompt with the card replaced, and nothing else changed
 
   # @test:what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only
-  Scenario: A body is too deep to be read
-    Given JSON written inside strings of JSON more than eight times over
+  # @test:what_has_too_many_parts_is_let_through_in_shadow_mode_only
+  Scenario: A body is too deep or has too many parts to be read
+    Given JSON written inside strings of JSON more than eight times over, or of millions of parts
     When a scanner that masks or blocks meets it
     Then the call is refused
     But a scanner in shadow mode lets it through and says that it was not read to its end
@@ -57,6 +58,12 @@ Feature: Masking works on values
     Given a scanner that is on
     When a prompt or a tool's answer holds a private key
     Then neither its body nor its last line goes on
+
+  # @test:a_text_that_mentions_a_key_keeps_the_words_after_it
+  Scenario: A text only mentions a private key
+    Given a scanner that masks secrets
+    When a text names the first line of a private key and goes on in plain words
+    Then the line is replaced and the plain words go on
 
   # @test:each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to
   # @test:each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to

@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::body::{Body, Bytes};
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::routing::post;
 use axum::Router;
@@ -14,13 +16,14 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tokenfuse_core::{DlpMode, Ledger, Mode, Policy};
 use tokenfuse_gateway::events::EventExporter;
+use tokenfuse_gateway::mcpbroker::process_call;
 use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, StubProvider};
 use tokenfuse_gateway::sink::{CallRecord, EventSink};
 use tokenfuse_gateway::state::AppState;
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
 
-use super::silent_peers::{answering, ask, broker, call, head, response};
+use super::silent_peers::{answering, ask, broker, call, caller, head, peer, response, After};
 
 const CARD: &str = "4111111111111111";
 const MASKED_CARD: &str = "[REDACTED:pii_card]";
@@ -129,6 +132,17 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
 
 /// `body` at the door of `wire`, whose scanners are set to `dlp` and `pii`.
 async fn at_a_door(wire: Wire, dlp: DlpMode, pii: DlpMode, body: &[u8]) -> Said {
+    at(tokenfuse_gateway::app, wire, dlp, pii, body).await
+}
+
+/// [`at_a_door`] of the gateway that `app` makes.
+async fn at(
+    app: fn(AppState) -> Router,
+    wire: Wire,
+    dlp: DlpMode,
+    pii: DlpMode,
+    body: &[u8],
+) -> Said {
     let provider = Kept::default();
     let sent = Arc::clone(&provider.sent);
     let rows = Rows::default();
@@ -161,7 +175,7 @@ async fn at_a_door(wire: Wire, dlp: DlpMode, pii: DlpMode, body: &[u8]) -> Said 
         .header("x-fuse-budget-usd", "1")
         .body(Body::from(body.to_vec()))
         .unwrap();
-    let resp = tokenfuse_gateway::app(st).oneshot(asked).await.unwrap();
+    let resp = app(st).oneshot(asked).await.unwrap();
     let status = resp.status();
     let note = resp.headers().get("x-fuse-dlp");
     let note = note.map_or("", |v| v.to_str().unwrap()).to_string();
@@ -396,6 +410,105 @@ async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
     }
 }
 
+/// More escapes in one text than a scanner reads parts of a document. The door here takes
+/// a larger body than it does by default.
+#[tokio::test]
+async fn what_has_too_many_parts_is_let_through_in_shadow_mode_only() {
+    fn roomy(st: AppState) -> Router {
+        Router::new()
+            .route("/v1/messages", post(tokenfuse_gateway::proxy::messages))
+            .layer(DefaultBodyLimit::disable())
+            .with_state(st)
+    }
+    let many = json!({ "text": "\n".repeat(8_400_000) });
+    let body = with_input(&many.to_string());
+    let answer = json!({ "jsonrpc": "2.0", "id": 7, "result": { "structuredContent": many } });
+    let short = json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": [] } });
+    for mode in [DlpMode::Shadow, DlpMode::Mask, DlpMode::Block] {
+        let what = format!("{mode:?}");
+        let passes = mode == DlpMode::Shadow;
+        let said = at(roomy, Wire::Anthropic, DlpMode::Off, mode, body.as_bytes()).await;
+        if passes {
+            assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+            assert!(said.sent == [body.as_str()], "{what}: it was changed");
+            assert!(
+                said.note.contains("too many parts"),
+                "{what}: {}",
+                said.note
+            );
+        } else {
+            assert_refused(&what, &said);
+            let why = said.body["error"]["reason"].as_str().unwrap();
+            assert!(why.contains("too many parts"), "{what}: {why}");
+        }
+
+        for (part, arguments, reply) in [
+            ("arguments", &many, &short),
+            ("answer", &json!({}), &answer),
+        ] {
+            let whole = response("200 OK", &reply.to_string());
+            let (url, hits) = peer(vec![(Duration::ZERO, whole)], After::Close).await;
+            let mut st = broker(&url);
+            st.limits.upstream_silence = Duration::from_secs(60);
+            st.dlp_pii = mode;
+            let out = process_call(&st, call_with(arguments.clone()), &caller()).await;
+            let what = format!("{what}, {part}");
+            let got = out.reply.get("result").is_some();
+            assert_eq!(got, passes, "{what}: {}", out.reply["error"]);
+            let sent = usize::from(passes || part == "answer");
+            assert_eq!(hits.load(Ordering::SeqCst), sent, "{what}");
+            let told = &out.reply["_tokenfuse"]["dlp_unread"];
+            if passes {
+                assert_eq!(told, &json!([part]), "{what}");
+            } else {
+                assert!(told.is_null(), "{what}: {told}");
+                let error = &out.reply["error"];
+                assert_eq!(error["code"], -32006, "{what}: {error}");
+                let words = error["message"].as_str().unwrap();
+                assert!(words.contains("too many parts"), "{what}: {words}");
+                assert_eq!(
+                    words.contains("has run"),
+                    part == "answer",
+                    "{what}: {words}"
+                );
+            }
+        }
+    }
+}
+
+/// A text that only speaks of a key keeps what it goes on to say.
+#[tokio::test]
+async fn a_text_that_mentions_a_key_keeps_the_words_after_it() {
+    let (before, after) = (
+        "A key file starts with ",
+        "and then come the lines of the key",
+    );
+    let text = format!("{before}{KEY_BEGINS} {after}");
+    let kept = |what: &str, text: &Value| {
+        let text = text.as_str().unwrap();
+        assert!(
+            text.starts_with(before) && text.ends_with(after),
+            "{what}: {text}"
+        );
+        assert!(text.contains("[REDACTED:private_key]"), "{what}: {text}");
+        assert_no_key(what, text);
+    };
+    let body = with_input(&json!({ "text": text }).to_string());
+    let said = prompt(DlpMode::Mask, DlpMode::Off, &body).await;
+    let sent: Value = serde_json::from_str(&said.sent[0]).unwrap();
+    kept(
+        "a prompt",
+        &sent["messages"][1]["content"][0]["input"]["text"],
+    );
+    let result = json!({ "content": [{ "type": "text", "text": text }] });
+    for (what, url) in both_ways(&result).await {
+        let mut st = broker(&url);
+        st.dlp = DlpMode::Shadow;
+        let out = ask(&st, call()).await;
+        kept(what, &out.reply["result"]["content"][0]["text"]);
+    }
+}
+
 /// Shadow says which part it let through unread, and no other mode has one to name.
 fn assert_told(what: &str, mode: DlpMode, part: &str, reply: &Value) {
     let told = if mode == DlpMode::Shadow {
@@ -539,7 +652,7 @@ async fn no_part_of_a_private_key_comes_back_from_a_tool() {
 #[tokio::test]
 async fn a_key_cut_short_does_not_take_the_field_after_it() {
     let result = json!({ "structuredContent": {
-        "a_key": KEY_BEGINS, "theNameOfThisFieldIsLong": "stays",
+        "a_key": KEY_BEGINS, "theNameOfThisFieldIsLong": "this stays as it was",
     } });
     for (what, url) in both_ways(&result).await {
         for mode in [DlpMode::Shadow, DlpMode::Block] {
@@ -548,7 +661,7 @@ async fn a_key_cut_short_does_not_take_the_field_after_it() {
             let out = ask(&st, call()).await;
             assert_eq!(
                 out.reply["result"]["structuredContent"],
-                json!({ "a_key": "[REDACTED:private_key]", "theNameOfThisFieldIsLong": "stays" }),
+                json!({ "a_key": "[REDACTED:private_key]", "theNameOfThisFieldIsLong": "this stays as it was" }),
                 "{what} {mode:?}: {}",
                 out.reply
             );

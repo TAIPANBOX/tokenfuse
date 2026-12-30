@@ -1074,3 +1074,4 @@
 8	25	policy away: an SDK gives up on a refusal that passes
 11	25	policy away: an SDK repeats a call that was denied
 3	25	masking: a malformed request is on record as a DLP block
+1	30	masking: JSON with too many parts is read as text
