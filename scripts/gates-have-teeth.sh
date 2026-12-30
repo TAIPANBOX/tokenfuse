@@ -5327,7 +5327,7 @@ run_case "policy away: a wrong key says that it passes" fail \
 
 run_case "policy away: a silent taint gate is a verdict" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::a_call_the_taint_gate_did_not_judge_says_whether_that_passes" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            may_pass: unanswered.may_pass,", "            may_pass: false,")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            may_pass: unanswered.may_pass,", "            may_pass: unanswered.may_pass && false,")')" \
 	"a_call_the_taint_gate_did_not_judge_says_whether_that_passes ... FAILED"
 
 run_case "exit code: a query that failed exits 0" fail \
