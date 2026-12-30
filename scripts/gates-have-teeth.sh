@@ -5631,9 +5631,9 @@ run_case "unread event: a frame nobody can read goes on" fail \
 	"a_frame_nobody_can_read_is_held ... FAILED"
 
 run_case "beside the body: a declared text passes by its first bytes" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "let known = !is_declared_text(kind) &&", "let known = (true || !is_declared_text(kind)) &&")')" \
-	"a_text_is_read_whatever_it_is_called ... FAILED"
+	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
 
 run_case "beside the body: a text passes as the picture it begins as" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
