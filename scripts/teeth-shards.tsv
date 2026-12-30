@@ -825,6 +825,14 @@
 7	7	skill pin: a lost exec bit is not named in the change
 1	7	skill pin: the lock is written in place
 10	7	skill pin: a failed write leaves its file behind
+11	7	skill pin: a skill with a .git left out reads as pinned
+12	7	skill pin: a .git that came after the review is not a change
+2	7	skill pin: a link into what is left out counts as inside
+3	7	skill pin: a link into .git in other letters counts as inside
+4	7	skill pin: a link that leads on through another is not followed
+7	7	skill pin: a link out of the folder counts as inside
+1	7	skill pin: a folder of links has no end of steps
+10	7	skill pin: .git in other letters is left out
 11	7	skill pin: one digest of the vector file is another one
 4	5	run-cost: the estimate of tool results is added to the cost
 11	4	run-cost: a blocked call costs its estimate

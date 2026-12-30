@@ -5390,6 +5390,46 @@ run_case "skill pin: a failed write leaves its file behind" fail \
 	"$(py 'edit("crates/core/src/skill/lock.rs", "        let _ = fs::remove_file(&temporary);\n", "")')" \
 	"thread 'skill::tests::a_lock_that_cannot_be_written_leaves_the_old_one_and_nothing_beside_it'"
 
+run_case "skill pin: a skill with a .git left out reads as pinned" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", "match skill.uncovered() {", "match skill.uncovered().into_iter().filter(|u| !matches!(u, Uncovered::LeftOut(_))).collect::<Vec<_>>() {")')" \
+	"thread 'skill::tests::a_skill_with_a_git_or_a_link_past_the_pin_is_never_simply_pinned'"
+
+run_case "skill pin: a .git that came after the review is not a change" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/lock.rs", ".filter(|e| !pin.excluded.contains(e))", ".filter(|e| false && !pin.excluded.contains(e))")')" \
+	"thread 'skill::tests::a_git_that_was_not_there_at_the_review_is_a_change'"
+
+run_case "skill pin: a link into what is left out counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "return Reach::LeftOut;", "return Reach::Inside;")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link into .git in other letters counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "here.push(names::key(&name).into_owned())", "here.push(name.clone())")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link that leads on through another is not followed" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "self.links.get(&here.join(\"/\"))", "self.links.get(&here.join(\"/\")).filter(|_| seen == 0)")')" \
+	"thread 'skill::tests::a_link_into_the_git_that_is_left_out_is_not_covered'"
+
+run_case "skill pin: a link out of the folder counts as inside" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "                    if here.pop().is_none() {\n                        return Reach::Out;", "                    if here.pop().is_none() {\n                        return Reach::Inside;")')" \
+	"thread 'skill::tests::a_link_out_of_the_folder_is_not_covered_and_one_inside_is'"
+
+run_case "skill pin: a folder of links has no end of steps" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/reach.rs", "if self.steps > MAX_STEPS {", "if false && self.steps > MAX_STEPS {")')" \
+	"thread 'skill::tests::a_folder_of_links_that_takes_too_many_steps_counts_as_leading_out'"
+
+run_case "skill pin: .git in other letters is left out" fail \
+	"$skill_pin" \
+	"$(py 'edit("crates/core/src/skill/walk.rs", "path == EXCLUDED_AT_ROOT", "path.eq_ignore_ascii_case(EXCLUDED_AT_ROOT)")')" \
+	"thread 'skill::tests::only_the_exact_name_git_is_left_out'"
+
 run_case "skill pin: one digest of the vector file is another one" fail \
 	"$skill_pin" \
 	"$(py 'edit("crates/core/testdata/skill-digest-vectors.json", "426fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee", "026fcfc3fef185836584a4a8ba7fe792b780984a59fa25d8d3eece7d969bb5ee")')" \

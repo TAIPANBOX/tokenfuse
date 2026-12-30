@@ -36,6 +36,21 @@ Feature: A skill folder is pinned by its bytes
     When its digest is taken
     Then the .git in its own folder is left out and reported, and nothing else is
 
+  # @test:a_skill_with_a_git_or_a_link_past_the_pin_is_never_simply_pinned
+  # @test:a_link_into_the_git_that_is_left_out_is_not_covered
+  # @test:a_link_out_of_the_folder_is_not_covered_and_one_inside_is
+  # @test:only_the_exact_name_git_is_left_out
+  Scenario: A skill that reaches past its pin is not simply pinned
+    Given a pinned skill with a .git in its folder, or a link into it or out of the folder
+    When it is compared with the lock
+    Then it is pinned except for what is listed, which is a state of its own
+
+  # @test:a_git_that_was_not_there_at_the_review_is_a_change
+  Scenario: A .git that appears after the review is a change
+    Given a skill that had no .git when it was pinned
+    When a .git is put in its folder
+    Then the skill is changed, and the path that is named is .git
+
   # @test:an_entry_that_cannot_be_read_is_an_error_and_never_left_out
   # @test:a_pipe_a_socket_and_a_device_have_no_digest
   # @test:a_folder_past_a_limit_has_no_digest_and_the_limit_is_named

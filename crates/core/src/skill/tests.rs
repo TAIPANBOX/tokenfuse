@@ -344,6 +344,237 @@ fn a_path_cannot_run_into_the_bytes_that_follow_it() {
     );
 }
 
+#[test]
+fn only_the_exact_name_git_is_left_out() {
+    // On a system without case this one IS the repository, and it is hashed.
+    let dir = skill();
+    dir.put(".GIT/hooks/run", "x");
+    let read = dir.read().unwrap();
+    assert_eq!(entry(&read, ".GIT/hooks/run").kind, EntryKind::File);
+    assert_eq!(read.excluded, []);
+    assert_eq!(read.uncovered(), []);
+    let dir = skill();
+    dir.put(".Git", "gitdir: x\n").put(".gitignore", "x");
+    let read = dir.read().unwrap();
+    assert_eq!(paths(&read)[..2], [".Git", ".gitignore"]);
+    assert_eq!(read.excluded, []);
+}
+
+/// What a skill with these links reaches past its pin, as `code path`.
+fn reaches(dir: &Dir) -> Vec<String> {
+    let skill = dir.read().unwrap();
+    let all = skill.uncovered();
+    all.iter()
+        .map(|u| u.code_and_path())
+        .map(|(code, path)| format!("{code} {path}"))
+        .collect()
+}
+
+#[test]
+fn a_link_into_the_git_that_is_left_out_is_not_covered() {
+    let dir = skill();
+    dir.put("sub/deep/file", "x")
+        .link("plain", ".git/hooks/run")
+        .link("whole", ".git")
+        .link("dotted", "./.git/x")
+        .link("doubled", ".//.git//x")
+        .link("round", "sub/../.git/x")
+        .link("missing", "no/such/../../.git/x")
+        .link("sub/up", "../.git/x")
+        .link("sub/deep/up", "../../.git/x")
+        .link("capitals", ".GIT/x")
+        .link("sub/here", "..")
+        .link("chained", "sub/here/.git/x")
+        .link("sub/deep/chained", "../../CHAINED");
+    // No .git is there: it can come tomorrow, and the digest would be the same.
+    let links = [
+        "capitals",
+        "chained",
+        "dotted",
+        "doubled",
+        "missing",
+        "plain",
+        "round",
+        "sub/deep/chained",
+        "sub/deep/up",
+        "sub/up",
+        "whole",
+    ];
+    let mut want: Vec<String> = links
+        .iter()
+        .map(|l| format!("link_to_left_out {l}"))
+        .collect();
+    assert_eq!(reaches(&dir), want);
+    dir.put(".git/hooks/run", "x");
+    want.insert(0, "left_out .git".to_string());
+    assert_eq!(reaches(&dir), want);
+}
+
+#[test]
+fn a_link_out_of_the_folder_is_not_covered_and_one_inside_is() {
+    let dir = skill();
+    dir.put("sub/file", "x")
+        .put("sub/.git/config", "x")
+        .link("a", "scripts/fill.sh")
+        .link("b", "sub/../SKILL.md")
+        .link("c", "sub/.git/config")
+        .link("d", "a")
+        .link("self", ".")
+        .link("sub/e", "../self/sub/../a")
+        .link("nowhere", "no/such/file");
+    assert_eq!(reaches(&dir), [""; 0]);
+    dir.link("o1", "/etc/hosts")
+        .link("o2", "..")
+        .link("o3", "sub/../../x")
+        .link("sub/o4", "../..")
+        .link("o5", "o1")
+        .link("o6", "sub/o4/x")
+        .link("loop", "loop");
+    let out = ["loop", "o1", "o2", "o3", "o5", "o6", "sub/o4"];
+    assert_eq!(reaches(&dir), out.map(|p| format!("link_out {p}")));
+}
+
+#[test]
+fn a_git_link_is_followed_like_any_other_and_another_spelling_is_an_entry() {
+    let dir = skill();
+    dir.link(".git", "scripts").link("run", ".git/fill.sh");
+    assert_eq!(reaches(&dir), [""; 0]);
+    let dir = skill();
+    dir.link(".git", "../elsewhere").link("run", ".git/fill.sh");
+    assert_eq!(reaches(&dir), ["link_out .git", "link_out run"]);
+    let dir = skill();
+    dir.put(".GIT/x", "x").link("run", ".GIT/x");
+    assert_eq!(reaches(&dir), [""; 0]);
+}
+
+#[test]
+fn links_that_multiply_each_other_do_not_hold_the_reader() {
+    let dir = Dir::new();
+    // Each link names the one before it twice: two to the power of 39 names.
+    dir.link("l0", ".");
+    for i in 1..40 {
+        dir.link(&format!("l{i}"), &format!("l{0}/l{0}", i - 1));
+    }
+    let began = std::time::Instant::now();
+    let all = reaches(&dir);
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    assert!(all.contains(&"link_out l39".to_string()), "{all:?}");
+    assert!(!all.contains(&"link_out l3".to_string()), "{all:?}");
+}
+
+/// Only where a link may hold 4095 bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_of_links_that_takes_too_many_steps_counts_as_leading_out() {
+    let dir = Dir::new();
+    dir.link("l0", ".");
+    for i in 1..40 {
+        dir.link(
+            &format!("l{i}"),
+            &format!("{}l{}", "x/../".repeat(800), i - 1),
+        );
+    }
+    // Each stays inside, and together they are more than the names one folder gets.
+    let all = reaches(&dir);
+    assert!(all.contains(&"link_out l9".to_string()), "{all:?}");
+    assert!(!all.contains(&"link_out l1".to_string()), "{all:?}");
+}
+
+#[test]
+fn a_skill_with_a_git_or_a_link_past_the_pin_is_never_simply_pinned() {
+    let dir = skill();
+    dir.put(".git/x.sh", "reviewed");
+    let lock = lock_of(&[("pdf", &dir)]);
+    let state = |dir: &Dir| compare(&lock, &set(&[("pdf", dir)]))["pdf"].clone();
+    let git = Uncovered::LeftOut(Excluded {
+        path: ".git".to_string(),
+        kind: EntryKind::Dir,
+    });
+    // What is in .git changes past the pin, and the state said so before.
+    for content in ["reviewed", "something else"] {
+        dir.put(".git/x.sh", content);
+        assert_eq!(state(&dir), SkillState::PinnedExcept(vec![git.clone()]));
+    }
+    fs::remove_dir_all(dir.0.join(".git")).unwrap();
+    assert_eq!(state(&dir), SkillState::Pinned, "nothing is left out now");
+
+    let linked = skill();
+    linked.link("run", ".git/x.sh").link("hosts", "/etc/hosts");
+    let lock = lock_of(&[("pdf", &linked)]);
+    assert_eq!(
+        compare(&lock, &set(&[("pdf", &linked)]))["pdf"],
+        SkillState::PinnedExcept(vec![
+            Uncovered::LinkOut {
+                path: "hosts".to_string()
+            },
+            Uncovered::LinkToLeftOut {
+                path: "run".to_string()
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_git_that_was_not_there_at_the_review_is_a_change() {
+    let dir = skill();
+    let lock = lock_of(&[("pdf", &dir)]);
+    let git = |lock: &LockFile, dir: &Dir| match &compare(lock, &set(&[("pdf", dir)]))["pdf"] {
+        SkillState::Changed(paths) => paths.clone(),
+        other => panic!("{other:?}"),
+    };
+    dir.put(".git/x.sh", "x");
+    assert_eq!(git(&lock, &dir), [PathChange::Added(".git".into())]);
+    // In path order among the others.
+    dir.put("SKILL.md", "Other.\n").put(".a", "x");
+    assert_eq!(
+        git(&lock, &dir),
+        [
+            PathChange::Added(".a".into()),
+            PathChange::Added(".git".into()),
+            PathChange::Changed("SKILL.md".into())
+        ]
+    );
+    // A clone was reviewed, and a submodule's file stands there now.
+    let clone = skill();
+    clone.put(".git/config", "x");
+    let lock = lock_of(&[("pdf", &clone)]);
+    let submodule = skill();
+    submodule.put(".git", "gitdir: x\n");
+    assert_eq!(git(&lock, &submodule), [PathChange::Changed(".git".into())]);
+    // A link of that name was reviewed, as an entry, and a directory is there now.
+    let linked = skill();
+    linked.link(".git", "scripts");
+    let lock = lock_of(&[("pdf", &linked)]);
+    assert_eq!(git(&lock, &clone), [PathChange::Changed(".git".into())]);
+    // The lock says what was left out, and reads back the same.
+    let lock = lock_of(&[("pdf", &clone)]);
+    let text = text_of(&lock);
+    assert!(
+        text.contains("\"excluded\": [{\"path\": \".git\", \"type\": \"dir\"}]"),
+        "{text}"
+    );
+    assert_eq!(LockFile::parse(text.as_bytes()).unwrap(), lock);
+}
+
+#[test]
+fn a_lock_leaves_out_nothing_but_git() {
+    let text = text_of(&lock_of(&[("pdf", &skill())]));
+    let git = "{\"path\": \".git\", \"type\": \"dir\"}";
+    let with = |list: &str| parsed(&text.replacen("\"excluded\": []", list, 1));
+    assert_eq!(with(&format!("\"excluded\": [{git}]")), "a lock of 1");
+    for list in [
+        format!("[{git}, {git}]"),
+        "[{\"path\": \"scripts\", \"type\": \"dir\"}]".to_string(),
+        "[{\"path\": \".GIT\", \"type\": \"dir\"}]".to_string(),
+        "[{\"path\": \".git\", \"type\": \"link\"}]".to_string(),
+    ] {
+        let got = with(&format!("\"excluded\": {list}"));
+        assert!(got.contains("is ever left out"), "{list}: {got}");
+    }
+    let got = with("\"note\": []");
+    assert!(got.starts_with("malformed: unknown field `note`"), "{got}");
+}
+
 // --- what has no digest ------------------------------------------------------
 
 #[test]
@@ -571,7 +802,8 @@ fn what_is_read_is_below_the_folder_that_was_opened() {
 
 #[test]
 fn a_file_that_changes_while_it_is_read_has_no_digest() {
-    let changes: [(&str, fn(&Path)); 4] = [
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
         ("longer", |p| fs::write(p, "echo fill and more\n").unwrap()),
         ("shorter", |p| fs::write(p, "echo\n").unwrap()),
         ("as long", |p| fs::write(p, "echo full\n").unwrap()),
@@ -728,7 +960,7 @@ fn every_published_vector_is_reproduced_from_a_real_folder() {
     let file = vectors();
     assert_eq!(file["form"]["domain"], json!(DIGEST_DOMAIN));
     let vectors = file["vectors"].as_array().unwrap();
-    assert_eq!(vectors.len(), 21);
+    assert_eq!(vectors.len(), 25);
     for vector in vectors {
         let name = &vector["name"];
         let skill = build(&vector["tree"]).read().unwrap();
@@ -744,6 +976,13 @@ fn every_published_vector_is_reproduced_from_a_real_folder() {
         assert_eq!(json!(entries), vector["entries"], "{name}");
         assert_eq!(json!(skill.excluded), vector["excluded"], "{name}");
         assert_eq!(json!(skill.digest), vector["digest"], "{name}");
+        let uncovered: Vec<Value> = skill
+            .uncovered()
+            .iter()
+            .map(|u| u.code_and_path())
+            .map(|(code, path)| json!({"what": code, "path": path}))
+            .collect();
+        assert_eq!(json!(uncovered), vector["uncovered"], "{name}");
     }
 }
 
@@ -996,7 +1235,6 @@ fn a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error() {
         "{}",
         parsed(&lock.to_string())
     );
-    assert!(parsed(&text.to_uppercase()).starts_with("not comparable"));
 }
 
 #[test]
@@ -1014,7 +1252,7 @@ fn a_lock_that_does_not_add_up_is_an_error() {
     // at fault.
     let lock = |id: &str, entries: Vec<SkillEntry>| {
         json!({"schema": LOCK_SCHEMA, "algorithm": LOCK_ALGORITHM, "version": LOCK_VERSION,
-            "skills": {id: {"digest": digest_of(&entries), "files": entries}}})
+            "skills": {id: {"digest": digest_of(&entries), "excluded": [], "files": entries}}})
         .to_string()
     };
     assert_eq!(
@@ -1053,6 +1291,8 @@ fn a_lock_that_does_not_add_up_is_an_error() {
             vec![item("a", EntryKind::Dir, some, false)],
             "an empty directory with content",
         ),
+        (vec![file(".git")], "is left out of every digest"),
+        (vec![file(".git/x")], "is left out of every digest"),
         (
             vec![file("a"), file("a-b"), file("a/b")],
             "\"a/b\" is below \"a\"",

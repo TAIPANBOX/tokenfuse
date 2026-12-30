@@ -27,8 +27,8 @@ by itself: `a-b`, `a.txt`, `a/b`, `a0` is right.
 - A directory with something in it is not an entry. The paths below it say that it is there.
 - An empty directory counts. git does not carry one, so a pin of such a folder fails after a checkout and names the
   directory. Remove it, or put a file in it, before the pin.
-- A link is never followed. **What it points at is not in the digest**, inside the folder (where it is an entry of its
-  own) or outside it (where nothing pins it).
+- A link is never followed. **What it points at is not in the digest** of the link. Inside the folder it is an entry of
+  its own; outside it nothing pins it.
 - A hard link is a file like any other: its bytes are in the digest, and nothing says that they are shared.
 - The skill's folder itself may be given through a link. The folder that is read is the one that was opened.
 - Of the mode only the owner's execute bit is in the digest. Setuid, setgid, sticky, the bits of group and others, the
@@ -37,6 +37,24 @@ by itself: `a-b`, `a.txt`, `a/b`, `a0` is right.
 One thing is left out: a directory or a file named exactly `.git`, directly in the skill's folder. It is reported beside
 the digest. A link of that name is an entry, and so is a `.git` further down. `.DS_Store` and everything else counts,
 because a name that is left out is a place where content can change without the pin seeing it.
+
+## What the digest does not cover
+
+A pin is read as "these are the bytes somebody reviewed". Three things a skill can reach are not among them, and they
+are listed beside the digest:
+
+| Name | What it is |
+|---|---|
+| `left_out` | the `.git` in the skill's folder, when it is there |
+| `link_to_left_out` | a link that ends in that `.git` |
+| `link_out` | a link that ends outside the folder: an absolute target, too many steps up, or a link that goes round in a circle |
+
+Links are followed by their text, through directories and through each other (up to 40), and names are compared without
+case and normalisation, as some systems do. A target need not exist: it can come later, and the digest would be the same.
+A folder whose links take more than a million steps in all counts the rest as `link_out`.
+
+A skill with any of these whose digest matches is in a state of its own, **pinned except** for what is listed. It is not
+a pinned skill.
 
 ## What has no digest
 
@@ -70,6 +88,7 @@ directories or follow links. Each shows as a change that names the paths.
   "skills": {
     "pdf-forms": {
       "digest": "<64 hex digits>",
+      "excluded": [],
       "files": [
         {"path": "SKILL.md", "type": "file", "sha256": "<64 hex digits>", "x": false},
         {"path": "scripts/fill.sh", "type": "file", "sha256": "<64 hex digits>", "x": true}
@@ -79,7 +98,9 @@ directories or follow links. Each shows as a change that names the paths.
 }
 ```
 
-`type` is `file`, `link` or `dir`. A skill's id is the name of its folder. The digest follows from `files`, and a lock in
+`type` is `file`, `link` or `dir`. `excluded` is what was left out at the review: nothing, or
+`{"path": ".git", "type": "dir"}` (or `file`). It is no part of the digest. A `.git` that is there now and is not in this
+list, or is of the other type, is a change of the skill, named by its path; one that is gone is not. A skill's id is the name of its folder. The digest follows from `files`, and a lock in
 which it does not is refused. So is one with an unknown field, an id or a field written twice, a path that leads out of
 the folder, or an end that is missing. A lock with another `schema`, `algorithm` or `version` is not comparable: that is
 said as such, and never as a change of a skill.

@@ -21,6 +21,7 @@ use std::path::Path;
 
 mod lock;
 mod names;
+mod reach;
 #[cfg(test)]
 mod tests;
 #[cfg(any(
@@ -57,13 +58,16 @@ pub use lock::{
     SkillState, LOCK_ALGORITHM, LOCK_FILE, LOCK_SCHEMA, LOCK_VERSION, MAX_LOCK_BYTES,
 };
 
+pub use reach::Uncovered;
+
 /// The bytes every digest starts with, so that a digest of a skill is never the
 /// digest of something else that hashes the same bytes.
 pub const DIGEST_DOMAIN: &str = "tokenfuse.skill.digest.v1";
 
 /// The one name left out, and only directly in the skill's folder: a `.git`
 /// directory, or the `.git` file of a worktree or a submodule. It is reported in
-/// [`SkillDigest::excluded`]. Every other name is in the digest, `.DS_Store`
+/// [`SkillDigest::excluded`], and a skill that has one is never simply pinned
+/// ([`SkillState::PinnedExcept`]). Every other name is in the digest, `.DS_Store`
 /// included, because a name that is left out is a place where content can change
 /// without the pin seeing it.
 pub const EXCLUDED_AT_ROOT: &str = ".git";
@@ -113,8 +117,8 @@ impl ContentHash {
             return None;
         }
         let mut out = [0u8; 32];
-        for (byte, pair) in out.iter_mut().zip(text.chunks_exact(2)) {
-            *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = digit(text[2 * i])? << 4 | digit(text[2 * i + 1])?;
         }
         Some(ContentHash(out))
     }
@@ -207,7 +211,8 @@ pub fn digest_of(entries: &[SkillEntry]) -> ContentHash {
 }
 
 /// What was left out of a digest: `.git` in the skill's own folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Excluded {
     pub path: String,
     #[serde(rename = "type")]
@@ -221,11 +226,19 @@ pub struct SkillDigest {
     /// Every entry, in the order of the digest.
     pub entries: Vec<SkillEntry>,
     /// The target of each link by the link's path, as it was read. A target need
-    /// not be UTF-8. A link that leads out of the folder is an entry like any
-    /// other here: what it points at is NOT covered by the digest, and judging
-    /// that is the reader's part.
+    /// not be UTF-8. What a link points at is not in the digest: see
+    /// [`SkillDigest::uncovered`].
     pub link_targets: BTreeMap<String, Vec<u8>>,
     pub excluded: Vec<Excluded>,
+}
+
+impl SkillDigest {
+    /// What the skill can reach and this digest does not hold: `.git` when it is
+    /// there, and every link that leads into it or out of the folder, through other
+    /// links too. Empty is what lets a skill be [`SkillState::Pinned`].
+    pub fn uncovered(&self) -> Vec<Uncovered> {
+        reach::uncovered(self)
+    }
 }
 
 /// Why a folder has no digest. There is no partial answer: an entry that could

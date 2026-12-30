@@ -1,7 +1,10 @@
 //! The skill lock, `.skills.lock.json`: what a reviewer pinned, and the comparison
 //! of it with what is there now.
 
-use super::{digest_of, names, ContentHash, EntryKind, SkillDigest, SkillEntry};
+use super::{
+    digest_of, names, ContentHash, EntryKind, Excluded, SkillDigest, SkillEntry, Uncovered,
+    EXCLUDED_AT_ROOT,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,12 +31,20 @@ pub const MAX_LOCK_BYTES: u64 = 64 << 20;
 #[serde(deny_unknown_fields)]
 pub struct SkillPin {
     digest: ContentHash,
+    /// What was there and left out when the pin was taken. It is no part of the
+    /// digest, so it is written down: a `.git` that was not there at the review is
+    /// a change, and without this line nobody would see it.
+    excluded: Vec<Excluded>,
     files: Vec<SkillEntry>,
 }
 
 impl SkillPin {
     pub fn digest(&self) -> ContentHash {
         self.digest
+    }
+
+    pub fn excluded(&self) -> &[Excluded] {
+        &self.excluded
     }
 
     pub fn files(&self) -> &[SkillEntry] {
@@ -124,12 +135,25 @@ fn each_id_once<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Skil
     d.deserialize_map(Once)
 }
 
+/// How a type is written in the lock.
+fn word(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::File => "file",
+        EntryKind::Link => "link",
+        EntryKind::Dir => "dir",
+    }
+}
+
 /// An id is the name of the skill's folder, so it is one name and not a path.
 fn is_id(id: &str) -> bool {
     !matches!(id, "" | "." | "..") && !id.contains(['/', '\0'])
 }
 
 fn check(pin: &SkillPin) -> Result<(), String> {
+    let left_out = |e: &Excluded| e.path == EXCLUDED_AT_ROOT && e.kind != EntryKind::Link;
+    if pin.excluded.len() > 1 || !pin.excluded.iter().all(left_out) {
+        return Err("only .git, once, a directory or a file, is ever left out".to_string());
+    }
     let mut paths: BTreeSet<&str> = BTreeSet::new();
     let mut last: Option<&str> = None;
     for entry in &pin.files {
@@ -142,6 +166,10 @@ fn check(pin: &SkillPin) -> Result<(), String> {
         }
         if entry.kind != EntryKind::File && entry.x {
             return Err(format!("{path:?} is not a file and is marked executable"));
+        }
+        let git = path.split('/').next() == Some(EXCLUDED_AT_ROOT);
+        if git && (entry.kind != EntryKind::Link || !pin.excluded.is_empty()) {
+            return Err(format!("{path:?} is left out of every digest"));
         }
         if entry.kind == EntryKind::Dir && entry.sha256 != ContentHash::of(b"") {
             return Err(format!("{path:?} is an empty directory with content"));
@@ -174,6 +202,7 @@ impl SkillLock {
                 .map(|(id, skill)| {
                     let pin = SkillPin {
                         digest: skill.digest,
+                        excluded: skill.excluded.clone(),
                         files: skill.entries.clone(),
                     };
                     (id.clone(), pin)
@@ -201,21 +230,26 @@ impl SkillLock {
             let comma = if i == 0 { "" } else { "," };
             let _ = write!(
                 out,
-                "{comma}\n    {}: {{\n      \"digest\": \"{}\",\n      \"files\": [",
+                "{comma}\n    {}: {{\n      \"digest\": \"{}\",\n      \"excluded\": [",
                 text(id),
                 pin.digest
             );
-            for (i, file) in pin.files.iter().enumerate() {
-                let comma = if i == 0 { "" } else { "," };
-                let kind = match file.kind {
-                    EntryKind::File => "file",
-                    EntryKind::Link => "link",
-                    EntryKind::Dir => "dir",
-                };
+            for left in &pin.excluded {
                 let _ = write!(
                     out,
-                    "{comma}\n        {{\"path\": {}, \"type\": \"{kind}\", \"sha256\": \"{}\", \"x\": {}}}",
+                    "{{\"path\": {}, \"type\": \"{}\"}}",
+                    text(&left.path),
+                    word(left.kind)
+                );
+            }
+            out.push_str("],\n      \"files\": [");
+            for (i, file) in pin.files.iter().enumerate() {
+                let comma = if i == 0 { "" } else { "," };
+                let _ = write!(
+                    out,
+                    "{comma}\n        {{\"path\": {}, \"type\": \"{}\", \"sha256\": \"{}\", \"x\": {}}}",
                     text(&file.path),
+                    word(file.kind),
                     file.sha256,
                     file.x
                 );
@@ -387,11 +421,24 @@ pub enum PathChange {
     Changed(String),
 }
 
+impl PathChange {
+    pub fn path(&self) -> &str {
+        match self {
+            PathChange::Added(p) | PathChange::Removed(p) | PathChange::Changed(p) => p,
+        }
+    }
+}
+
 /// One skill against the lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillState {
-    /// These are the bytes somebody reviewed.
+    /// These are the bytes somebody reviewed, and the skill reaches no others by a
+    /// link or in a folder that was left out.
     Pinned,
+    /// The digest is the pinned one, and there is content it does not hold: the
+    /// `.git` that is left out, or links that lead there or out of the folder. Never
+    /// empty. This is NOT a pinned skill: whoever requires a pin has to refuse it.
+    PinnedExcept(Vec<Uncovered>),
     /// Every path that differs, in path order. Never empty.
     Changed(Vec<PathChange>),
     /// The lock has no pin for it.
@@ -422,12 +469,8 @@ pub fn compare(lock: &LockFile, current: &SkillSet) -> BTreeMap<String, SkillSta
     }
     for (id, skill) in &current.skills {
         match pins.get(id) {
-            Some(pin) if pin.digest == skill.digest => {
-                out.insert(id.clone(), SkillState::Pinned);
-            }
             Some(pin) => {
-                let paths = changes(&pin.files, &skill.entries);
-                out.insert(id.clone(), SkillState::Changed(paths));
+                out.insert(id.clone(), against(pin, skill));
             }
             None => {
                 out.entry(id.clone()).or_insert(SkillState::Unpinned);
@@ -438,6 +481,32 @@ pub fn compare(lock: &LockFile, current: &SkillSet) -> BTreeMap<String, SkillSta
         out.insert(id.clone(), SkillState::Duplicate);
     }
     out
+}
+
+fn against(pin: &SkillPin, skill: &SkillDigest) -> SkillState {
+    let mut paths = changes(&pin.files, &skill.entries);
+    // A `.git` that is gone took nothing with it that the pin answered for. One that
+    // is there and was not, or is of another type, nobody has seen.
+    for now in skill.excluded.iter().filter(|e| !pin.excluded.contains(e)) {
+        let path = now.path.clone();
+        // Something else had the name at the review: `.git` of another type, or a
+        // link, which is an entry.
+        let was = !pin.excluded.is_empty() || paths.iter().any(|p| p.path() == path);
+        paths.retain(|p| p.path() != path);
+        paths.push(if was {
+            PathChange::Changed(path)
+        } else {
+            PathChange::Added(path)
+        });
+    }
+    if pin.digest != skill.digest || !paths.is_empty() {
+        paths.sort_by(|a, b| a.path().as_bytes().cmp(b.path().as_bytes()));
+        return SkillState::Changed(paths);
+    }
+    match skill.uncovered() {
+        none if none.is_empty() => SkillState::Pinned,
+        some => SkillState::PinnedExcept(some),
+    }
 }
 
 fn by_path(entries: &[SkillEntry]) -> BTreeMap<&str, &SkillEntry> {
