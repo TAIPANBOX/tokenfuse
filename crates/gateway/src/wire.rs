@@ -479,8 +479,7 @@ fn utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> (String, bool) {
     let narrow = units().filter(|unit| *unit < 0x100).count();
     let marked = units().next() == Some(0xfeff);
     let bad = text.chars().filter(no_letter).count();
-    let reads =
-        (marked || narrow * 16 >= all) && !text.contains(control) && bad <= 1 + all / 32;
+    let reads = (marked || narrow * 16 >= all) && !text.contains(control) && bad <= 1 + all / 32;
     (without_zeros(&text), reads)
 }
 
