@@ -790,6 +790,63 @@
 8	120	outcome-fixture: the first label of a run wins instead of the last
 9	45	outcome-fixture: a changed row in calls.ndjson
 10	45	outcome-fixture: expected.json gone, so it measured nothing
+11	7	skill pin: the exec bit drops out of the frame
+12	7	skill pin: a link is followed
+2	7	skill pin: the path is resolved again for every file
+3	7	skill pin: paths are sorted as a locale sorts them
+4	7	skill pin: paths are sorted directory by directory
+1	7	skill pin: the length of a path is not in the frame
+11	7	skill pin: the length of a path is written the other way round
+12	7	skill pin: a link is framed as a file
+2	7	skill pin: the domain is another one
+3	7	skill pin: any exec bit counts, not the owner's
+4	7	skill pin: an unreadable entry is left out
+1	7	skill pin: an empty directory is not said
+11	7	skill pin: every .git is left out
+12	7	skill pin: what is left out is not said
+2	7	skill pin: a pipe put in the place of a file is read
+3	7	skill pin: a socket that only the open tells is unreadable
+4	7	skill pin: a directory that changed while it was read passes
+1	7	skill pin: a file rewritten while it was read passes
+10	7	skill pin: only the time a writer can set back is looked at
+11	7	skill pin: a folder may be one level too deep
+12	7	skill pin: a path of the longest length is refused
+2	7	skill pin: a growing file is refused by another name
+3	7	skill pin: a long link target is cut
+4	7	skill pin: two names that differ only in case pass
+7	7	skill pin: two spellings of one accent pass
+1	7	skill pin: two orders of one letter's marks pass
+10	7	skill pin: a platform without an exec bit is served
+11	7	skill pin: a lock of another version is compared
+12	7	skill pin: a skill that is pinned twice keeps the last pin
+2	7	skill pin: a pin whose files make another digest is taken
+3	7	skill pin: a path that climbs out of the folder is taken
+4	7	skill pin: one of two folders with one id keeps the pin
+7	7	skill pin: a lost exec bit is not named in the change
+1	7	skill pin: the lock is written in place
+10	7	skill pin: a failed write leaves its file behind
+11	7	skill pin: a skill with a .git left out reads as pinned
+12	7	skill pin: a .git that came after the review is not a change
+2	7	skill pin: a link into what is left out counts as inside
+3	7	skill pin: a link into .git in other letters counts as inside
+4	7	skill pin: a link that leads on through another is not followed
+7	7	skill pin: a link out of the folder counts as inside
+1	7	skill pin: a folder of links has no end of steps
+10	7	skill pin: .git in other letters is left out
+11	7	skill pin: one digest of the vector file is another one
+12	7	skill pin: a path in a lock has no longest length
+9	7	skill pin: a record of the lock may have another shape
+6	7	skill pin: a field of a pin nobody knows is passed over
+2	7	skill pin: an entry below a file is taken
+3	7	skill pin: entries out of order are taken
+4	7	skill pin: an entry below .git is taken as a link
+7	7	skill pin: an absolute target counts as inside
+1	7	skill pin: a chain of links may be one longer
+10	7	skill pin: a .GIT in the digest counts as left out
+11	7	skill pin: the names of a target are one step
+12	7	skill pin: a skill with no digest reads as gone
+1	7	skill pin: a folder has no most names
+12	7	skill pin: a name that is not UTF-8 is read as another
 4	5	run-cost: the estimate of tool results is added to the cost
 11	4	run-cost: a blocked call costs its estimate
 12	4	run-cost: parts that do not add up to the cost pass
