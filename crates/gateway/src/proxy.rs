@@ -1721,17 +1721,26 @@ async fn handle_call(
     // other scanner then refused is never reported as let through.
     let mut dlp_shadow: Vec<serde_json::Value> = Vec::new();
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        // Text the canonical body does not show a scanner (the decoded bytes of a
-        // text document on the Converse door) is scanned beside it. What is found
-        // there is never masked: there is nowhere in the body to mask it.
-        let beside: &[String] = conv.as_ref().map_or(&[], |c| &c.extra_scan_text[..]);
+        // Text the body does not show a scanner, the decoded bytes of a text document
+        // and the headers that go on with it, is scanned beside it (invariant 200).
+        // What is found there is never masked: there is nowhere in the body to mask it.
+        let mut beside = match conv.as_mut() {
+            Some(call) => crate::wire::Beside {
+                texts: std::mem::take(&mut call.extra_scan_text),
+                unread: None,
+            },
+            None => crate::wire::documents_of(&request),
+        };
+        beside
+            .texts
+            .extend(crate::provider::forwarded_texts(&headers));
         // Why the prompt goes no further, when a scanner refuses it.
         let mut refused: Option<String> = None;
 
         let secrets = if st.dlp == DlpMode::Off {
             Scanned::default()
         } else {
-            Scanned::secrets(&body, unread.is_none(), beside)
+            Scanned::secrets(&body, unread.is_none(), &beside)
         };
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
@@ -1769,13 +1778,13 @@ async fn handle_call(
         {
             Scanned::default()
         } else {
-            Scanned::pii(&body, unread.is_none(), beside)
+            Scanned::pii(&body, unread.is_none(), &beside)
         };
         let stopped = secrets
             .stops_unread(st.dlp)
             .or(pii.stops_unread(st.dlp_pii));
         if let Some(why) = stopped {
-            refused.get_or_insert_with(|| why_unread(why).to_string());
+            refused.get_or_insert_with(|| why.to_string());
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
@@ -1801,7 +1810,7 @@ async fn handle_call(
         // Only a shadow scanner is still here with a body it could not read, and it
         // says so: silence would read as nothing found (invariant 194).
         let unscanned = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
-        if let Some(why) = unscanned.map(why_unread) {
+        if let Some(why) = unscanned {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
             dlp_note = Some(match dlp_note.take() {
@@ -4756,8 +4765,8 @@ struct Scanned {
     found: Vec<dlp::Finding>,
     /// Some of it stands where nothing can mask it.
     beside: bool,
-    /// Why the body could not be read to its end, when it could not.
-    unread: Option<dlp::CannotMask>,
+    /// Why the call could not be read to its end, when it could not.
+    unread: Option<&'static str>,
 }
 
 /// Why a scanner could not read a text to its end, in the words of a refusal and of
@@ -4808,30 +4817,42 @@ fn json_text(body: &[u8], read: bool) -> Result<&str, dlp::CannotMask> {
 }
 
 impl Scanned {
-    fn secrets(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+    fn secrets(body: &[u8], read: bool, beside: &crate::wire::Beside) -> Scanned {
         let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, true, false));
         let in_body = in_body.map(|f| f.secrets);
-        Scanned::of(body, in_body, beside, dlp::scan)
+        let read = |text: &str| dlp::scan_text(text, true, false).map(|f| f.secrets);
+        Scanned::of(body, in_body, beside, read, dlp::scan)
     }
 
-    fn pii(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+    fn pii(body: &[u8], read: bool, beside: &crate::wire::Beside) -> Scanned {
         let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, false, true));
         let in_body = in_body.map(|f| f.pii);
-        Scanned::of(body, in_body, beside, dlp::scan_pii)
+        let read = |text: &str| dlp::scan_text(text, false, true).map(|f| f.pii);
+        Scanned::of(body, in_body, beside, read, dlp::scan_pii)
     }
 
-    /// `in_body`, or what `scan` finds in the text of a body whose values cannot be
-    /// read, and what it finds in the texts beside it.
+    /// `in_body`, and what `read` finds in the texts beside it. Of a text that cannot be
+    /// read to its end, what `scan` finds in it as it stands.
     fn of(
         body: &[u8],
         in_body: Result<Vec<dlp::Finding>, dlp::CannotMask>,
-        beside: &[String],
+        beside: &crate::wire::Beside,
+        read: impl Fn(&str) -> Result<Vec<dlp::Finding>, dlp::CannotMask>,
         scan: fn(&str) -> Vec<dlp::Finding>,
     ) -> Scanned {
-        let unread = in_body.as_ref().err().copied();
+        let mut unread = in_body.as_ref().err().copied().map(why_unread);
         let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
         let in_body = found.len();
-        found.extend(beside.iter().flat_map(|text| scan(text)));
+        for text in &beside.texts {
+            match read(text) {
+                Ok(there) => found.extend(there),
+                Err(why) => {
+                    unread = unread.or(Some(why_unread(why)));
+                    found.extend(scan(text));
+                }
+            }
+        }
+        unread = unread.or(beside.unread);
         Scanned {
             beside: found.len() > in_body,
             found,
@@ -4839,9 +4860,9 @@ impl Scanned {
         }
     }
 
-    /// Why a scanner in this `mode` stops the body unread: one that stops or masks
+    /// Why a scanner in this `mode` stops the call unread: one that stops or masks
     /// does not let through what it could not read.
-    fn stops_unread(&self, mode: DlpMode) -> Option<dlp::CannotMask> {
+    fn stops_unread(&self, mode: DlpMode) -> Option<&'static str> {
         self.unread
             .filter(|_| matches!(mode, DlpMode::Block | DlpMode::Mask))
     }

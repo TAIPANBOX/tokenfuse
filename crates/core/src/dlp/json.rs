@@ -78,6 +78,24 @@ pub fn scan_json(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, C
     Ok(find(text, secrets, pii, Work::on(text, MOST_WORK))?.found)
 }
 
+/// [`scan_json`] for a text of any kind: a document of JSON is read as one, and anything
+/// else as one string is, as it stands and with its escapes decoded. For what is scanned
+/// and not masked.
+pub fn scan_text(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, CannotMask> {
+    if is_json(text) {
+        return scan_json(text, secrets, pii);
+    }
+    let mut work = Work::on(text, MOST_WORK);
+    let mut found = JsonFindings::default();
+    if secrets {
+        (found.secrets, _) = secrets_in(text, 0, &mut work)?;
+    }
+    if pii {
+        found.pii = personal_data(text, 0, &mut work)?;
+    }
+    Ok(found)
+}
+
 /// Replace what [`scan_json`] finds with `[REDACTED:kind]`.
 pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotMask> {
     let Finder {
@@ -629,9 +647,17 @@ impl Visitor for Finder {
 
     fn leaf(&mut self, leaf: &Leaf, work: &mut Work) -> Result<(), CannotMask> {
         if leaf.slot == Slot::Number {
-            if let Some(f) = scan_pii_up_to(leaf.text, 1).first() {
+            let written = scan_pii_up_to(leaf.text, 1).into_iter().next();
+            let by_value = || {
+                super::is_card_by_value(leaf.text).then_some(Finding {
+                    kind: "pii_card",
+                    start: 0,
+                    end: leaf.text.len(),
+                })
+            };
+            if let Some(f) = written.or_else(by_value) {
                 work.spend(FINDING)?;
-                let f = leaf.in_source(f);
+                let f = leaf.in_source(&f);
                 self.numbers.push((f.start, leaf.depth));
                 self.found.pii.push(f);
             }

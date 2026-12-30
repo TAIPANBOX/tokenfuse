@@ -616,7 +616,10 @@ async fn a_note_is_written_whatever_the_server_put_in_its_place() {
         st.dlp_pii = DlpMode::Shadow;
         let reply = ask(&st, call()).await.reply;
         let note = &reply["_tokenfuse"];
-        assert_eq!(note["dlp_pii"], "found 1 pii: pii_card", "{reply}");
+        assert_eq!(
+            note["dlp_pii"], "found 1 pii finding(s): pii_card",
+            "{reply}"
+        );
         assert_eq!(note["their"], kept, "{reply}");
     }
 }

@@ -80,7 +80,7 @@ async fn a_text_document_beside_the_prompt_is_scanned() {
                 if mode == DlpMode::Shadow {
                     assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
                     assert_eq!(said.sent, [body.clone()], "{what}");
-                    assert_eq!(said.note, "found 1 pii: pii_card", "{what}");
+                    assert_eq!(said.note, "found 1 pii finding(s): pii_card", "{what}");
                 } else {
                     assert_refused(&what, &said);
                 }

@@ -1169,6 +1169,17 @@ impl UpstreamKey {
 /// 122); `FORWARD_HEADERS` still names them, so the unbrokered path is unchanged.
 const PROVIDER_CREDENTIAL_HEADERS: &[&str] = &["authorization", "x-api-key"];
 
+/// The values of the headers a provider is sent as the caller wrote them, but for its
+/// credential, as texts to scan (invariant 200).
+pub(crate) fn forwarded_texts(headers: &axum::http::HeaderMap) -> Vec<String> {
+    FORWARD_HEADERS
+        .iter()
+        .filter(|name| !PROVIDER_CREDENTIAL_HEADERS.contains(name))
+        .filter_map(|name| headers.get(*name))
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .collect()
+}
+
 /// The warning a gateway prints, and its health detail carries, when it forwards the caller's
 /// provider credential (invariant 122). One line, so a search for it finds it.
 pub const UNBROKERED_WARNING: &str = "the provider key comes from the caller: this gateway forwards the caller's own provider credential upstream and holds none of its own, so an agent holding a provider key can call the provider around this gateway; set TOKENFUSE_UPSTREAM_KEY_FILE to hold the key here";

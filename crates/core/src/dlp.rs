@@ -30,7 +30,9 @@ use std::sync::OnceLock;
 
 mod json;
 
-pub use json::{each_reading, mask_json, scan_json, CannotMask, JsonFindings, MAX_NESTING};
+pub use json::{
+    each_reading, mask_json, scan_json, scan_text, CannotMask, JsonFindings, MAX_NESTING,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -481,7 +483,8 @@ fn digit(c: char) -> Option<char> {
 /// number rather than a number of its own. A fraction (`0.41935483870967744`,
 /// `-0.4193...`, `.4193...`) follows a `.` that no letter precedes (`no.4111...`
 /// still reads as a card); an integer part (`41935483870967744.5`) is followed
-/// by `.` and a digit. An exponent needs nothing here: the candidate pattern's
+/// by `.` and digits, not all of them zeros: `4111111111111111.0` is the whole
+/// number. An exponent needs nothing here: the candidate pattern's
 /// `\b` already refuses a run that runs on into `e` or `E`. Measured on GCP,
 /// 2026-10-14: a typed answer's probability, `0.41935483870967744`, passes
 /// Luhn, and the broker in PII block mode refused a clean answer as a card.
@@ -489,9 +492,47 @@ fn part_of_a_decimal(text: &[u8], start: usize, end: usize) -> bool {
     let fraction = start >= 1
         && text[start - 1] == b'.'
         && (start < 2 || !text[start - 2].is_ascii_alphabetic());
-    let integer_part =
-        text.get(end) == Some(&b'.') && text.get(end + 1).is_some_and(|b| b.is_ascii_digit());
+    let integer_part = text.get(end) == Some(&b'.') && {
+        let mut decimals = text[end + 1..].iter().take_while(|b| b.is_ascii_digit());
+        decimals.any(|b| *b != b'0')
+    };
     fraction || integer_part
+}
+
+/// Invariant 110: whether a JSON number is a card by its value, however it is written:
+/// `4111111111111111.0` and `4.111111111111111e15` are both `4111111111111111`. With an
+/// exponent it has to spell at least the 13 digits of a card itself, or `4.2e15`, which
+/// is a magnitude, would be one.
+fn is_card_by_value(number: &str) -> bool {
+    const CARD_DIGITS: std::ops::RangeInclusive<usize> = 13..=19;
+    let number = number.trim_start_matches('-');
+    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()),
+        None => (number, Some(0)),
+    };
+    let Some(exponent) = exponent else {
+        return false;
+    };
+    let (whole, decimals) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let mut digits = format!("{whole}{decimals}");
+    digits = digits.trim_start_matches('0').to_string();
+    if digits.len() < *CARD_DIGITS.start() {
+        return false;
+    }
+    // The value is `digits` and so many zeros more, or fewer.
+    let mut zeros = i64::from(exponent) - decimals.len() as i64;
+    while zeros < 0 && digits.ends_with('0') {
+        digits.pop();
+        zeros += 1;
+    }
+    let Ok(zeros) = usize::try_from(zeros) else {
+        return false;
+    };
+    if !CARD_DIGITS.contains(&digits.len().saturating_add(zeros)) {
+        return false;
+    }
+    digits.extend(std::iter::repeat_n('0', zeros));
+    !all_same_digit(&digits) && luhn_valid(&digits)
 }
 
 /// The ISO 13616 IBAN registry: each country code and its IBAN's exact

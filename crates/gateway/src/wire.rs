@@ -270,6 +270,112 @@ pub(crate) fn other_spelling(of: &serde_json::Value) -> Option<&'static str> {
     })
 }
 
+/// What a call carries beside the text of its body (invariant 200).
+#[derive(Debug, Default)]
+pub(crate) struct Beside {
+    /// The texts a scan of the body does not show: decoded documents and headers.
+    pub texts: Vec<String>,
+    /// Why one of them could not be read.
+    pub unread: Option<&'static str>,
+}
+
+const UNREAD_DOCUMENT: &str = "a text document that cannot be read as base64 of UTF-8";
+
+/// The documents of a request that are written in base64, as the texts they hold.
+///
+/// A picture, a PDF, a sound and a film pass, as no scanner here reads them. A document
+/// that says it is a text has to be one. One of any other kind is read when it holds a
+/// text; letters that are no base64 can be read by nobody.
+pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
+    let mut out = Beside::default();
+    read_documents(request, &mut out);
+    out
+}
+
+/// The members in which a request, a message or a block holds a document. The arguments
+/// of a call are not among them: what looks like a document there is a value of a tool.
+const DOCUMENT_HOLDERS: &[&str] = &[
+    "content",
+    "file",
+    "image_url",
+    "messages",
+    "source",
+    "system",
+];
+
+fn read_documents(of: &serde_json::Value, out: &mut Beside) {
+    if let Some(items) = of.as_array() {
+        items.iter().for_each(|item| read_documents(item, out));
+        return;
+    }
+    let text = |name: &str| of.get(name).and_then(|v| v.as_str());
+    if text("type") == Some("base64") {
+        if let Some(data) = text("data") {
+            read_document(text("media_type").unwrap_or_default(), data, out);
+        }
+    }
+    let file = text("file_data");
+    if let Some((kind, data)) = file.or(text("url")).and_then(data_url) {
+        read_document(kind, data, out);
+    } else if let Some(file) = file {
+        read_document("", file, out);
+    }
+    for name in DOCUMENT_HOLDERS {
+        if let Some(inner) = of.get(name) {
+            read_documents(inner, out);
+        }
+    }
+}
+
+/// The kind and the base64 of a `data:` address.
+fn data_url(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.trim_start().split_once(':')?;
+    let (says, data) = rest.split_once(',')?;
+    let (kind, how) = says.rsplit_once(';')?;
+    let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
+    is.then_some((kind, data))
+}
+
+fn read_document(media_type: &str, data: &str, out: &mut Beside) {
+    let kind = media_type.split(';').next().unwrap_or_default();
+    let kind = kind.trim().to_ascii_lowercase();
+    let is = |starts: &[&str]| starts.iter().any(|start| kind.starts_with(start));
+    if is(&["image/", "audio/", "video/", "application/pdf"]) {
+        return;
+    }
+    let says_text = is(&["text/"])
+        || ["json", "xml", "yaml", "csv", "javascript"]
+            .iter()
+            .any(|format| kind.ends_with(format));
+    match decoded(data).map(String::from_utf8) {
+        // UTF-16 of plain letters is UTF-8 too, with a zero beside each of them.
+        Some(Ok(text)) if !text.contains('\0') => out.texts.push(text),
+        Some(_) if !says_text => {}
+        _ => out.unread = Some(UNREAD_DOCUMENT),
+    }
+}
+
+/// Base64 as the tolerant readers of it take it: of either alphabet, over several lines,
+/// with its padding or without.
+fn decoded(data: &str) -> Option<Vec<u8>> {
+    use base64::engine::{general_purpose, DecodePaddingMode, GeneralPurpose};
+    use base64::Engine as _;
+    let config = general_purpose::NO_PAD
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true);
+    let plain: Vec<u8> = data
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| match b {
+            b'-' => b'+',
+            b'_' => b'/',
+            b => b,
+        })
+        .collect();
+    let engine = GeneralPurpose::new(&base64::alphabet::STANDARD, config);
+    engine.decode(plain).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

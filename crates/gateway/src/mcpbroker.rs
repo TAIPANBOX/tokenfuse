@@ -3124,12 +3124,21 @@ async fn narrow_listing(st: &BrokerState, ctx: &CallContext, answer: &mut Value)
             "mcp broker: shadow, tools/list would leave out the tools the policy refuses outright"
         );
     }
-    if let Some(obj) = answer.as_object_mut() {
-        let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-        if let Some(t) = entry.as_object_mut() {
-            t.insert(WOULD_HIDE_MEMBER.into(), json!(would));
-        }
+    note(answer, WOULD_HIDE_MEMBER, json!(would));
+}
+
+/// Write one note of this broker in the `_tokenfuse` member of an answer, beside those
+/// that are there. A server can put anything there, and what is no object would leave no
+/// place for a note, so it makes room for one: a note that is lost reads as nothing to say.
+fn note(answer: &mut Value, name: &str, said: Value) {
+    let Some(answer) = answer.as_object_mut() else {
+        return;
+    };
+    let notes = answer.entry("_tokenfuse").or_insert(Value::Null);
+    if !notes.is_object() {
+        *notes = json!({});
     }
+    notes[name] = said;
 }
 
 /// Broker a single JSON-RPC request and return the response - shared by the HTTP
@@ -3956,12 +3965,7 @@ async fn process_into(
                 );
             }
             // In warn mode, annotate the response without breaking the client.
-            if let Some(obj) = out.as_object_mut() {
-                obj.insert(
-                    "_tokenfuse".into(),
-                    json!({ "mcp_findings": findings.len() }),
-                );
-            }
+            note(&mut out, "mcp_findings", json!(findings.len()));
         }
     }
 
@@ -3975,12 +3979,7 @@ async fn process_into(
     // Shadow mode: surface what the Wardryx gate WOULD have done, having let
     // the call through. Never clobbers an existing `_tokenfuse` annotation.
     if let Some(would) = wardryx_shadow {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("wardryx".into(), json!(format!("would-{would}")));
-            }
-        }
+        note(&mut out, "wardryx", json!(format!("would-{would}")));
     }
 
     // 3. Redact secrets (and, if enabled, pii) in the response body so a tool
@@ -4004,12 +4003,7 @@ async fn process_into(
     }
     // Silence would read as nothing found (invariant 194).
     if !unread.is_empty() {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("dlp_unread".into(), json!(unread));
-            }
-        }
+        note(&mut out, "dlp_unread", json!(unread));
     }
 
     out
@@ -4287,12 +4281,7 @@ fn clean_answer(
         *out = clean;
     }
     if st.dlp_pii == DlpMode::Shadow && !pii.is_empty() {
-        if let Some(obj) = out.as_object_mut() {
-            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-            if let Some(t) = entry.as_object_mut() {
-                t.insert("dlp_pii".into(), json!(format!("found {pii_summary}")));
-            }
-        }
+        note(out, "dlp_pii", json!(format!("found {pii_summary}")));
     }
     None
 }
