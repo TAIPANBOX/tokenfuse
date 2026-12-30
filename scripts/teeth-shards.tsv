@@ -801,3 +801,9 @@
 12	23	run-cost: a run the trace does not hold costs nothing
 6	21	run-cost: a changed cost in expected.json
 7	1	run-cost: expected.json gone, so it measured nothing
+1	25	slow client: a request's head waited for without end
+2	25	slow client: a request's body waited for without end
+3	25	slow client: an answer nobody takes is kept without end
+4	25	silent peer: a decision of any size is read
+5	25	broker ceiling: any number of calls at once
+6	25	broker ceiling: a place is free before its answer has gone out

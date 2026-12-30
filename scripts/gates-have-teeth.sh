@@ -1333,7 +1333,7 @@ run_case "D9: a refused connection retained" fail "./scripts/d9-send-retention.s
     "$(py 'edit("crates/gateway/src/provider.rs", "if e.is_connect() {", "if false {")')" \
     "    send_failure_retention::a_refused_connection_on_the_only_hop_releases_both_ledgers"
 run_case "D9: request-build failure retained" fail "./scripts/d9-send-retention.sh" \
-    "$(py 'edit("crates/gateway/src/provider.rs", "ProviderError::NotSent(e.to_string())", "ProviderError::Upstream(e.to_string())")')" \
+    "$(py 'edit("crates/gateway/src/provider.rs", "ProviderError::NotSent(e.without_url().to_string())", "ProviderError::Upstream(e.without_url().to_string())")')" \
     "    send_failure_retention::a_request_that_cannot_be_built_releases_both_ledgers"
 run_case "D9: harmless source comment" pass "./scripts/d9-send-retention.sh" \
     "$(py 'edit("crates/gateway/src/provider.rs", "pub enum ProviderError {", "pub enum ProviderError { // harmless comment")')"
@@ -2877,7 +2877,7 @@ run_case "tool-check: another key's run is described" fail \
 
 run_case "tool-check: the broker reads a refusal as an answer" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_check_the_gateway_refuses_to_answer_is_not_read_as_permission" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Ok(r) if r.status().is_success() => r", "Ok(r) if true || r.status().is_success() => r")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Ok(r) if r.status().is_success() => {\n            let body", "Ok(r) if true || r.status().is_success() => {\n            let body")')" \
 	"a_check_the_gateway_refuses_to_answer_is_not_read_as_permission ... FAILED"
 
 run_case "open-bind: the warning is never printed" fail \
@@ -4999,6 +4999,36 @@ run_case "silent peer: a withheld answer reads as a call that never ran" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "&format!(\x22{msg}; the call has run and its answer is withheld\x22)", "&msg")')" \
 	"an_answer_withheld_by_a_silent_label_gateway_says_the_call_has_run ... FAILED"
+
+run_case "slow client: a request's head waited for without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_connection_that_does_not_finish_a_head_is_ended" \
+	"$(py 'edit("crates/inbound/src/lib.rs", ".header_read_timeout(limits.head)", ".header_read_timeout(limits.head * 1000)")')" \
+	"a_connection_that_does_not_finish_a_head_is_ended ... FAILED"
+
+run_case "slow client: a request's body waited for without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_body_that_does_not_end_in_time_is_answered_408" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(limit)", "tokio::time::sleep(limit * 1000)")')" \
+	"a_body_that_does_not_end_in_time_is_answered_408 ... FAILED"
+
+run_case "slow client: an answer nobody takes is kept without end" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_client_that_takes_nothing_of_its_answer_is_given_up_on" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(patience)", "tokio::time::sleep(patience * 1000)")')" \
+	"a_client_that_takes_nothing_of_its_answer_is_given_up_on ... FAILED"
+
+run_case "silent peer: a decision of any size is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::an_endless_decision_is_no_decision" \
+	"$(py 'edit("crates/gateway/src/wardryx.rs", "        let bytes = crate::peer::read_capped(resp, ANSWER_MAX_BYTES, timeout)\n            .await\n            .map_err(WardryxError::Transport)?;\n        let wire: DecideWireResponse", "        let bytes = crate::peer::read_capped(resp, usize::MAX, timeout)\n            .await\n            .map_err(WardryxError::Transport)?;\n        let wire: DecideWireResponse")')" \
+	"an_endless_decision_is_no_decision ... FAILED"
+
+run_case "broker ceiling: any number of calls at once" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Semaphore::new(state.limits.calls)", "Semaphore::new(1000)")')" \
+	"a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hears_of_it ... FAILED"
+
+run_case "broker ceiling: a place is free before its answer has gone out" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::a_place_is_kept_until_the_client_has_taken_the_answer" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    http_answer(out, &ctx.principal, slot)", "    drop(slot);\n    http_answer(out, &ctx.principal, ())")')" \
+	"a_place_is_kept_until_the_client_has_taken_the_answer ... FAILED"
 
 run_case "silent peer: a revocation fetch with no limit" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \

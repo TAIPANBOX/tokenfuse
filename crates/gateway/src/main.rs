@@ -536,6 +536,7 @@ async fn mcp_broker() {
     let dlp_pii = tokenfuse_gateway::defaults::mcp_dlp_pii_mode_from_env();
     // How long the broker waits on an upstream, and how much it reads (invariant 187).
     let limits = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();
+    let inbound = tokenfuse_gateway::defaults::inbound_limits_from_env();
     // Optional rug-pull baseline: a JSON lockfile of pinned tool fingerprints.
     let lock = std::env::var("TOKENFUSE_MCP_LOCK").ok().and_then(|p| {
         std::fs::read_to_string(&p)
@@ -877,15 +878,12 @@ async fn mcp_broker() {
         // broker stops on SIGTERM or SIGINT the way `serve` does and writes it.
         // Off, the broker stops exactly as it always has.
         Some(c) => {
-            axum::serve(listener, app(state))
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-                .expect("server error");
+            tokenfuse_inbound::serve(listener, app(state), inbound, shutdown_signal()).await;
             c.close();
         }
-        None => axum::serve(listener, app(state))
-            .await
-            .expect("server error"),
+        None => {
+            tokenfuse_inbound::serve(listener, app(state), inbound, std::future::pending()).await
+        }
     }
 }
 
@@ -939,6 +937,7 @@ async fn serve() {
     // (CLAUDE.md invariant, see `adminkeys`) need to know whether this
     // process is about to listen on loopback.
     let addr = std::env::var("TOKENFUSE_ADDR").unwrap_or_else(|_| "127.0.0.1:4100".to_string());
+    let inbound = tokenfuse_gateway::defaults::inbound_limits_from_env();
 
     // The governance profile (CLAUDE.md invariant 136): governed unless the operator
     // says observe. Read before anything else is configured, so a value this process
@@ -1830,7 +1829,7 @@ async fn serve() {
     }
     if let Ok(endpoint) = std::env::var("TOKENFUSE_OTLP_ENDPOINT") {
         if !endpoint.is_empty() {
-            tracing::info!(%endpoint, "exporting OTLP spans");
+            tracing::info!(endpoint = %tokenfuse_gateway::peer::shown_url(&endpoint), "exporting OTLP spans");
             // process-local: the MCP broker writes no call row, so it has no
             // span to name.
             let semconv = tokenfuse_gateway::defaults::otlp_semconv_from_env();
@@ -1858,7 +1857,7 @@ async fn serve() {
         std::env::var("TOKENFUSE_CLOUD_KEY"),
     ) {
         if !base.is_empty() && !key.is_empty() {
-            tracing::info!(%base, "connected to TokenFuse Cloud");
+            tracing::info!(base = %tokenfuse_gateway::peer::shown_url(&base), "connected to TokenFuse Cloud");
             // Pull kills from the cloud and apply them to this gateway's runs.
             let st = state.clone();
             tokenfuse_gateway::cloudsink::spawn_kill_poller(
@@ -2143,10 +2142,7 @@ async fn serve() {
         .expect("failed to bind");
     tracing::info!(%addr, "tokenfuse gateway listening");
 
-    axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("server error");
+    tokenfuse_inbound::serve(listener, app(state), inbound, shutdown_signal()).await;
 
     // Invariant 112: the server has stopped taking calls; deliver the calls it
     // answered that the Cloud has not yet received, bounded, before the
@@ -2221,13 +2217,13 @@ async fn cluster_ledger() -> Option<Arc<dyn tokenfuse_gateway::ledger_backend::L
     }
 }
 
-/// Graceful-shutdown future for `axum::serve(...).with_graceful_shutdown(...)`.
+/// Graceful-shutdown future for `tokenfuse_inbound::serve`.
 ///
 /// SIGINT (ctrl_c) and, on Unix, SIGTERM both trigger it - `docker stop` and
 /// every orchestrator's normal "stop this container" send SIGTERM, not
 /// SIGINT, so a gateway that only listened for the latter never ran its
 /// graceful path on the way it is actually stopped in production (plan item
-/// A9). Graceful shutdown drops the `axum::serve` future's captured state,
+/// A9). Graceful shutdown drops the server future's captured state,
 /// including the event sink, so `ParquetSink::drop`'s own flush still runs on
 /// either signal - this is what makes SIGTERM's tail land on disk, not new
 /// flush logic of its own.

@@ -17,6 +17,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # reqwest client network. rustls-tls so `https://` peer/admin URLs work;
 # axum-server provides native TLS termination.
 axum = "0.8"
+# The gateway's limits on a slow client (its CLAUDE.md invariant 189).
+tokenfuse-inbound = { path = "../inbound" }
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 rustls = "0.23"
 rustls-pemfile = "2"

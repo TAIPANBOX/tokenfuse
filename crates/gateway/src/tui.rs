@@ -60,22 +60,38 @@ fn pct_color(pct: f64, killed: bool) -> Color {
     }
 }
 
-async fn fetch(client: &reqwest::Client, base: &str) -> Result<Vec<RunRow>, String> {
-    let url = format!("{base}/v1/runs");
-    let text = client
-        .get(&url)
+/// How long the gateway may take over one question, and how much of its answer is held
+/// (invariant 189): the keys are not read while the screen waits.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+const ANSWER_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+async fn fetch(
+    client: &reqwest::Client,
+    base: &str,
+    limit: Duration,
+) -> Result<Vec<RunRow>, String> {
+    let answer = client
+        .get(format!("{base}/v1/runs"))
+        .timeout(limit)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+        .map_err(|e| crate::peer::why(e, limit))?;
+    let body = crate::peer::read_capped(answer, ANSWER_MAX_BYTES, limit).await?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
-async fn kill(client: &reqwest::Client, base: &str, run_id: &str) {
+/// Ask for `run_id` to be stopped, and say what came of it. No answer is not "killed": the
+/// run may go on spending.
+async fn kill(client: &reqwest::Client, base: &str, run_id: &str, limit: Duration) -> String {
     let url = format!("{base}/v1/runs/{run_id}/kill");
-    let _ = client.post(&url).send().await;
+    match client.post(&url).timeout(limit).send().await {
+        Ok(r) if r.status().is_success() => format!("killed {run_id}"),
+        Ok(r) => format!("NOT killed {run_id}: the gateway answered {}", r.status()),
+        Err(e) => format!(
+            "kill of {run_id} not confirmed: {}",
+            crate::peer::why(e, limit)
+        ),
+    }
 }
 
 /// Run the TUI against the gateway at `base_url` until the user quits.
@@ -88,14 +104,17 @@ pub async fn run(base_url: String) -> Result<(), Box<dyn std::error::Error>> {
     let mut action: Option<String> = None;
 
     let result = loop {
-        let (runs, conn) = match fetch(&client, &base_url).await {
+        let (runs, conn) = match fetch(&client, &base_url, ANSWER_LIMIT).await {
             Ok(r) => {
                 let conn = format!("connected · {} run(s)", r.len());
                 (r, conn)
             }
             Err(e) => (
                 Vec::new(),
-                format!("gateway unreachable at {base_url}: {e}"),
+                format!(
+                    "gateway unreachable at {}: {e}",
+                    crate::peer::shown_url(&base_url)
+                ),
             ),
         };
 
@@ -141,8 +160,9 @@ pub async fn run(base_url: String) -> Result<(), Box<dyn std::error::Error>> {
                         KeyCode::Char('k') | KeyCode::Enter => {
                             if let Some(i) = state.selected() {
                                 if let Some(r) = runs.get(i) {
-                                    kill(&client, &base_url, &r.run_id).await;
-                                    action = Some(format!("killed {}", r.run_id));
+                                    action = Some(
+                                        kill(&client, &base_url, &r.run_id, ANSWER_LIMIT).await,
+                                    );
                                 }
                             }
                         }
@@ -261,5 +281,36 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].run_id, "r1");
         assert_eq!(rows[0].steps, 3);
+    }
+
+    /// Invariant 189. A gateway that takes the connection and says nothing does not hold the
+    /// screen, a kill it did not confirm is not called one, and a key in its URL is in no
+    /// line of either.
+    #[tokio::test]
+    async fn a_silent_gateway_ends_the_wait_and_a_kill_is_not_claimed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://u:MARK@{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                held.push(sock);
+            }
+        });
+        let client = crate::tls::client();
+        let limit = Duration::from_millis(300);
+        let (rows, killed) = tokio::time::timeout(Duration::from_secs(5), async {
+            (
+                fetch(&client, &base, limit).await,
+                kill(&client, &base, "r1", limit).await,
+            )
+        })
+        .await
+        .expect("a limit ended both waits");
+        assert_eq!(rows.err().unwrap(), "no answer within 300ms");
+        assert_eq!(killed, "kill of r1 not confirmed: no answer within 300ms");
+        // Nobody listens on port 1.
+        let gone = kill(&client, "http://u:MARK@127.0.0.1:1", "r1", limit).await;
+        assert!(gone.starts_with("kill of r1 not confirmed: "), "{gone}");
+        assert!(!gone.contains("MARK"), "{gone}");
     }
 }

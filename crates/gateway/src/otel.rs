@@ -21,13 +21,23 @@ use crate::sink::{CallRecord, EventSink};
 pub struct OtelSink {
     client: reqwest::Client,
     /// Full traces URL, e.g. `http://localhost:4318/v1/traces`.
+    limit: std::time::Duration,
     url: String,
     service: String,
     semconv: OtlpSemconv,
 }
 
+/// The most time one span may take to export (invariant 189), the OTLP exporters' own
+/// default. Past it the span is lost, as it is with a collector that is not there; no call
+/// waits for it.
+const EXPORT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl OtelSink {
     pub fn new(endpoint: &str, semconv: OtlpSemconv) -> Self {
+        Self::within(EXPORT_LIMIT, endpoint, semconv)
+    }
+
+    fn within(limit: std::time::Duration, endpoint: &str, semconv: OtlpSemconv) -> Self {
         let base = endpoint.trim_end_matches('/');
         let url = if base.ends_with("/v1/traces") {
             base.to_string()
@@ -36,6 +46,7 @@ impl OtelSink {
         };
         OtelSink {
             client: crate::tls::client(),
+            limit,
             url,
             service: "tokenfuse".to_string(),
             semconv,
@@ -270,11 +281,13 @@ impl EventSink for OtelSink {
         let payload = otlp_json(&rec, &self.service, self.semconv).to_string();
         let client = self.client.clone();
         let url = self.url.clone();
+        let limit = self.limit;
         // Best-effort, fire-and-forget; never blocks the request path.
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 let _ = client
                     .post(&url)
+                    .timeout(limit)
                     .header("content-type", "application/json")
                     .body(payload)
                     .send()
@@ -745,5 +758,26 @@ mod tests {
                 assert!(!text.contains(planted), "{planted} is in {text}");
             }
         }
+    }
+
+    /// Invariant 189. The collector sees its connection end, so nothing of the export is
+    /// kept for one that takes a span and never answers.
+    #[tokio::test]
+    async fn an_export_to_a_silent_collector_ends_at_its_limit() {
+        use tokio::io::AsyncReadExt;
+        let bound = std::time::Duration::from_secs(5);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let limit = std::time::Duration::from_millis(300);
+        OtelSink::within(limit, &base, OtlpSemconv::Transition).record(rec());
+        let ended = tokio::time::timeout(bound, async {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut said = Vec::new();
+            let _ = sock.read_to_end(&mut said).await;
+            said
+        })
+        .await;
+        let said = ended.expect("the export is still waiting for its answer");
+        assert!(said.starts_with(b"POST /v1/traces "), "it was sent");
     }
 }

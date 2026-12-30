@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use openraft::error::{InstallSnapshotError, NetworkError, RPCError, RaftError, RemoteError};
 use openraft::network::{RPCOption, RaftNetwork, RaftNetworkFactory};
@@ -51,6 +52,51 @@ impl HttpNetwork {
             token: token.map(Arc::from),
         }
     }
+}
+
+/// How long a connection to a peer may take, TLS included (gateway CLAUDE.md invariant 189).
+pub const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// The most bytes of one answer of a peer that are held. The largest is one run's state.
+pub const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+
+/// Why a peer gave no answer. The words never carry the peer's URL, which may hold a
+/// credential in its user info.
+#[derive(Debug)]
+pub struct NoAnswer(String);
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoAnswer {}
+
+/// Send `request` and read its answer, within `limit` and [`MAX_ANSWER_BYTES`].
+pub(crate) async fn ask<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    limit: Duration,
+) -> Result<T, NoAnswer> {
+    let lost = |e: reqwest::Error| {
+        NoAnswer(if e.is_timeout() && !e.is_connect() {
+            format!("the peer did not answer within {limit:?}")
+        } else {
+            format!("the peer could not be asked: {}", e.without_url())
+        })
+    };
+    let mut answer = request.timeout(limit).send().await.map_err(lost)?;
+    let mut body = Vec::new();
+    while let Some(piece) = answer.chunk().await.map_err(lost)? {
+        if body.len() + piece.len() > MAX_ANSWER_BYTES {
+            return Err(NoAnswer(format!(
+                "the peer's answer is over the {MAX_ANSWER_BYTES}-byte cap"
+            )));
+        }
+        body.extend_from_slice(&piece);
+    }
+    serde_json::from_slice(&body)
+        .map_err(|e| NoAnswer(format!("the peer's answer is not one: {e}")))
 }
 
 /// Build a reqwest client (rustls). If `TOKENFUSE_CLUSTER_CA` points at a PEM
@@ -96,8 +142,9 @@ pub fn build_client() -> reqwest::Client {
 pub fn build_client_from(ca_pem: Option<&[u8]>, identity_pem: Option<&[u8]>) -> reqwest::Client {
     reqwest::Client::builder()
         .use_preconfigured_tls(crate::tls::client_config(ca_pem, identity_pem))
+        .connect_timeout(CONNECT_LIMIT)
         .build()
-        .expect("a client with only its TLS configured builds")
+        .expect("a client with only its TLS and connect limit configured builds")
 }
 
 impl RaftNetworkFactory<TypeConfig> for HttpNetwork {
@@ -131,7 +178,8 @@ pub struct HttpConn {
 
 impl HttpConn {
     /// POST `req` as JSON to `{base}{path}` and decode the JSON body as `Resp`.
-    /// Transport-level failures map to `Unreachable`/`NetworkError`.
+    /// Transport-level failures map to `NetworkError`. `limit` is openraft's own for this
+    /// RPC, put on the request too so that a peer's silence ends the request with the wait.
     ///
     /// The large `Err` variant is openraft's `RPCError` and it is not ours to
     /// shrink. Boxing it here would only move the unboxing one line out: every
@@ -145,6 +193,7 @@ impl HttpConn {
         &self,
         path: &str,
         req: &Req,
+        limit: Duration,
     ) -> Result<Resp, RPCError<NodeId, BasicNode, E>>
     where
         Req: Serialize,
@@ -160,15 +209,9 @@ impl HttpConn {
         if let Some(tok) = &self.token {
             builder = builder.bearer_auth(tok);
         }
-        let resp = builder
-            .send()
+        ask(builder, limit)
             .await
-            .map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
-        serde_json::from_slice(&bytes).map_err(|e| RPCError::Network(NetworkError::new(&e)))
+            .map_err(|e| RPCError::Network(NetworkError::new(&e)))
     }
 }
 
@@ -176,33 +219,95 @@ impl RaftNetwork<TypeConfig> for HttpConn {
     async fn append_entries(
         &mut self,
         rpc: AppendEntriesRequest<TypeConfig>,
-        _option: RPCOption,
+        option: RPCOption,
     ) -> Result<AppendEntriesResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId>>> {
         let res: Result<AppendEntriesResponse<NodeId>, RaftError<NodeId>> =
-            self.post("/raft/append", &rpc).await?;
+            self.post("/raft/append", &rpc, option.hard_ttl()).await?;
         res.map_err(|e| RPCError::RemoteError(RemoteError::new(self.target, e)))
     }
 
     async fn vote(
         &mut self,
         rpc: VoteRequest<NodeId>,
-        _option: RPCOption,
+        option: RPCOption,
     ) -> Result<VoteResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId>>> {
         let res: Result<VoteResponse<NodeId>, RaftError<NodeId>> =
-            self.post("/raft/vote", &rpc).await?;
+            self.post("/raft/vote", &rpc, option.hard_ttl()).await?;
         res.map_err(|e| RPCError::RemoteError(RemoteError::new(self.target, e)))
     }
 
     async fn install_snapshot(
         &mut self,
         rpc: InstallSnapshotRequest<TypeConfig>,
-        _option: RPCOption,
+        option: RPCOption,
     ) -> Result<
         InstallSnapshotResponse<NodeId>,
         RPCError<NodeId, BasicNode, RaftError<NodeId, InstallSnapshotError>>,
     > {
         let res: Result<InstallSnapshotResponse<NodeId>, RaftError<NodeId, InstallSnapshotError>> =
-            self.post("/raft/snapshot", &rpc).await?;
+            self.post("/raft/snapshot", &rpc, option.hard_ttl()).await?;
         res.map_err(|e| RPCError::RemoteError(RemoteError::new(self.target, e)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A peer that takes a request, sends `said` and keeps the connection open.
+    async fn peer(said: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let said = said.clone();
+                tokio::spawn(async move {
+                    let _ = sock.read(&mut [0u8; 4096]).await;
+                    let _ = sock.write_all(&said).await;
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        format!("http://user:MARK@{addr}/api/read/r?key=MARK")
+    }
+
+    async fn asked(url: &str) -> String {
+        let limit = Duration::from_secs(1);
+        let request = build_client_from(None, None).get(url);
+        let asked = tokio::time::timeout(limit * 10, ask::<u64>(request, limit)).await;
+        asked
+            .expect("a limit ended the wait")
+            .expect_err("no answer")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_says_nothing_is_given_up_on() {
+        let url = peer(Vec::new()).await;
+        assert_eq!(asked(&url).await, "the peer did not answer within 1s");
+        let url = peer(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n1".to_vec()).await;
+        assert_eq!(asked(&url).await, "the peer did not answer within 1s");
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_of_a_peer_is_read_no_further_than_its_cap() {
+        let mut said = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+        said.resize(said.len() + MAX_ANSWER_BYTES + 1, b' ');
+        assert_eq!(
+            asked(&peer(said).await).await,
+            "the peer's answer is over the 4194304-byte cap"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_cannot_be_asked_is_named_without_its_url() {
+        // Bound and dropped, so nothing listens there.
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://user:MARK@{}/?key=MARK", gone.local_addr().unwrap());
+        drop(gone);
+        let why = asked(&url).await;
+        assert!(why.starts_with("the peer could not be asked: "), "{why}");
+        assert!(!why.contains("MARK"), "{why}");
     }
 }

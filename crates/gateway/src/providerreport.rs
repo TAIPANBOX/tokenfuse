@@ -218,7 +218,7 @@ impl ProviderFailureReporter {
                 Flush::Dropped(count)
             }
             Err(e) => {
-                tracing::debug!("provider failure report not delivered: {e}");
+                tracing::debug!("provider failure report not delivered: {}", e.without_url());
                 Flush::Dropped(count)
             }
         }

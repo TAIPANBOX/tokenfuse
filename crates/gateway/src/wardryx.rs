@@ -517,6 +517,11 @@ impl WardryxError {
     }
 }
 
+/// The most bytes of one answer that are held (invariant 189). A decision is under a
+/// kilobyte; a filtered listing names each tool the caller sent, and a request is 16 MiB at
+/// most by default. An answer over it is no answer, and the failmode decides.
+const ANSWER_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// How much of a refusal's body is read to find wardryx's message. Its
 /// `{"error": ...}` is one short sentence, and a body in any other shape is
 /// not quoted at all, so nothing past this can change what is reported.
@@ -623,10 +628,9 @@ impl WardryxClient {
         if !resp.status().is_success() {
             return Err(refusal("/v1/decide", resp).await);
         }
-        let bytes = resp
-            .bytes()
+        let bytes = crate::peer::read_capped(resp, ANSWER_MAX_BYTES, timeout)
             .await
-            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
+            .map_err(WardryxError::Transport)?;
         let wire: DecideWireResponse =
             serde_json::from_slice(&bytes).map_err(|e| WardryxError::Decode(e.to_string()))?;
         let decision = WardryxDecision::parse(&wire.decision)
@@ -685,10 +689,9 @@ impl WardryxClient {
         if !resp.status().is_success() {
             return Err(refusal("/v1/filter-tools", resp).await);
         }
-        let bytes = resp
-            .bytes()
+        let bytes = crate::peer::read_capped(resp, ANSWER_MAX_BYTES, timeout)
             .await
-            .map_err(|e| WardryxError::Transport(e.without_url().to_string()))?;
+            .map_err(WardryxError::Transport)?;
         let wire: FilterToolsWireResponse =
             serde_json::from_slice(&bytes).map_err(|e| WardryxError::Decode(e.to_string()))?;
         Ok(FilterOutcome {

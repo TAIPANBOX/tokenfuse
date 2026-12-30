@@ -114,7 +114,7 @@ async fn read_body_capped(
     let mut buf: Vec<u8> = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| McpClientError::Transport(e.to_string()))?;
+        let chunk = chunk.map_err(|e| McpClientError::Transport(e.without_url().to_string()))?;
         if buf.len() + chunk.len() > max_bytes {
             return Err(McpClientError::BodyTooLarge { limit: max_bytes });
         }
@@ -350,7 +350,7 @@ fn build_client(cfg: &McpClientConfig) -> Result<reqwest::Client, McpClientError
         // redirects at all.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| McpClientError::Transport(e.to_string()))
+        .map_err(|e| McpClientError::Transport(e.without_url().to_string()))
 }
 
 fn initialize_request() -> Value {
@@ -436,5 +436,5 @@ async fn send(
         .body(payload)
         .send()
         .await
-        .map_err(|e| McpClientError::Transport(e.to_string()))
+        .map_err(|e| McpClientError::Transport(e.without_url().to_string()))
 }

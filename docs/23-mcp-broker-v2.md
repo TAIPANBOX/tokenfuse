@@ -414,7 +414,12 @@ What an operator should set and know:
   After 5 s the call goes on ungoverned. The broker writes a warning that says so, with
   `effect="allowed_ungoverned"`; set `TOKENFUSE_MCP_TAINT_FAILMODE=closed` to refuse instead.
 
-See CLAUDE.md invariant 187.
+The broker works on at most `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` calls at once, 128 by
+default, because each may hold an answer of 64 MiB. One more gets `-32011` with
+`{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
+was spent on it, and it can be repeated.
+
+See CLAUDE.md invariants 187 and 190.
 
 ## Wire error codes (broker JSON-RPC)
 
@@ -436,6 +441,8 @@ See CLAUDE.md invariant 187.
   which. Distinct from `-32004`: this is the vault's own decision and
   fires whether or not Wardryx is configured at all. Distinct from `-32007`:
   this call DID present an identity, just not one the rule admits.
+- `-32011` the broker is at `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS`; the call was not sent
+  and can be repeated (section 6)
 
 ## Out of scope for v2 (named, not hidden)
 

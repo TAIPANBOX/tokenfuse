@@ -292,6 +292,10 @@
           "TOKENFUSE_MCP_LOCK": {
             "required": false
           },
+          "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS": {
+            "required": false,
+            "default": "128"
+          },
           "TOKENFUSE_MCP_PROOF_ORIGINS": {
             "required": false
           },
@@ -381,6 +385,14 @@
           },
           "TOKENFUSE_PRICE_BOOK": {
             "required": false
+          },
+          "TOKENFUSE_REQUEST_BODY_TIMEOUT_SECS": {
+            "required": false,
+            "default": "300"
+          },
+          "TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS": {
+            "required": false,
+            "default": "75"
           },
           "TOKENFUSE_REQUIRE_RUN_ID": {
             "required": false
@@ -571,6 +583,14 @@
           },
           "TOKENFUSE_CLOUD_URL": {
             "required": false
+          },
+          "TOKENFUSE_REQUEST_BODY_TIMEOUT_SECS": {
+            "required": false,
+            "default": "300"
+          },
+          "TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS": {
+            "required": false,
+            "default": "75"
           }
         }
       },
@@ -619,6 +639,14 @@
           },
           "TOKENFUSE_CLUSTER_TOKEN": {
             "required": false
+          },
+          "TOKENFUSE_REQUEST_BODY_TIMEOUT_SECS": {
+            "required": false,
+            "default": "300"
+          },
+          "TOKENFUSE_REQUEST_HEAD_TIMEOUT_SECS": {
+            "required": false,
+            "default": "75"
           }
         }
       },

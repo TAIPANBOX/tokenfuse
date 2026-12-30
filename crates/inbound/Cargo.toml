@@ -1,0 +1,20 @@
+[package]
+name = "tokenfuse-inbound"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "How long a TokenFuse server waits for a slow client: for the head of a request, for its body, and for an answer to be taken."
+
+# One accept loop for the gateway, the MCP broker, the Cloud and the raft peers
+# (CLAUDE.md invariant 189). `axum::serve` sets none of these limits and offers no
+# way to set them. Every crate below is already in both lockfiles through axum.
+[dependencies]
+axum.workspace = true
+bytes = "1.12.0"
+http-body = "1"
+hyper-util = { version = "0.1.20", features = ["server-auto", "service", "tokio"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "test-util"] }
