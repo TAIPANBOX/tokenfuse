@@ -442,7 +442,10 @@ What an operator should set and know:
 
 The broker works on at most `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` calls at once, 128 by
 default, because each may read an answer of 64 MiB (8 GiB in all; held parsed, an answer
-can take several times that, up to about 16 times for one made of the shortest values). One more gets `-32011` with
+can take several times that, up to about 16 times for one made of the shortest values).
+With DLP on in any mode, one scan holds, beyond the text it reads, up to 3.25 times the
+size of that text and 13 MiB while it runs (221 MiB for an answer of 64 MiB), one text at
+a time per call. One more call than the limit gets `-32011` with
 `{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
 was spent on it, and it can be repeated.
 
