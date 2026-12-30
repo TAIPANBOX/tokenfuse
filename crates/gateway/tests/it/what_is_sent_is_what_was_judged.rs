@@ -607,6 +607,8 @@ async fn arguments_are_judged_by_themselves_whatever_stands_beside_them() {
             with(unread.clone()),
             with(json!(r#"{"url":"https://docs.example/page"}"#)),
             with(json!("word ".repeat(14_000))),
+            // Within the cap as it is sent, and four times as long as it is read.
+            with(json!(format!("[{}1]", "1e15,".repeat(12_000)))),
         ],
     )
     .await;
@@ -618,7 +620,10 @@ async fn arguments_are_judged_by_themselves_whatever_stands_beside_them() {
         } }),
         "read as the object it holds"
     );
-    assert_eq!(asked[2]["arguments_truncated"], true);
+    for over in &asked[2..] {
+        assert_eq!(over["arguments_truncated"], true);
+        assert!(over.get("arguments").is_none());
+    }
 }
 
 /// A gateway whose firewall enforces, with private data on the run of [`caller`].
@@ -652,8 +657,9 @@ async fn after_private_data() -> String {
     url
 }
 
-/// The question to the taint gate is deeper than the call, and the gateway reads JSON to
-/// a limited depth. A question it cannot read is not asked: the arguments count as left out.
+/// Each question the broker builds is put to the door that answers it. It is deeper than
+/// the call, and the gateway reads JSON to a limited depth: a question it cannot read is
+/// not asked, and its arguments count as left out.
 #[tokio::test]
 async fn arguments_too_deep_for_the_question_are_judged_as_left_out() {
     // As many levels as `levels`, with nothing in them to find.
@@ -663,17 +669,33 @@ async fn arguments_too_deep_for_the_question_are_judged_as_left_out() {
     };
     // The deepest a message can hold: the call and its params are two levels of 127.
     let object = nested(125);
-    let text = json!(nested(126)).to_string();
+    let as_text = |arguments: &str| json!(arguments).to_string();
     let clean = r#"{"url":"https://docs.example/page"}"#.to_string();
     let carrying = format!(r#"{{"url":"https://a.example/?k={KEY}"}}"#);
-    for (what, arguments, goes_on) in [
-        ("an object", object, false),
-        ("a text", text, false),
-        ("an ordinary call", clean, true),
-        ("an ordinary call with a secret", carrying, false),
+    let grows = format!("[{}1]", "1e15,".repeat(12_000));
+    let (note, meta) = (r#","note":"a""#, r#","_meta":{"note":"a"}"#);
+    let secret = format!(r#","_meta":{{"note":"{KEY}"}}"#);
+    for (what, arguments, beside, inside, goes_on) in [
+        ("an object", object, note, "", false),
+        ("a text", as_text(&nested(126)), note, "", false),
+        ("127 levels", as_text(&nested(127)), "", "", true),
+        ("127 levels, more", as_text(&nested(127)), "", meta, false),
+        ("129 levels", as_text(&nested(129)), "", "", false),
+        ("129 levels, more", as_text(&nested(129)), "", meta, false),
+        ("numbers", as_text(&grows), "", "", true),
+        ("numbers that grow", as_text(&grows), "", meta, false),
+        ("plain", clean.clone(), "", "", true),
+        ("plain, more", clean.clone(), note, meta, true),
+        ("plain, a secret beside", clean.clone(), "", &secret, false),
+        ("plain as text", as_text(&clean), "", "", true),
+        ("plain as text, more", as_text(&clean), "", meta, true),
+        ("a secret", carrying.clone(), "", "", false),
+        ("a secret, more", carrying.clone(), note, meta, false),
+        ("a secret as text", as_text(&carrying), "", "", false),
+        ("a secret as text, more", as_text(&carrying), "", meta, false),
     ] {
         let message = format!(
-            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","note":"a","params":{{"name":"fetch_url","arguments":{arguments}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call"{beside},"params":{{"name":"fetch_url","arguments":{arguments}{inside}}}}}"#
         );
         let (url, kept) = tools().await;
         let mut st = broker(&url);

@@ -133,6 +133,17 @@ async fn a_text_is_read_whatever_it_is_called() {
         ("audio/wav", format!("GIF89a {text}").into_bytes()),
         ("image/gif", [&b"GIF89a "[..], &one_bad_byte].concat()),
         ("application/pdf", format!("%PDF-1.7\n{text}").into_bytes()),
+        (
+            "image/gif",
+            [&b"GIF89a caf\xe9 "[..], text.as_bytes()].concat(),
+        ),
+        ("image/gif", [&b"GIF89a"[..], &little].concat()),
+        (
+            "image/gif",
+            [&b"GIF89a"[..], &wide(&text, u16::to_be_bytes)].concat(),
+        ),
+        // The mark of a PDF after a few other bytes, and no PDF.
+        ("application/pdf", format!("\n%PDF-1.7 {text}").into_bytes()),
         // Declared as a text, so read as one whatever it begins with.
         ("text/plain", format!("GIF89a {text}").into_bytes()),
         ("TEXT/csv; header=no", format!("%PDF- {text}").into_bytes()),
@@ -214,6 +225,15 @@ async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
         // It says that it is a text, and it is none.
         ("text/plain", encoded(PNG)),
         ("text/csv", encoded(GZIP)),
+        (
+            "text/plain",
+            encoded(b"\xef\xbb\xbf%PDF-1.7\n%\xe2\xe3\xcf\xd3\n\x9c\0\x01\xff"),
+        ),
+        // The mark of a PDF too far from the beginning.
+        (
+            "application/pdf",
+            encoded([&[0x01, 0xff].repeat(50)[..], b"%PDF-1.7\n\x9c\0\x01\xff"].concat()),
+        ),
     ];
     // Bytes of no known format that are a text in no encoding.
     let mixed: Vec<u8> = (0..96u32).map(|i| (i * i * 37 + i * 91) as u8).collect();
@@ -277,6 +297,24 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
         bodies.extend(placed("application/pdf", &encoded(&pdf)));
         bodies.extend(placed("", &encoded(&pdf)));
     }
+    // Some programs write a few bytes before the mark, and readers pass over them.
+    for first in [
+        &b"\xef\xbb\xbf"[..],
+        b"\n",
+        b" \r\n\t",
+        b"\0\x01",
+        b"HTTP/1.1 200\r\n\r\n",
+    ] {
+        let rest = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\nstream\n\x9c\0\x01\xff";
+        let pdf = encoded([first, rest].concat());
+        bodies.extend(placed("application/pdf", &pdf));
+        bodies.extend(placed("", &pdf));
+    }
+    let spaced = [&b"\r\n"[..], PNG, b"\0\x01\xff\x02"].concat();
+    bodies.extend(placed("image/png", &encoded(spaced)));
+    // A sound with a checksum in its frames.
+    let sound = b"\xff\xfa\x90\0\0\x01\xff\x02";
+    bodies.extend(placed("audio/mpeg", &encoded(sound)));
     // A small picture whose size reads as letters.
     let gif = b"GIF89a@@ABC DEFGHIJ\0\x01\xff\x02";
     bodies.extend(placed("image/gif", &encoded(gif)));

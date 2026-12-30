@@ -1084,6 +1084,21 @@ mod tests {
         assert_eq!(scan_text(&deep, true, true), Err(CannotMask::TooDeep));
     }
 
+    /// A page about regular expressions, or a log with JSON escaped in JSON. Only what is
+    /// decoded once more takes room, and a backslash that is no escape is not.
+    #[test]
+    fn a_large_text_with_backslashes_in_it_is_read_to_its_end() {
+        let page = |more: &str| {
+            let words = "a line of plain words\n".repeat(5_000);
+            format!("{words}split(\"\\\\\\\\\") and \\d+ {more}\n")
+        };
+        assert!(page("").len() > 100_000);
+        let read = scan_text(&page(""), true, true);
+        assert_eq!(read, Ok(JsonFindings::default()));
+        let found = scan_text(&page(&format!("\\u0034{}", &CARD[1..])), true, true).unwrap();
+        assert_eq!(found.pii.len(), 1);
+    }
+
     #[test]
     fn everything_not_masked_is_left_byte_for_byte() {
         let text = " { \"b\" : 1.50e+3 ,\"a\":\"\\u0041\\/\",\n\"a\":-0, \"to\":\"a@b.example\" , \"z\":[ true,null ] } ";

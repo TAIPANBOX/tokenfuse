@@ -1738,6 +1738,22 @@ mod tests {
         }
     }
 
+    /// The input of a tool that takes free text, such as a search for an exact phrase.
+    #[test]
+    fn free_text_that_begins_with_a_quotation_mark_is_a_text() {
+        for text in ["\"exact phrase\" site:a.example", "\"", "\"a\" \"b\""] {
+            let sent = serde_json::json!(text);
+            assert_eq!(ToolArgs::from_value(&sent), ToolArgs::Parsed(sent.clone()));
+        }
+        let sent = serde_json::json!("\"mine\" AKIAIOSFODNN7EXAMPLE");
+        let found = call_argument_findings(&ToolArgs::from_value(&sent), false);
+        assert!(!found.is_empty(), "it is scanned as the text it is");
+        // A whole document of JSON is read as one.
+        let twice = serde_json::json!("{\"a\":1,\"a\":2}").to_string();
+        let read = ToolArgs::from_value(&serde_json::json!(twice));
+        assert_eq!(read, ToolArgs::Unreadable(twice));
+    }
+
     /// The text goes to an executor as the model wrote it, and one may take the first value.
     #[test]
     fn arguments_that_name_a_member_twice_are_unreadable() {

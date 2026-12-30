@@ -510,6 +510,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A large PDF is told by its first streams. What is after them is not decoded, which
+    /// shows here because it cannot be.
+    #[test]
+    fn a_large_known_document_is_not_decoded_to_its_end() {
+        use base64::Engine as _;
+        let read = |bytes: &[u8]| {
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let data = format!("{data}{}", "!".repeat(40_000));
+            let source = json!({ "type": "base64", "media_type": "application/pdf", "data": data });
+            documents_of(&json!({ "content": [{ "type": "document", "source": source }] }))
+        };
+        let head = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\nstream\n";
+        let stream = [0x9c, 0, 1, 0xff, 0, 0x03].repeat(2_000);
+        let told = read(&[&head[..], &stream].concat());
+        assert_eq!((told.texts.len(), told.unread), (0, None));
+        // As far as it goes this one is a text, so all of it is looked at.
+        let words = b"BT (a note) Tj ET\n".repeat(700);
+        let told = read(&[&head[..], &words].concat());
+        assert_eq!(told.unread, Some(UNREAD_DOCUMENT));
+    }
+
     /// Whatever a judge reads of a request by name has one spelling (invariant 198). The
     /// names are taken from the sources, so a new one cannot be forgotten.
     #[test]

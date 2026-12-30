@@ -1234,6 +1234,8 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"funct
             "{\"a\":1}\n\n",
             ": a comment\nand a line that is none\n\n",
             "a line that is none\ndata: {\"type\":\"ping\"}\n\n",
+            "garbage\ndata: {\"a\":1}\n\n",
+            "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"shell\"}}]}}]}\ndata: {\"type\":\"ping\"}\n\n",
             &deep,
         ] {
             for size in [1, 7, 4096] {

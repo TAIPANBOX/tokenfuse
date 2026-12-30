@@ -639,6 +639,19 @@ async fn a_streamed_event_the_gateway_cannot_read_is_refused_after_untrusted_inp
         assert_eq!(on_bus(&bus, "taint_block").len(), 1, "{wire:?}");
         let (_, body) = post(&st, wire, "run-unread-clean", true, None).await;
         assert_eq!(body, answer, "{wire:?}: with no untrusted input");
+
+        // A line of no event stream beside an event that can be read.
+        let call = r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"MARK"}}]}}]}"#;
+        let answer: &'static str = Box::leak(
+            format!("{before}{call}\ndata: {{\"type\":\"ping\"}}\n\n").into_boxed_str(),
+        );
+        let (st, _) = gateway(wire, FirewallMode::Enforce, &[answer, answer], "stray");
+        let (_, body) = post(&st, wire, "run-stray", true, Some("web")).await;
+        assert!(body.contains("Writing it now."), "{wire:?}: {body}");
+        assert!(body.contains("taint_blocked"), "{wire:?}: {body}");
+        assert!(!body.contains("MARK"), "{wire:?}: {body}");
+        let (_, body) = post(&st, wire, "run-stray-clean", true, None).await;
+        assert_eq!(body, answer, "{wire:?}: with no untrusted input");
     }
 }
 
