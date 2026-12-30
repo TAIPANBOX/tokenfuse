@@ -5055,6 +5055,11 @@ run_case "slow client: an answer nobody takes over HTTP/2 keeps its place" fail 
 	"$(py 'edit("crates/inbound/src/lib.rs", "            if now == last {", "            if now == last && idle.is_zero() {")')" \
 	"an_http2_stream_whose_client_takes_nothing_gives_its_answer_up ... FAILED"
 
+run_case "slow client: a queued piece keeps the whole answer in memory" fail \
+	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_piece_that_is_queued_does_not_keep_the_answer_in_memory" \
+	"$(py 'edit("crates/inbound/src/lib.rs", "Bytes::copy_from_slice(&rest.split_to(n))", "rest.split_to(n)")')" \
+	"a_piece_that_is_queued_does_not_keep_the_answer_in_memory ... FAILED"
+
 run_case "slow client: a connection that never says its version is kept" fail \
 	"cargo test -p tokenfuse-inbound --lib -- --exact tests::a_connection_that_does_not_finish_a_head_is_ended" \
 	"$(py 'edit("crates/inbound/src/lib.rs", "tokio::time::sleep(limits.head)", "tokio::time::sleep(limits.head * 1000)")')" \

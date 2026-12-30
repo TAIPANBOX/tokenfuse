@@ -281,6 +281,41 @@ async fn a_held_answer_that_is_still_being_taken_is_not_given_up() {
     assert!(piece.unwrap().is_err());
 }
 
+/// Bytes that say when their memory is let go.
+struct Memory {
+    bytes: Vec<u8>,
+    _counted: Counted,
+}
+
+impl AsRef<[u8]> for Memory {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// A connection may keep a piece queued for as long as it lives. The memory of the answer
+/// goes with its guard all the same.
+#[tokio::test(start_paused = true)]
+async fn a_piece_that_is_queued_does_not_keep_the_answer_in_memory() {
+    for take in [1, 4] {
+        let freed = Arc::new(AtomicUsize::new(0));
+        let memory = Memory {
+            bytes: vec![b'x'; PIECE * 4],
+            _counted: Counted(Arc::clone(&freed)),
+        };
+        let mut body = pin!(held(Bytes::from_owner(memory), (), LONG));
+        let mut queued = Vec::new();
+        for _ in 0..take {
+            let piece = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await;
+            queued.push(piece.unwrap().unwrap().into_data().unwrap());
+        }
+        // Two looks: a piece was taken before the first of them.
+        tokio::time::sleep(LONG * 2 + SHORT).await;
+        assert_eq!(freed.load(Ordering::SeqCst), 1, "{take} queued");
+        assert!(queued.iter().all(|p| p.len() == PIECE));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_begins_with_http2_is_still_answered() {
     let addr = start(echo(), Limits::default()).await;

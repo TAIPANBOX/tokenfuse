@@ -401,7 +401,10 @@ impl<G: Send + 'static> HttpBody for Held<G> {
             Kept::GivenUp => return Poll::Ready(Some(Err(io::ErrorKind::TimedOut.into()))),
             Kept::Waiting(rest, _) => {
                 let n = rest.len().min(PIECE);
-                (rest.split_to(n), rest.is_empty())
+                // A copy: a slice would keep the whole answer in memory for as long as the
+                // connection has this piece queued, after `guard` is gone.
+                let piece = Bytes::copy_from_slice(&rest.split_to(n));
+                (piece, rest.is_empty())
             }
         };
         if rest_is_empty {

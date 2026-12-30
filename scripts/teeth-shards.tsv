@@ -892,6 +892,7 @@
 9	25	held question: asked where a repeat would not open the call
 10	25	held question: an id with a path makes an address
 11	25	slow client: an answer nobody takes over HTTP/2 keeps its place
+11	25	slow client: a queued piece keeps the whole answer in memory
 2	25	slow client: a connection that never says its version is kept
 6	25	slow client: a late body is answered as a broken one
 4	25	broker ceiling: a place is kept for a client that takes nothing
