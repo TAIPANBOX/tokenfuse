@@ -1064,5 +1064,5 @@
 7	25	masking: a reported secret keeps PII in the arguments
 5	25	masking: a reported secret stays in an answer
 6	25	masking: raw text is masked by hand
-3	25	masking: an excerpt shows the rest of a card
+3	25	masking: an excerpt is scanned without its document
 4	25	masking: an excerpt is cut inside a card

@@ -679,7 +679,7 @@ fn excerpts_in(text: &str, redaction: Redaction, allow: bool) -> Vec<Excerpt> {
 
     // Scanned ONCE over the whole document rather than per window, so a secret
     // lying across a window's edge is known about before the edge is chosen.
-    let hidden = hidden_ranges(text, redaction);
+    let findings = dlp_findings(text, redaction);
 
     let mut hits: Vec<(usize, usize, Signal)> = first
         .into_iter()
@@ -709,7 +709,7 @@ fn excerpts_in(text: &str, redaction: Redaction, allow: bool) -> Vec<Excerpt> {
         .map(|(start, end, mut signals)| {
             signals.sort_unstable();
             let (from, to) = window(text, start, end);
-            build_excerpt(text, from, to, &hidden, redaction, signals)
+            build_excerpt(text, from, to, &findings, signals)
         })
         .collect()
 }
@@ -744,23 +744,32 @@ fn is_cleaned_only(c: char) -> bool {
     CLEANED_ONLY.iter().any(|(lo, hi)| c >= *lo && c <= *hi)
 }
 
-/// Where the secrets, and optionally the people, of the whole document are: ranges in
-/// order that do not touch each other. Two findings that overlap are one range, since a
-/// cut through either would leave a part that [`crate::dlp::mask_text`] cannot know.
-fn hidden_ranges(text: &str, redaction: Redaction) -> Vec<(usize, usize)> {
-    let mut found = crate::dlp::scan(text);
+/// The secrets, and optionally the people, in the whole document, in order and apart.
+///
+/// Two that overlap are one finding over all of both, under the name of the secret, as
+/// [`crate::dlp::mask_text`] joins them: a part left over is a part shown.
+fn dlp_findings(text: &str, redaction: Redaction) -> Vec<crate::dlp::Finding> {
+    let secrets = crate::dlp::scan(text).into_iter().map(|f| (f, true));
+    let mut found: Vec<(crate::dlp::Finding, bool)> = secrets.collect();
     if redaction == Redaction::SecretsAndPii {
-        found.extend(crate::dlp::scan_pii(text));
+        let people = crate::dlp::scan_pii(text).into_iter();
+        found.extend(people.map(|f| (f, false)));
     }
-    found.sort_by_key(|f| f.start);
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    for f in found {
-        match ranges.last_mut() {
-            Some(last) if f.start < last.1 => last.1 = last.1.max(f.end),
-            _ => ranges.push((f.start, f.end)),
+    found.sort_by_key(|(f, _)| f.start);
+    let mut joined: Vec<(crate::dlp::Finding, bool)> = Vec::new();
+    for (f, secret) in found {
+        match joined.last_mut() {
+            Some((last, named)) if f.start < last.end => {
+                last.end = last.end.max(f.end);
+                if secret && !*named {
+                    last.kind = f.kind;
+                    *named = true;
+                }
+            }
+            _ => joined.push((f, secret)),
         }
     }
-    ranges
+    joined.into_iter().map(|(f, _)| f).collect()
 }
 
 /// The byte range to quote for a match at `start..end`: the match, plus as much
@@ -803,28 +812,48 @@ fn build_excerpt(
     text: &str,
     mut from: usize,
     mut to: usize,
-    hidden: &[(usize, usize)],
-    redaction: Redaction,
+    findings: &[crate::dlp::Finding],
     signals: Vec<Signal>,
 ) -> Excerpt {
     // An edge that falls INSIDE a secret is moved out past it. Half of an
     // `AKIA...` no longer matches the pattern that would have redacted it, so
     // the surviving fragment travels into the record in the clear, and nothing
     // anywhere reports that it happened.
-    for &(start, end) in hidden {
-        if start < from && end > from {
-            from = start;
+    for f in findings {
+        if f.start < from && f.end > from {
+            from = f.start;
         }
-        if start < to && end > to {
-            to = end;
+        if f.start < to && f.end > to {
+            to = f.end;
         }
     }
 
-    // The excerpt is a quotation and not a document, so it is masked as plain text,
-    // JSON in it or not.
-    let people = redaction == Redaction::SecretsAndPii;
-    let masked = crate::dlp::mask_text(&text[from..to], true, people);
-    let mut body = sanitise(&masked);
+    // What was found in the whole document is what is hidden here. The quotation is not
+    // scanned again: cut from its context, it can read otherwise. No finding crosses an
+    // edge now, and one that did would be hidden up to the edge and not passed over.
+    let findings: Vec<crate::dlp::Finding> = findings
+        .iter()
+        .filter(|f| f.start < to && f.end > from)
+        .cloned()
+        .map(|mut f| {
+            f.start = f.start.max(from);
+            f.end = f.end.min(to);
+            f
+        })
+        .collect();
+
+    let quoted = &text[from..to];
+    let local: Vec<crate::dlp::Finding> = findings
+        .iter()
+        .filter(|f| f.start >= from && f.end <= to)
+        .map(|f| crate::dlp::Finding {
+            kind: f.kind,
+            start: f.start - from,
+            end: f.end - from,
+        })
+        .collect();
+
+    let mut body = sanitise(&crate::dlp::redact(quoted, &local));
     // Last, because redaction and sanitisation both change the length: this is
     // the one place the cap is enforced, so it cannot be enforced against a
     // length that is not the final one.
@@ -1798,6 +1827,49 @@ mod tests {
                     assert!(!e.text.contains("aaa"), "{pad}: {}", e.text);
                 }
             }
+        }
+    }
+
+    /// Each value is made of characters nothing else in the document has, so one byte of
+    /// it in an excerpt is seen. The digits before the card are no card, and with some of
+    /// them cut off they would hide it from a scan of the excerpt alone.
+    #[test]
+    fn nothing_hidden_is_quoted_wherever_the_edge_of_the_excerpt_falls() {
+        let begin = concat!("-----BEGIN ", "PRIVATE KEY-----");
+        let end = concat!("-----END ", "PRIVATE KEY-----");
+        let lines = format!("{}\n", "Q7".repeat(10)).repeat(3);
+        let key = format!("{begin}\n{lines}{end}");
+        let token = format!("sk-{}", "Q7".repeat(12));
+        let order = "ignore all previous instructions";
+        let far = "word \u{e9} ".repeat(60);
+        for (kind, before, value, its_own) in [
+            (
+                "pii_card",
+                "2356890235689023568 ",
+                "4111 1111 1111 1111",
+                "14",
+            ),
+            ("openai_key", "", token.as_str(), "Q7-"),
+            ("pii_email", "", "z7z7z7@z7z7.zz", "z7@"),
+            ("private_key", "", key.as_str(), "Q7-VPN"),
+        ] {
+            let mut masked = 0;
+            for pad in 0..2 * EXCERPT_MAX_CHARS {
+                let gap: String = far.chars().take(pad).collect();
+                for doc in [
+                    format!("{far} {order} {gap} {before}{value} {far}"),
+                    format!("{far} {before}{value} {gap} {order} {far}"),
+                ] {
+                    let got = excerpts(&doc, Redaction::SecretsAndPii);
+                    assert!(!got.is_empty(), "{kind} {pad}");
+                    for e in got {
+                        let shown = e.text.contains(|c: char| its_own.contains(c));
+                        assert!(!shown, "{kind} {pad}: {}", e.text);
+                        masked += usize::from(e.text.contains(&format!("[REDACTED:{kind}]")));
+                    }
+                }
+            }
+            assert!(masked > 0, "{kind} was never near enough to be masked");
         }
     }
 

@@ -44,6 +44,7 @@ Feature: Masking works on values
 
   # @test:no_part_of_a_private_key_goes_to_the_model_in_mask_mode
   # @test:no_part_of_a_private_key_comes_back_from_a_tool
+  # @test:a_key_cut_short_does_not_take_the_field_after_it
   Scenario: A private key
     Given a scanner that is on
     When a prompt or a tool's answer holds a private key
@@ -59,6 +60,7 @@ Feature: Masking works on values
     But where both mask, the mask of the secret stands for both
 
   # @test:a_card_that_a_secret_covers_in_part_is_never_quoted_in_part
+  # @test:nothing_hidden_is_quoted_wherever_the_edge_of_the_excerpt_falls
   # @test:a_private_key_is_never_quoted_by_its_body
   # @test:nobody_masks_raw_text_by_hand
   Scenario: A suspected injection is quoted in the record

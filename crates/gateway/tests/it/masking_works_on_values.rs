@@ -458,6 +458,27 @@ async fn no_part_of_a_private_key_comes_back_from_a_tool() {
     }
 }
 
+/// The name of the field alone reads as a line of a key.
+#[tokio::test]
+async fn a_key_cut_short_does_not_take_the_field_after_it() {
+    let result = json!({ "structuredContent": {
+        "a_key": KEY_BEGINS, "theNameOfThisFieldIsLong": "stays",
+    } });
+    for (what, url) in both_ways(&result).await {
+        for mode in [DlpMode::Shadow, DlpMode::Block] {
+            let mut st = broker(&url);
+            st.dlp = mode;
+            let out = ask(&st, call()).await;
+            assert_eq!(
+                out.reply["result"]["structuredContent"],
+                json!({ "a_key": "[REDACTED:private_key]", "theNameOfThisFieldIsLong": "stays" }),
+                "{what} {mode:?}: {}",
+                out.reply
+            );
+        }
+    }
+}
+
 /// The caller finds its call by its id, and a long number there can read as a card.
 #[tokio::test]
 async fn the_id_of_a_call_is_never_masked_or_judged() {
@@ -578,8 +599,8 @@ async fn each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to() 
 }
 
 /// Raw text may be JSON, and a finding there can begin in one value and end in another. So
-/// no code replaces findings in a text by hand, and [`tokenfuse_core::dlp::mask_text`] has
-/// one caller, which quotes from a document and sends none on.
+/// no code replaces findings in a text by hand but the one that quotes from a document for
+/// the record and sends none on.
 #[test]
 fn nobody_masks_raw_text_by_hand() {
     fn sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
@@ -615,5 +636,5 @@ fn nobody_masks_raw_text_by_hand() {
             }
         }
     }
-    assert_eq!(callers, ["mask_text in core/src/injection.rs"]);
+    assert_eq!(callers, ["redact in core/src/injection.rs"]);
 }
