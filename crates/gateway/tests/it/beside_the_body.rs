@@ -112,6 +112,7 @@ async fn a_text_is_read_whatever_it_is_called() {
         ("image/png", encoded(marked)),
         ("image/png", encoded(&one_bad_byte)),
         ("application/octet-stream", encoded(&one_bad_byte)),
+        ("text/plain", encoded(&one_bad_byte)),
         (
             "image/gif",
             encoded([&b"GIF89a "[..], &one_bad_byte].concat()),
@@ -167,16 +168,11 @@ async fn a_document_is_named_in_one_spelling() {
 
 #[tokio::test]
 async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
-    let bytes = encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]);
     for (kind, data) in [
         ("text/plain", "%%%%".to_string()),
-        ("text/csv", encoded([b'a', 0xe9, b'b'])),
-        ("text/plain", encoded(PNG)),
         ("application/octet-stream", "not base64!".to_string()),
         ("image/png", "not base64!".to_string()),
-        ("application/octet-stream", bytes.clone()),
-        ("application/pdfx", bytes.clone()),
-        ("", bytes),
+        ("", "not base64!".to_string()),
     ] {
         for (wire, body) in placed(kind, &data) {
             for mode in MODES {
@@ -197,16 +193,28 @@ async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
 /// The first bytes of a picture.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
-/// No scanner here reads these, and what is only a text to its tool is no document.
+/// A clean document goes on in every mode, whatever it is written in, and what is only a
+/// text to its tool is no document.
 #[tokio::test]
-async fn a_picture_goes_on_as_it_came() {
+async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
     let mut bodies = Vec::new();
-    for kind in ["image/png", "application/octet-stream", ""] {
+    for kind in ["image/png", "text/plain", "application/octet-stream", ""] {
         bodies.extend(placed(kind, &encoded(PNG)));
     }
+    // Neither UTF-8 nor UTF-16, and with nothing in it to find.
     let unknown = encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]);
-    for kind in ["image/x-raw", "application/pdf", "audio/wav", "video/mp4"] {
+    let of_windows = encoded(b"caf\xe9, 12,50 \x80");
+    let archive = encoded(b"\x1f\x8b\x08\0\xff\xfe\x41");
+    for kind in [
+        "text/csv",
+        "image/x-raw",
+        "application/pdf",
+        "application/x-acme",
+        "",
+    ] {
         bodies.extend(placed(kind, &unknown));
+        bodies.extend(placed(kind, &of_windows));
+        bodies.extend(placed(kind, &archive));
     }
     // An office document in each of its two forms.
     bodies.extend(placed(

@@ -222,7 +222,6 @@ const READ_MEMBERS: &[&str] = &[
     "is_error",
     "max_completion_tokens",
     "max_tokens",
-    "media_type",
     "messages",
     "model",
     "n",
@@ -286,14 +285,13 @@ pub(crate) struct Beside {
     pub unread: Option<&'static str>,
 }
 
-const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text or told by its first bytes";
+const UNREAD_DOCUMENT: &str = "a document that cannot be read as base64";
 
 /// The documents of a request that are written as data, as the texts they hold.
 ///
-/// What a document holds decides whether it is read, and not what its sender calls it: a
-/// text is always scanned. The kind says only whether bytes that are no text may go on.
-/// Those of a picture, a PDF, a sound, a film and an office document may, as no scanner
-/// here reads them.
+/// What its sender calls a document changes nothing: every text that its bytes may be is
+/// scanned. What is compressed inside a PDF, an office document or an archive is not read,
+/// and neither is a picture. Letters that are no base64 can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
     read_documents(request, &mut out);
@@ -321,19 +319,18 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
     }
     if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
         if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
-            let kind = of.get("media_type").and_then(|v| v.as_str());
-            read_document(kind.unwrap_or_default(), data, out);
+            read_document(data, out);
         }
     }
     for name in ADDRESSES {
         let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
             continue;
         };
-        if let Some((kind, data)) = data_url(address) {
-            read_document(kind, data, out);
+        if let Some(data) = data_url(address) {
+            read_document(data, out);
         } else if *name == "file_data" {
             // A file may be given as its base64 alone.
-            read_document("", address, out);
+            read_document(address, out);
         }
     }
     for name in DOCUMENT_HOLDERS {
@@ -343,21 +340,20 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
     }
 }
 
-/// The kind and the base64 of a `data:` address.
-fn data_url(url: &str) -> Option<(&str, &str)> {
+/// The base64 of a `data:` address.
+fn data_url(url: &str) -> Option<&str> {
     let (scheme, rest) = url.trim_start().split_once(':')?;
     let (says, data) = rest.split_once(',')?;
-    let (kind, how) = says.rsplit_once(';')?;
+    let (_, how) = says.rsplit_once(';')?;
     let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
-    is.then_some((kind, data))
+    is.then_some(data)
 }
 
-/// Read a document written in base64 that its sender calls `media_type`.
-fn read_document(media_type: &str, data: &str, out: &mut Beside) {
+/// Read a document written in base64.
+fn read_document(data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded.
-    let kind = kind_of(media_type);
     let begins = decoded(data, 24).unwrap_or_default();
-    if !says_text(&kind) && is_binary_format(&begins) && !may_be_text(&begins) {
+    if is_binary_format(&begins) && !may_be_text(&begins) {
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
@@ -369,32 +365,11 @@ fn read_document(media_type: &str, data: &str, out: &mut Beside) {
         Ok(text) => text.into_bytes(),
         Err(why) => why.into_bytes(),
     };
-    // Every text that the rest may be is scanned, and it goes on where that was all of it,
-    // or where its format or its kind says that it is no text.
-    let wide = utf16(&bytes);
-    let whole = !wide.is_empty();
-    out.texts.extend(wide);
-    let text = String::from_utf8_lossy(&bytes).replace('\0', "");
-    out.texts.push(text);
-    let picture = is_binary_format(&bytes)
-        || kind == "application/pdf"
-        || ["image/", "audio/", "video/"]
-            .iter()
-            .any(|start| kind.starts_with(start));
-    if !whole && (says_text(&kind) || !picture) {
-        out.unread = Some(UNREAD_DOCUMENT);
-    }
-}
-
-fn kind_of(media_type: &str) -> String {
-    let kind = media_type.split(';').next().unwrap_or_default();
-    kind.trim().to_ascii_lowercase()
-}
-
-/// Whether a kind is one of a text. `image/svg+xml` is.
-fn says_text(kind: &str) -> bool {
-    let formats = ["json", "xml", "yaml", "csv", "javascript"];
-    kind.starts_with("text/") || formats.iter().any(|format| kind.ends_with(format))
+    out.texts.extend(utf16(&bytes));
+    // Byte by byte, as Latin-1: every byte is a letter there. The letters of ASCII stand
+    // where they do in most other encodings.
+    let bytes = bytes.iter().filter(|b| **b != 0);
+    out.texts.push(bytes.map(|b| char::from(*b)).collect());
 }
 
 /// Whether the beginning of a document is one of a text, as far as it goes.
