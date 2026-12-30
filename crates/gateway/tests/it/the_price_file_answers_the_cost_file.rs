@@ -138,7 +138,12 @@ fn assert_dataset_rules(prices: &[Row]) {
         assert_eq!(col(p, "PricingCurrency"), "USD");
         assert_eq!(col(p, "PricingCurrencyCategory"), "Payable");
         assert_eq!(col(p, "ChargeCategory"), "Usage");
-        assert_eq!(col(p, "SkuPriceEligibility"), r#"{"IsGlobalScope":true}"#);
+        let eligibility = if col(p, "UnitPriceType") == "List" {
+            r#"{"IsGlobalScope":true}"#
+        } else {
+            r#"{"IsComplexScope":true}"#
+        };
+        assert_eq!(col(p, "SkuPriceEligibility"), eligibility, "{p:?}");
         assert!(!col(p, "SkuPriceDescription").is_empty());
         assert_eq!(col(p, "SkuPriceCreated"), col(p, "SkuPriceLastUpdated"));
         assert_eq!(col(p, "SkuPriceCreated").len(), 20, "{p:?}");

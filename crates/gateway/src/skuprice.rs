@@ -168,6 +168,9 @@ fn add(subject: &Subject, prices: &ExportPrices, listing: &mut Listing) -> Resul
     }
     let starts: Vec<i64> = std::iter::once(i64::MIN).chain(bounds).collect();
     let operator = prices.charged.is_operator_row(listed_as);
+    // Priced at the fallback rate under an id without `/fallback`: the text
+    // says so.
+    let unlisted = !subject.fallback && !prices.listing(listed_as).is_known(listed_as);
     for (i, start) in starts.iter().copied().enumerate() {
         let end = starts.get(i + 1).copied().unwrap_or(i64::MAX);
         // The instant the period is asked at: its first, or the one before its
@@ -191,7 +194,7 @@ fn add(subject: &Subject, prices: &ExportPrices, listing: &mut Listing) -> Resul
                 let key = (subject.seller.clone(), offer.price_id);
                 let entry = listing.entry(key.clone()).or_insert_with(|| Entry {
                     sku_id: offer.sku_id,
-                    description: describe(subject, kind, offer.long),
+                    description: describe(subject, kind, offer.long, unlisted),
                     operator,
                     periods: BTreeMap::new(),
                 });
@@ -208,7 +211,7 @@ fn add(subject: &Subject, prices: &ExportPrices, listing: &mut Listing) -> Resul
     Ok(())
 }
 
-fn describe(subject: &Subject, kind: TokenKind, long: bool) -> String {
+fn describe(subject: &Subject, kind: TokenKind, long: bool, unlisted: bool) -> String {
     let mut out = format!(
         "{} {} tokens, {}",
         if subject.model.is_empty() {
@@ -229,6 +232,9 @@ fn describe(subject: &Subject, kind: TokenKind, long: bool) -> String {
     if subject.fallback {
         out.push_str(", fallback rate");
     }
+    if unlisted {
+        out.push_str(", not in the price book, fallback rate");
+    }
     out
 }
 
@@ -247,13 +253,24 @@ fn merged(periods: &BTreeMap<i64, (i64, Rates)>, price: PriceOf) -> Vec<(i64, i6
 /// One of an id's two prices, read out of [`Rates`].
 type PriceOf = fn(&Rates) -> i128;
 
+/// One price type of an id: its name, its contract, who it is for, its price.
+type Offered = (&'static str, &'static str, &'static str, PriceOf);
+
+/// A list price is open to everyone.
+const EVERYONE: &str = r#"{"IsGlobalScope":true}"#;
+/// An operator's row is the price of that operator's accounts, which this list
+/// is not told, so the object says its own form cannot express who it is for.
+const NOT_EXPRESSED: &str = r#"{"IsComplexScope":true}"#;
+
 /// The rows of one entry, `List` first, then `Contracted` where the operator's
 /// own price-book file prices it apart from the list.
 fn rows_of(seller: &str, price_id: &str, entry: &Entry, now: &str) -> Vec<[String; 17]> {
     let contracted = entry.operator || entry.periods.values().any(|(_, r)| r.contracted != r.list);
-    let mut types: Vec<(&str, &str, PriceOf)> = vec![("List", "", |r| r.list)];
+    let mut types: Vec<Offered> = vec![("List", "", EVERYONE, |r| r.list)];
     if contracted {
-        types.push(("Contracted", OPERATOR_CONTRACT_ID, |r| r.contracted));
+        types.push(("Contracted", OPERATOR_CONTRACT_ID, NOT_EXPRESSED, |r| {
+            r.contracted
+        }));
     }
     let instant = |ms: i64| {
         if ms == i64::MIN || ms == i64::MAX {
@@ -263,7 +280,7 @@ fn rows_of(seller: &str, price_id: &str, entry: &Entry, now: &str) -> Vec<[Strin
         }
     };
     let mut out = Vec::new();
-    for (unit_price_type, contract, price) in types {
+    for (unit_price_type, contract, eligibility, price) in types {
         for (start, end, unit_price) in merged(&entry.periods, price) {
             out.push([
                 "Usage".to_string(),
@@ -278,7 +295,7 @@ fn rows_of(seller: &str, price_id: &str, entry: &Entry, now: &str) -> Vec<[Strin
                 entry.description.clone(),
                 instant(end),
                 instant(start),
-                r#"{"IsGlobalScope":true}"#.to_string(),
+                eligibility.to_string(),
                 price_id.to_string(),
                 now.to_string(),
                 focusexport::unit_price_text(unit_price),
@@ -343,4 +360,112 @@ pub(crate) async fn write(
         println!("{said}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokenfuse_core::{Day, LongContext, ModelPrice, PriceStep};
+
+    fn price(input: f64) -> ModelPrice {
+        ModelPrice::per_mtok_usd(input, 8.0, 0.2, 2.5)
+    }
+
+    fn book() -> PriceBook {
+        let mut book = PriceBook::new();
+        book.insert("m", price(2.0));
+        book
+    }
+
+    fn tier(book: &mut PriceBook, above_prompt_tokens: u64, input: f64) {
+        assert!(book.insert_long_context(
+            "m",
+            LongContext {
+                above_prompt_tokens,
+                price: price(input),
+            },
+        ));
+    }
+
+    fn listed(model: &str, built_in: PriceBook, charged: PriceBook) -> Result<Listing, String> {
+        let subject = Subject {
+            seller: "S".into(),
+            model: model.into(),
+            fallback: false,
+            mode: "standard".into(),
+        };
+        let mut listing = Listing::new();
+        add(&subject, &ExportPrices { built_in, charged }, &mut listing)?;
+        Ok(listing)
+    }
+
+    fn entry<'a>(listing: &'a Listing, id: &str) -> &'a Entry {
+        &listing[&("S".to_string(), id.to_string())]
+    }
+
+    #[test]
+    fn two_prices_for_one_id_stop_the_listing() {
+        let (mut built_in, mut charged) = (book(), book());
+        tier(&mut built_in, 100_000, 4.0);
+        tier(&mut charged, 200_000, 5.0);
+        let said = listed("m", built_in, charged).err().unwrap_or_default();
+        assert!(said.contains("two prices at one instant"), "{said}");
+        assert!(said.contains("m/input/long/standard"), "{said}");
+    }
+
+    #[test]
+    fn a_tier_only_the_charged_book_has_is_an_id_of_its_own() {
+        let mut charged = book();
+        tier(&mut charged, 100_000, 5.0);
+        let listing = listed("m", book(), charged).expect("one price for each id");
+        let of = |id: &str| {
+            merged(&entry(&listing, id).periods, |r| r.contracted)
+                .iter()
+                .map(|p| focusexport::unit_price_text(p.2))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of("m/input/standard"), ["2"]);
+        assert_eq!(of("m/input/long/standard"), ["5"]);
+    }
+
+    #[test]
+    fn a_cut_starts_at_the_latest_instant_and_a_raise_at_the_earliest() {
+        let (cut, raise) = (Day::new(2027, 6, 1), Day::new(2027, 7, 1));
+        let stepped = || {
+            let mut book = book();
+            let step = |from, input| PriceStep {
+                from,
+                price: price(input),
+                long: None,
+            };
+            let steps = Schedule::Steps(vec![step(cut, 1.0), step(raise, 3.0)]);
+            assert!(book.insert_schedule("m", steps));
+            book
+        };
+        let listing = listed("m", stepped(), stepped()).expect("listed");
+        let periods: Vec<(i64, i64, String)> =
+            merged(&entry(&listing, "m/input/standard").periods, |r| r.list)
+                .into_iter()
+                .map(|(from, to, p)| (from, to, focusexport::unit_price_text(p)))
+                .collect();
+        assert_eq!(
+            periods,
+            [
+                (i64::MIN, cut.latest_millis(), "2".to_string()),
+                (cut.latest_millis(), raise.earliest_millis(), "1".to_string()),
+                (raise.earliest_millis(), i64::MAX, "3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_model_neither_book_lists_says_so() {
+        let says = |model: &str| {
+            let listing = listed(model, book(), book()).expect("listed");
+            let id = format!("{model}/output/standard");
+            entry(&listing, &id).description.clone()
+        };
+        assert!(says("x").contains("not in the price book"), "{}", says("x"));
+        assert!(!says("m").contains("not in the price book"), "{}", says("m"));
+    }
 }

@@ -818,3 +818,9 @@
 7	1	pinned-installs: the validator takes dependencies nobody listed
 8	1	pinned-installs: the validator's build tools may come as source
 9	1	pinned-installs: the validator list is installed without hashes
+8	25	sku price: two prices for one id are written
+9	25	sku price: a cut starts when a raise would
+10	25	sku price: a tier only the charged book has shares an id
+11	25	sku price: an unlisted model does not say so
+12	150	focus validator: a real fault waived as an absent column
+1	150	focus validator: a rule waived as unnamed-condition that is about no pricing currency

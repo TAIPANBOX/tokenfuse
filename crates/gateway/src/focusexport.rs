@@ -181,8 +181,9 @@ pub struct Args {
 
 /// Parse `--traces <dir-or-glob>`, `--out <file.csv>`, `--from <rfc3339>`,
 /// `--to <rfc3339>`, `--spec <version>`, `--billing-account-id <id>`,
-/// `--billing-account-name <name>`, `--columns <A,B,C>`. The last three with no
-/// value are kept as empty ones, which [`run`] refuses by name.
+/// `--billing-account-name <name>`, `--columns <A,B,C>`, `--dataset <name>`.
+/// The billing account flags, `--columns` and `--dataset` with no value are kept
+/// as empty ones, which [`run`] refuses by name.
 pub fn parse_args(args: &[String]) -> Args {
     let mut out = Args::default();
     let mut it = args.iter();
@@ -1315,7 +1316,7 @@ impl ExportPrices {
 
     /// The book that lists `model`: the built-in one, or the operator's file for
     /// an id only that file prices.
-    fn listing(&self, model: &str) -> &tokenfuse_core::PriceBook {
+    pub(crate) fn listing(&self, model: &str) -> &tokenfuse_core::PriceBook {
         if !self.built_in.is_known(model) && self.charged.is_known(model) {
             &self.charged
         } else {
@@ -1686,8 +1687,13 @@ fn sku_price(rec: &FocusRecord, kind: TokenKind, prices: &ExportPrices) -> SkuPr
             .map_or(Microusd::ZERO, |p| kind.rate(&p))
     };
     let fallback = rec.price_basis == "fallback";
-    let long = book.list_rate_at(listed_as, &usage, at)
-        != book.list_rate_at(listed_as, &tokenfuse_core::Usage::default(), at);
+    // A tier in either book is an id of its own: the charged one has another
+    // for a call rerouted to a model the operator prices.
+    let tiered = |book: &tokenfuse_core::PriceBook| {
+        book.list_rate_at(listed_as, &usage, at)
+            != book.list_rate_at(listed_as, &tokenfuse_core::Usage::default(), at)
+    };
+    let long = tiered(book) || tiered(&prices.charged);
     let multiple = crate::pricemode::list_multiple(&rec.price_mode, model, at);
 
     let sku_id = format!(

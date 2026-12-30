@@ -5302,12 +5302,12 @@ run_case "sku price: the trace adds no id" fail \
 run_case "focus validator: a service category FOCUS does not name" fail \
 	"./scripts/focus-validator.sh" \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")')" \
-	"FAIL: "
+	"fails and is not waived"
 
 run_case "focus validator: ListCost gone from the file" fail \
 	"./scripts/focus-validator.sh" \
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "return Ok((0..HEADER_1_5.len()).collect());", "return Ok((0..HEADER_1_5.len()).filter(|i| HEADER_1_5[*i] != \"ListCost\").collect());")')" \
-	"ListCost"
+	"fails and is not waived"
 
 run_case "focus validator: a waiver that no longer fires" fail \
 	"./scripts/focus-validator.sh" \
@@ -5353,6 +5353,38 @@ run_case "pinned-installs: the validator list is installed without hashes" fail 
 	"./scripts/pinned-installs.sh" \
 	"$(py 'edit("scripts/focus-validator.sh", "--retries 8 --require-hashes --no-deps", "--retries 8 --no-deps")')" \
 	"lost --require-hashes"
+
+run_case "sku price: two prices for one id are written" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::two_prices_for_one_id_stop_the_listing" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if *held != (end, rates) {", "if false {")')" \
+	"two_prices_for_one_id_stop_the_listing ... FAILED"
+
+run_case "sku price: a cut starts when a raise would" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_cut_starts_at_the_latest_instant_and_a_raise_at_the_earliest" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "day.earliest_millis(), day.latest_millis()", "day.earliest_millis()")')" \
+	"a_cut_starts_at_the_latest_instant_and_a_raise_at_the_earliest ... FAILED"
+
+run_case "sku price: a tier only the charged book has shares an id" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_tier_only_the_charged_book_has_is_an_id_of_its_own" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "tiered(book) || tiered(&prices.charged);", "tiered(book);")')" \
+	"a_tier_only_the_charged_book_has_is_an_id_of_its_own ... FAILED"
+
+run_case "sku price: an unlisted model does not say so" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact skuprice::tests::a_model_neither_book_lists_says_so" \
+	"$(py 'edit("crates/gateway/src/skuprice.rs", "if unlisted {", "if unlisted && long {")')" \
+	"a_model_neither_book_lists_says_so ... FAILED"
+
+run_case "focus validator: a real fault waived as an absent column" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")
+edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | absent-column | planted\n")')" \
+	"fails with the absent columns added"
+
+run_case "focus validator: a rule waived as unnamed-condition that is about no pricing currency" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")
+edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | unnamed-condition | planted\n")')" \
+	"is not about a PricingCurrency column"
 
 if [ -n "$phase" ]; then
 	exit 0
