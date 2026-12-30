@@ -139,6 +139,10 @@ async fn a_text_is_read_whatever_it_is_called() {
         ("application/json", format!("GIF89a {text}").into_bytes()),
         ("application/x-yaml", format!("GIF89a {text}").into_bytes()),
         ("image/svg+xml", format!("GIF89a {text}").into_bytes()),
+        (
+            "text/plain",
+            [&b"\xff\xd8\xff "[..], text.as_bytes()].concat(),
+        ),
         ("text/plain", [&b"GIF89a "[..], &one_bad_byte[..]].concat()),
     ];
     // A letter of an older encoding right before and after what is to be found. The last
