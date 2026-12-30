@@ -5030,6 +5030,26 @@ run_case "broker ceiling: a place is free before its answer has gone out" fail \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    http_answer(out, &ctx.principal, slot)", "    drop(slot);\n    http_answer(out, &ctx.principal, ())")')" \
 	"a_place_is_kept_until_the_client_has_taken_the_answer ... FAILED"
 
+run_case "held question: a user who said no is asked again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_user_who_declines_or_cancels_ends_the_call" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if brought.refused && method", "if !brought.refused && method")')" \
+	"a_user_who_declines_or_cancels_ends_the_call ... FAILED"
+
+run_case "held question: our entry is forwarded to the upstream" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_repeat_is_judged_as_any_call_and_our_keys_go_no_further" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "responses.remove(KEY)", "responses.get(KEY).cloned()")')" \
+	"a_repeat_is_judged_as_any_call_and_our_keys_go_no_further ... FAILED"
+
+run_case "held question: asked where a repeat would not open the call" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_held_call_with_one_condition_missing_is_answered_as_before" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "                                    && ctx.approval_token.is_none()\n", "")')" \
+	"a_held_call_with_one_condition_missing_is_answered_as_before ... FAILED"
+
+run_case "held question: an id with a path makes an address" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::hostile_input_never_opens_a_call_or_shapes_an_address" \
+	"$(py 'edit("crates/gateway/src/heldinput.rs", "approval_id.bytes().all(word)", "approval_id.bytes().any(word)")')" \
+	"hostile_input_never_opens_a_call_or_shapes_an_address ... FAILED"
+
 run_case "silent peer: a revocation fetch with no limit" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact silent_peers::the_list_is_fresh_again_after_one_hung_answer" \
 	"$(py 'edit("crates/gateway/src/revocations.rs", ".timeout(limit)", ".timeout(limit * 1000)")')" \

@@ -330,3 +330,24 @@ fn both_servers_end_a_connection_that_never_finishes_a_head() {
         assert!(ended, "{name}: the connection is still open");
     }
 }
+
+/// Invariant 191. A base that could not stand in front of an approval's page stops the
+/// broker, without the value in what it says; a good one starts it.
+#[test]
+fn an_approval_page_base_that_is_no_plain_address_stops_the_broker() {
+    const BASE: &str = "TOKENFUSE_APPROVAL_URL_BASE";
+    for bad in ["https://u:MARK@console.example", "console.example/MARK"] {
+        let mut child = spawn(broker(&[(BASE, bad)]));
+        let status = exits_within(&mut child);
+        child.kill().ok();
+        child.wait().ok();
+        let said = stderr_of(&mut child);
+        assert_eq!(status.and_then(|s| s.code()), Some(2), "{bad}: {said}");
+        assert!(said.contains(BASE) && !said.contains("MARK"), "{said}");
+    }
+    let mut child = spawn(broker(&[(BASE, "https://console.example")]));
+    let started = listens_within(&mut child, BROKER_LISTENING);
+    child.kill().ok();
+    child.wait().ok();
+    assert!(started, "a plain https base starts the broker");
+}

@@ -537,6 +537,19 @@ async fn mcp_broker() {
     // How long the broker waits on an upstream, and how much it reads (invariant 187).
     let limits = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();
     let inbound = tokenfuse_gateway::defaults::inbound_limits_from_env();
+    let approval_pages = tokenfuse_gateway::defaults::exit_on_refusal(
+        tokenfuse_gateway::heldinput::ApprovalPages::from(
+            std::env::var(tokenfuse_gateway::heldinput::URL_BASE_VAR)
+                .ok()
+                .as_deref(),
+        ),
+    );
+    if approval_pages.as_ref().is_some_and(|p| p.in_the_clear()) {
+        tracing::warn!(
+            "mcp broker: TOKENFUSE_APPROVAL_URL_BASE is http on another host, so the page where \
+             a person approves a held call can be read and changed on the way"
+        );
+    }
     // Optional rug-pull baseline: a JSON lockfile of pinned tool fingerprints.
     let lock = std::env::var("TOKENFUSE_MCP_LOCK").ok().and_then(|p| {
         std::fs::read_to_string(&p)
@@ -814,6 +827,7 @@ async fn mcp_broker() {
         clients,
         require_proof,
         client: broker_client,
+        approval_pages,
         limits,
         events,
         taint_gateway,

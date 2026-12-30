@@ -83,6 +83,9 @@
           "TOKENFUSE_APNS_TOPIC": {
             "required": false
           },
+          "TOKENFUSE_APPROVAL_URL_BASE": {
+            "required": false
+          },
           "TOKENFUSE_BILLING_ACCOUNT_ID": {
             "required": false
           },

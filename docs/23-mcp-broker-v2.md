@@ -103,6 +103,17 @@ Decisions:
   without it. An answer without the field (an older Wardryx), with any other
   value or with no approval id is the refusal above and nothing more. Only the
   broker reads the field: the LLM proxy's `403` is unchanged (invariant 179).
+- **the same hold, for a client that can ask its user**: an MCP client of
+  revision 2026-07-28 that declares `elicitation.url` is not refused when the
+  operator set `TOKENFUSE_APPROVAL_URL_BASE`. It is answered with a result it
+  acts on by itself:
+  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>"}`.
+  The client shows the page and sends the call again, and Wardryx judges that
+  repeat as any call: what the client sends back opens nothing, and a user who
+  declines or cancels ends the call with `-32004`. The broker takes its own
+  entry and state out before it forwards a message. Every other client, a call
+  that presented `x-fuse-approval-token` and one in the middle of the
+  upstream's own rounds get the answer above (invariant 191).
 - **shadow**: never blocks; the response is annotated
   `{"_tokenfuse": {"wardryx": "would-<decision>"}}` so a rollout can see what
   enforce would do.

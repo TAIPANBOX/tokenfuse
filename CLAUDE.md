@@ -306,6 +306,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 188 A call that names no MCP server goes to the default or to the only named one, and is refused with the names otherwise.
 - 189 Nothing outside the broker waits for a silent or slow peer without end either: every outward call has a limit in time and in bytes, every server gives up on a client that does not finish its request, and a model's stream is never cut by a limit on its length.
 - 190 The broker works on no more calls at once than its operator allows, and a call over that is refused before the policy plane or the upstream hears of it.
+- 191 A held call is a question to the user of a client that can ask one, and nothing that client sends back opens the call.
 - 154 An operator's pin acknowledges the declared-tools scan's findings on one exact text, and never hidden text or a credential.
 
 ### Provider doors, TLS and defaults

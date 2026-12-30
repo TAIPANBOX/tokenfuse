@@ -807,3 +807,7 @@
 4	25	silent peer: a decision of any size is read
 5	25	broker ceiling: any number of calls at once
 6	25	broker ceiling: a place is free before its answer has gone out
+7	25	held question: a user who said no is asked again
+8	25	held question: our entry is forwarded to the upstream
+9	25	held question: asked where a repeat would not open the call
+10	25	held question: an id with a path makes an address

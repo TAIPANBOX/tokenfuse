@@ -112,6 +112,7 @@ impl Broker {
             clients: Default::default(),
             require_proof: false,
             client: reqwest::Client::new(),
+            approval_pages: None,
             limits: Default::default(),
             events: Arc::new(tokenfuse_core::agent_event::Exporter::disabled()),
             taint_gateway: self.taint_gateway.clone(),

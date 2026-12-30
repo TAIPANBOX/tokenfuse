@@ -178,6 +178,8 @@ pub struct BrokerState {
     /// whole life of the cache: they passed a literal `false`.
     pub revocations: crate::revocations::Feed,
     pub client: reqwest::Client,
+    /// Where a person approves a held call, when the operator said (invariant 191).
+    pub approval_pages: Option<crate::heldinput::ApprovalPages>,
     /// How long this broker waits for a peer that says nothing (invariant 187).
     pub limits: Limits,
     /// Agent-event NDJSON exporter (agent-passport SPEC.md §6). Disabled by
@@ -2803,6 +2805,18 @@ async fn process_into(
             );
         }
     }
+    // What a client brings back from a held call's question (invariant 191) is taken out
+    // before anything reads or forwards the message. It opens nothing; a "no" ends it.
+    let brought = crate::heldinput::take_ours(&mut req);
+    if brought.refused && method == "tools/call" {
+        tracing::warn!("mcp broker: the client's user did not approve a held tool call");
+        return rpc_error(
+            &id,
+            -32004,
+            "blocked: this call needs an approval, and the user it was asked of declined or \
+             cancelled; nothing was sent",
+        );
+    }
     // The tool this call names, read once here so both the Wardryx gate
     // below and secret-scope resolution at the injection step (which runs
     // whether or not Wardryx is configured) see the same value. Empty when
@@ -3091,6 +3105,29 @@ async fn process_into(
                                     "blocked: tool {tool:?} requires approval{appr}{}",
                                     reason_suffix(&outcome.reason)
                                 );
+                                // Only when repeating the call as it was opens it: with no
+                                // token, which would keep the grant from the repeat, and
+                                // with nothing of the upstream's own rounds, which this
+                                // answer has no place to give back.
+                                let repeat_opens = outcome.retry_same_call
+                                    && ctx.approval_token.is_none()
+                                    && !brought.of_others
+                                    && !out.notification;
+                                if let Some(question) = outcome
+                                    .approval_id
+                                    .as_deref()
+                                    .filter(|_| repeat_opens)
+                                    .and_then(|a| {
+                                        crate::heldinput::ask_the_user(
+                                            st.approval_pages.as_ref(),
+                                            &req,
+                                            &id,
+                                            a,
+                                        )
+                                    })
+                                {
+                                    return question;
+                                }
                                 return match approval {
                                     Some(approval) if outcome.retry_same_call => held_for_a_repeat(
                                         &id,

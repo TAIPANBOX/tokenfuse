@@ -152,6 +152,7 @@ fn broker(upstream: &str) -> BrokerState {
         clients: Default::default(),
         require_proof: false,
         client: upstream_client(),
+        approval_pages: None,
         limits: Limits {
             upstream_silence: SHORT,
             gateway_answer: SHORT,
