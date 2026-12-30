@@ -5257,7 +5257,7 @@ run_case "masking: a PII block is not recorded" fail \
 
 run_case "masking: a card behind an escape is not looked for" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_masked_prompt_is_the_same_body_but_for_what_was_masked" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "let in_body = dlp::scan_json(body, false, true).map(|f| f.pii);", "let in_body = Err(dlp::CannotMask::NotJson);")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let in_body = in_body.map(|f| f.pii);", "let in_body = in_body.map(|_| dlp::scan_pii(&String::from_utf8_lossy(body)));")')" \
 	"a_masked_prompt_is_the_same_body_but_for_what_was_masked ... FAILED"
 
 run_case "masking: arguments that cannot be masked are sent" fail \
@@ -5352,12 +5352,12 @@ run_case "exit code: an empty file is passed over" fail \
 
 run_case "masking: a shadow door is silent about what it could not read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "if refused.is_none() && (secrets.unread || pii.unread) {", "if refused.is_none() && secrets.unread && pii.unread {")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "secrets.unread.or(pii.unread)", "secrets.unread.and(pii.unread)")')" \
 	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "masking: a shadow broker is silent about what it could not read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if through && !unread.contains(&part) {", "if through && unread.contains(&part) {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if !unread.contains(&part) {", "if unread.contains(&part) {")')" \
 	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "masking: a reported secret keeps PII in a prompt" fail \
@@ -5399,6 +5399,36 @@ run_case "exit code: a reader that panics is not caught" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
 	"$(py 'edit("crates/gateway/src/sqlq.rs", "Err(ended) => Err(ended.to_string()),", "Err(ended) => std::panic::resume_unwind(ended.into_panic()),")')" \
 	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "masking: a body that is not JSON is scanned as text and sent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().map(|why|", "in_body.as_ref().err().filter(|why| **why != dlp::CannotMask::NotJson).map(|why|")')" \
+	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a body that is not UTF-8 is read as if it were" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "std::str::from_utf8(body).map_err(|_| dlp::CannotMask::NotJson)", "std::str::from_utf8(body).or_else(|e| std::str::from_utf8(&body[..e.valid_up_to()])).map_err(|_| dlp::CannotMask::NotJson).map(|t| if t.len() < body.len() { \"{}\" } else { t })")')" \
+	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: JSON nested too deep is read as text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().map(|why|", "in_body.as_ref().err().filter(|why| **why != dlp::CannotMask::TooDeep).map(|why|")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a private key is its BEGIN line again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
+	"$(py 'edit("crates/core/src/dlp.rs", "            start: first.start(),\n            end: to,", "            start: first.start(),\n            end: to.min(first.end()),")')" \
+	"no_part_of_a_private_key_goes_to_the_model_in_mask_mode ... FAILED"
+
+run_case "policy away: an SDK gives up on a refusal that passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "\"x-should-retry\", \"true\"", "\"x-should-retry\", \"false\"")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
+
+run_case "policy away: an SDK repeats a call that was denied" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if outcome.may_pass {\n        // The SDKs", "    if outcome.may_pass || true {\n        // The SDKs")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
 
 run_case "held question: a declined approval stays pending" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \

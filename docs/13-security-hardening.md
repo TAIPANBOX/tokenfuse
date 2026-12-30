@@ -75,8 +75,10 @@ accept the same four values as their `_DLP` counterpart: `off` (default),
 
 The scan reads the values of the JSON: strings with their escapes decoded, member
 names and numbers. In `mask` a number that holds a finding becomes the string
-`[REDACTED:pii_card]`, a member name is masked too, and nothing else in the body
-changes. What cannot be masked is refused as in `block`. Since invariant 194.
+`[REDACTED:pii_card]`, a member name is masked too, and masking changes
+nothing else in the body. What cannot be masked is refused as in `block`. A body
+at an LLM door that is not one JSON document in UTF-8 cannot be read, so `mask`
+and `block` refuse it and `shadow` says that it was not read. Since invariant 194.
 
 Four kinds, all pattern-based:
 
@@ -99,9 +101,8 @@ Four kinds, all pattern-based:
 Honest limits: regex-only, no ML, no external call. False negatives are
 expected by design, the same way a missed secret pattern is - a compact
 format like `(415) 555-2671` or a national number with no `+` will not be
-caught. When a PII span and a secret span overlap, the secret wins and the
-PII finding is dropped, so masking never corrupts an existing secret
-redaction. See `crates/core/src/dlp.rs`'s module doc for the full writeup.
+caught. When a PII span and a secret span overlap, the name of the
+secret stands for both and all of both is hidden, where secrets are masked. See `crates/core/src/dlp.rs`'s module doc for the full writeup.
 
 **What shadow and mask record (invariant 106, 2026-10-14).** A call the
 gateway forwards with PII in its prompt, as written (`shadow`) or redacted

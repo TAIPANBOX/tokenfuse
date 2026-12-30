@@ -17,6 +17,7 @@ use tokenfuse_gateway::events::EventExporter;
 use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, StubProvider};
 use tokenfuse_gateway::sink::{CallRecord, EventSink};
 use tokenfuse_gateway::state::AppState;
+use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
 
 use super::silent_peers::{answering, ask, broker, call, head, response};
@@ -88,7 +89,7 @@ impl Provider for Kept {
         headers: HeaderMap,
         body: Bytes,
     ) -> Result<ProviderResponse, ProviderError> {
-        let text = String::from_utf8(body.to_vec()).unwrap();
+        let text = String::from_utf8_lossy(&body).into_owned();
         self.sent.lock().unwrap().push(text);
         self.stub.send(headers, body).await
     }
@@ -123,10 +124,15 @@ fn bus_file() -> PathBuf {
 }
 
 async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
+    at_a_door(Wire::Anthropic, dlp, pii, body.as_bytes()).await
+}
+
+/// `body` at the door of `wire`, whose scanners are set to `dlp` and `pii`.
+async fn at_a_door(wire: Wire, dlp: DlpMode, pii: DlpMode, body: &[u8]) -> Said {
     let provider = Kept::default();
     let sent = Arc::clone(&provider.sent);
     let rows = Rows::default();
-    let path = bus_file();
+    let bus = bus_file();
     let st = AppState::new(
         Arc::new(Ledger::new()),
         Arc::new(tokenfuse_gateway::pricebook::default_price_book()),
@@ -137,26 +143,31 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
         Arc::new(provider),
         "masking-test",
     )
+    .with_wire(wire)
     .with_dlp(dlp)
     .with_dlp_pii(pii)
     .with_sink(Arc::new(rows.clone()))
     .with_events(Arc::new(
-        EventExporter::open(path.to_str().unwrap()).unwrap(),
+        EventExporter::open(bus.to_str().unwrap()).unwrap(),
     ));
-    let asked = Request::post("/v1/messages")
+    let path = match wire {
+        Wire::OpenAi => "/v1/chat/completions",
+        _ => "/v1/messages",
+    };
+    let asked = Request::post(path)
         .header("content-type", "application/json")
         .header("x-fuse-run-id", "run-masking")
         .header("x-fuse-agent-id", "agent://acme.example/writer")
         .header("x-fuse-budget-usd", "1")
-        .body(Body::from(body.to_string()))
+        .body(Body::from(body.to_vec()))
         .unwrap();
     let resp = tokenfuse_gateway::app(st).oneshot(asked).await.unwrap();
     let status = resp.status();
     let note = resp.headers().get("x-fuse-dlp");
     let note = note.map_or("", |v| v.to_str().unwrap()).to_string();
     let said = resp.into_body().collect().await.unwrap().to_bytes();
-    let bus = std::fs::read_to_string(&path).unwrap_or_default();
-    let _ = std::fs::remove_file(&path);
+    let events = std::fs::read_to_string(&bus).unwrap_or_default();
+    let _ = std::fs::remove_file(&bus);
     let sent = sent.lock().unwrap().clone();
     let rows = rows.0.lock().unwrap().clone();
     Said {
@@ -165,7 +176,7 @@ async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
         body: serde_json::from_slice(&said).unwrap_or(Value::Null),
         sent,
         rows,
-        bus: bus
+        bus: events
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect(),
@@ -205,17 +216,60 @@ async fn a_masked_prompt_is_the_same_body_but_for_what_was_masked() {
 #[tokio::test]
 async fn a_prompt_that_cannot_be_masked_is_refused_and_recorded() {
     let two = format!("{{\"{CARD}\":1,\"5555555555554444\":2}}");
+    let said = prompt(DlpMode::Off, DlpMode::Mask, &with_input(&two)).await;
+    assert_refused("two names that would be one", &said);
+    let why = said.body["error"]["reason"].as_str().unwrap();
+    assert!(why.contains("could not be masked"), "{why}");
+}
+
+/// One document of JSON in UTF-8 is what a scanner reads, so a door with a scanner that
+/// masks or blocks takes nothing else, whether or not a scan of the text would find
+/// something. A shadow door takes it, unchanged, and says that it was not read.
+#[tokio::test]
+async fn a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only() {
+    let prompt = with_input("{}");
+    let utf16: Vec<u8> = prompt.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut not_utf8 = prompt.clone().into_bytes();
+    let at = prompt.find("pay").unwrap();
+    not_utf8[at] = 0xff;
     for (what, body) in [
-        ("two names that would be one", with_input(&two)),
-        ("not JSON", format!("card {CARD}")),
+        (
+            "a byte order mark",
+            format!("\u{feff}{prompt}").into_bytes(),
+        ),
+        ("UTF-16", utf16),
+        ("a byte that is not UTF-8", not_utf8),
+        ("two documents", format!("{prompt} {prompt}").into_bytes()),
+        ("text", b"hello".to_vec()),
+        ("text with a card", format!("card {CARD}").into_bytes()),
+        ("nothing", Vec::new()),
     ] {
-        let said = prompt(DlpMode::Off, DlpMode::Mask, &body).await;
-        assert_refused(what, &said);
-        assert!(
-            said.body.to_string().contains("could not be masked"),
-            "{what}: {}",
-            said.body
-        );
+        for wire in [Wire::Anthropic, Wire::OpenAi] {
+            for mode in [DlpMode::Shadow, DlpMode::Mask, DlpMode::Block] {
+                for (dlp, pii) in [(mode, DlpMode::Off), (DlpMode::Off, mode)] {
+                    let what = format!("{what}, {wire:?}, secrets {dlp:?}, PII {pii:?}");
+                    let said = at_a_door(wire, dlp, pii, &body).await;
+                    if mode == DlpMode::Shadow {
+                        assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+                        assert_eq!(said.sent, [String::from_utf8_lossy(&body)], "{what}");
+                        let note = &said.note;
+                        assert!(note.contains("not scanned to its end"), "{what}: {note}");
+                    } else {
+                        assert_refused(&what, &said);
+                        let why = said.body["error"]["reason"].as_str().unwrap();
+                        // A block names what the text shows, when it shows something.
+                        if pii == DlpMode::Block && body.ends_with(CARD.as_bytes()) {
+                            assert!(why.contains("pii_card"), "{what}: {why}");
+                        } else {
+                            assert_eq!(
+                                why, "text that is not one JSON document in UTF-8",
+                                "{what}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

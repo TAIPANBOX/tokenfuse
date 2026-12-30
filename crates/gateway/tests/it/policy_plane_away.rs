@@ -91,6 +91,13 @@ async fn an_llm_call_says_whether_its_refusal_passes() {
             passes.then_some("5"),
             "{what}"
         );
+        // Without it the SDKs of the providers give up on any 403.
+        let again = resp.headers().get("x-should-retry");
+        assert_eq!(
+            again.map(|v| v.to_str().unwrap()),
+            passes.then_some("true"),
+            "{what}"
+        );
         let said = resp.into_body().collect().await.unwrap().to_bytes();
         let said: Value = serde_json::from_slice(&said).unwrap();
         assert_eq!(said["error"]["retryable"], json!(passes), "{what}: {said}");

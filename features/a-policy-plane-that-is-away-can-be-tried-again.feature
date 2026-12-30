@@ -9,6 +9,7 @@ Feature: A policy plane that is away can be tried again
     Given an enforcing policy hook that fails closed
     When the policy plane cannot be reached or cannot answer now
     Then the call is refused, and the refusal says to try again in 5 seconds
+    And an SDK of a provider tries it again by itself
     But a deny, a wrong key and a decision nobody knows never say so
 
   # @test:a_brokered_call_says_whether_its_refusal_passes

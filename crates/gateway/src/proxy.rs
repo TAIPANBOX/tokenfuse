@@ -1708,7 +1708,6 @@ async fn handle_call(
     // other scanner then refused is never reported as let through.
     let mut dlp_shadow: Vec<serde_json::Value> = Vec::new();
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        let text = String::from_utf8_lossy(&body).into_owned();
         // Text the canonical body does not show a scanner (the decoded bytes of a
         // text document on the Converse door) is scanned beside it. What is found
         // there is never masked: there is nowhere in the body to mask it.
@@ -1719,10 +1718,10 @@ async fn handle_call(
         let secrets = if st.dlp == DlpMode::Off {
             Scanned::default()
         } else {
-            Scanned::secrets(&text, beside)
+            Scanned::secrets(&body, beside)
         };
-        if secrets.stops_unread(st.dlp) {
-            refused = Some(UNREAD.to_string());
+        if let Some(why) = secrets.stops_unread(st.dlp) {
+            refused = Some(why.to_string());
         }
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
@@ -1757,10 +1756,10 @@ async fn handle_call(
         let pii = if st.dlp_pii == DlpMode::Off || refused.is_some() {
             Scanned::default()
         } else {
-            Scanned::pii(&text, beside)
+            Scanned::pii(&body, beside)
         };
-        if pii.stops_unread(st.dlp_pii) {
-            refused = Some(UNREAD.to_string());
+        if let Some(why) = pii.stops_unread(st.dlp_pii) {
+            refused = Some(why.to_string());
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
@@ -1785,9 +1784,10 @@ async fn handle_call(
 
         // Only a shadow scanner is still here with a body it could not read, and it
         // says so: silence would read as nothing found (invariant 194).
-        if refused.is_none() && (secrets.unread || pii.unread) {
-            tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {UNREAD}");
-            let note = format!("not scanned to its end: {UNREAD}");
+        let unread = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
+        if let Some(why) = unread {
+            tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
+            let note = format!("not scanned to its end: {why}");
             dlp_note = Some(match dlp_note.take() {
                 Some(existing) => format!("{existing}; {note}"),
                 None => note,
@@ -1800,7 +1800,8 @@ async fn handle_call(
         let mask_secrets = st.dlp == DlpMode::Mask && !secrets.found.is_empty();
         let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();
         if refused.is_none() && (mask_secrets || mask_pii) {
-            match dlp::mask_json(&text, mask_secrets, mask_pii) {
+            let clean = json_text(&body).and_then(|t| dlp::mask_json(t, mask_secrets, mask_pii));
+            match clean {
                 Ok(clean) => body = Bytes::from(clean.into_bytes()),
                 Err(_) => {
                     let found = if mask_secrets {
@@ -4737,34 +4738,48 @@ struct Scanned {
     found: Vec<dlp::Finding>,
     /// Some of it stands where nothing can mask it.
     beside: bool,
-    /// The body is JSON that could not be read to its end.
-    unread: bool,
+    /// Why the body could not be read to its end, when it could not.
+    unread: Option<&'static str>,
 }
 
-/// What a prompt that could not be read is refused with.
-const UNREAD: &str = "JSON nested in strings too deep to be scanned";
+/// Why a scanner could not read a text to its end, in the words of a refusal and of
+/// the note a shadow scanner leaves (invariant 194).
+pub(crate) fn why_unread(why: dlp::CannotMask) -> &'static str {
+    match why {
+        dlp::CannotMask::NotJson => "text that is not one JSON document in UTF-8",
+        dlp::CannotMask::TooDeep => "JSON nested in strings too deep to be scanned",
+        dlp::CannotMask::SameKeys => "JSON with names that would be one once masked",
+    }
+}
+
+/// A body as the text of a JSON document, which is UTF-8 and nothing else.
+fn json_text(body: &[u8]) -> Result<&str, dlp::CannotMask> {
+    std::str::from_utf8(body).map_err(|_| dlp::CannotMask::NotJson)
+}
 
 impl Scanned {
-    fn secrets(body: &str, beside: &[String]) -> Scanned {
-        let in_body = dlp::scan_json(body, true, false).map(|f| f.secrets);
+    fn secrets(body: &[u8], beside: &[String]) -> Scanned {
+        let in_body = json_text(body).and_then(|t| dlp::scan_json(t, true, false));
+        let in_body = in_body.map(|f| f.secrets);
         Scanned::of(body, in_body, beside, dlp::scan)
     }
 
-    fn pii(body: &str, beside: &[String]) -> Scanned {
-        let in_body = dlp::scan_json(body, false, true).map(|f| f.pii);
+    fn pii(body: &[u8], beside: &[String]) -> Scanned {
+        let in_body = json_text(body).and_then(|t| dlp::scan_json(t, false, true));
+        let in_body = in_body.map(|f| f.pii);
         Scanned::of(body, in_body, beside, dlp::scan_pii)
     }
 
     /// `in_body`, or what `scan` finds in the text of a body whose values cannot be
     /// read, and what it finds in the texts beside it.
     fn of(
-        body: &str,
+        body: &[u8],
         in_body: Result<Vec<dlp::Finding>, dlp::CannotMask>,
         beside: &[String],
         scan: fn(&str) -> Vec<dlp::Finding>,
     ) -> Scanned {
-        let unread = matches!(in_body, Err(dlp::CannotMask::TooDeep));
-        let mut found = in_body.unwrap_or_else(|_| scan(body));
+        let unread = in_body.as_ref().err().map(|why| why_unread(*why));
+        let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
         let in_body = found.len();
         found.extend(beside.iter().flat_map(|text| scan(text)));
         Scanned {
@@ -4774,9 +4789,11 @@ impl Scanned {
         }
     }
 
-    /// A scanner that stops or masks does not let through what it could not read.
-    fn stops_unread(&self, mode: DlpMode) -> bool {
-        self.unread && matches!(mode, DlpMode::Block | DlpMode::Mask)
+    /// Why a scanner in this `mode` stops the body unread: one that stops or masks
+    /// does not let through what it could not read.
+    fn stops_unread(&self, mode: DlpMode) -> Option<&'static str> {
+        self.unread
+            .filter(|_| matches!(mode, DlpMode::Block | DlpMode::Mask))
     }
 
     /// `mode`, or a block when what was found is to be masked and cannot be.
@@ -5150,7 +5167,9 @@ fn wardryx_deny_response(run_id: &str, outcome: &WardryxOutcome) -> Response {
     });
     let mut builder = Response::builder().status(StatusCode::FORBIDDEN);
     if outcome.may_pass {
-        builder = builder.header(
+        // The SDKs of the providers give up on a 403 and never look at its
+        // `Retry-After`, unless this header says otherwise.
+        builder = builder.header("x-should-retry", "true").header(
             "retry-after",
             crate::wardryx::AWAY_RETRY_AFTER_SECS.to_string(),
         );

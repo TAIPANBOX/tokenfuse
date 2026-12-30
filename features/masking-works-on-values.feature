@@ -17,6 +17,13 @@ Feature: Masking works on values
     Then the call is refused
     But a scanner in shadow mode lets it through and says that it was not read to its end
 
+  # @test:a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only
+  Scenario: A prompt is not one JSON document in UTF-8
+    Given a gateway with a scanner that masks or blocks
+    When a prompt comes in another encoding, as plain text or as two documents
+    Then the call is refused with that reason, whether or not something was found
+    But a scanner in shadow mode sends it as it came and says that it was not read to its end
+
   # @test:a_prompt_that_cannot_be_masked_is_refused_and_recorded
   # @test:a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret
   Scenario: A prompt is refused

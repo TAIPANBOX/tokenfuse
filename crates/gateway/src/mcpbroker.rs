@@ -3239,10 +3239,12 @@ async fn process_into(
         if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
             if let Some(params) = req.get("params").map(Value::to_string) {
                 if st.dlp != DlpMode::Off {
-                    let Some(findings) = secrets_in(&params, st.dlp, "arguments", &mut unread)
-                    else {
-                        let why = format!("blocked: tool arguments hold {UNREAD}");
-                        return rpc_error(&id, SECRET_RPC_CODE, &why);
+                    let findings = match secrets_in(&params, st.dlp, "arguments", &mut unread) {
+                        Ok(findings) => findings,
+                        Err(why) => {
+                            let why = format!("blocked: tool arguments hold {why}");
+                            return rpc_error(&id, SECRET_RPC_CODE, &why);
+                        }
                     };
                     if !findings.is_empty() {
                         let summary = dlp::summary(&findings);
@@ -3258,12 +3260,14 @@ async fn process_into(
                 }
                 let findings = if st.dlp_pii == DlpMode::Off {
                     Vec::new()
-                } else if let Some(findings) = pii_in(&params, st.dlp_pii, "arguments", &mut unread)
-                {
-                    findings
                 } else {
-                    let why = format!("blocked: tool arguments hold {UNREAD}");
-                    return rpc_error(&id, PII_RPC_CODE, &why);
+                    match pii_in(&params, st.dlp_pii, "arguments", &mut unread) {
+                        Ok(findings) => findings,
+                        Err(why) => {
+                            let why = format!("blocked: tool arguments hold {why}");
+                            return rpc_error(&id, PII_RPC_CODE, &why);
+                        }
+                    }
                 };
                 if !findings.is_empty() {
                     let summary = dlp::pii_summary(&findings);
@@ -3915,7 +3919,6 @@ async fn process_into(
     }
     // Silence would read as nothing found (invariant 194).
     if !unread.is_empty() {
-        tracing::warn!(parts = ?unread, "mcp broker: a call went on that could not be scanned to its end: {UNREAD}");
         if let Some(obj) = out.as_object_mut() {
             let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
             if let Some(t) = entry.as_object_mut() {
@@ -3933,22 +3936,18 @@ const SECRET_RPC_CODE: i64 = -32002;
 /// JSON-RPC code of a call, or an answer, stopped for PII in it.
 const PII_RPC_CODE: i64 = -32006;
 
-/// What a call or an answer that could not be read is refused with.
-const UNREAD: &str = "JSON nested in strings too deep to be scanned";
-
-/// The secrets in the values of one JSON text (invariant 194), or `None` when a
-/// scanner in this `mode` must not let the text through because it could not read
-/// it. Shadow lets it through and puts `part`, what the text is, on `unread`. Every
-/// text here was just written from a [`Value`], so it is JSON.
+/// The secrets in the values of one JSON text (invariant 194), or why a scanner in
+/// this `mode` must not let the text through: it could not read it. Shadow lets it
+/// through and puts `part`, what the text is, on `unread`.
 fn secrets_in(
     text: &str,
     mode: DlpMode,
     part: &'static str,
     unread: &mut Vec<&'static str>,
-) -> Option<Vec<dlp::Finding>> {
+) -> Result<Vec<dlp::Finding>, &'static str> {
     match dlp::scan_json(text, true, false) {
-        Ok(found) => Some(found.secrets),
-        Err(_) => let_through(mode, part, unread).then(|| dlp::scan(text)),
+        Ok(found) => Ok(found.secrets),
+        Err(why) => let_through(mode, part, why, unread).map(|()| dlp::scan(text)),
     }
 }
 
@@ -3958,21 +3957,34 @@ fn pii_in(
     mode: DlpMode,
     part: &'static str,
     unread: &mut Vec<&'static str>,
-) -> Option<Vec<dlp::Finding>> {
+) -> Result<Vec<dlp::Finding>, &'static str> {
     match dlp::scan_json(text, false, true) {
-        Ok(found) => Some(found.pii),
-        Err(_) => let_through(mode, part, unread).then(|| dlp::scan_pii(text)),
+        Ok(found) => Ok(found.pii),
+        Err(why) => let_through(mode, part, why, unread).map(|()| dlp::scan_pii(text)),
     }
 }
 
-/// Whether a scanner in this `mode` lets through a `part` it could not read, which is
-/// then on `unread`, once however many scanners did.
-fn let_through(mode: DlpMode, part: &'static str, unread: &mut Vec<&'static str>) -> bool {
-    let through = mode == DlpMode::Shadow;
-    if through && !unread.contains(&part) {
+/// Whether a scanner in this `mode` lets through a `part` it could not read, or `why`
+/// it does not. What goes through is then on `unread` and in the log, once however many
+/// scanners let it: silence would read as nothing found.
+fn let_through(
+    mode: DlpMode,
+    part: &'static str,
+    why: dlp::CannotMask,
+    unread: &mut Vec<&'static str>,
+) -> Result<(), &'static str> {
+    let why = crate::proxy::why_unread(why);
+    if mode != DlpMode::Shadow {
+        return Err(why);
+    }
+    if !unread.contains(&part) {
+        tracing::warn!(
+            part,
+            "mcp broker: a shadow scanner lets through what it could not scan to its end: {why}"
+        );
         unread.push(part);
     }
-    through
+    Ok(())
 }
 
 /// What is left of `text` once its secrets, its PII or both are masked, or `None`
@@ -3998,26 +4010,28 @@ fn clean_answer(
         "the answer is withheld"
     };
     let text = out.to_string();
-    let not_read = |code| {
-        let why = format!("blocked: the tool response holds {UNREAD}; {withheld}");
+    let not_read = |code, why| {
+        let why = format!("blocked: the tool response holds {why}; {withheld}");
         Some((code, why))
     };
     let secrets = if st.dlp == DlpMode::Off {
         Vec::new()
-    } else if let Some(found) = secrets_in(&text, st.dlp, "answer", unread) {
-        found
     } else {
-        return not_read(SECRET_RPC_CODE);
+        match secrets_in(&text, st.dlp, "answer", unread) {
+            Ok(found) => found,
+            Err(why) => return not_read(SECRET_RPC_CODE, why),
+        }
     };
     if !secrets.is_empty() {
         tracing::warn!(secrets = %dlp::summary(&secrets), "mcp broker: redacted secrets in tool response");
     }
     let pii = if st.dlp_pii == DlpMode::Off {
         Vec::new()
-    } else if let Some(found) = pii_in(&text, st.dlp_pii, "answer", unread) {
-        found
     } else {
-        return not_read(PII_RPC_CODE);
+        match pii_in(&text, st.dlp_pii, "answer", unread) {
+            Ok(found) => found,
+            Err(why) => return not_read(PII_RPC_CODE, why),
+        }
     };
     let pii_summary = dlp::pii_summary(&pii);
     if !pii.is_empty() {
