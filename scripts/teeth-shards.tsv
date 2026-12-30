@@ -1067,11 +1067,18 @@
 3	25	masking: an excerpt is scanned without its document
 4	25	masking: an excerpt is cut inside a card
 1	25	exit code: a reader that panics is not caught
-9	25	masking: a body that is not JSON is scanned as text and sent
+9	25	masking: a shadow scanner is silent about a body nobody read
 2	25	masking: a body that is not UTF-8 is read as if it were
 12	25	masking: JSON nested too deep is read as text
 10	25	masking: a private key is its BEGIN line again
 8	25	policy away: an SDK gives up on a refusal that passes
 11	25	policy away: an SDK repeats a call that was denied
-3	25	masking: a malformed request is on record as a DLP block
 1	30	masking: JSON with too many parts is read as text
+3	30	unread body: it goes on where it can be stopped
+9	30	unread body: only what the scanner refuses counts
+4	30	unread body: the budget does not mind it
+12	30	unread body: the firewall does not mind it
+7	30	unread body: Wardryx does not mind it
+8	30	unread body: a loaded policy does not mind it
+5	30	unread body: it goes on in silence
+11	30	unread body: the cache answers it

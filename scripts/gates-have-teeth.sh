@@ -5400,20 +5400,55 @@ run_case "exit code: a reader that panics is not caught" fail \
 	"$(py 'edit("crates/gateway/src/sqlq.rs", "Err(ended) => Err(ended.to_string()),", "Err(ended) => std::panic::resume_unwind(ended.into_panic()),")')" \
 	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
 
-run_case "masking: a body that is not JSON is scanned as text and sent" fail \
+run_case "masking: a shadow scanner is silent about a body nobody read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
 	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::NotJson)")')" \
 	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
 
-run_case "masking: a malformed request is on record as a DLP block" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "return not_json_refused(wire, &run_id);\n            }", "refused = not_json_refused(wire, &run_id).headers().get(\"x-fuse\").map(|v| format!(\"{v:?}\"));\n            }")')" \
-	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
-
 run_case "masking: a body that is not UTF-8 is read as if it were" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "std::str::from_utf8(body).map_err(|_| dlp::CannotMask::NotJson)", "std::str::from_utf8(body).or_else(|e| std::str::from_utf8(&body[..e.valid_up_to()])).map_err(|_| dlp::CannotMask::NotJson).map(|t| if t.len() < body.len() { \"{}\" } else { t })")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    serde_json::from_slice(body)\n}", "    serde_json::from_str(&String::from_utf8_lossy(body))\n}")')" \
 	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "unread body: it goes on where it can be stopped" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        if stops {\n", "        if stops && wire == Wire::Converse {\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: only what the scanner refuses counts" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                unread = Some(why);\n", "                unread = serde_json::from_slice::<serde::de::IgnoredAny>(&body).err().map(|_| why);\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: the budget does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.policy.mode == Mode::Enforce\n        || stops(st.dlp)\n", "    stops(st.dlp)\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: the firewall does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.firewall.mode == FirewallMode::Enforce\n        || st.wardryx", "        || st.wardryx")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: Wardryx does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.wardryx.mode == WardryxMode::Enforce\n        // A loaded", "        // A loaded")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: a loaded policy does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.wasm.is_some()\n}", "}")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: it goes on in silence" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_goes_on_as_it_came_where_nothing_stops_a_call_and_the_answer_says_so" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", ".chain(unread_note) {", ".chain(unread_note.filter(|note| note.is_empty())) {")')" \
+	"it_goes_on_as_it_came_where_nothing_stops_a_call_and_the_answer_says_so ... FAILED"
+
+run_case "unread body: the cache answers it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_never_answered_from_the_cache" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        && unread.is_none()\n        && cache_eligible(&request)", "        && cache_eligible(&request)")')" \
+	"it_is_never_answered_from_the_cache ... FAILED"
 
 run_case "masking: JSON nested too deep is read as text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \

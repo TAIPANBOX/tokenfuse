@@ -5,6 +5,7 @@ Feature: Masking works on values
   be masked is stopped. Invariant 194.
 
   # @test:a_masked_prompt_is_the_same_body_but_for_what_was_masked
+  # @test:a_masked_openai_prompt_is_the_same_body_but_for_what_was_masked
   Scenario: A prompt holds a card
     Given a gateway that masks PII
     When a prompt holds a card as text, as a number or behind an escape

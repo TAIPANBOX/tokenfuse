@@ -1015,6 +1015,8 @@ async fn handle_call(
         Err(refused) => return refused,
     };
 
+    // Why nothing here can read the body, when nothing can (invariant 198).
+    let mut unread: Option<serde_json::Error> = None;
     let (request, mut parsed): (serde_json::Value, crate::wire::ParsedRequest) = match conv.as_mut()
     {
         // The Converse request is checked against the closed table and read
@@ -1024,8 +1026,10 @@ async fn handle_call(
             Err(e) => return converse_error_response(&e),
         },
         None => {
-            let request: serde_json::Value =
-                serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            let request = read_body(&body).unwrap_or_else(|why| {
+                unread = Some(why);
+                serde_json::Value::Null
+            });
             let parsed = wire.parse_request(&request);
             (request, parsed)
         }
@@ -1698,6 +1702,15 @@ async fn handle_call(
         return breaker_error_response(wire, &run_id, &verdict);
     }
 
+    // Invariant 198: whoever judges what this call says would judge an empty call.
+    if let Some(why) = &unread {
+        let stops = what_it_says_can_stop_a_call(&st);
+        tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), %why, stops, "a body that is not one JSON document this gateway can read");
+        if stops {
+            return unread_refused(wire, &run_id, why);
+        }
+    }
+
     // DLP: scan the outgoing prompt for secrets. Block, mask, or just flag.
     let mut dlp_note: Option<String> = None;
     // Invariant 106: the PII the scan found and let through (shadow or mask),
@@ -1718,7 +1731,7 @@ async fn handle_call(
         let secrets = if st.dlp == DlpMode::Off {
             Scanned::default()
         } else {
-            Scanned::secrets(&body, beside)
+            Scanned::secrets(&body, unread.is_none(), beside)
         };
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
@@ -1756,25 +1769,13 @@ async fn handle_call(
         {
             Scanned::default()
         } else {
-            Scanned::pii(&body, beside)
+            Scanned::pii(&body, unread.is_none(), beside)
         };
         let stopped = secrets
             .stops_unread(st.dlp)
             .or(pii.stops_unread(st.dlp_pii));
-        match stopped {
-            // A broken client and not a leak: no record says that DLP blocked something.
-            Some(dlp::CannotMask::NotJson) => {
-                tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "refused a prompt that is not one JSON document in UTF-8");
-                return not_json_refused(wire, &run_id);
-            }
-            Some(
-                why @ (dlp::CannotMask::TooDeep
-                | dlp::CannotMask::TooMany
-                | dlp::CannotMask::SameKeys),
-            ) => {
-                refused.get_or_insert_with(|| why_unread(why).to_string());
-            }
-            None => {}
+        if let Some(why) = stopped {
+            refused.get_or_insert_with(|| why_unread(why).to_string());
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
@@ -1799,8 +1800,8 @@ async fn handle_call(
 
         // Only a shadow scanner is still here with a body it could not read, and it
         // says so: silence would read as nothing found (invariant 194).
-        let unread = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
-        if let Some(why) = unread.map(why_unread) {
+        let unscanned = secrets.unread.or(pii.unread).filter(|_| refused.is_none());
+        if let Some(why) = unscanned.map(why_unread) {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
             dlp_note = Some(match dlp_note.take() {
@@ -1815,7 +1816,8 @@ async fn handle_call(
         let mask_secrets = st.dlp == DlpMode::Mask && !secrets.found.is_empty();
         let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();
         if refused.is_none() && (mask_secrets || mask_pii) {
-            let clean = json_text(&body).and_then(|t| dlp::mask_json(t, mask_secrets, mask_pii));
+            let clean = json_text(&body, unread.is_none())
+                .and_then(|t| dlp::mask_json(t, mask_secrets, mask_pii));
             match clean {
                 Ok(clean) => body = Bytes::from(clean.into_bytes()),
                 Err(_) => {
@@ -1914,6 +1916,7 @@ async fn handle_call(
     if !parsed.stream
         && wire != Wire::Converse
         && st.cache.mode() != CacheMode::Off
+        && unread.is_none()
         && cache_eligible(&request)
     {
         let task_type = header_str(&headers, "x-fuse-task-type").unwrap_or_default();
@@ -2492,7 +2495,8 @@ async fn handle_call(
     // For shadow/warn, surface whichever signal tripped in the response header.
     // `mut`: the run-budget check below adds its own reason in shadow/warn.
     let mut would_block = eval.violated.clone().or(loop_reason);
-    if let Some(note) = seed_pending_note.take() {
+    let unread_note = unread.map(|why| format!("unread_body: {}", unread_because(&why)));
+    for note in seed_pending_note.take().into_iter().chain(unread_note) {
         would_block = Some(match would_block.take() {
             Some(prior) => format!("{prior}; {note}"),
             None => note,
@@ -4761,27 +4765,51 @@ struct Scanned {
 /// the note a shadow scanner leaves (invariant 194).
 pub(crate) fn why_unread(why: dlp::CannotMask) -> &'static str {
     match why {
-        dlp::CannotMask::NotJson => "text that is not one JSON document in UTF-8",
+        dlp::CannotMask::NotJson => "text that cannot be read as one JSON document in UTF-8",
         dlp::CannotMask::TooDeep => "JSON nested in strings too deep to be scanned",
         dlp::CannotMask::TooMany => "JSON with too many parts to be scanned",
         dlp::CannotMask::SameKeys => "JSON with names that would be one once masked",
     }
 }
 
-/// A body as the text of a JSON document, which is UTF-8 and nothing else.
-fn json_text(body: &[u8]) -> Result<&str, dlp::CannotMask> {
-    std::str::from_utf8(body).map_err(|_| dlp::CannotMask::NotJson)
+/// The body of a call at a JSON door, read for everything that judges it. This is the
+/// one place that says whether a body can be read (invariant 198): a scanner of its text
+/// takes more than this parser does, half of a surrogate pair for one, and what only the
+/// scanner reads would pass everybody else as an empty call.
+fn read_body(body: &[u8]) -> serde_json::Result<serde_json::Value> {
+    serde_json::from_slice(body)
+}
+
+/// Whether something that judges what a call says can stop it (invariant 198). In its
+/// other modes each of these lets every call through.
+fn what_it_says_can_stop_a_call(st: &AppState) -> bool {
+    let stops = |mode| matches!(mode, DlpMode::Mask | DlpMode::Block);
+    // The price, by the model and the output cap the call names, and the loop detector,
+    // by its history of tool calls.
+    st.policy.mode == Mode::Enforce
+        || stops(st.dlp)
+        || stops(st.dlp_pii)
+        || st.firewall.mode == FirewallMode::Enforce
+        || st.wardryx.mode == WardryxMode::Enforce
+        // A loaded policy has no mode. It sees the price and the taint.
+        || st.wasm.is_some()
+}
+
+/// A body the gateway has read, as the text of a JSON document.
+fn json_text(body: &[u8], read: bool) -> Result<&str, dlp::CannotMask> {
+    let text = std::str::from_utf8(body).ok().filter(|_| read);
+    text.ok_or(dlp::CannotMask::NotJson)
 }
 
 impl Scanned {
-    fn secrets(body: &[u8], beside: &[String]) -> Scanned {
-        let in_body = json_text(body).and_then(|t| dlp::scan_json(t, true, false));
+    fn secrets(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+        let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, true, false));
         let in_body = in_body.map(|f| f.secrets);
         Scanned::of(body, in_body, beside, dlp::scan)
     }
 
-    fn pii(body: &[u8], beside: &[String]) -> Scanned {
-        let in_body = json_text(body).and_then(|t| dlp::scan_json(t, false, true));
+    fn pii(body: &[u8], read: bool, beside: &[String]) -> Scanned {
+        let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, false, true));
         let in_body = in_body.map(|f| f.pii);
         Scanned::of(body, in_body, beside, dlp::scan_pii)
     }
@@ -4822,14 +4850,20 @@ impl Scanned {
     }
 }
 
-/// 400 for a body no scanner can read because it is not one JSON document in UTF-8
-/// (invariant 194), in the shape the clients of `wire` read an error in.
-fn not_json_refused(wire: Wire, run_id: &str) -> Response {
+/// What is wrong with a body nothing here can read. The parser names a place and a kind
+/// of mistake, and quotes nothing.
+fn unread_because(why: &serde_json::Error) -> String {
+    format!("the request body is not one JSON document in UTF-8 that this gateway can read ({why})")
+}
+
+/// 400 for a body nothing here can read (invariant 198), in the shape the clients of
+/// `wire` read an error in. A broken client and no finding, so nothing records a block.
+fn unread_refused(wire: Wire, run_id: &str, why: &serde_json::Error) -> Response {
+    let because = unread_because(why);
     let mut body = serde_json::json!({
         "error": {
             "type": "invalid_request_error",
-            "message": "the request body is not one JSON document in UTF-8, so it was not \
-                        scanned and not sent on",
+            "message": format!("{because}, so nothing judged it and it was not sent on"),
             "run_id": run_id,
             "retryable": false,
         }

@@ -319,6 +319,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 195 Every door that knows its caller from the headers asks who it is before it reads the body.
 - 196 A call refused because nobody could judge it says whether that passes by itself.
 - 197 A `tokenfuse` report that failed says so in its exit code.
+- 198 A body the gateway cannot read stops at an LLM door wherever something that judges what a call says can stop it.
 
 ### Provider doors, TLS and defaults
 

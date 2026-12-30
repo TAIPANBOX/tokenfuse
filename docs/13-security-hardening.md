@@ -77,9 +77,10 @@ The scan reads the values of the JSON: strings with their escapes decoded, membe
 names and numbers. In `mask` a number that holds a finding becomes the string
 `[REDACTED:pii_card]`, a member name is masked too, and masking changes
 nothing else in the body. What cannot be masked is refused as in `block`. A body
-at an LLM door that is not one JSON document in UTF-8 cannot be read, so `mask`
-and `block` answer it 400, with no DLP record, and `shadow` says that it was not
-read. Since invariant 194.
+at an LLM door that is not one JSON document in UTF-8, or that the gateway cannot
+read for another reason, gets 400 from `mask` and `block`, with no DLP record, and
+`shadow` says that it was not read. The budget, the firewall and Wardryx in
+`enforce` stop it too. Since invariants 194 and 198.
 
 Four kinds, all pattern-based:
 

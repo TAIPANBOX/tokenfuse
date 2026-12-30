@@ -14,7 +14,7 @@ use axum::routing::post;
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokenfuse_core::{DlpMode, Ledger, Mode, Policy};
+use tokenfuse_core::{DlpMode, Ledger, Mode, Policy, RunSnapshot};
 use tokenfuse_gateway::events::EventExporter;
 use tokenfuse_gateway::mcpbroker::process_call;
 use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, StubProvider};
@@ -109,13 +109,17 @@ impl EventSink for Rows {
     fn flush(&self) {}
 }
 
-struct Said {
-    status: StatusCode,
+pub struct Said {
+    pub status: StatusCode,
     note: String,
-    body: Value,
-    sent: Vec<String>,
+    /// What a mode that lets every call through says it would have stopped.
+    pub would: String,
+    pub body: Value,
+    pub sent: Vec<String>,
     rows: Vec<Value>,
     bus: Vec<Value>,
+    /// The budget of the run after the call.
+    pub run: Option<RunSnapshot>,
 }
 
 fn bus_file() -> PathBuf {
@@ -143,6 +147,20 @@ async fn at(
     pii: DlpMode,
     body: &[u8],
 ) -> Said {
+    let set = |st: AppState| st.with_dlp(dlp).with_dlp_pii(pii);
+    through(app, wire, Mode::Shadow, &set, Some("run-masking"), body).await
+}
+
+/// `body` through the door of `wire` in the gateway that `app` makes, with the budget in
+/// `mode` and everything else as `set` leaves it, as a call of `run`.
+pub async fn through(
+    app: fn(AppState) -> Router,
+    wire: Wire,
+    mode: Mode,
+    set: &dyn Fn(AppState) -> AppState,
+    run: Option<&str>,
+    body: &[u8],
+) -> Said {
     let provider = Kept::default();
     let sent = Arc::clone(&provider.sent);
     let rows = Rows::default();
@@ -151,34 +169,39 @@ async fn at(
         Arc::new(Ledger::new()),
         Arc::new(tokenfuse_gateway::pricebook::default_price_book()),
         Arc::new(Policy {
-            mode: Mode::Enforce,
+            mode,
             ..Default::default()
         }),
         Arc::new(provider),
         "masking-test",
     )
     .with_wire(wire)
-    .with_dlp(dlp)
-    .with_dlp_pii(pii)
+    .with_require_run_id(false)
     .with_sink(Arc::new(rows.clone()))
     .with_events(Arc::new(
         EventExporter::open(bus.to_str().unwrap()).unwrap(),
     ));
+    let st = set(st);
+    let ledger = Arc::clone(&st.ledger);
     let path = match wire {
         Wire::OpenAi => "/v1/chat/completions",
         _ => "/v1/messages",
     };
-    let asked = Request::post(path)
+    let mut asked = Request::post(path)
         .header("content-type", "application/json")
-        .header("x-fuse-run-id", "run-masking")
         .header("x-fuse-agent-id", "agent://acme.example/writer")
-        .header("x-fuse-budget-usd", "1000")
-        .body(Body::from(body.to_vec()))
-        .unwrap();
+        .header("x-fuse-budget-usd", "1000");
+    if let Some(run) = run {
+        asked = asked.header("x-fuse-run-id", run);
+    }
+    let asked = asked.body(Body::from(body.to_vec())).unwrap();
     let resp = app(st).oneshot(asked).await.unwrap();
     let status = resp.status();
-    let note = resp.headers().get("x-fuse-dlp");
-    let note = note.map_or("", |v| v.to_str().unwrap()).to_string();
+    let told = |name: &str| {
+        let told = resp.headers().get(name);
+        told.map_or("", |v| v.to_str().unwrap()).to_string()
+    };
+    let (note, would) = (told("x-fuse-dlp"), told("x-fuse-would-block"));
     let said = resp.into_body().collect().await.unwrap().to_bytes();
     let events = std::fs::read_to_string(&bus).unwrap_or_default();
     let _ = std::fs::remove_file(&bus);
@@ -187,6 +210,7 @@ async fn at(
     Said {
         status,
         note,
+        would,
         body: serde_json::from_slice(&said).unwrap_or(Value::Null),
         sent,
         rows,
@@ -194,6 +218,10 @@ async fn at(
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect(),
+        run: match run {
+            Some(run) => ledger.snapshot(run).await,
+            None => None,
+        },
     }
 }
 
@@ -224,6 +252,49 @@ async fn a_masked_prompt_is_the_same_body_but_for_what_was_masked() {
         let said = prompt(DlpMode::Off, DlpMode::Mask, &around(&card)).await;
         assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
         assert_eq!(said.sent, [around(&format!("\"{MASKED_CARD}\""))], "{what}");
+    }
+}
+
+/// An OpenAI prompt with a card and a token in every place that door has for a text, and
+/// with a card written as a number in the arguments of a call. `more` stands at its end.
+fn openai_prompt(card: &str, number: &str, token: &str, more: &str) -> String {
+    format!(
+        "{{ \"model\":\"gpt-4o\", \"max_completion_tokens\":10,\"n\":1,\"messages\":[\
+         {{\"role\":\"system\",\"content\":\"the card is {card}\"}},\
+         {{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"pay, {token}\"}}]}},\
+         {{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{{\"id\":\"c1\",\
+         \"type\":\"function\",\"function\":{{\"name\":\"pay\",\
+         \"arguments\":\"{{\\\"card\\\":{number},\\\"amount\\\":1200}}\"}}}}]}},\
+         {{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"paid with {card}\"}}]{more}}}"
+    )
+}
+
+/// The whole body that leaves the OpenAI door. A streamed call that does not ask for its
+/// usage is written anew to ask for it, so there the members are compared.
+#[tokio::test]
+async fn a_masked_openai_prompt_is_the_same_body_but_for_what_was_masked() {
+    let asks_usage = ",\"stream\":true,\"stream_options\":{\"include_usage\":true}";
+    for (what, more, written_anew) in [
+        ("whole", "", false),
+        ("not streamed", ",\"stream\":false", false),
+        ("streamed with its usage", asks_usage, false),
+        ("streamed", ",\"stream\":true", true),
+    ] {
+        let body = openai_prompt(CARD, CARD, &token_with("1234"), more);
+        let masked = |more: &str| {
+            let number = format!("\\\"{MASKED_CARD}\\\"");
+            openai_prompt(MASKED_CARD, &number, "[REDACTED:bearer_token]", more)
+        };
+        let mask = DlpMode::Mask;
+        let said = at_a_door(Wire::OpenAi, mask, mask, body.as_bytes()).await;
+        assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+        assert_eq!(said.sent.len(), 1, "{what}");
+        if written_anew {
+            let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+            assert_eq!(read(&said.sent[0]), read(&masked(asks_usage)), "{what}");
+        } else {
+            assert_eq!(said.sent, [masked(more)], "{what}");
+        }
     }
 }
 
@@ -289,7 +360,7 @@ async fn a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret() {
 }
 
 /// Refused with 400 in the shape of the door, with nothing sent and nothing recorded.
-fn assert_malformed(what: &str, wire: Wire, said: &Said) {
+pub fn assert_malformed(what: &str, wire: Wire, said: &Said) {
     assert_eq!(
         said.status,
         StatusCode::BAD_REQUEST,
@@ -385,6 +456,11 @@ async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
                 assert_eq!(told, mode == DlpMode::Shadow, "{what}: {}", said.note);
             } else {
                 assert_refused(&what, &said);
+                let why = &said.body["error"]["reason"];
+                assert_eq!(
+                    why, "JSON nested in strings too deep to be scanned",
+                    "{what}"
+                );
             }
         }
 
