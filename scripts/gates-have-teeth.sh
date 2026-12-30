@@ -5505,6 +5505,11 @@ run_case "what is sent: arguments nobody can read are asked about in a wrap" fai
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Some((sent, _)) => return Some((\"arguments\", sent.clone())),", "Some((sent, _)) => Some(sent.clone()),")')" \
 	"arguments_are_judged_by_themselves_whatever_stands_beside_them ... FAILED"
 
+run_case "what is sent: a question too deep to be read is asked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::arguments_too_deep_for_the_question_are_judged_as_left_out" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "(&payload.to_string()).is_err() {", "(&payload.to_string()).is_err() && tool.is_empty() {")')" \
+	"arguments_too_deep_for_the_question_are_judged_as_left_out ... FAILED"
+
 run_case "what is sent: a refused cancellation still cancels" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_refused_notification_is_an_error_status_and_takes_nothing_back" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    if let Err((code, why)) = judge_message(", "    if let Some(id) = req.pointer(\"/params/requestId\") {\n        if let Some(named) = Named::of(ctx, &upstream_url, id) {\n            let _ = st.in_flight.take_back(&named);\n        }\n    }\n    if let Err((code, why)) = judge_message(")')" \

@@ -2762,6 +2762,14 @@ async fn taint_gate(
     if let Some((member, carried)) = carried_by(call, ctx.protocol_version.as_deref()) {
         payload[member] = carried;
     }
+    // The gateway reads JSON to a limited depth, and the question is deeper than the call.
+    // One it cannot read would go unanswered, so its arguments count as left out.
+    if serde_json::from_str::<Value>(&payload.to_string()).is_err() {
+        if let Some(question) = payload.as_object_mut() {
+            question.remove("arguments");
+        }
+        payload["arguments_truncated"] = Value::Bool(true);
+    }
     let answer = match ask_gateway(st, ctx, &url, &payload).await {
         Ok(a) => a,
         Err(what) => return taint_gate_unanswered(st, ctx, run_id, &url, &what),
