@@ -378,6 +378,10 @@ async fn malformed_json_body_is_never_rewritten_and_stays_kept() {
     let captured = CapturedBody::default();
     let sink = RecordingSink::default();
     let st = state(RouterMode::On, captured.clone(), sink.clone());
+    // A budget that is enforced and a scanner that blocks, as both do unless told not
+    // to, stop such a body first (invariant 198).
+    let mut st = st.with_dlp(tokenfuse_core::DlpMode::Off);
+    st.policy = Arc::new(Policy::default());
 
     let req = request("not valid json", "cheap");
     let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();

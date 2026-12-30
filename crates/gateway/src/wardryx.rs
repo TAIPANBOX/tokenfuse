@@ -234,6 +234,10 @@ pub struct Verdicts {
     pub last_unreachable_millis: i64,
 }
 
+/// How long a caller refused because the policy plane is away is told to wait
+/// (invariant 196): about what a restart of it takes.
+pub const AWAY_RETRY_AFTER_SECS: u64 = 5;
+
 /// The full result of a `decide` call: what to do, plus everything a block
 /// response needs in order to explain itself to the caller.
 #[derive(Debug, Clone)]
@@ -263,6 +267,12 @@ pub struct WardryxOutcome {
     /// been down at all, so a call that nobody governed was recorded as a
     /// call that policy allowed.
     pub unreachable: bool,
+    /// The reason there was no verdict is one that passes by itself, so the same
+    /// call may be tried again (invariant 196): the plane could not be reached, did
+    /// not answer in time, or answered that it cannot answer now (5xx, 408, 429).
+    /// Never true of a verdict, nor of an answer that would be the same next time,
+    /// a wrong key (401) or a decision this gateway cannot read.
+    pub may_pass: bool,
     /// Whether resubmission requires `x-fuse-approval-token`. Defaults to
     /// `true` (the safer assumption) when the PDP response omits it.
     pub approval_token_required: bool,
@@ -525,6 +535,15 @@ impl WardryxError {
             other => format!("wardryx unreachable ({other})"),
         }
     }
+
+    /// Whether waiting is enough ([`WardryxOutcome::may_pass`]).
+    fn may_pass(&self) -> bool {
+        match self {
+            WardryxError::Transport(_) => true,
+            WardryxError::Refused { status, .. } => crate::peer::may_pass(*status),
+            _ => false,
+        }
+    }
 }
 
 /// The most bytes of one answer that are held (invariant 189). A decision is under a
@@ -696,6 +715,7 @@ impl WardryxClient {
             // worth having: without a decode path that sets it false, an
             // "unreachable" flag is a constant.
             unreachable: false,
+            may_pass: false,
         };
         Ok((outcome, wire.cacheable))
     }
@@ -1042,6 +1062,7 @@ impl Cache {
             // not outlive itself by a TTL), so nothing unreachable can arrive
             // here to be reported twice.
             unreachable: false,
+            may_pass: false,
             approval_token_required: true,
             retry_same_call: false,
         })
@@ -1308,7 +1329,10 @@ impl Wardryx {
             return cached;
         }
         let Some(client) = &self.client else {
-            return self.fallback("wardryx unreachable (wardryx hook has no client configured)");
+            return self.fallback(
+                "wardryx unreachable (wardryx hook has no client configured)",
+                false,
+            );
         };
 
         let wire = DecideWireRequest {
@@ -1366,7 +1390,7 @@ impl Wardryx {
                 // verdict (invariant 19): an answer with no decision in it
                 // governed nothing, whatever its status says about the PDP.
                 self.record_unreachable_at(now_millis());
-                self.fallback(&e.as_reason())
+                self.fallback(&e.as_reason(), e.may_pass())
             }
         }
     }
@@ -1629,7 +1653,7 @@ impl Wardryx {
     /// not stick around for the cache TTL once the PDP recovers, and a
     /// refusal (a wrong key fixed, an identity header added) no more than an
     /// outage.
-    fn fallback(&self, what_happened: &str) -> WardryxOutcome {
+    fn fallback(&self, what_happened: &str, may_pass: bool) -> WardryxOutcome {
         let decision = match self.failmode {
             FailMode::Open => WardryxDecision::Allow,
             FailMode::Closed => WardryxDecision::Deny,
@@ -1644,6 +1668,7 @@ impl Wardryx {
             approval_id: None,
             approval_token_required: true,
             unreachable: true,
+            may_pass,
             retry_same_call: false,
         }
     }
@@ -1715,6 +1740,7 @@ mod tests {
             approval_token_required: true,
             retry_same_call: false,
             unreachable: false,
+            may_pass: false,
         };
         cache.put(
             "agent-1",
@@ -1743,6 +1769,7 @@ mod tests {
             approval_token_required: true,
             retry_same_call: false,
             unreachable: false,
+            may_pass: false,
         };
         // cacheable: true here on purpose -- proves the hold guard fires on
         // its own, independent of the cacheable guard below it.
@@ -1775,6 +1802,7 @@ mod tests {
             approval_token_required: true,
             retry_same_call: false,
             unreachable: false,
+            may_pass: false,
         };
         cache.put(
             "agent-1",
@@ -1801,6 +1829,7 @@ mod tests {
             approval_token_required: true,
             retry_same_call: false,
             unreachable: false,
+            may_pass: false,
         };
         cache.put(
             "agent-1",

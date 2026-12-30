@@ -23,7 +23,11 @@
 //! nothing was asked, which is the `allowed_ungoverned` mistake one plane over.
 
 use axum::response::{IntoResponse, Response};
-use axum::{extract::State, http::HeaderMap, Json};
+use axum::{
+    extract::{Request, State},
+    http::HeaderMap,
+    Json,
+};
 use serde::Deserialize;
 use tokenfuse_core::agent_event::{taint_verdict_data, EventType, TaintEnforcement, TaintStage};
 use tokenfuse_core::taint::{self, FirewallMode};
@@ -108,16 +112,18 @@ impl CheckRequest {
 /// Without client keys nothing is authenticated at any door of this gateway,
 /// and this one is no exception: the answer is what it always was. That is a
 /// documented posture, not an oversight; `TOKENFUSE_CLIENT_KEYS` is the switch.
-pub async fn check_tool_call(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<CheckRequest>,
-) -> Response {
+pub async fn check_tool_call(State(st): State<AppState>, req: Request) -> Response {
+    let headers = req.headers().clone();
     // The metered doors' own door: a client key, or with agent tokens on an
     // agent token proved for this path, or one the MCP broker relays beside
     // its own key (invariant 118's rule, one credential wider).
     let caller = match crate::proxy::resolve_caller(&st, &headers, CHECK_PATH, true) {
         Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    // Invariant 195: the question is read once it is known who asks.
+    let req: CheckRequest = match crate::doorbody::json(req).await {
+        Ok(req) => req,
         Err(refused) => return refused,
     };
     answer(&st, &headers, &caller, req).into_response()

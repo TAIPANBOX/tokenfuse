@@ -43,6 +43,10 @@ ALLOW=(
 	# fixed ports (5599-5625) that nothing else in the gateway should share a
 	# process with.
 	"crates/gateway/tests/cluster_backend.rs"
+	# What a DLP scan holds in memory, counted by a global allocator of its own
+	# (invariant 194). A binary has one allocator, and any other test that runs
+	# beside it would be counted too. It links core alone, which is small.
+	"crates/core/tests/dlp_memory.rs"
 )
 
 fail=0

@@ -539,7 +539,7 @@ pub fn git_mention(text: &str) -> Option<usize> {
 /// Each kind of credential in `text` and where it is first. A stand-in is not one.
 pub fn credentials(text: &str) -> Vec<(usize, &'static str)> {
     let mut found: Vec<(usize, &'static str)> = Vec::new();
-    for hit in crate::dlp::scan(text) {
+    for hit in crate::dlp::scan_to_name(text) {
         if found.iter().any(|(_, kind)| *kind == hit.kind) {
             continue;
         }

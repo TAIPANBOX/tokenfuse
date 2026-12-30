@@ -677,6 +677,17 @@ pub struct ToolCall {
     pub args: ToolArgs,
 }
 
+/// The text of every number in a JSON document, at any depth. A card written as a
+/// number is a card (invariant 194).
+fn numbers_in(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Number(n) => out.push(n.to_string()),
+        serde_json::Value::Array(items) => items.iter().for_each(|i| numbers_in(i, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|i| numbers_in(i, out)),
+        _ => {}
+    }
+}
+
 /// Every string value in a JSON document, at any depth. Object keys are not
 /// values, so they are not read.
 fn strings_in(v: &serde_json::Value, out: &mut Vec<String>) {
@@ -771,6 +782,14 @@ pub fn argument_findings(args: &serde_json::Value, pii_blocks: bool) -> Vec<Stri
         }
         if has_encoded_run(text) {
             found.insert("encoded_run".to_string());
+        }
+    }
+    if pii_blocks {
+        let mut numbers = Vec::new();
+        numbers_in(args, &mut numbers);
+        for number in &numbers {
+            let people = crate::dlp::scan_pii(number);
+            found.extend(people.into_iter().map(|f| f.kind.to_string()));
         }
     }
     found.into_iter().collect()
@@ -1656,6 +1675,13 @@ mod tests {
             ToolArgs::from_raw("{\"a\":1}"),
             ToolArgs::Parsed(json!({"a": 1}))
         );
+    }
+
+    #[test]
+    fn a_card_written_as_a_number_is_a_finding_when_pii_blocks() {
+        let args = json!({ "to": [{ "card": 4_111_111_111_111_111_u64 }], "amount": 1200 });
+        assert_eq!(argument_findings(&args, true), ["pii_card"]);
+        assert!(argument_findings(&args, false).is_empty());
     }
 
     #[test]

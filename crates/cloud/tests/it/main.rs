@@ -21,6 +21,7 @@ mod cors_startup;
 mod dashboard_page;
 mod device_tokens;
 mod devkey_refused;
+mod doors_before_the_body;
 mod events_export_startup;
 mod findings;
 mod ingest;

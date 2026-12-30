@@ -1036,3 +1036,49 @@
 9	25	broker door: a large body on a slow line is cut
 1	25	broker door: a byte now and then keeps a place
 2	25	broker door: the body is read before the place is taken
+12	25	masking: a prompt that cannot be masked goes on
+10	25	masking: a PII block is not recorded
+8	25	masking: a card behind an escape is not looked for
+7	25	masking: arguments that cannot be masked are sent
+5	25	masking: an answer that cannot be masked is shown
+6	25	masking: the id of a call is judged
+3	25	masking: a number is no argument
+4	25	doors: a stranger's body is read first at the LLM doors
+9	25	doors: a clearance reads its body before its key
+1	25	doors: a body that stops coming keeps its place
+2	25	doors: an uncounted call is cut for its pace
+12	25	doors: the Cloud reads a stranger's body
+10	25	doors: the Cloud reads the body of a role that may not
+8	25	policy away: a model call is told not to try again
+7	25	policy away: a deny says that it passes
+5	25	policy away: a wrong key says that it passes
+6	25	policy away: a silent taint gate is a verdict
+3	25	exit code: a query that failed exits 0
+4	25	exit code: damaged savings read as none
+9	25	exit code: a damaged file is not named
+1	25	exit code: an empty file is passed over
+2	25	masking: a shadow door is silent about what it could not read
+12	25	masking: a shadow broker is silent about what it could not read
+10	25	masking: a reported secret keeps PII in a prompt
+8	25	masking: a reported secret lets a PII block through
+7	25	masking: a reported secret keeps PII in the arguments
+5	25	masking: a reported secret stays in an answer
+6	25	masking: raw text is masked by hand
+3	25	masking: an excerpt is scanned without its document
+4	25	masking: an excerpt is cut inside a card
+1	25	exit code: a reader that panics is not caught
+9	25	masking: a shadow scanner is silent about a body nobody read
+2	25	masking: a body that is not UTF-8 is read as if it were
+12	25	masking: JSON nested too deep is read as text
+10	25	masking: a private key is its BEGIN line again
+8	25	policy away: an SDK gives up on a refusal that passes
+11	25	policy away: an SDK repeats a call that was denied
+1	30	masking: JSON with too many parts is read as text
+3	30	unread body: it goes on where it can be stopped
+9	30	unread body: only what the scanner refuses counts
+4	30	unread body: the budget does not mind it
+12	30	unread body: the firewall does not mind it
+7	30	unread body: Wardryx does not mind it
+8	30	unread body: a loaded policy does not mind it
+5	30	unread body: it goes on in silence
+11	30	unread body: the cache answers it

@@ -615,7 +615,10 @@ async fn a_silent_taint_gateway_leaves_the_call_to_the_failmode() {
         let effect = if failclosed {
             assert_eq!(
                 out.reply["error"]["message"],
-                json!("blocked: the taint gate did not answer in time"),
+                json!(
+                    "blocked: the taint gate did not answer in time; nothing was sent, so the \
+                     call can be repeated in a moment"
+                ),
                 "{}",
                 out.reply
             );

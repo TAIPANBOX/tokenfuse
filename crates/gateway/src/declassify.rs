@@ -58,7 +58,11 @@
 //! would be a false comfort rather than a boundary. The boundary is the
 //! deployment, and this says which side of it a clearance came from.
 
-use axum::{extract::State, http::HeaderMap, Json};
+use axum::response::{IntoResponse, Response};
+use axum::{
+    extract::{Request, State},
+    Json,
+};
 use serde::Deserialize;
 use tokenfuse_core::agent_event::{taint_cleared_data, EventType};
 
@@ -121,19 +125,10 @@ pub struct DeclassifyRequest {
 /// `/v1/fuse/check-tool-call` gives: a status code here is indistinguishable
 /// from an auth failure or a proxy in the way, and a caller that cannot tell
 /// those apart cannot act on either.
-pub async fn declassify(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<DeclassifyRequest>,
-) -> Json<serde_json::Value> {
-    let refuse = |why: &str| {
-        Json(serde_json::json!({
-            "cleared": [],
-            "refused": [],
-            "error": why,
-        }))
-    };
-
+///
+/// The key is judged from the headers, before a byte of the body is read
+/// (invariant 195).
+pub async fn declassify(State(st): State<AppState>, req: Request) -> Response {
     let expected = std::env::var("TOKENFUSE_DECLASSIFY_KEY")
         .ok()
         .filter(|v| !v.trim().is_empty());
@@ -142,19 +137,36 @@ pub async fn declassify(
     if st.profile.is_governed() && expected.is_none() {
         return refuse(
             "declassification is closed on this gateway (governed profile): set TOKENFUSE_DECLASSIFY_KEY to allow it, or run with TOKENFUSE_PROFILE=observe",
-        );
+        )
+        .into_response();
     }
-    let presented = crate::proxy::header_str(&headers, "x-fuse-declassify-key");
+    let presented = crate::proxy::header_str(req.headers(), "x-fuse-declassify-key");
     let authenticated = match (&expected, &presented) {
         (Some(want), Some(got)) if crate::clientkeys::secret_eq(want, got) => true,
         // Configured and wrong, or configured and absent: refused. A key that
         // can be omitted is not a key.
         (Some(_), _) => {
             return refuse("x-fuse-declassify-key is required on this gateway and did not match")
+                .into_response()
         }
         (None, _) => false,
     };
+    match crate::doorbody::json(req).await {
+        Ok(asked) => clear(&st, authenticated, asked).into_response(),
+        Err(refused) => refused,
+    }
+}
 
+/// A clearance that was not made, and why.
+fn refuse(why: &str) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "cleared": [],
+        "refused": [],
+        "error": why,
+    }))
+}
+
+fn clear(st: &AppState, authenticated: bool, req: DeclassifyRequest) -> Json<serde_json::Value> {
     if req.run_id.is_empty() {
         return refuse("run_id is required: a clearance is about one run");
     }

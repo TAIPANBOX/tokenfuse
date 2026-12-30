@@ -315,6 +315,11 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 191 A held call is a question to the user of a client that can ask one, and nothing that client sends back opens the call.
 - 192 What became of a brokered tool call is on the bus: a caller that took it back, once, and an end with no answer, once, joined to its `tool_call` record by an id.
 - 193 The broker reads no byte of a call's body before it knows the caller and has a place for the call.
+- 194 What DLP finds is masked in the values of a JSON body, never in its text, and a body that cannot be masked does not go on.
+- 195 Every door that knows its caller from the headers asks who it is before it reads the body.
+- 196 A call refused because nobody could judge it says whether that passes by itself.
+- 197 A `tokenfuse` report that failed says so in its exit code.
+- 198 A body the gateway cannot read stops at an LLM door wherever something that judges what a call says can stop it.
 
 ### Provider doors, TLS and defaults
 

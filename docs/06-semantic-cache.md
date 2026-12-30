@@ -4,7 +4,7 @@
 
 ## A.1. Task boundaries
 
-We cache LLM responses to repeated/similar requests. We NEVER cache: calls involving side-effect tools; errors and model refusals; tainted contexts (tied to the taint model, doc 07); time-sensitive requests.
+We cache LLM responses to repeated/similar requests. We NEVER cache: calls involving side-effect tools; errors and model refusals; tainted contexts (tied to the taint model, doc 07); time-sensitive requests; a body the gateway cannot read (invariant 198).
 
 ## A.2. Two-layer structure
 

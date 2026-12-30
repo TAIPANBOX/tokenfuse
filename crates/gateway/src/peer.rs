@@ -45,6 +45,12 @@ pub fn why(e: reqwest::Error, limit: Duration) -> String {
     e.without_url().to_string()
 }
 
+/// Whether a refusal with this status passes by itself: the peer, or what stands in
+/// front of it, said that it cannot answer now (invariant 196).
+pub fn may_pass(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
 /// Read an answer whole, giving up before the piece that would take it past `cap`. The
 /// request's own time limit, `limit`, covers the reading.
 pub async fn read_capped(
@@ -69,6 +75,16 @@ pub async fn read_capped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_passes_only_when_the_peer_cannot_answer_now() {
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert!(may_pass(status), "{status}");
+        }
+        for status in [200, 302, 400, 401, 403, 404, 422] {
+            assert!(!may_pass(status), "{status}");
+        }
+    }
 
     #[test]
     fn a_shown_address_never_holds_a_credential() {

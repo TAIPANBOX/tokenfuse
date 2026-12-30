@@ -2648,7 +2648,7 @@ run_case "refused-key: the fingerprint carries the key" fail \
 # and the Cloud through its HTTP reads.
 run_case "pii-recorded: shadow never sets the counts" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact pii_found_is_recorded::shadow_records_the_kinds_it_found_and_never_the_text" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "pii_counts = Some(dlp::kind_counts(&pii_findings));", "pii_counts = Some(dlp::kind_counts(&pii_findings)).filter(|_| false);")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "pii_counts = Some(dlp::kind_counts(&pii.found));", "pii_counts = Some(dlp::kind_counts(&pii.found)).filter(|_| false);")')" \
 	"shadow_records_the_kinds_it_found_and_never_the_text ... FAILED"
 
 run_case "pii-recorded: the Cloud counts a refused record" fail \
@@ -2813,7 +2813,7 @@ run_case "dlp-shadow: a mask finding reported as shadow" fail \
 
 run_case "dlp-shadow: written before the PII scan could refuse" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact dlp_shadow_on_the_bus::a_prompt_a_scanner_refused_writes_no_dlp_shadow" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "DlpMode::Block => return dlp_block(&run_id, &pii_summary),", "DlpMode::Block => { for data in dlp_shadow.drain(..) { let _ = st.events.emit(EventType::DlpShadow, now_millis(), Some(&event_agent_id), Some(&run_id), chain_on_record, data); } return dlp_block(&run_id, &pii_summary) }")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "            return dlp_block(&run_id, &summary);\n", "            for data in dlp_shadow.drain(..) { let _ = st.events.emit(EventType::DlpShadow, now_millis(), Some(&event_agent_id), Some(&run_id), chain_on_record, data); }\n            return dlp_block(&run_id, &summary);\n")')" \
 	"a_prompt_a_scanner_refused_writes_no_dlp_shadow ... FAILED"
 
 # --- invariants 115 to 119: the agent-security wave of 2026-10-17 -----------
@@ -3928,7 +3928,7 @@ run_case "anonymous refusals: a shadow verdict skipped again" fail \
 
 run_case "anonymous refusals: a secret refusal skipped again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact refusals_without_an_agent_on_the_bus::a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpBlock,\n                        now_millis(),\n                        Some(&event_agent_id),")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "EventType::DlpBlock,\n                now_millis(),\n                Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),", "EventType::DlpBlock,\n                now_millis(),\n                Some(&event_agent_id),")')" \
 	"a_secret_refused_for_a_call_that_names_no_agent_is_on_the_bus ... FAILED"
 
 run_case "anonymous refusals: a secret let through skipped again" fail \
@@ -4668,7 +4668,7 @@ run_case "converse: the caller's bytes are forwarded, not the canonical body" fa
 
 run_case "converse: the text of a document is not scanned by DLP" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_secret_in_any_text_member_is_found_whatever_its_json_spelling" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "            for extra in &call.extra_scan_text {", "            for extra in call.extra_scan_text.iter().take(0) {")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "map_or(&[], |c| &c.extra_scan_text[..])", "map_or(&[], |c| &c.extra_scan_text[..0])")')" \
 	"a_secret_in_any_text_member_is_found_whatever_its_json_spelling ... FAILED"
 
 run_case "converse: a streamed tool call is released before the policy decides" fail \
@@ -5244,6 +5244,236 @@ run_case "broker door: the body is read before the place is taken" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact brokered_calls::a_body_that_stops_coming_gives_its_place_back_in_seconds" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "    let slot = Arc::clone(slots).try_acquire_owned().ok();", "    let slot = (slots.available_permits() > 0).then_some(());"); edit("crates/gateway/src/mcpbroker.rs", "    let Some(slot) = slot else {", "    let Some(slot) = slot.and_then(|()| Arc::clone(slots).try_acquire_owned().ok()) else {")')" \
 	"a_body_that_stops_coming_gives_its_place_back_in_seconds ... FAILED"
+
+run_case "masking: a prompt that cannot be masked goes on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_cannot_be_masked_is_refused_and_recorded" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "refused = Some(format!(\"{found} that could not be masked\"));", "let _ = found;")')" \
+	"a_prompt_that_cannot_be_masked_is_refused_and_recorded ... FAILED"
+
+run_case "masking: a PII block is not recorded" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if mode == DlpMode::Block {\n                refused = Some(summary);", "if mode == DlpMode::Block {\n                return dlp_block(&run_id, &summary);")')" \
+	"a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret ... FAILED"
+
+run_case "masking: a card behind an escape is not looked for" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_masked_prompt_is_the_same_body_but_for_what_was_masked" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let in_body = in_body.map(|f| f.pii);", "let in_body = in_body.map(|_| dlp::scan_pii(&String::from_utf8_lossy(body)));")')" \
+	"a_masked_prompt_is_the_same_body_but_for_what_was_masked ... FAILED"
+
+run_case "masking: arguments that cannot be masked are sent" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_call_whose_arguments_cannot_be_masked_is_not_made" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "match masked(&params, false, true) {", "match masked(&params, false, true).or_else(|| serde_json::from_str(&params).ok()) {")')" \
+	"a_call_whose_arguments_cannot_be_masked_is_not_made ... FAILED"
+
+run_case "masking: an answer that cannot be masked is shown" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::an_answer_that_cannot_be_masked_is_withheld_and_says_that_the_call_ran" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii).or_else(|| Some(out.clone())) else {")')" \
+	"an_answer_that_cannot_be_masked_is_withheld_and_says_that_the_call_ran ... FAILED"
+
+run_case "masking: the id of a call is judged" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::the_id_of_a_call_is_never_masked_or_judged" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "Some(there) if *there == id => Some(there.take()),", "Some(there) if *there == id && there.is_null() => Some(there.take()),")')" \
+	"the_id_of_a_call_is_never_masked_or_judged ... FAILED"
+
+run_case "masking: a number is no argument" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_card_written_as_a_number_is_a_finding_when_pii_blocks" \
+	"$(py 'edit("crates/core/src/taint.rs", "serde_json::Value::Number(n) => out.push(n.to_string()),", "serde_json::Value::Number(_) => {}")')" \
+	"a_card_written_as_a_number_is_a_finding_when_pii_blocks ... FAILED"
+
+run_case "doors: a stranger's body is read first at the LLM doors" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact doors_before_the_body::a_stranger_is_refused_with_its_body_unread" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "async fn handle(wire: Wire, st: AppState, req: Request) -> Response {\n", "async fn handle(wire: Wire, st: AppState, req: Request) -> Response {\n    let (parts, body) = req.into_parts();\n    let body = axum::body::to_bytes(body, 1 << 24).await.unwrap_or_default();\n    let req = Request::from_parts(parts, Body::from(body));\n")')" \
+	"a_stranger_is_refused_with_its_body_unread ... FAILED"
+
+run_case "doors: a clearance reads its body before its key" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact doors_before_the_body::a_clearance_nobody_may_make_is_refused_with_its_body_unread" \
+	"$(py 'edit("crates/gateway/src/declassify.rs", "pub async fn declassify(State(st): State<AppState>, req: Request) -> Response {\n", "pub async fn declassify(State(st): State<AppState>, req: Request) -> Response {\n    let (parts, body) = req.into_parts();\n    let body = axum::body::to_bytes(body, 1 << 24).await.unwrap_or_default();\n    let req = Request::from_parts(parts, axum::body::Body::from(body));\n")')" \
+	"a_clearance_nobody_may_make_is_refused_with_its_body_unread ... FAILED"
+
+run_case "doors: a body that stops coming keeps its place" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact doors_before_the_body::a_body_that_stops_coming_gives_its_place_back" \
+	"$(py 'edit("crates/gateway/src/doorbody.rs", "    if !held {", "    if !held || true {")')" \
+	"a_body_that_stops_coming_gives_its_place_back ... FAILED"
+
+run_case "doors: an uncounted call is cut for its pace" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact doors_before_the_body::a_body_that_stops_coming_gives_its_place_back" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "crate::doorbody::whole(req, permit_slot.is_some())", "crate::doorbody::whole(req, true)")')" \
+	"a_body_that_stops_coming_gives_its_place_back ... FAILED"
+
+run_case "doors: the Cloud reads a stranger's body" fail \
+	"cargo test -p tokenfuse-cloud --test it -- --exact doors_before_the_body::a_stranger_is_refused_with_its_body_unread" \
+	"$(py 'edit("crates/cloud/src/http.rs", "            None => Err(AuthError::Unauthorized),\n        }\n    }\n\n    /// The body of a request", "            None => Ok(()),\n        }\n    }\n\n    /// The body of a request")')" \
+	"a_stranger_is_refused_with_its_body_unread ... FAILED"
+
+run_case "doors: the Cloud reads the body of a role that may not" fail \
+	"cargo test -p tokenfuse-cloud --test it -- --exact doors_before_the_body::a_key_that_may_not_is_refused_with_its_body_unread" \
+	"$(py 'edit("crates/cloud/src/http.rs", "return if role == \"admin\" || pushes {", "return if role == \"admin\" || pushes || role == \"viewer\" {")')" \
+	"a_key_that_may_not_is_refused_with_its_body_unread ... FAILED"
+
+run_case "policy away: a model call is told not to try again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "\"retryable\": outcome.may_pass,", "\"retryable\": false,")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
+
+run_case "policy away: a deny says that it passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::a_brokered_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "WardryxDecision::Deny if outcome.may_pass => {", "WardryxDecision::Deny if outcome.may_pass || !outcome.unreachable => {")')" \
+	"a_brokered_call_says_whether_its_refusal_passes ... FAILED"
+
+run_case "policy away: a wrong key says that it passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/peer.rs", "matches!(status, 408 | 429 | 500..=599)", "matches!(status, 400..=599)")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
+
+run_case "policy away: a silent taint gate is a verdict" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::a_call_the_taint_gate_did_not_judge_says_whether_that_passes" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "            may_pass: unanswered.may_pass,", "            may_pass: unanswered.may_pass && false,")')" \
+	"a_call_the_taint_gate_did_not_judge_says_whether_that_passes ... FAILED"
+
+run_case "exit code: a query that failed exits 0" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_report_that_failed_exits_non_zero_and_one_that_did_not_exits_0" \
+	"$(py 'edit("crates/gateway/src/main.rs", "eprintln!(\"sql error: {e}\");\n                std::process::exit(1);", "eprintln!(\"sql error: {e}\");")')" \
+	"a_report_that_failed_exits_non_zero_and_one_that_did_not_exits_0 ... FAILED"
+
+run_case "exit code: damaged savings read as none" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/savingscli.rs", "load_trace(dir, None, None).await?.unwrap_or_default();", "load_trace(dir, None, None).await.unwrap_or_default().unwrap_or_default();")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "exit code: a damaged file is not named" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "            Ok(_) => continue,", "            Ok(_) | Err(_) if !file.is_empty() => continue,\n            Ok(_) => continue,")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "exit code: an empty file is passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "about.is_file() && about.len() == 0", "about.is_file() && about.len() == 0 && file.to_string().is_empty()")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "masking: a shadow door is silent about what it could not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "secrets.unread.or(pii.unread)", "secrets.unread.and(pii.unread)")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a shadow broker is silent about what it could not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if !unread.contains(&part) {", "if unread.contains(&part) {")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a reported secret keeps PII in a prompt" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty() && secrets.found.is_empty();")')" \
+	"each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret lets a PII block through" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let mode = pii.mode(st.dlp_pii);", "let mode = if secrets.found.is_empty() { pii.mode(st.dlp_pii) } else { DlpMode::Shadow };")')" \
+	"each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret keeps PII in the arguments" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp_pii == DlpMode::Mask {", "if st.dlp_pii == DlpMode::Mask && dlp::scan(&params).is_empty() {")')" \
+	"each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: a reported secret stays in an answer" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, st.dlp == DlpMode::Block, mask_pii) else {")')" \
+	"each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to ... FAILED"
+
+run_case "masking: raw text is masked by hand" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::nobody_masks_raw_text_by_hand" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let clean = dlp::mask_json(text, secrets, pii).ok()?;", "let clean = dlp::mask_json(&dlp::redact(text, &[]), secrets, pii).ok()?;")')" \
+	"nobody_masks_raw_text_by_hand ... FAILED"
+
+run_case "masking: an excerpt is scanned without its document" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::nothing_hidden_is_quoted_wherever_the_edge_of_the_excerpt_falls" \
+	"$(py 'edit("crates/core/src/injection.rs", "crate::dlp::redact(quoted, &local)", "crate::dlp::mask_text(quoted, !local.is_empty() || true, true)")')" \
+	"nothing_hidden_is_quoted_wherever_the_edge_of_the_excerpt_falls ... FAILED"
+
+run_case "masking: an excerpt is cut inside a card" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact injection::tests::a_card_that_a_secret_covers_in_part_is_never_quoted_in_part" \
+	"$(py 'edit("crates/core/src/injection.rs", "last.end = last.end.max(f.end);", "last.end = last.end.max(f.start);")')" \
+	"a_card_that_a_secret_covers_in_part_is_never_quoted_in_part ... FAILED"
+
+run_case "exit code: a reader that panics is not caught" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "Err(ended) => Err(ended.to_string()),", "Err(ended) => std::panic::resume_unwind(ended.into_panic()),")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
+run_case "masking: a shadow scanner is silent about a body nobody read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::NotJson)")')" \
+	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a body that is not UTF-8 is read as if it were" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    serde_json::from_slice(body)\n}", "    serde_json::from_str(&String::from_utf8_lossy(body))\n}")')" \
+	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "unread body: it goes on where it can be stopped" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        if stops {\n", "        if stops && wire == Wire::Converse {\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: only what the scanner refuses counts" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                unread = Some(why);\n", "                unread = serde_json::from_slice::<serde::de::IgnoredAny>(&body).err().map(|_| why);\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: the budget does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    st.policy.mode == Mode::Enforce\n        || stops(st.dlp)\n", "    stops(st.dlp)\n")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: the firewall does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.firewall.mode == FirewallMode::Enforce\n        || st.wardryx", "        || st.wardryx")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: Wardryx does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.wardryx.mode == WardryxMode::Enforce\n        // A loaded", "        // A loaded")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: a loaded policy does not mind it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_refused_where_what_a_call_says_can_stop_it" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        || st.wasm.is_some()\n}", "}")')" \
+	"it_is_refused_where_what_a_call_says_can_stop_it ... FAILED"
+
+run_case "unread body: it goes on in silence" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_goes_on_as_it_came_where_nothing_stops_a_call_and_the_answer_says_so" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", ".chain(unread_note) {", ".chain(unread_note.filter(|note| note.is_empty())) {")')" \
+	"it_goes_on_as_it_came_where_nothing_stops_a_call_and_the_answer_says_so ... FAILED"
+
+run_case "unread body: the cache answers it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact a_body_it_cannot_read::it_is_never_answered_from_the_cache" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        && unread.is_none()\n        && cache_eligible(&request)", "        && cache_eligible(&request)")')" \
+	"it_is_never_answered_from_the_cache ... FAILED"
+
+run_case "masking: JSON nested too deep is read as text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::TooDeep)")')" \
+	"what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: JSON with too many parts is read as text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::what_has_too_many_parts_is_let_through_in_shadow_mode_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "in_body.as_ref().err().copied()", "in_body.as_ref().err().copied().filter(|why| *why != dlp::CannotMask::TooMany)")')" \
+	"what_has_too_many_parts_is_let_through_in_shadow_mode_only ... FAILED"
+
+run_case "masking: a private key is its BEGIN line again" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
+	"$(py 'edit("crates/core/src/dlp.rs", "end: first.end() + end,", "end: if i == 0 { first.end() } else { first.end() + end },")')" \
+	"no_part_of_a_private_key_goes_to_the_model_in_mask_mode ... FAILED"
+
+run_case "policy away: an SDK gives up on a refusal that passes" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "\"x-should-retry\", \"true\"", "\"x-should-retry\", \"false\"")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
+
+run_case "policy away: an SDK repeats a call that was denied" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact policy_plane_away::an_llm_call_says_whether_its_refusal_passes" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "    if outcome.may_pass {\n        // The SDKs", "    if outcome.may_pass || true {\n        // The SDKs")')" \
+	"an_llm_call_says_whether_its_refusal_passes ... FAILED"
 
 run_case "held question: a declined approval stays pending" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \

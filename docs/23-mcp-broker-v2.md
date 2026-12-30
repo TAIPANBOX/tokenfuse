@@ -442,7 +442,10 @@ What an operator should set and know:
 
 The broker works on at most `TOKENFUSE_MCP_MAX_CONCURRENT_CALLS` calls at once, 128 by
 default, because each may read an answer of 64 MiB (8 GiB in all; held parsed, an answer
-can take several times that, up to about 16 times for one made of the shortest values). One more gets `-32011` with
+can take several times that, up to about 16 times for one made of the shortest values).
+With DLP on in any mode, one scan holds, beyond the text it reads, up to 3.25 times the
+size of that text and 13 MiB while it runs (221 MiB for an answer of 64 MiB), one text at
+a time per call. One more call than the limit gets `-32011` with
 `{"kind": "busy", "may_have_run": false, "retry_after_s": 1}`: it was not sent, no approval
 was spent on it, and it can be repeated.
 
@@ -463,11 +466,11 @@ in `-32020` to `-32099`, which MCP's 2026-07-28 revision keeps for the specifica
 
 - `-32000` the upstream could not be reached, answered an error, or did not answer (existing); `error.data.kind` `outcome_unknown` marks a call that may have run (section 6)
 - `-32001` poisoned tool description (existing)
-- `-32002` raw secret in tool arguments (existing)
+- `-32002` raw secret in tool arguments (existing), or a secret in the answer that could not be masked: that call has run (invariant 194)
 - `-32003` rug-pull: tool definition changed (existing); also a `tools/call` of a tool seen to have changed (section 5)
-- `-32004` Wardryx denied or held the tool call (new)
+- `-32004` Wardryx denied or held the tool call (new). With `error.data.kind` `policy_unavailable` nobody judged it, because Wardryx or the taint gate is away: nothing was sent, and the call can be repeated after `retry_after_s` (invariant 196)
 - `-32005` unknown named upstream (new), or a call that names none when several are named and none is the default
-- `-32006` pii in tool arguments or response (`TOKENFUSE_MCP_DLP_PII=block`)
+- `-32006` pii in tool arguments or response (`TOKENFUSE_MCP_DLP_PII=block`), or pii that `mask` could not mask; for a response the message says that the call has run (invariant 194)
 - `-32007` the call named no agent, so an enforcing gate could not judge it.
   Distinct from `-32004` on purpose: a refusal because the gate could not RUN
   is a different fact from one the gate decided, and a client that retries on

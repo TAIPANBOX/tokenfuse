@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{
@@ -381,6 +381,49 @@ impl AppState {
         self.authorize_mutation(method, path, body, headers)
     }
 
+    /// The part of an authorization that needs no body: a credential this plane
+    /// knows, whose role is enough where the credential alone names one. A paired
+    /// device also signs the body, so for it this says only that the device is
+    /// known, and [`AppState::verify_device_signature`] decides once the body is
+    /// here. Everything refused here is refused with the answer the whole
+    /// authorization gives.
+    fn known_caller(&self, asks: Asks, headers: &HeaderMap) -> Result<(), AuthError> {
+        let token = bearer(headers).ok_or(AuthError::Unauthorized)?;
+        if !matches!(asks, Asks::Device) {
+            let by_key = self.keys.get(&digest(token)).map(|p| p.role.clone());
+            let pushes = matches!(asks, Asks::Ingest) && by_key.as_deref() == Some("ingest");
+            let role = by_key.or_else(|| self.oidc_principal(headers).map(|p| p.role));
+            if let Some(role) = role {
+                return if role == "admin" || pushes {
+                    Ok(())
+                } else {
+                    Err(AuthError::Forbidden)
+                };
+            }
+        }
+        match self.store.device_by_token(token) {
+            Some(_) => Ok(()),
+            None => Err(AuthError::Unauthorized),
+        }
+    }
+
+    /// The body of a request whose caller is known (CLAUDE.md invariant 195): a
+    /// stranger is refused with its body unread. The caller still authorizes the
+    /// request in full afterwards, body and signature included.
+    #[allow(clippy::result_large_err)]
+    async fn body_of_a_known_caller(
+        &self,
+        asks: Asks,
+        headers: &HeaderMap,
+        req: Request,
+    ) -> Result<Bytes, Response> {
+        self.known_caller(asks, headers)
+            .map_err(IntoResponse::into_response)?;
+        Bytes::from_request(req, &())
+            .await
+            .map_err(IntoResponse::into_response)
+    }
+
     /// Authorize a device managing **its own** state (APNs token, activities):
     /// a valid Enclave signature from any paired device (no admin requirement).
     fn authorize_device(
@@ -392,6 +435,17 @@ impl AppState {
     ) -> Result<Device, AuthError> {
         self.verify_device_signature(method, path, body, headers)
     }
+}
+
+/// Which of the three authorizations a route's body waits for.
+#[derive(Clone, Copy)]
+enum Asks {
+    /// [`AppState::authorize_ingest`].
+    Ingest,
+    /// [`AppState::authorize_mutation`].
+    Mutation,
+    /// [`AppState::authorize_device`].
+    Device,
 }
 
 /// The authenticated principal behind an authorized mutation: the org it acts
@@ -826,7 +880,16 @@ struct AlertQuery {
     ),
     tag = "telemetry"
 )]
-async fn ingest(State(st): State<AppState>, headers: HeaderMap, uri: Uri, body: Bytes) -> Response {
+async fn ingest(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    req: Request,
+) -> Response {
+    let body = match st.body_of_a_known_caller(Asks::Ingest, &headers, req).await {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let Mutator { org, site, .. } = match st.authorize_ingest("POST", uri.path(), &body, &headers) {
         Ok(m) => m,
         Err(e) => return e.into_response(),
@@ -863,8 +926,12 @@ async fn provider_failures(
     State(st): State<AppState>,
     headers: HeaderMap,
     uri: Uri,
-    body: Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st.body_of_a_known_caller(Asks::Ingest, &headers, req).await {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     // The site is the one the key is bound to (invariant 65), read from the
     // credential and never from the body, so a key bound to one site cannot
     // report for another.
@@ -1382,8 +1449,15 @@ async fn set_budget(
     headers: HeaderMap,
     uri: Uri,
     Path(run): Path<String>,
-    body: Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st
+        .body_of_a_known_caller(Asks::Mutation, &headers, req)
+        .await
+    {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let Mutator { org, actor, .. } =
         match st.authorize_mutation("POST", uri.path(), &body, &headers) {
             Ok(m) => m,
@@ -1442,8 +1516,15 @@ async fn set_unit_budget(
     headers: HeaderMap,
     uri: Uri,
     Path(unit): Path<String>,
-    body: Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st
+        .body_of_a_known_caller(Asks::Mutation, &headers, req)
+        .await
+    {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let Mutator { org, actor, .. } =
         match st.authorize_mutation("POST", uri.path(), &body, &headers) {
             Ok(m) => m,
@@ -1552,8 +1633,15 @@ async fn external_findings(
     headers: HeaderMap,
     uri: Uri,
     Query(params): Query<ExternalFindingParams>,
-    body: axum::body::Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st
+        .body_of_a_known_caller(Asks::Mutation, &headers, req)
+        .await
+    {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let Mutator { org, actor, .. } =
         match st.authorize_mutation("POST", uri.path(), &body, &headers) {
             Ok(m) => m,
@@ -2241,10 +2329,14 @@ struct ReplayResponse {
     ),
     tag = "pairing"
 )]
-async fn pair_new(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+async fn pair_new(State(st): State<AppState>, headers: HeaderMap, req: Request) -> Response {
     let org = match st.admin_org_key(&headers) {
         Ok(v) => v,
         Err(e) => return e.into_response(),
+    };
+    let body = match Bytes::from_request(req, &()).await {
+        Ok(b) => b,
+        Err(refused) => return refused.into_response(),
     };
     // Role is optional; default admin, only admin/viewer allowed.
     let role = match serde_json::from_slice::<PairNewBody>(&body) {
@@ -2326,8 +2418,12 @@ async fn register_apns(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
-    body: Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st.body_of_a_known_caller(Asks::Device, &headers, req).await {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let device = match st.authorize_device("POST", uri.path(), &body, &headers) {
         Ok(d) => d,
         Err(e) => return e.into_response(),
@@ -2362,8 +2458,12 @@ async fn register_activity(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
-    body: Bytes,
+    req: Request,
 ) -> Response {
+    let body = match st.body_of_a_known_caller(Asks::Device, &headers, req).await {
+        Ok(b) => b,
+        Err(refused) => return refused,
+    };
     let device = match st.authorize_device("POST", uri.path(), &body, &headers) {
         Ok(d) => d,
         Err(e) => return e.into_response(),

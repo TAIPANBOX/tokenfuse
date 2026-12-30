@@ -57,6 +57,7 @@ async fn main() {
             let base = std::env::var("TOKENFUSE_URL").unwrap_or_else(|_| format!("http://{addr}"));
             if let Err(e) = tokenfuse_gateway::tui::run(base).await {
                 eprintln!("tui error: {e}");
+                std::process::exit(1);
             }
         }
         // `tokenfuse sql "<query>"` queries the Parquet trace.
@@ -64,11 +65,12 @@ async fn main() {
             let query = args.collect::<Vec<_>>().join(" ");
             if query.trim().is_empty() {
                 eprintln!("usage: tokenfuse sql \"select ... from calls\"");
-                return;
+                std::process::exit(2);
             }
             let dir = std::env::var("TOKENFUSE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
             if let Err(e) = tokenfuse_gateway::sqlq::run(&query, &dir).await {
                 eprintln!("sql error: {e}");
+                std::process::exit(1);
             }
         }
         // `tokenfuse backtest --budget … --max-steps …` replays a candidate
@@ -77,8 +79,13 @@ async fn main() {
             let rest: Vec<String> = args.collect();
             let dir = std::env::var("TOKENFUSE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
             let policy = tokenfuse_gateway::backtestcli::parse_policy(&rest);
+            let asked_for_nothing = policy.is_empty();
             if let Err(e) = tokenfuse_gateway::backtestcli::run(&dir, policy).await {
                 eprintln!("backtest error: {e}");
+                std::process::exit(1);
+            }
+            if asked_for_nothing {
+                std::process::exit(2);
             }
         }
         // `tokenfuse savings` sums the avoided spend recorded at every
@@ -87,6 +94,7 @@ async fn main() {
             let dir = std::env::var("TOKENFUSE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
             if let Err(e) = tokenfuse_gateway::savingscli::run(&dir).await {
                 eprintln!("savings error: {e}");
+                std::process::exit(1);
             }
         }
         // `tokenfuse cache-floor [--json] [--dynamic-tokens <n>]` reports the
@@ -109,6 +117,7 @@ async fn main() {
             let cargs = tokenfuse_gateway::compliancecli::parse_args(&rest);
             if let Err(e) = tokenfuse_gateway::compliancecli::run(&dir, cargs).await {
                 eprintln!("compliance error: {e}");
+                std::process::exit(1);
             }
         }
         // `tokenfuse mcp-scan <tools.json> [--lock <file>] [--write-lock]`

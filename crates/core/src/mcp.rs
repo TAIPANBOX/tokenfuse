@@ -563,7 +563,7 @@ fn scan_metadata_text(
 
     // 1. A credential in the metadata. The kind is reported, the text never.
     let mut kinds: Vec<&'static str> = Vec::new();
-    for f in crate::dlp::scan(text) {
+    for f in crate::dlp::scan_to_name(text) {
         if !kinds.contains(&f.kind) {
             kinds.push(f.kind);
         }

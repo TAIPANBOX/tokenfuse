@@ -3,7 +3,7 @@
 Every release from v0.5.0 on is signed keyless with Sigstore and carries a build-provenance attestation and an SBOM. The image tag is pinned on purpose: there is no `:latest`, so what you run is what a release page describes. With `cosign` and `gh` installed:
 
 ```bash
-tag=v1.40.0
+tag=v1.41.0
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
@@ -14,12 +14,12 @@ gh attestation verify tokenfuse-x86_64-unknown-linux-musl -R TAIPANBOX/tokenfuse
 The image:
 
 ```bash
-cosign verify ghcr.io/taipanbox/tokenfuse:v1.40.0 \
+cosign verify ghcr.io/taipanbox/tokenfuse:v1.41.0 \
   --certificate-identity-regexp '^https://github.com/TAIPANBOX/tokenfuse/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/taipanbox/tokenfuse:v1.40.0 -R TAIPANBOX/tokenfuse
+gh attestation verify oci://ghcr.io/taipanbox/tokenfuse:v1.41.0 -R TAIPANBOX/tokenfuse
 ```
 
-The v1.40.0 gateway image's digest is `sha256:1217af1563486d0231beaaa672f959c91a4e5c2d7e97950c24bf55466029731a`. `cosign verify` on the tag checks that digest. Pin `ghcr.io/taipanbox/tokenfuse@sha256:1217af1563486d0231beaaa672f959c91a4e5c2d7e97950c24bf55466029731a` if you want the bytes fixed rather than the tag.
+The v1.41.0 gateway image's digest is `sha256:d8105d4174b54d878672370a799dc10fb06b040c3f10a33c2624e07725f41e61`. `cosign verify` on the tag checks that digest. Pin `ghcr.io/taipanbox/tokenfuse@sha256:d8105d4174b54d878672370a799dc10fb06b040c3f10a33c2624e07725f41e61` if you want the bytes fixed rather than the tag.
 
 Releases before v0.5.0 carry checksums only. Verified on 2026-09-13 from a machine that built nothing: `sha256sum -c` OK on a downloaded binary, and `gh attestation verify` on the binary and on the image both returned a SLSA provenance v1 statement signed by this workflow at `refs/tags/v0.5.0`. The release assets are plain binaries, not archives: `tokenfuse-<target>` and `tokenfuse-cloud-<target>`.

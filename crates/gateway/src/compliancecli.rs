@@ -13,7 +13,7 @@ use tokenfuse_core::compliance::{compute_compliance, ComplianceReport, ControlEv
 use tokenfuse_core::mcpreport::{Finding, ScanReport};
 use tokenfuse_core::{Enforcement, CATALOG};
 
-use crate::sqlq::load_calls;
+use crate::sqlq::load_trace;
 
 /// Parsed `tokenfuse compliance` flags.
 #[derive(Debug, Clone, Default)]
@@ -51,7 +51,7 @@ pub fn parse_args(args: &[String]) -> Args {
 
 /// Load the trace, attach any scan-report findings, and emit the report.
 ///
-/// A missing/empty trace is not an error: unlike a savings figure, a compliance
+/// A missing or empty trace is not an error, and an unreadable one is: unlike a savings figure, a compliance
 /// report is still meaningful with zero traffic (preventive Enforced guards are
 /// covered by being active, and any `--scan-report` findings still attach), so
 /// we always produce the report and, in human mode, note the empty trace rather
@@ -62,11 +62,15 @@ pub async fn run(dir: &str, args: Args) -> Result<(), Box<dyn std::error::Error>
         None => Vec::new(),
     };
 
-    // A missing dir (nothing recorded yet) makes DataFusion error on register;
-    // treat that the same as an empty trace.
-    let calls = load_calls(dir, args.since, args.until)
-        .await
-        .unwrap_or_default();
+    // A trace nobody has written yet is an empty one, and said to be missing on
+    // stderr, since the JSON and the Markdown have no place for it. A trace that is
+    // there and cannot be read is an error: the evidence in it would read as none
+    // (invariant 197).
+    let trace = load_trace(dir, args.since, args.until).await?;
+    if trace.is_none() {
+        eprintln!("no trace yet at {dir}: this report counts no calls");
+    }
+    let calls = trace.unwrap_or_default();
 
     let report = compute_compliance(CATALOG, &calls, &findings);
 
