@@ -629,7 +629,7 @@ impl ToolArgs {
     }
 }
 
-/// Whether a string is JSON text of an object or an array.
+/// Whether a string is JSON text of an object, an array or one more string.
 fn looks_like_json(s: &str) -> bool {
     matches!(s.trim_start().as_bytes().first(), Some(b'{' | b'[' | b'"'))
 }
