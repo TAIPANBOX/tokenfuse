@@ -23,6 +23,7 @@ mod agent_token_is_the_door_credential;
 mod agent_tokens_startup;
 mod bedrock_per_agent_principal;
 mod bedrock_rows_name_aws_and_their_reasoning;
+mod beside_the_body;
 mod broker_needs_its_own_key;
 mod broker_tools_list;
 mod brokered_calls;

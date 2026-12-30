@@ -990,6 +990,73 @@ mod tests {
         assert_eq!(pii(fraction), fraction);
     }
 
+    /// A number is what it says, however it is written.
+    #[test]
+    fn a_card_is_a_card_however_the_number_is_written() {
+        for number in [
+            "4111111111111111",
+            "4111111111111111.0",
+            "4111111111111111.000",
+            "4.111111111111111e15",
+            "4.111111111111111E+15",
+            "41111111111111110e-1",
+            "411111111111.1111e4",
+            "0.4111111111111111e16",
+            "-4111111111111111.0",
+            "4111111111111111e0",
+        ] {
+            let masked = pii(&format!(r#"{{"card":{number},"n":1}}"#));
+            assert_eq!(
+                masked, r#"{"card":"[REDACTED:pii_card]","n":1}"#,
+                "{number}"
+            );
+        }
+        assert_eq!(
+            super::super::scan_pii("card 4111111111111111.00 paid").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_amount_is_no_card() {
+        for number in [
+            // Fewer digits than a card has: a magnitude, whatever zeros it stands for.
+            "4.20000000e15",
+            "1.0000000000008e3",
+            // Its value is not whole, or is longer or shorter than a card.
+            "4111111111111111.5",
+            "4.111111111111111e14",
+            "4.111111111111111e25",
+            "4.111111111111111e99999999999999999999",
+            "4.111111111111111e-15",
+            "0.0000000000000000",
+            "4111111111111112.0",
+        ] {
+            let text = format!("[{number}]");
+            assert_eq!(pii(&text), text);
+        }
+        assert!(super::super::scan_pii("total 4111111111111111.05").is_empty());
+    }
+
+    /// A text that may be JSON is read as JSON, and any other in both of its readings.
+    #[test]
+    fn a_text_of_any_kind_is_read_as_a_value_is() {
+        for text in [
+            CARD.to_string(),
+            format!("card: {CARD}"),
+            r#"{"card":"\u0034111111111111111"}"#.to_string(),
+            "card: \"\\u0034111111111111111\"\nother: 1".to_string(),
+        ] {
+            let found = scan_text(&text, true, true).unwrap();
+            assert_eq!(found.pii.len(), 1, "{text}");
+            assert!(scan_text(&text, true, false).unwrap().pii.is_empty());
+        }
+        let read = scan_text("a: b\\c", true, true).unwrap();
+        assert_eq!(read, JsonFindings::default());
+        let deep = format!("a {}", "\\".repeat(600));
+        assert_eq!(scan_text(&deep, true, true), Err(CannotMask::TooDeep));
+    }
+
     #[test]
     fn everything_not_masked_is_left_byte_for_byte() {
         let text = " { \"b\" : 1.50e+3 ,\"a\":\"\\u0041\\/\",\n\"a\":-0, \"to\":\"a@b.example\" , \"z\":[ true,null ] } ";
