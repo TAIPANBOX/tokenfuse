@@ -76,6 +76,7 @@ mod openai_wire_tool_output_is_tainted;
 mod openrouter_openai_ids_are_priced;
 mod otlp_span_names;
 mod outcome_fixture;
+mod packs_at_the_doors;
 mod policy_hook_fails_closed_by_default;
 mod policy_plane;
 mod policy_plane_away;

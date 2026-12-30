@@ -121,6 +121,10 @@ pub struct BrokerState {
     /// independently of `dlp` - Off by default, so an existing deployment
     /// sees no behavior change until it opts in.
     pub dlp_pii: DlpMode,
+    /// What looks for personal data when the operator has given a file
+    /// (`TOKENFUSE_MCP_PII_CONFIG`, [`crate::piiconfig`]). `None` scans as before
+    /// packs existed.
+    pub pii: Option<Arc<dlp::engine::Scanner>>,
     /// Baseline of pinned tool fingerprints; a changed description on
     /// `tools/list` is a rug-pull. `None` disables the check.
     pub lock: Option<Lock>,
@@ -2641,7 +2645,11 @@ fn upstream_target(ctx: &CallContext, resolved_url: &str) -> String {
 ///
 /// Whole, or flagged as left out: a prefix of a JSON document is not one, and the gateway
 /// judges a flagged call exactly as one over the cap.
-fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Value)> {
+fn carried_by(
+    call: &Value,
+    version: Option<&str>,
+    file: Option<&dlp::engine::Scanner>,
+) -> Option<(&'static str, Value)> {
     use tokenfuse_core::taint::{fits_the_cap, ToolArgs};
     type Members<'a> = Vec<(&'a String, &'a Value)>;
     fn but<'a>(of: Option<&'a Value>, known: impl Fn(&str, &Value) -> bool) -> Members<'a> {
@@ -2662,18 +2670,20 @@ fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Valu
     let top = but(Some(call), |name, v| match name {
         "method" | "params" => true,
         "jsonrpc" => v == "2.0",
-        "id" => is_only_a_handle(v),
+        "id" => is_only_a_handle(v, file),
         _ => false,
     });
     let meta = but(params.and_then(|p| p.get("_meta")), |name, v| {
-        name == "progressToken" && is_only_a_handle(v)
+        name == "progressToken" && is_only_a_handle(v, file)
     });
     let inside = but(params, |name, v| match name {
         "name" | "arguments" => true,
         "_meta" => v.is_object(),
         _ => false,
     });
-    let version = version.map(Value::from).filter(|v| !is_only_a_handle(v));
+    let version = version
+        .map(Value::from)
+        .filter(|v| !is_only_a_handle(v, file));
     if top.is_empty() && meta.is_empty() && inside.is_empty() && version.is_none() {
         return match arguments {
             Some(arguments) if !fits_the_cap(arguments) => left_out,
@@ -2708,9 +2718,14 @@ fn carried_by(call: &Value, version: Option<&str>) -> Option<(&'static str, Valu
 
 /// Whether what stands where a handle does is one and no more: a number, or a text with
 /// nothing in it that the rules on a call's arguments look for. A number that reads as a
-/// card is no finding in a text handle, as in `scan_message`.
-fn is_only_a_handle(v: &Value) -> bool {
-    let carries = || tokenfuse_core::taint::argument_findings(v, true);
+/// card is no finding in a text handle, as in `scan_message`. The scanner of the broker's
+/// `file` looks too, whatever the mode here is: the gateway is the one that judges.
+fn is_only_a_handle(v: &Value, file: Option<&dlp::engine::Scanner>) -> bool {
+    use tokenfuse_core::taint::argument_findings;
+    let carries = || {
+        let in_packs = file.map(|file| argument_findings(v, file));
+        [argument_findings(v, true), in_packs.unwrap_or_default()].concat()
+    };
     v.is_null() || v.is_number() || (v.is_string() && carries().iter().all(|f| f == CARD))
 }
 
@@ -2759,7 +2774,9 @@ async fn taint_gate(
         "tool": tool,
         "via": "mcp",
     });
-    if let Some((member, carried)) = carried_by(call, ctx.protocol_version.as_deref()) {
+    if let Some((member, carried)) =
+        carried_by(call, ctx.protocol_version.as_deref(), st.pii.as_deref())
+    {
         payload[member] = carried;
     }
     // The gateway reads JSON to a limited depth, and the question is deeper than the call.
@@ -4026,6 +4043,11 @@ const SECRET_RPC_CODE: i64 = -32002;
 /// JSON-RPC code of a call, or an answer, stopped for PII in it.
 const PII_RPC_CODE: i64 = -32006;
 
+/// Who looks for personal data in what passes through.
+fn people(st: &BrokerState) -> dlp::People<'_> {
+    crate::piiconfig::people(st.dlp_pii, &st.pii)
+}
+
 /// The secrets in the values of one JSON text (invariant 194), or why a scanner in
 /// this `mode` must not let the text through: it could not read it. Shadow lets it
 /// through and puts `part`, what the text is, on `unread`.
@@ -4043,14 +4065,15 @@ fn secrets_in(
 
 /// [`secrets_in`], for PII.
 fn pii_in(
+    st: &BrokerState,
     text: &str,
-    mode: DlpMode,
     part: &'static str,
     unread: &mut Vec<&'static str>,
 ) -> Result<Vec<dlp::Finding>, &'static str> {
-    match dlp::scan_json(text, false, true) {
+    let people = people(st);
+    match dlp::scan_json(text, false, people) {
         Ok(found) => Ok(found.pii),
-        Err(why) => let_through(mode, part, why, unread).map(|()| dlp::scan_pii(text)),
+        Err(why) => let_through(st.dlp_pii, part, why, unread).map(|()| people.scan(text)),
     }
 }
 
@@ -4080,9 +4103,14 @@ fn let_through(
 /// What is left of `text` once its secrets, its PII or both are masked, or `None`
 /// when they cannot be. The caller then stops: the text it started with still holds
 /// what was found (invariant 194).
-fn masked(text: &str, secrets: bool, pii: bool) -> Option<Value> {
-    let clean = dlp::mask_json(text, secrets, pii).ok()?;
+fn masked(text: &str, secrets: bool, people: dlp::People<'_>) -> Option<Value> {
+    let clean = dlp::mask_json(text, secrets, people).ok()?;
     serde_json::from_str(&clean).ok()
+}
+
+/// Whether one of `acted` is a reason to refuse in this `mode`, and not to mask.
+fn stops(acted: &[dlp::Finding], mode: DlpMode) -> bool {
+    acted.iter().any(|f| f.action(mode) == dlp::Action::Block)
 }
 
 /// The kind of a finding that a handle is not asked about.
@@ -4189,19 +4217,21 @@ fn scan_message(
     }
     for (text, what, can_mask) in [(&handles, HANDLES, false), (&text, what, true)] {
         let mut found =
-            pii_in(text, st.dlp_pii, part, unread).map_err(|why| not_read(PII_RPC_CODE, why))?;
+            pii_in(st, text, part, unread).map_err(|why| not_read(PII_RPC_CODE, why))?;
         found.retain(|f| can_mask || f.kind != CARD);
         if found.is_empty() {
             continue;
         }
-        let summary = dlp::pii_summary(&found);
-        tracing::warn!(pii = %summary, "mcp broker: pii in {what}");
+        tracing::warn!(pii = %dlp::pii_summary(&found), "mcp broker: pii in {what}");
+        // What is only recorded is no reason of a refusal and is not masked.
+        let (acted, _) = dlp::by_action(&found, st.dlp_pii);
+        let summary = dlp::pii_summary(&acted);
         let why = format!("blocked: pii in {what} ({summary})");
-        if st.dlp_pii == DlpMode::Block {
+        if stops(&acted, st.dlp_pii) {
             return Err((PII_RPC_CODE, why));
         }
-        if st.dlp_pii == DlpMode::Mask {
-            let clean = can_mask.then(|| masked(text, false, true)).flatten();
+        if !acted.is_empty() {
+            let clean = can_mask.then(|| masked(text, false, people(st))).flatten();
             match clean.filter(|clean| is_named_as(req, clean)) {
                 Some(clean) => *req = clean,
                 None => {
@@ -4254,24 +4284,28 @@ fn clean_answer(
     let pii = if st.dlp_pii == DlpMode::Off {
         Vec::new()
     } else {
-        match pii_in(&text, st.dlp_pii, "answer", unread) {
+        match pii_in(st, &text, "answer", unread) {
             Ok(found) => found,
             Err(why) => return not_read(PII_RPC_CODE, why),
         }
     };
-    let pii_summary = dlp::pii_summary(&pii);
+    let (acted, recorded) = dlp::by_action(&pii, st.dlp_pii);
+    let pii_summary = dlp::pii_summary(&acted);
     if !pii.is_empty() {
-        tracing::warn!(pii = %pii_summary, "mcp broker: pii in tool response");
-        if st.dlp_pii == DlpMode::Block {
+        tracing::warn!(pii = %dlp::pii_summary(&pii), "mcp broker: pii in tool response");
+        if stops(&acted, st.dlp_pii) {
             return Some((
                 PII_RPC_CODE,
                 format!("blocked: pii in tool response ({pii_summary})"),
             ));
         }
     }
-    let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.is_empty();
-    if mask_pii || !secrets.is_empty() {
-        let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {
+    let people = match acted.is_empty() {
+        true => dlp::People::Nobody,
+        false => self::people(st),
+    };
+    if !acted.is_empty() || !secrets.is_empty() {
+        let Some(clean) = masked(&text, !secrets.is_empty(), people) else {
             let (code, what) = if secrets.is_empty() {
                 (
                     PII_RPC_CODE,
@@ -4291,8 +4325,9 @@ fn clean_answer(
         };
         *out = clean;
     }
-    if st.dlp_pii == DlpMode::Shadow && !pii.is_empty() {
-        note(out, "dlp_pii", json!(format!("found {pii_summary}")));
+    if !recorded.is_empty() {
+        let summary = dlp::pii_summary(&recorded);
+        note(out, "dlp_pii", json!(format!("found {summary}")));
     }
     None
 }

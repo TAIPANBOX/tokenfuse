@@ -540,7 +540,7 @@ pub struct Summary {
     /// Admitted calls whose prompt held PII the gateway let through
     /// (invariant 106), exact.
     pub pii_calls: u64,
-    /// `pii_calls` per kind, most calls first, then by kind; bounded at 16
+    /// `pii_calls` per kind, most calls first, then by kind; bounded at 64
     /// kinds plus `(other kinds)`.
     pub pii_kinds: Vec<KindCalls>,
 }
@@ -554,7 +554,7 @@ pub struct KindCalls {
 
 /// How many distinct PII kinds the per-org fold keeps; past it, calls are
 /// counted under [`OTHER_PII_KINDS`].
-const MAX_PII_KINDS: usize = 16;
+const MAX_PII_KINDS: usize = 64;
 
 /// The bucket for PII kinds past [`MAX_PII_KINDS`].
 pub const OTHER_PII_KINDS: &str = "(other kinds)";
@@ -5290,6 +5290,18 @@ mod tests {
             .map(|i| format!("pii_k{}=1", "x".repeat(i % 20 + 1)))
             .collect();
         assert!(parse_pii_findings(&many.join(",")).len() <= 16);
+    }
+
+    /// The gateway names fifteen kinds and counts the rest as `pii_more`; a
+    /// record at that bound is read whole.
+    #[test]
+    fn the_cloud_reads_pii_more_as_a_kind() {
+        let mut pairs: Vec<String> = ('a'..='o').map(|c| format!("pii_{c}=1")).collect();
+        pairs.push("pii_more=7".to_string());
+        pairs.sort();
+        let read = parse_pii_findings(&pairs.join(","));
+        assert_eq!(read.len(), 16);
+        assert!(read.contains(&("pii_more".to_string(), 7)), "{read:?}");
     }
 
     fn rec(run: &str, cost: i64) -> CallRecord {

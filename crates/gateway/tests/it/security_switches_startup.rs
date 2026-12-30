@@ -151,6 +151,31 @@ fn an_empty_dlp_pii_still_starts_the_gateway() {
     );
 }
 
+/// A file about personal data that cannot be used stops the gateway and the broker, with
+/// the scan itself off too.
+#[test]
+fn a_pii_config_that_cannot_be_read_stops_the_process() {
+    let path =
+        std::env::temp_dir().join(format!("tokenfuse-pii-start-{}.json", std::process::id()));
+    std::fs::write(&path, r#"{"version":1,"packs":{"atlantis":"block"}}"#).unwrap();
+    let path = path.to_str().unwrap();
+    for file in [path, "/nowhere/pii.json"] {
+        for mode in ["off", "block"] {
+            let child = spawn(gateway(&[
+                ("TOKENFUSE_PII_CONFIG", file),
+                ("TOKENFUSE_DLP_PII", mode),
+            ]));
+            assert_refused(child, "TOKENFUSE_PII_CONFIG", file, "refusing to start");
+            let child = spawn(broker(&[
+                ("TOKENFUSE_MCP_PII_CONFIG", file),
+                ("TOKENFUSE_MCP_DLP_PII", mode),
+            ]));
+            assert_refused(child, "TOKENFUSE_MCP_PII_CONFIG", file, "refusing to start");
+        }
+    }
+    std::fs::remove_file(path).ok();
+}
+
 /// RED-FIRST (invariant 98): before `mcp_broker()` read `TOKENFUSE_MCP_SCAN`
 /// through a refusing parser, `blcok` read as `warn` and the broker served
 /// with scan findings only logged. Against the unfixed binary this panics

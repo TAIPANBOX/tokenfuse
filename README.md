@@ -11,7 +11,7 @@
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
 ![release](https://img.shields.io/badge/release-v1.41.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-3767-brightgreen)
+![tests](https://img.shields.io/badge/tests-3911-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
@@ -217,6 +217,7 @@ One shared core, enabled as config-gated capability packs. Every item in full: [
 | FOCUS export and analytics | Parquet traces, `tokenfuse sql`, and a FOCUS 1.2-style CSV with agent and run columns |
 | Agent firewall (taint) | Block risky actions after an agent touches untrusted data |
 | DLP | Refuses a call carrying a recognisable secret before it leaves; it catches carelessness, not intent |
+| Personal data *(opt-in)* | Masks or refuses e-mail addresses, cards, IBANs, phone numbers and [listed national numbers of 13 countries](docs/13-security-hardening.md#countries-and-your-own-rules), each turned on in a file |
 | MCP broker and scanner | Secrets swapped in at the last hop, plus a free tool-poisoning / rug-pull scanner |
 | HA raft cluster | Replicated budgets, durable storage, runtime membership, token auth + TLS |
 | Hosted Cloud | Control plane and dashboard: fleet-wide spend, kill-switch, central budgets |

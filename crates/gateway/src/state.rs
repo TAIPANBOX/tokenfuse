@@ -101,6 +101,10 @@ pub struct AppState {
     /// existing secret-scanning deployment sees no behavior change until an
     /// operator turns this on too.
     pub dlp_pii: DlpMode,
+    /// What looks for personal data when the operator has given a file
+    /// (`TOKENFUSE_PII_CONFIG`, `crate::piiconfig`). `None` scans as before packs
+    /// existed.
+    pub pii: Option<Arc<tokenfuse_core::dlp::engine::Scanner>>,
     /// Model router: picks the cheapest model that still meets a task's
     /// required quality tier (Off by default). See `crate::router`.
     pub router: Arc<Router>,
@@ -752,6 +756,7 @@ impl AppState {
             require_run_id: true,
             profile: crate::defaults::Profile::Observe,
             dlp_pii: DlpMode::Off,
+            pii: None,
             router: Arc::new(Router::disabled()),
             wasm: None,
             wardryx: Arc::new(Wardryx::disabled()),
@@ -1117,6 +1122,26 @@ impl AppState {
     /// deployment gets on upgrade.
     pub fn with_dlp_pii(mut self, dlp_pii: DlpMode) -> Self {
         self.dlp_pii = dlp_pii;
+        self
+    }
+
+    /// Who looks for personal data in a prompt.
+    pub fn people(&self) -> tokenfuse_core::dlp::People<'_> {
+        crate::piiconfig::people(self.dlp_pii, &self.pii)
+    }
+
+    /// [`Self::people`] for a judge that only refuses: nobody unless PII is a reason to.
+    pub fn people_that_stop(&self) -> tokenfuse_core::dlp::People<'_> {
+        match self.dlp_pii {
+            DlpMode::Block => self.people(),
+            _ => tokenfuse_core::dlp::People::Nobody,
+        }
+    }
+
+    /// Set what looks for personal data ([`crate::piiconfig::from_env`]).
+    /// Chainable. It runs only where the PII mode is on.
+    pub fn with_pii(mut self, pii: Option<Arc<tokenfuse_core::dlp::engine::Scanner>>) -> Self {
+        self.pii = pii;
         self
     }
 

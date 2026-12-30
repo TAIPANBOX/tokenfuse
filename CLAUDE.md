@@ -322,6 +322,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 198 A body the gateway cannot read stops at an LLM door wherever something that judges what a call says can stop it.
 - 199 Every message the MCP broker sends to a tool server was judged whole, whatever its method.
 - 200 What an LLM door sends beside the text of a body is scanned as the text it holds.
+- 201 A number is personal data for a stated reason, and a door acts on it only when the scanner is sure.
 
 ### Provider doors, TLS and defaults
 

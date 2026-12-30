@@ -158,6 +158,7 @@ fn broker_state(
         // pii_masks_in_tool_args below): every test built through this
         // helper keeps it Off, same as every other existing test here.
         dlp_pii: tokenfuse_core::DlpMode::Off,
+        pii: None,
         lock,
         drifted: Default::default(),
         wardryx: Arc::new(wardryx),
@@ -203,6 +204,7 @@ fn broker_with_dlp_pii(upstream: String, dlp_pii: tokenfuse_core::DlpMode) -> Ro
         scan: ScanMode::Off,
         dlp: tokenfuse_core::DlpMode::Off,
         dlp_pii,
+        pii: None,
         lock: None,
         drifted: Default::default(),
         wardryx: Arc::new(Wardryx::disabled()),
@@ -1351,6 +1353,7 @@ fn broker_state_with_vault(upstream: String, vault: SecretVault) -> Arc<BrokerSt
         scan: ScanMode::Off,
         dlp: tokenfuse_core::DlpMode::Off,
         dlp_pii: tokenfuse_core::DlpMode::Off,
+        pii: None,
         lock: None,
         drifted: Default::default(),
         wardryx: Arc::new(Wardryx::disabled()),
@@ -1793,6 +1796,7 @@ fn broker_with_taint(upstream: String, gateway: Option<String>, failclosed: bool
         scan: ScanMode::Off,
         dlp: tokenfuse_core::DlpMode::Off,
         dlp_pii: tokenfuse_core::DlpMode::Off,
+        pii: None,
         lock: None,
         drifted: Default::default(),
         wardryx: Arc::new(Wardryx::disabled()),

@@ -299,6 +299,9 @@
             "required": false,
             "default": "128"
           },
+          "TOKENFUSE_MCP_PII_CONFIG": {
+            "required": false
+          },
           "TOKENFUSE_MCP_PROOF_ORIGINS": {
             "required": false
           },
@@ -381,6 +384,9 @@
           "TOKENFUSE_OTLP_SEMCONV": {
             "required": false,
             "default": "transition"
+          },
+          "TOKENFUSE_PII_CONFIG": {
+            "required": false
           },
           "TOKENFUSE_PROFILE": {
             "required": false,

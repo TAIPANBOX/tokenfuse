@@ -5252,7 +5252,7 @@ run_case "masking: a prompt that cannot be masked goes on" fail \
 
 run_case "masking: a PII block is not recorded" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "if mode == DlpMode::Block {\n                refused = Some(summary);", "if mode == DlpMode::Block {\n                return dlp_block(&run_id, &summary);")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "                refused = Some(dlp::pii_summary(&acted));", "                return dlp_block(&run_id, &dlp::pii_summary(&acted));")')" \
 	"a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret ... FAILED"
 
 run_case "masking: a card behind an escape is not looked for" fail \
@@ -5262,12 +5262,12 @@ run_case "masking: a card behind an escape is not looked for" fail \
 
 run_case "masking: arguments that cannot be masked are sent" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_call_whose_arguments_cannot_be_masked_is_not_made" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "can_mask.then(|| masked(text, false, true)).flatten()", "can_mask\n                .then(|| masked(text, false, true).or_else(|| serde_json::from_str(text).ok()))\n                .flatten()")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "can_mask.then(|| masked(text, false, people(st))).flatten()", "can_mask\n                .then(|| masked(text, false, people(st)).or_else(|| serde_json::from_str(text).ok()))\n                .flatten()")')" \
 	"a_call_whose_arguments_cannot_be_masked_is_not_made ... FAILED"
 
 run_case "masking: an answer that cannot be masked is shown" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::an_answer_that_cannot_be_masked_is_withheld_and_says_that_the_call_ran" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii).or_else(|| Some(out.clone())) else {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), people) else {", "let Some(clean) = masked(&text, !secrets.is_empty(), people).or_else(|| Some(out.clone())) else {")')" \
 	"an_answer_that_cannot_be_masked_is_withheld_and_says_that_the_call_ran ... FAILED"
 
 run_case "masking: the id of a call is judged" fail \
@@ -5277,7 +5277,7 @@ run_case "masking: the id of a call is judged" fail \
 
 run_case "masking: a number is no argument" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::a_card_written_as_a_number_is_a_finding_when_pii_blocks" \
-	"$(py 'edit("crates/core/src/taint.rs", "scan_json(&document, true, pii_blocks)", "scan_json(&document, true, pii_blocks && document.is_empty())")')" \
+	"$(py 'edit("crates/core/src/taint.rs", "scan_json(&document, true, people)", "scan_json(&document, true, Some(people.into()).filter(|_| document.is_empty()).unwrap_or(People::Nobody))")')" \
 	"a_card_written_as_a_number_is_a_finding_when_pii_blocks ... FAILED"
 
 run_case "doors: a stranger's body is read first at the LLM doors" fail \
@@ -5362,7 +5362,7 @@ run_case "masking: a shadow broker is silent about what it could not read" fail 
 
 run_case "masking: a reported secret keeps PII in a prompt" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();", "let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty() && secrets.found.is_empty();")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let mask_pii = pii.mode(st.dlp_pii) == DlpMode::Mask;", "let mask_pii = pii.mode(st.dlp_pii) == DlpMode::Mask && secrets.found.is_empty();")')" \
 	"each_scanner_of_a_prompt_does_its_part_whatever_the_other_is_set_to ... FAILED"
 
 run_case "masking: a reported secret lets a PII block through" fail \
@@ -5372,17 +5372,17 @@ run_case "masking: a reported secret lets a PII block through" fail \
 
 run_case "masking: a reported secret keeps PII in the arguments" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if st.dlp_pii == DlpMode::Mask {", "if st.dlp_pii == DlpMode::Mask && dlp::scan(text).is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if !acted.is_empty() {", "if !acted.is_empty() && dlp::scan(text).is_empty() {")')" \
 	"each_scanner_of_the_arguments_does_its_part_whatever_the_other_is_set_to ... FAILED"
 
 run_case "masking: a reported secret stays in an answer" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {", "let Some(clean) = masked(&text, st.dlp == DlpMode::Block, mask_pii) else {")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let Some(clean) = masked(&text, !secrets.is_empty(), people) else {", "let Some(clean) = masked(&text, st.dlp == DlpMode::Block, people) else {")')" \
 	"each_scanner_of_an_answer_does_its_part_whatever_the_other_is_set_to ... FAILED"
 
 run_case "masking: raw text is masked by hand" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::nobody_masks_raw_text_by_hand" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let clean = dlp::mask_json(text, secrets, pii).ok()?;", "let clean = dlp::mask_json(&dlp::redact(text, &[]), secrets, pii).ok()?;")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "let clean = dlp::mask_json(text, secrets, people).ok()?;", "let clean = dlp::mask_json(&dlp::redact(text, &[]), secrets, people).ok()?;")')" \
 	"nobody_masks_raw_text_by_hand ... FAILED"
 
 run_case "masking: an excerpt is scanned without its document" fail \
@@ -5462,7 +5462,7 @@ run_case "masking: JSON with too many parts is read as text" fail \
 
 run_case "masking: a private key is its BEGIN line again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
-	"$(py 'edit("crates/core/src/dlp.rs", "end: first.end() + end,", "end: if i == 0 { first.end() } else { first.end() + end },")')" \
+	"$(py 'edit("crates/core/src/dlp.rs", "start, first.end() + end)", "start, first.end() + if i == 0 { 0 } else { end })")')" \
 	"no_part_of_a_private_key_goes_to_the_model_in_mask_mode ... FAILED"
 
 run_case "what is sent: only a tool call is scanned" fail \
@@ -5567,7 +5567,7 @@ run_case "what is sent: a note gives way to what a server wrote" fail \
 
 run_case "arguments read: they are scanned as they stand" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact taint::tests::arguments_are_read_as_the_scanner_reads_them" \
-	"$(py 'edit("crates/core/src/taint.rs", ".and_then(|()| crate::dlp::scan_json(&document, true, pii_blocks))", ".map(|()| crate::dlp::JsonFindings {\n            secrets: crate::dlp::scan(&document),\n            pii: if pii_blocks { crate::dlp::scan_pii(&document) } else { Vec::new() },\n        })")')" \
+	"$(py 'edit("crates/core/src/taint.rs", ".and_then(|()| crate::dlp::scan_json(&document, true, people))", ".map(|()| crate::dlp::JsonFindings {\n            secrets: crate::dlp::scan(&document),\n            pii: Into::<People>::into(people).scan(&document),\n        })")')" \
 	"arguments_are_read_as_the_scanner_reads_them ... FAILED"
 
 run_case "arguments read: the shape caps see whole values alone" fail \
@@ -5742,7 +5742,7 @@ run_case "beside the body: a document with two spellings goes on" fail \
 
 run_case "beside the body: a document is scanned as it stands" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_document_beside_the_prompt_is_scanned" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "dlp::scan_text(text, false, true).map(|f| f.pii);", "Ok(dlp::scan_pii(text));")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "dlp::scan_text(text, false, people).map(|f| f.pii);", "Ok(people.scan(text));")')" \
 	"a_text_document_beside_the_prompt_is_scanned ... FAILED"
 
 run_case "beside the body: nobody minds a document nobody can read" fail \
@@ -5757,7 +5757,7 @@ run_case "beside the body: the headers are not scanned" fail \
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \
-	"$(py 'edit("crates/core/src/dlp.rs", "exponent.parse::<i32>().ok())", "exponent.parse::<i32>().ok().filter(|e| *e == 0))")')" \
+	"$(py 'edit("crates/core/src/dlp/json.rs", "let power: i32 = power.parse().ok()?;", "let power: i32 = power.parse().ok().filter(|e| *e == 0)?;")')" \
 	"a_card_is_a_card_however_the_number_is_written ... FAILED"
 
 run_case "card by value: a fraction of zeros is a decimal" fail \
@@ -5767,7 +5767,7 @@ run_case "card by value: a fraction of zeros is a decimal" fail \
 
 run_case "card by value: a round magnitude is one" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::an_amount_is_no_card" \
-	"$(py 'edit("crates/core/src/dlp.rs", "if digits.len() < *CARD_DIGITS.start() {", "if digits.is_empty() {")')" \
+	"$(py 'edit("crates/core/src/dlp/json.rs", "if power != 0 && digits.len() < SHORTEST_NUMBER {", "if power != 0 && digits.len() < SHORTEST_NUMBER.min(1) {")')" \
 	"an_amount_is_no_card ... FAILED"
 
 run_case "masking: an excerpt shows a secret behind an escape" fail \
@@ -6528,7 +6528,7 @@ run_case "skill scan: a host that starts with 127. is this machine" fail \
 
 run_case "skill scan: a stand-in hides the credential after it" fail \
 	"$skill_scan" \
-	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "if !is_stand_in(hit.kind, &text[hit.start..hit.end], &text[hit.end..]) {\n            found.push((hit.start, hit.kind));\n        }", "if is_stand_in(hit.kind, &text[hit.start..hit.end], &text[hit.end..]) {\n            break;\n        }\n        found.push((hit.start, hit.kind));")')" \
+	"$(py 'edit("crates/core/src/skillscan/shapes.rs", "if !is_stand_in(name, &text[hit.start..hit.end], &text[hit.end..]) {\n            found.push((hit.start, name));\n        }", "if is_stand_in(name, &text[hit.start..hit.end], &text[hit.end..]) {\n            break;\n        }\n        found.push((hit.start, name));")')" \
 	"thread 'skillscan::tests::a_credential_is_critical_its_value_is_not_in_the_report_and_a_stand_in_is_none'"
 
 run_case "skill scan: a file that is not text is not read at all" fail \
@@ -7020,6 +7020,57 @@ run_case "focus validator: a rule waived as unnamed-condition that is about no p
 	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")
 edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | unnamed-condition | planted\n")')" \
 	"is not about a PricingCurrency column"
+
+# --- invariant 201: a door acts only on what the scanner is sure of -----------
+run_case "pii scanner: a medium finding acts" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_medium_finding_only_records_whatever_the_door_says" \
+	"$(py 'edit("crates/core/src/dlp.rs", "        if self.level == Level::Medium {\n            return Action::Record;", "        if self.level == Level::Medium && false {\n            return Action::Record;")')" \
+	"a_medium_finding_only_records_whatever_the_door_says ... FAILED"
+
+run_case "pii scanner: the ceiling of a pack ignored" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_high_finding_acts_no_further_than_its_ceiling" \
+	"$(py 'edit("crates/core/src/dlp.rs", "match door.weaker(self.ceiling) {", "match door.weaker(DlpMode::Block) {")')" \
+	"a_high_finding_acts_no_further_than_its_ceiling ... FAILED"
+
+run_case "pii scanner: kinds past the sixteenth dropped in silence" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::seventeen_kinds_are_fifteen_and_pii_more" \
+	"$(py 'edit("crates/core/src/dlp.rs", "        named.push((MORE_KINDS.to_string(), rest));", "        named.push((MORE_KINDS.to_string(), rest * 0));")')" \
+	"seventeen_kinds_are_fifteen_and_pii_more ... FAILED"
+
+run_case "pii scanner: a word makes a number less" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::config::tests::a_word_beside_a_number_never_makes_it_less" \
+	"$(py 'edit("crates/core/src/dlp/engine.rs", "        Some(_) => with.max(without),", "        Some(_) => with,")')" \
+	"a_word_beside_a_number_never_makes_it_less ... FAILED"
+
+run_case "pii scanner: a shared word makes a number act" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::engine::tests::only_a_word_of_its_own_makes_a_number_act" \
+	"$(py 'edit("crates/core/src/dlp/engine.rs", "worth.0 = worth.0.min(Some(Level::Medium));", "worth.0 = worth.0.min(Some(Level::High));")')" \
+	"only_a_word_of_its_own_makes_a_number_act ... FAILED"
+
+run_case "pii scanner: a number that is no card read as one" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::engine::tests::a_number_that_shadows_a_card_is_never_one" \
+	"$(py 'edit("crates/core/src/dlp/engine.rs", "                if no_card.contains(&(start, end)) {", "                if no_card.contains(&(start, end)) && false {")')" \
+	"a_number_that_shadows_a_card_is_never_one ... FAILED"
+
+run_case "pii doors: the file ignored" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact packs_at_the_doors::a_prompt_with_a_persons_number_is_treated_as_the_file_says" \
+	"$(py 'edit("crates/gateway/src/piiconfig.rs", "(_, Some(scanner)) => People::Scanner(scanner),", "(_, Some(scanner)) if scanner.scan(\"\").is_empty() => People::BuiltIn,\n        (_, Some(scanner)) => People::Scanner(scanner),")')" \
+	"a_prompt_with_a_persons_number_is_treated_as_the_file_says ... FAILED"
+
+run_case "pii doors: the broker refuses what it is to mask" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact packs_at_the_doors::the_broker_masks_what_it_is_sure_of_and_records_the_rest" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "acted.iter().any(|f| f.action(mode) == dlp::Action::Block)", "acted.iter().any(|f| f.action(mode) == dlp::Action::Block || mode == DlpMode::Mask)")')" \
+	"the_broker_masks_what_it_is_sure_of_and_records_the_rest ... FAILED"
+
+run_case "pii doors: the gateway does not stop what it cannot mask" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact packs_at_the_doors::a_document_beside_the_prompt_is_read_by_the_same_scanner" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "|| asks(beside, dlp::Action::Mask)", "|| (asks(beside, dlp::Action::Mask) && mode == DlpMode::Off)")')" \
+	"a_document_beside_the_prompt_is_read_by_the_same_scanner ... FAILED"
+
+run_case "pii doors: a read is refused for what is only recorded" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact streamed_tool_calls_are_judged::the_check_reads_arguments_with_the_scanner_of_the_file" \
+	"$(py 'edit("crates/core/src/taint.rs", "f.action(DlpMode::Block) != Action::Record;", "f.action(DlpMode::Block) != Action::Record || f.level == crate::dlp::Level::Medium;")')" \
+	"the_check_reads_arguments_with_the_scanner_of_the_file ... FAILED"
 
 if [ -n "$phase" ]; then
 	exit 0

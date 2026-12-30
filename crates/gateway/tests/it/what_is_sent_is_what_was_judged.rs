@@ -31,7 +31,7 @@ type Kept = Arc<Mutex<Vec<Value>>>;
 
 /// A server at `path` that keeps every message it is sent, answers those that ask with
 /// `answer` and takes the others.
-async fn server(path: &str, answer: fn(&Value) -> Value) -> (String, Kept) {
+pub(super) async fn server(path: &str, answer: fn(&Value) -> Value) -> (String, Kept) {
     let kept = Kept::default();
     let messages = Arc::clone(&kept);
     let app = Router::new().route(
@@ -62,7 +62,7 @@ fn result(message: &Value) -> Value {
 }
 
 /// A tool server that keeps what it is sent.
-async fn tools() -> (String, Kept) {
+pub(super) async fn tools() -> (String, Kept) {
     server("/", result).await
 }
 
