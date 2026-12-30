@@ -1229,7 +1229,7 @@ fn a_lock_with_a_field_or_a_key_that_should_not_be_there_is_an_error() {
     // `serde` takes a list for a record; a lock does not.
     let mut lock: Value = serde_json::from_str(&text).unwrap();
     let pin = lock["skills"]["pdf"].clone();
-    lock["skills"]["pdf"] = json!([pin["digest"], pin["files"]]);
+    lock["skills"]["pdf"] = json!([pin["digest"], pin["excluded"], pin["files"]]);
     assert!(
         parsed(&lock.to_string()).contains("another shape"),
         "{}",

@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 /// The first two names that are the same after case, normalisation and invisible
 /// characters are taken away.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub fn same_name<'a>(names: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
     let mut seen: HashMap<Cow<'a, str>, &'a str> = HashMap::new();
     for name in names {
