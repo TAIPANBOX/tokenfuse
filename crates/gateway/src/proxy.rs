@@ -12495,7 +12495,11 @@ pub(crate) mod tests {
             "p-record-1",
         );
 
-        let _ = messages(State(st), proven_headers(&tok, &dpop), injected_bytes()).await;
+        let _ = messages(
+            State(st),
+            asked(proven_headers(&tok, &dpop), injected_bytes()),
+        )
+        .await;
 
         let recorded = firewall_events(&path);
         assert!(
@@ -12528,7 +12532,7 @@ pub(crate) mod tests {
                 .expect("a header"),
         );
 
-        let _ = messages(State(st), headers, injected_bytes()).await;
+        let _ = messages(State(st), asked(headers, injected_bytes())).await;
 
         // The labels this call put on the run (invariant 152) and the refusal of
         // the tool call it asked for are both on the bus, under the subject
@@ -12787,8 +12791,7 @@ pub(crate) mod tests {
 
         let resp = messages(
             State(st),
-            proven_headers(&tok, &dpop),
-            Bytes::from(body(100)),
+            asked(proven_headers(&tok, &dpop), Bytes::from(body(100))),
         )
         .await;
         assert_eq!(
@@ -12825,7 +12828,7 @@ pub(crate) mod tests {
         let st = state_with_provider(Arc::new(crate::provider::HttpProvider::new(endpoint)));
 
         let headers = proven_headers("not-a-real-vouchryx-token", "not-a-real-proof");
-        let resp = messages(State(st), headers, Bytes::from(body(100))).await;
+        let resp = messages(State(st), asked(headers, Bytes::from(body(100)))).await;
         assert_eq!(
             resp.headers().get("x-fuse").unwrap(),
             "managed",
@@ -12842,6 +12845,13 @@ pub(crate) mod tests {
             echoed["dpop_seen"], "",
             "the dpop proof reached the provider: {echoed}"
         );
+    }
+
+    /// A request to a door, as the router hands it over.
+    fn asked(headers: HeaderMap, body: Bytes) -> Request<Body> {
+        let mut req = Request::new(Body::from(body));
+        *req.headers_mut() = headers;
+        req
     }
 
     /// A conversation whose newest tool result carries an injection.
@@ -12905,7 +12915,7 @@ pub(crate) mod tests {
             "agent://acme/other".parse().expect("a header"),
         );
 
-        let res = messages(State(st), headers, injected_bytes()).await;
+        let res = messages(State(st), asked(headers, injected_bytes())).await;
         assert_eq!(
             res.status(),
             axum::http::StatusCode::FORBIDDEN,
@@ -12957,7 +12967,7 @@ pub(crate) mod tests {
             "agent://acme/triage".parse().expect("a header"),
         );
 
-        let res = messages(State(st), headers, injected_bytes()).await;
+        let res = messages(State(st), asked(headers, injected_bytes())).await;
         assert_ne!(
             res.status(),
             axum::http::StatusCode::FORBIDDEN,
@@ -13003,7 +13013,7 @@ pub(crate) mod tests {
         );
         let headers = proven_headers(&tok, &dpop);
 
-        let res = messages(State(st), headers, injected_bytes()).await;
+        let res = messages(State(st), asked(headers, injected_bytes())).await;
         assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
         let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -13069,8 +13079,10 @@ pub(crate) mod tests {
         );
         let res = messages(
             State(st.clone()),
-            proven_headers(&revoked_tok, &revoked_dpop),
-            injected_bytes(),
+            asked(
+                proven_headers(&revoked_tok, &revoked_dpop),
+                injected_bytes(),
+            ),
         )
         .await;
         assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
@@ -13087,8 +13099,7 @@ pub(crate) mod tests {
         );
         let res = messages(
             State(st),
-            proven_headers(&forged_tok, &forged_dpop),
-            injected_bytes(),
+            asked(proven_headers(&forged_tok, &forged_dpop), injected_bytes()),
         )
         .await;
         assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
@@ -13126,14 +13137,16 @@ pub(crate) mod tests {
         headers.insert("x-fuse-run-id", "run-plain-1".parse().expect("a header"));
         let res = messages(
             State(st),
-            headers,
-            Bytes::from(
-                serde_json::json!({
-                    "model": "claude-sonnet-5",
-                    "max_tokens": 16,
-                    "messages": [{"role": "user", "content": "hello"}]
-                })
-                .to_string(),
+            asked(
+                headers,
+                Bytes::from(
+                    serde_json::json!({
+                        "model": "claude-sonnet-5",
+                        "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "hello"}]
+                    })
+                    .to_string(),
+                ),
             ),
         )
         .await;
@@ -13179,7 +13192,7 @@ pub(crate) mod tests {
             "agent://acme/other".parse().expect("a header"),
         );
 
-        let res = messages(State(st), headers, injected_bytes()).await;
+        let res = messages(State(st), asked(headers, injected_bytes())).await;
         assert_eq!(
             res.status(),
             axum::http::StatusCode::FORBIDDEN,
