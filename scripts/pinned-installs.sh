@@ -443,6 +443,44 @@ for path in WORKFLOWS:
                 "    underneath. Name the release the job is tested against.",
             )
 
+# --- the validator's own environment ----------------------------------------
+#
+# scripts/focus-validator.sh installs a tool CI then runs, and two of its
+# packages are built from source. A hash on the list does not cover what pip
+# fetches to build one, so the flags that stop the fetch are held here.
+VALIDATOR = "scripts/focus-validator.sh"
+WANTED = {
+    "$BUILD_REQUIREMENTS": ["--require-hashes", "--only-binary :all:"],
+    "$REQUIREMENTS": [
+        "--require-hashes", "--no-deps", "--no-build-isolation",
+        "--only-binary :all:", "--no-binary pandasql,focus-validator",
+    ],
+}
+seen = set()
+try:
+    validator = open(VALIDATOR).read()
+except OSError:
+    measured_nothing(f"{VALIDATOR} is not there")
+validator = "\n".join(strip_comment(line) for line in validator.split("\n"))
+for line in validator.replace("\\\n", " ").split("\n"):
+    if not re.search(r"\bpip3?[\"']?\s+install\b", line):
+        continue
+    checked += 1
+    reads = re.search(r"\s-r\s+[\"']?(\$\w+)", line)
+    name = reads.group(1) if reads else None
+    if name not in WANTED:
+        note(f"{VALIDATOR}: an install outside its two lists: {line.strip()}")
+        continue
+    seen.add(name)
+    for flag in WANTED[name]:
+        if not re.search(re.escape(flag) + r"(\s|$)", line):
+            note(
+                f"{VALIDATOR}: the install of {name} lost {flag}",
+                "    without it pip may run code no hash covers.",
+            )
+if seen != set(WANTED):
+    measured_nothing(f"{VALIDATOR} no longer holds both pinned installs (read: {sorted(seen)})")
+
 if runners == 0:
     measured_nothing(
         f"{len(WORKFLOWS)} workflow file(s) were read and not one `runs-on:` was found. "

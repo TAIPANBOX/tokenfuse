@@ -5299,6 +5299,61 @@ run_case "sku price: the trace adds no id" fail \
 	"$(py 'edit("crates/gateway/src/skuprice.rs", "if let Some(traces) = traces {", "if let Some(traces) = traces.filter(|_| false) {")')" \
 	"every_sku_price_id_in_a_cost_file_is_in_the_price_file ... FAILED"
 
+run_case "focus validator: a service category FOCUS does not name" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "(\"ServiceCategory\", \"AI and Machine Learning\".to_string()),", "(\"ServiceCategory\", \"AI\".to_string()),")')" \
+	"FAIL: "
+
+run_case "focus validator: ListCost gone from the file" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("crates/gateway/src/focusexport.rs", "return Ok((0..HEADER_1_5.len()).collect());", "return Ok((0..HEADER_1_5.len()).filter(|i| HEADER_1_5[*i] != \"ListCost\").collect());")')" \
+	"ListCost"
+
+run_case "focus validator: a waiver that no longer fires" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-BilledCost-C-000-M | absent-column | planted\n")')" \
+	"is waived and no longer fires"
+
+run_case "focus validator: a rule set that is not the pinned one" fail \
+	"./scripts/focus-validator.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "RULES_SHA256=\"a0719758", "RULES_SHA256=\"b0719758")')" \
+	"measured nothing"
+
+run_case "focus validator: a work directory others can write" fail_env \
+	'd=$(mktemp -d) && chmod 0777 "$d" && FOCUS_VALIDATOR_DIR="$d" ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is writable by group or others"
+
+run_case "focus validator: a work directory that is a link" fail_env \
+	'd=$(mktemp -d) && mkdir -m 0700 "$d/real" && ln -s real "$d/link" && FOCUS_VALIDATOR_DIR="$d/link" ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is a symbolic link"
+
+run_case "focus validator: a work directory another user owns" fail_env \
+	'FOCUS_VALIDATOR_DIR=/usr ./scripts/focus-validator.sh' \
+	"$(py 'pass')" \
+	"is owned by another user"
+
+run_case "pinned-installs: the validator builds with whatever pip fetches" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", " --no-build-isolation \\\n", " \\\n")')" \
+	"lost --no-build-isolation"
+
+run_case "pinned-installs: the validator takes dependencies nobody listed" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", " --no-deps --no-build-isolation", " --no-build-isolation")')" \
+	"lost --no-deps"
+
+run_case "pinned-installs: the validator's build tools may come as source" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "--require-hashes --only-binary :all: -r", "--require-hashes -r")')" \
+	"lost --only-binary :all:"
+
+run_case "pinned-installs: the validator list is installed without hashes" fail \
+	"./scripts/pinned-installs.sh" \
+	"$(py 'edit("scripts/focus-validator.sh", "--retries 8 --require-hashes --no-deps", "--retries 8 --no-deps")')" \
+	"lost --require-hashes"
+
 if [ -n "$phase" ]; then
 	exit 0
 fi

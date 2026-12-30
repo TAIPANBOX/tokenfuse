@@ -535,3 +535,23 @@ fn a_flag_the_price_file_cannot_use_is_refused() {
         .contains("BilledCost"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The trace `scripts/focus-validator.sh` exports and hands to the official
+/// validator (invariant 183): every kind of row there is. Written where
+/// `TOKENFUSE_FOCUS_FIXTURE` names, else to a scratch directory.
+#[test]
+fn writes_the_trace_the_validator_reads() {
+    let dir = traced("validator-fixture", calls_across_a_price_change());
+    if let Some(wanted) = std::env::var_os("TOKENFUSE_FOCUS_FIXTURE") {
+        let traces = PathBuf::from(wanted).join("traces");
+        std::fs::create_dir_all(&traces).unwrap();
+        let mut copied = 0;
+        for entry in std::fs::read_dir(dir.join("traces")).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), traces.join(entry.file_name())).unwrap();
+            copied += 1;
+        }
+        assert!(copied > 0, "the sink wrote no segment");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

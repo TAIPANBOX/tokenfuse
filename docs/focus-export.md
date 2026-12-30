@@ -237,3 +237,14 @@ text does not allow an empty one, so its `ListCost` can be below its `EffectiveC
   current book's for that date.
 - Trace rows older than the cache columns carry the uncached count only, so a long prompt read mostly from the
   cache is priced there as a short one.
+
+## Checked by the official validator
+
+The `focus-validator` CI job exports a trace with every kind of row and reads the file with FinOps Foundation's
+focus-validator against the FOCUS 1.5 rule set (`scripts/focus-validator.sh`, invariant 183). The validator and the
+rule set are pinned by hash; what it may report is `scripts/focus-validator-waivers.txt`, each line in one of two
+checked classes: a rule that fails only because a conditional column is absent, and a rule about a `PricingCurrency`
+column, which the validator runs although the model has no consumption currency.
+
+`BillingAccountName` must not be empty where the invoice issuer lets an account be named: pass
+`--billing-account-name`, as the CI job does, or the validator reports it.

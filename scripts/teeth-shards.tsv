@@ -807,3 +807,14 @@
 4	25	sku price: the contracted price is left out
 5	25	sku price: the configured seller is ignored
 6	25	sku price: the trace adds no id
+7	150	focus validator: a service category FOCUS does not name
+8	150	focus validator: ListCost gone from the file
+9	150	focus validator: a waiver that no longer fires
+10	150	focus validator: a rule set that is not the pinned one
+3	2	focus validator: a work directory others can write
+4	2	focus validator: a work directory that is a link
+5	2	focus validator: a work directory another user owns
+6	1	pinned-installs: the validator builds with whatever pip fetches
+7	1	pinned-installs: the validator takes dependencies nobody listed
+8	1	pinned-installs: the validator's build tools may come as source
+9	1	pinned-installs: the validator list is installed without hashes
