@@ -5407,7 +5407,7 @@ run_case "masking: a body that is not JSON is scanned as text and sent" fail \
 
 run_case "masking: a malformed request is on record as a DLP block" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "if stopped == Some(dlp::CannotMask::NotJson) {", "if stopped == Some(dlp::CannotMask::SameKeys) {")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "return not_json_refused(wire, &run_id);\n            }", "refused = not_json_refused(wire, &run_id).headers().get(\"x-fuse\").map(|v| format!(\"{v:?}\"));\n            }")')" \
 	"a_prompt_that_is_not_one_json_document_is_let_through_in_shadow_mode_only ... FAILED"
 
 run_case "masking: a body that is not UTF-8 is read as if it were" fail \

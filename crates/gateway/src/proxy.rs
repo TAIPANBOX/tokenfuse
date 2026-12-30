@@ -1720,9 +1720,6 @@ async fn handle_call(
         } else {
             Scanned::secrets(&body, beside)
         };
-        if let Some(why) = secrets.stops_unread(st.dlp) {
-            refused = Some(why_unread(why).to_string());
-        }
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
             match secrets.mode(st.dlp) {
@@ -1753,21 +1750,31 @@ async fn handle_call(
         // dlp::scan_pii's doc comment for its conservative-by-design
         // limits). Switches independently of st.dlp, so a secret-only
         // deployment sees no behavior change until it also turns this on.
-        let pii = if st.dlp_pii == DlpMode::Off || refused.is_some() {
+        let pii = if st.dlp_pii == DlpMode::Off
+            || refused.is_some()
+            || secrets.stops_unread(st.dlp).is_some()
+        {
             Scanned::default()
         } else {
             Scanned::pii(&body, beside)
         };
-        if let Some(why) = pii.stops_unread(st.dlp_pii) {
-            refused = Some(why_unread(why).to_string());
-        }
-        // A broken client and not a leak: no record says that DLP blocked something.
         let stopped = secrets
             .stops_unread(st.dlp)
             .or(pii.stops_unread(st.dlp_pii));
-        if stopped == Some(dlp::CannotMask::NotJson) {
-            tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "refused a prompt that is not one JSON document in UTF-8");
-            return not_json_refused(wire, &run_id);
+        match stopped {
+            // A broken client and not a leak: no record says that DLP blocked something.
+            Some(dlp::CannotMask::NotJson) => {
+                tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "refused a prompt that is not one JSON document in UTF-8");
+                return not_json_refused(wire, &run_id);
+            }
+            Some(
+                why @ (dlp::CannotMask::TooDeep
+                | dlp::CannotMask::TooMany
+                | dlp::CannotMask::SameKeys),
+            ) => {
+                refused.get_or_insert_with(|| why_unread(why).to_string());
+            }
+            None => {}
         }
         if !pii.found.is_empty() {
             let summary = dlp::pii_summary(&pii.found);
