@@ -12,7 +12,7 @@ Feature: Masking works on values
 
   # @test:what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only
   # @test:what_has_too_many_parts_is_let_through_in_shadow_mode_only
-  Scenario: A body is too deep or has too many parts to be read
+  Scenario: A body is over a limit of the scanner
     Given JSON written inside strings of JSON more than eight times over, or of millions of parts
     When a scanner that masks or blocks meets it
     Then the call is refused

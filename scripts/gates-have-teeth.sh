@@ -5427,7 +5427,7 @@ run_case "masking: JSON with too many parts is read as text" fail \
 
 run_case "masking: a private key is its BEGIN line again" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::no_part_of_a_private_key_goes_to_the_model_in_mask_mode" \
-	"$(py 'edit("crates/core/src/dlp.rs", "            start: first.start(),\n            end: to,", "            start: first.start(),\n            end: to.min(first.end()),")')" \
+	"$(py 'edit("crates/core/src/dlp.rs", "end: first.end() + end,", "end: if i == 0 { first.end() } else { first.end() + end },")')" \
 	"no_part_of_a_private_key_goes_to_the_model_in_mask_mode ... FAILED"
 
 run_case "policy away: an SDK gives up on a refusal that passes" fail \
