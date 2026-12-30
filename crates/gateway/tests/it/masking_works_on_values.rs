@@ -172,7 +172,7 @@ async fn at(
         .header("content-type", "application/json")
         .header("x-fuse-run-id", "run-masking")
         .header("x-fuse-agent-id", "agent://acme.example/writer")
-        .header("x-fuse-budget-usd", "1")
+        .header("x-fuse-budget-usd", "1000")
         .body(Body::from(body.to_vec()))
         .unwrap();
     let resp = app(st).oneshot(asked).await.unwrap();
