@@ -70,6 +70,7 @@ pub mod savingscli;
 pub mod seedgate;
 pub mod settle;
 pub mod sink;
+pub mod skillcli;
 pub mod skuprice;
 pub mod sqlq;
 pub mod state;

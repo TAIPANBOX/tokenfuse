@@ -2,9 +2,11 @@
 
 The current release and what came before it, newest first.
 
-The newest tag, [v1.38.0](v1.38.0.md), is a minor release about reading cost and not waiting for ever: `focus-export --spec 1.5` writes the ratified FOCUS 1.5 columns, `tokenfuse run-cost` splits the cost of one run into its components, and the MCP secret broker has a limit on every wait. Read "Before you upgrade" in its notes first.
+The newest tag, [v1.39.0](v1.39.0.md), is a minor release about naming what is asked and not waiting for ever: the MCP secret broker no longer guesses which server a call is for (breaking for a broker with two or more upstreams and no default), every server gives up on a client that does not finish its request, the FOCUS 1.5 export has a price list, and a held tool call can be put to the client's user. Read "Before you upgrade" in its notes first.
 
-Before it, [v1.37.0](v1.37.0.md), is a minor release that closes two ways of losing something quietly: the MCP secret broker hands a secret out only where it may stand, and the control plane never starts empty over a state file it cannot use. The router's cheap model is Claude Haiku 5.5. Read "Before you upgrade" in its notes first.
+Before it, [v1.38.0](v1.38.0.md), is a minor release about reading cost and not waiting for ever: `focus-export --spec 1.5` writes the ratified FOCUS 1.5 columns, `tokenfuse run-cost` splits the cost of one run into its components, and the MCP secret broker has a limit on every wait. Read "Before you upgrade" in its notes first.
+
+Before that, [v1.37.0](v1.37.0.md), is a minor release that closes two ways of losing something quietly: the MCP secret broker hands a secret out only where it may stand, and the control plane never starts empty over a state file it cannot use. The router's cheap model is Claude Haiku 5.5. Read "Before you upgrade" in its notes first.
 
 Before that, [v1.36.1](v1.36.1.md), is a patch release for a gateway that runs an operator's Bedrock Guardrail on the Converse door: an answer that only calls a tool is charged the guardrail units Bedrock names, not the whole reservation.
 

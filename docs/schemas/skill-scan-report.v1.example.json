@@ -1,0 +1,143 @@
+{
+  "schema": "tokenfuse.skill-scan/v1",
+  "tool_version": "1.40.0",
+  "scanned_at": "2026-12-30T00:00:00Z",
+  "agent_id": "agent://example.org/helper",
+  "fail_on": "high",
+  "require_pinned": true,
+  "skills": [
+    {
+      "id": "changed",
+      "path": "skills/changed",
+      "digest": "78207f137252d7a69be44348b221777c685a3782f7dd965919a6a53fc7a970fe",
+      "state": "changed",
+      "changed_paths": [
+        {
+          "path": "run.sh",
+          "change": "changed"
+        }
+      ],
+      "uncovered": [],
+      "findings": [
+        {
+          "kind": "permission_bypass",
+          "severity": "medium",
+          "path": "run.sh",
+          "line": 1,
+          "message": "a command runs as root"
+        }
+      ],
+      "acknowledged": [],
+      "findings_omitted": 0,
+      "max_finding": "medium",
+      "not_scanned": [],
+      "declared_tools": [],
+      "declared_tools_omitted": 0,
+      "error": null,
+      "complete": true
+    },
+    {
+      "id": "gone",
+      "path": null,
+      "digest": null,
+      "state": "removed",
+      "changed_paths": [],
+      "uncovered": [],
+      "findings": [],
+      "acknowledged": [],
+      "findings_omitted": 0,
+      "max_finding": null,
+      "not_scanned": [],
+      "declared_tools": [],
+      "declared_tools_omitted": 0,
+      "error": null,
+      "complete": true
+    },
+    {
+      "id": "new",
+      "path": "skills/new",
+      "digest": "d7d502b368787905fa79c0f50d00c48bdd09ac8956d86a8a46335420bb0e810c",
+      "state": "unpinned",
+      "changed_paths": [],
+      "uncovered": [
+        {
+          "path": "hosts",
+          "reason": "link_out"
+        }
+      ],
+      "findings": [
+        {
+          "kind": "hidden_text",
+          "severity": "critical",
+          "path": "SKILL.md",
+          "line": 6,
+          "message": "zero-width or invisible characters"
+        },
+        {
+          "kind": "symlink_escape",
+          "severity": "critical",
+          "path": "hosts",
+          "line": null,
+          "message": "a link out of the skill's folder: what it leads to is not in the digest and can change under the same pin"
+        },
+        {
+          "kind": "opaque_content",
+          "severity": "medium",
+          "path": "logo.png",
+          "line": null,
+          "message": "it is not text, so its text was not read"
+        }
+      ],
+      "acknowledged": [],
+      "findings_omitted": 0,
+      "max_finding": "critical",
+      "not_scanned": [
+        {
+          "path": "logo.png",
+          "reason": "not_text"
+        }
+      ],
+      "declared_tools": [
+        "Read",
+        "Bash(git add *)"
+      ],
+      "declared_tools_omitted": 0,
+      "error": null,
+      "complete": true
+    },
+    {
+      "id": "pinned",
+      "path": "skills/pinned",
+      "digest": "d71d6c985a4c172eca25389dd98e0f8d5cf42085070fabe36b05580234368a8c",
+      "state": "pinned",
+      "changed_paths": [],
+      "uncovered": [],
+      "findings": [],
+      "acknowledged": [
+        {
+          "kind": "remote_fetch_exec",
+          "severity": "high",
+          "path": "run.sh",
+          "line": 1,
+          "message": "what is fetched is piped into a shell or an interpreter"
+        }
+      ],
+      "findings_omitted": 0,
+      "max_finding": null,
+      "not_scanned": [],
+      "declared_tools": [],
+      "declared_tools_omitted": 0,
+      "error": null,
+      "complete": true
+    }
+  ],
+  "not_searched": [
+    {
+      "path": "skills/.git",
+      "reason": "git_directory"
+    }
+  ],
+  "complete": true,
+  "exit_code": 1,
+  "error": null
+}

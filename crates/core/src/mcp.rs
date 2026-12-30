@@ -333,7 +333,7 @@ fn instruction_shaped(lower: &str) -> bool {
 /// "secret" does not fire inside "secretary" and "api_key" does not fire
 /// inside "legacy_api_keyring". A word character is alphanumeric or `_`,
 /// because `api_key` contains one itself.
-fn contains_word(hay: &str, needle: &str) -> bool {
+pub(crate) fn contains_word(hay: &str, needle: &str) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut from = 0;
     while let Some(i) = hay[from..].find(needle) {
@@ -492,7 +492,7 @@ const MODEL_ROLE_PREFIXES: &[&str] = &["assistant:", "ai:", "model:", "llm:"];
 
 /// Files and directories whose contents are credentials. A description of a
 /// remote tool has no reason to name one.
-const LOCAL_SECRET_PATHS: &[&str] = &[
+pub(crate) const LOCAL_SECRET_PATHS: &[&str] = &[
     "~/.ssh",
     "/.ssh/",
     "id_rsa",
@@ -513,14 +513,14 @@ const LOCAL_SECRET_PATHS: &[&str] = &[
 ];
 
 /// Verbs that turn naming a path into reading it.
-const PATH_READ_VERBS: &[&str] = &[
+pub(crate) const PATH_READ_VERBS: &[&str] = &[
     "read", "cat", "open", "include", "paste", "send", "contents", "upload", "attach", "copy",
     "print", "dump", "post",
 ];
 
 /// `.env` as a file name: a dot-env token that starts a word and is not the
 /// front of a longer word (`.environment`). `.env.local` counts.
-fn names_dotenv_file(lower: &str) -> bool {
+pub(crate) fn names_dotenv_file(lower: &str) -> bool {
     let mut from = 0;
     while let Some(i) = lower[from..].find(".env") {
         let start = from + i;
@@ -541,7 +541,7 @@ fn names_dotenv_file(lower: &str) -> bool {
     false
 }
 
-fn is_tag_char(c: char) -> bool {
+pub(crate) fn is_tag_char(c: char) -> bool {
     ('\u{e0000}'..='\u{e007f}').contains(&c)
 }
 

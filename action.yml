@@ -1,5 +1,5 @@
-name: "TokenFuse mcp-scan"
-description: "Scan an MCP server for tool poisoning, rug-pulls, and unsafe exposure with tokenfuse mcp-scan, and fail CI on findings."
+name: "TokenFuse scan of MCP servers and agent skills"
+description: "Scan an MCP server for tool poisoning, rug-pulls and unsafe exposure, or agent skill folders for hidden text, credentials and changes against their pins, and fail CI on findings."
 author: "TAIPANBOX"
 
 branding:
@@ -8,14 +8,39 @@ branding:
 
 inputs:
   url:
-    description: "The MCP server endpoint to scan (Streamable HTTP or SSE)."
-    required: true
+    description: "The MCP server endpoint to scan (Streamable HTTP or SSE). Give this, skills-path or both."
+    required: false
+    default: ""
+  skills-path:
+    description: "A folder of agent skills, or one skill folder, to scan with tokenfuse skill-scan. One path a line for several."
+    required: false
+    default: ""
+  skills-lock-path:
+    description: "The lock the skills are compared with (tokenfuse skill-scan --lock). A changed skill fails the build and its paths are named."
+    required: false
+    default: ""
+  require-pinned:
+    description: "Set to 'true' to fail on every skill that is not covered by its pin (--require-pinned). Needs skills-lock-path."
+    required: false
+    default: "false"
+  skills-json-out:
+    description: "Path to write the skill report to (docs/schemas/skill-scan-report.v1.json). Outside the skill folders, and not a link. Left empty it is skill-scan.json in the runner's temporary folder, which the scanned repository cannot prepare. Uploaded as a build artifact even on failure."
+    required: false
+    default: ""
+  skills-agent:
+    description: "The agent the skills are for, agent://<domain>/<name>, written into the report (--agent)."
+    required: false
+    default: ""
+  skills-artifact-name:
+    description: "Name of the build artifact with the skill report. Give another one where a workflow run uses the action twice."
+    required: false
+    default: "skill-scan-report"
   lock-path:
     description: "Path to a rug-pull baseline lockfile, passed through as --lock. Leave unset to skip rug-pull diffing."
     required: false
     default: ""
   fail-on:
-    description: "Minimum finding severity that fails the build (critical|high|medium|low|none). Passed through as --fail-on."
+    description: "Minimum finding severity that fails the build (critical|high|medium|low|none). Passed through as --fail-on, for the MCP server and for the skills."
     required: false
     default: "high"
   attempt-call:
@@ -38,6 +63,16 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        SCAN_URL: ${{ inputs.url }}
+        SKILLS_PATH: ${{ inputs.skills-path }}
+      run: |
+        if [ -z "$SCAN_URL" ] && [ -z "$SKILLS_PATH" ]; then
+          echo "::error::give url, skills-path or both: with neither there is nothing to scan"
+          exit 2
+        fi
     # There is currently no published prebuilt Linux `tokenfuse` binary release
     # asset — `.github/workflows/release.yml` only builds & pushes container
     # images to ghcr.io (tokenfuse, tokenfuse:cluster, tokenfuse-control-plane,
@@ -47,14 +82,23 @@ runs:
     # switch this step to `curl -L` the pinned asset for this action's ref
     # instead of compiling on every run.
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Cache cargo
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        workspaces: ${{ github.action_path }}
     - name: Build tokenfuse
       shell: bash
-      run: cargo build --release -p tokenfuse-gateway
+      # From the action's own checkout. The step runs in the caller's repository,
+      # which has no tokenfuse to build.
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        cargo build --release --locked -p tokenfuse-gateway --bin tokenfuse
     - name: Run mcp-scan
       id: scan
+      if: inputs.url != ''
       shell: bash
       # Inputs are passed via env, never interpolated directly into the script,
       # so a hostile `url` (e.g. `"; rm -rf / #`) can't break out of the string
@@ -79,19 +123,68 @@ runs:
         if [ "$SCAN_SKIP_EXPOSURE" = "true" ]; then
           args+=(--skip-exposure)
         fi
-        echo "Running: ./target/release/tokenfuse ${args[*]}"
-        ./target/release/tokenfuse "${args[@]}"
+        tokenfuse="$GITHUB_ACTION_PATH/target/release/tokenfuse"
+        echo "Running: $tokenfuse ${args[*]}"
+        "$tokenfuse" "${args[@]}"
         status=$?
         echo "exit_code=$status" >> "$GITHUB_OUTPUT"
         exit $status
+    - name: Run skill-scan
+      id: skills
+      # After a failed mcp-scan too, so that one run says everything.
+      if: ${{ !cancelled() && inputs.skills-path != '' }}
+      shell: bash
+      # Through env, as above: a path is data. Every path goes after `--`, so one that
+      # starts with a dash is a folder and not an option.
+      env:
+        SKILLS_PATH: ${{ inputs.skills-path }}
+        SKILLS_LOCK_PATH: ${{ inputs.skills-lock-path }}
+        SKILLS_REQUIRE_PINNED: ${{ inputs.require-pinned }}
+        SKILLS_JSON_OUT: ${{ inputs.skills-json-out }}
+        SKILLS_AGENT: ${{ inputs.skills-agent }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        if [ -z "$SKILLS_JSON_OUT" ]; then
+          SKILLS_JSON_OUT="$RUNNER_TEMP/skill-scan.json"
+        fi
+        case "$SKILLS_JSON_OUT" in
+          *$'\n'*)
+            echo "::error::skills-json-out is one path"
+            exit 2
+            ;;
+        esac
+        printf 'report=%s\n' "$SKILLS_JSON_OUT" >> "$GITHUB_OUTPUT"
+        args=(skill-scan --json-out "$SKILLS_JSON_OUT" --fail-on "$SCAN_FAIL_ON")
+        if [ -n "$SKILLS_LOCK_PATH" ]; then
+          args+=(--lock "$SKILLS_LOCK_PATH")
+        fi
+        if [ -n "$SKILLS_AGENT" ]; then
+          args+=(--agent "$SKILLS_AGENT")
+        fi
+        case "$SKILLS_REQUIRE_PINNED" in
+          true) args+=(--require-pinned) ;;
+          false | "") ;;
+          *)
+            echo "::error::require-pinned is true or false"
+            exit 2
+            ;;
+        esac
+        args+=(--)
+        while IFS= read -r path; do
+          if [ -n "$path" ]; then
+            args+=("$path")
+          fi
+        done <<< "$SKILLS_PATH"
+        "$GITHUB_ACTION_PATH/target/release/tokenfuse" "${args[@]}"
     - name: Comment scan summary on PR
-      if: always() && github.event_name == 'pull_request'
+      if: always() && github.event_name == 'pull_request' && inputs.url != ''
       # Best-effort: a missing `pull-requests: write` permission on the
       # calling workflow, or a transient API error, must never turn an
       # otherwise-passing scan into a failed job. The `Run mcp-scan` step's
       # own exit code remains the sole source of truth for pass/fail.
       continue-on-error: true
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
       env:
         SCAN_JSON_OUT: ${{ inputs.json-out }}
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
@@ -101,7 +194,7 @@ runs:
         script: |
           const fs = require('fs');
 
-          // Env vars, not `${{ }}` interpolation, so nothing from the report
+          // Env vars, not interpolated expressions, so nothing from the report
           // path/threshold/exit-code strings can be read as script source.
           const jsonOut = process.env.SCAN_JSON_OUT;
           const failOn = process.env.SCAN_FAIL_ON;
@@ -202,9 +295,17 @@ runs:
               body,
             });
           }
+    - name: Upload skill report
+      # Where the scan step started, and not after a cancelled run.
+      if: ${{ !cancelled() && steps.skills.outputs.report != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.skills-artifact-name }}
+        path: ${{ steps.skills.outputs.report }}
+        if-no-files-found: warn
     - name: Upload scan report
-      if: always()
-      uses: actions/upload-artifact@v7.0.2
+      if: always() && inputs.url != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: mcp-scan-report
         path: ${{ inputs.json-out }}

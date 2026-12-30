@@ -131,6 +131,8 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 14 A value another repository has to agree with is published, not retyped.
 - 44 The surface `compat/1.0.json` promises is present in the code, and `COMPATIBILITY.md` is rendered from it, never typed.
 - 184 A skill is pinned by one digest over every entry of its folder, in one form that does not change, and a folder that cannot be read whole has no digest.
+- 185 The scan of a skill reads form and not meaning, on exactly the bytes that were digested, and no pin answers for what a reviewer cannot have seen.
+- 186 The report of a skill scan names the state of every skill against its pin and everything it did not read, and a run that has no answer exits 2.
 
 ### Budgets, reservations and the ledger
 

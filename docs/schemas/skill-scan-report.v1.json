@@ -1,0 +1,436 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/TAIPANBOX/tokenfuse/main/docs/schemas/skill-scan-report.v1.json",
+  "title": "tokenfuse.skill-scan/v1",
+  "description": "The report of tokenfuse skill-scan (docs/skill-scan.md). A reader refuses another value of `schema`. Within v1 members and values are only added, and a reader takes what it does not know like this: it ignores an unknown member; it counts a finding of an unknown `kind` by its `severity`; it takes an unknown `state` for one that is not `pinned`; it takes an unknown `reason` for something that was not read. No message quotes a skill; ids, paths and declared_tools are the skill's own words and are not to be trusted.",
+  "type": "object",
+  "required": [
+    "schema",
+    "tool_version",
+    "scanned_at",
+    "agent_id",
+    "fail_on",
+    "require_pinned",
+    "skills",
+    "not_searched",
+    "complete",
+    "exit_code",
+    "error"
+  ],
+  "properties": {
+    "schema": {
+      "const": "tokenfuse.skill-scan/v1"
+    },
+    "tool_version": {
+      "type": "string"
+    },
+    "scanned_at": {
+      "description": "RFC 3339, UTC.",
+      "type": "string"
+    },
+    "agent_id": {
+      "description": "The agent these skills are for, when the run named one: agent://<trust-domain>/<name>.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fail_on": {
+      "enum": [
+        "none",
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "require_pinned": {
+      "type": "boolean"
+    },
+    "skills": {
+      "type": "array",
+      "description": "By id. Two skills can have one id; both are then `duplicate`.",
+      "items": {
+        "$ref": "#/$defs/skill"
+      }
+    },
+    "not_searched": {
+      "type": "array",
+      "description": "Places below the given folders where no skill was looked for.",
+      "items": {
+        "$ref": "#/$defs/not_searched"
+      }
+    },
+    "complete": {
+      "description": "Every skill that has a digest was read whole, and no link below the given folders leads nowhere. A skill without one is `unreadable` and in its not_scanned with `no_digest`. When false, exit_code is 2 and the report answers only for what it lists as read.",
+      "type": "boolean"
+    },
+    "exit_code": {
+      "description": "0 clean, 1 a finding, a skill that could not be read or a pin that does not hold, 2 no answer.",
+      "enum": [
+        0,
+        1,
+        2
+      ]
+    },
+    "error": {
+      "description": "Why the run has no answer at all: a lock that cannot be read, no skill, a limit of the search. `skills` is then empty, `complete` false and `exit_code` 2.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/failure"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "skill": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "digest",
+        "state",
+        "changed_paths",
+        "uncovered",
+        "findings",
+        "acknowledged",
+        "findings_omitted",
+        "max_finding",
+        "not_scanned",
+        "declared_tools",
+        "error",
+        "complete"
+      ],
+      "properties": {
+        "id": {
+          "description": "The name of the folder, or of the link to it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder as the run was given it. Null for a skill that is pinned and not there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "description": "docs/skill-digest.md, 64 lower-case hex digits. Null when there is none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "state": {
+          "description": "Against the lock. Only `pinned` is covered by a pin; an unknown value is not `pinned`. `unreadable` has no digest, no byte of it was scanned, and the run fails.",
+          "anyOf": [
+            {
+              "enum": [
+                "pinned",
+                "pinned_except",
+                "changed",
+                "unpinned",
+                "removed",
+                "duplicate",
+                "not_comparable",
+                "unreadable"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "changed_paths": {
+          "type": "array",
+          "description": "What differs from the pin.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "change"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "change": {
+                "description": "An unknown value is a difference too.",
+                "anyOf": [
+                  {
+                    "enum": [
+                      "added",
+                      "removed",
+                      "changed"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "uncovered": {
+          "type": "array",
+          "description": "What the skill reaches and no digest of it holds.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "An unknown value is content no digest holds.",
+                "anyOf": [
+                  {
+                    "enum": [
+                      "left_out",
+                      "link_to_left_out",
+                      "link_out"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "description": "The worst first. Nobody answered for these.",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "acknowledged": {
+          "type": "array",
+          "description": "A pin of exactly these bytes answers for these.",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "findings_omitted": {
+          "description": "How many findings of both lists are left out, those a pin answers for and the least severe first.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_finding": {
+          "description": "The worst of findings, and what fail_on is compared with. Null when there is none.",
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical",
+            null
+          ]
+        },
+        "not_scanned": {
+          "type": "array",
+          "description": "Everything that was not read for every shape. An empty path is the whole folder.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "An unknown value is something that was not read.",
+                "anyOf": [
+                  {
+                    "enum": [
+                      "not_text",
+                      "too_large",
+                      "over_total",
+                      "out_of_time",
+                      "left_out",
+                      "no_digest"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "declared_tools": {
+          "type": "array",
+          "description": "allowed-tools of the frontmatter, as written: the first 256, each cut to 256 characters.",
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "maxItems": 256
+        },
+        "declared_tools_omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many declared tools are left out of declared_tools, or cut in it. The scan looked at all of them, whole."
+        },
+        "error": {
+          "description": "Why there is no digest or no scan.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/failure"
+            }
+          ]
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "False when a limit or an error ended the reading. An `unreadable` skill whose folder itself is at fault (a pipe, two names that are one) is complete: that is the answer."
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "kind",
+        "severity",
+        "path",
+        "line",
+        "message"
+      ],
+      "properties": {
+        "kind": {
+          "description": "An unknown value counts by its `severity`.",
+          "anyOf": [
+            {
+              "enum": [
+                "hidden_text",
+                "secret_in_skill",
+                "symlink_escape",
+                "special_file",
+                "ambiguous_path",
+                "duplicate_id",
+                "skill_file_missing",
+                "remote_fetch_exec",
+                "encoded_payload",
+                "agent_config_write",
+                "local_secret_path",
+                "override_phrase",
+                "permission_bypass",
+                "plain_endpoint",
+                "git_reference",
+                "opaque_content",
+                "undeclared_executable",
+                "name_mismatch",
+                "frontmatter_incomplete",
+                "frontmatter_ambiguous"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "path": {
+          "description": "The entry of the skill, or empty for the folder itself.",
+          "type": "string"
+        },
+        "line": {
+          "description": "From 1. Null for a finding on a name or a folder.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "not_searched": {
+      "type": "object",
+      "required": [
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "An unknown value is a place that was not searched.",
+          "anyOf": [
+            {
+              "enum": [
+                "git_directory",
+                "dangling_link"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "description": "`no_answer` is of the run and the others are of a skill. An unknown value is an error too.",
+          "anyOf": [
+            {
+              "enum": [
+                "unreadable",
+                "special_file",
+                "ambiguous_path",
+                "changed_while_read",
+                "too_large",
+                "unsupported_platform",
+                "out_of_time",
+                "spelled_otherwise",
+                "no_answer"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

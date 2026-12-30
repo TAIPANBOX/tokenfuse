@@ -116,6 +116,8 @@ fn help_exits_0_and_lists_the_real_subcommands() {
         "cache-floor",
         "compliance",
         "mcp-scan",
+        "skill-scan",
+        "skill-verify",
         "focus-export",
         "firewall",
         "outcomes",
