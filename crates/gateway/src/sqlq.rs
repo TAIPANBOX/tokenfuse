@@ -5,6 +5,7 @@
 //!   tokenfuse sql "select run_id, sum(cost_microusd)/1e6 as usd \
 //!                  from calls group by run_id order by usd desc"
 
+use std::future::Future;
 use std::path::PathBuf;
 
 use datafusion::arrow::array::{Array, Int64Array, StringArray, StringViewArray};
@@ -122,14 +123,28 @@ pub fn trace_files(dir: &str) -> Result<Option<Vec<PathBuf>>, Box<dyn std::error
     Ok(Some(files))
 }
 
+/// `read`, with a panic in it as an error: the Parquet reader does arithmetic on
+/// lengths it takes from the file, and a damaged one can end it there.
+pub async fn or_its_panic<T: Send + 'static>(
+    read: impl Future<Output = Result<T, Box<dyn std::error::Error>>> + Send + 'static,
+) -> Result<T, String> {
+    let read = async move { read.await.map_err(|e| e.to_string()) };
+    match tokio::spawn(read).await {
+        Ok(read) => read,
+        Err(ended) => Err(ended.to_string()),
+    }
+}
+
 /// `failed`, a read of the whole trace, with the name of the file it failed on.
 /// Parquet has no lines, so the file is all there is to name.
 pub async fn name_the_file(files: &[PathBuf], failed: String) -> String {
     for path in files {
         let file = path.display().to_string();
-        let why = match query("select * from calls", &file).await {
+        let one = file.clone();
+        let read = or_its_panic(async move { query("select * from calls", &one).await });
+        let why = match read.await {
             Ok(_) => continue,
-            Err(e) => e.to_string(),
+            Err(e) => e,
         };
         return format!("the trace file {file} cannot be read: {why}");
     }
@@ -147,9 +162,11 @@ pub async fn load_trace(
     if files.is_empty() {
         return Ok(None);
     }
-    let failed = match load_calls(dir, since, until).await {
+    let whole = dir.to_string();
+    let read = or_its_panic(async move { load_calls(&whole, since, until).await });
+    let failed = match read.await {
         Ok(calls) => return Ok(Some(calls)),
-        Err(e) => e.to_string(),
+        Err(e) => e,
     };
     Err(name_the_file(&files, failed).await.into())
 }

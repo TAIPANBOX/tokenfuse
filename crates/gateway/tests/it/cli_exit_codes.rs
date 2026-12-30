@@ -73,8 +73,9 @@ fn assert_named(what: &str, broken: &[u8]) {
 
 #[test]
 fn a_trace_that_cannot_be_read_is_not_an_empty_one() {
-    assert_named("no-parquet", b"PAR1 and nothing a reader knows PAR1");
     assert_named("cut-short", b"PAR1");
+    // The reader takes the words before the last four bytes for a length.
+    assert_named("no-parquet", b"PAR1 and nothing a reader knows PAR1");
     assert_named("empty", b"");
 }
 

@@ -126,7 +126,7 @@ async fn an_admitted_caller_gets_the_refusals_of_a_body_it_got() {
         for (what, kind, body, status) in [
             ("no JSON type", "text/plain", "{}", 415),
             ("no JSON", "application/json", "{\"run_id\":", 400),
-            ("another shape", "application/json", "{\"labels\":7}", 422),
+            ("another shape", "application/json", "7", 422),
         ] {
             let mut asked = to(path, "sk-a", Body::from(body));
             asked

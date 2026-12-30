@@ -927,9 +927,9 @@ async fn a_body_over_the_limit_is_refused_before_it_is_counted() {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert!(store.incidents("acme").is_empty());
 
-    // The limit is on the route, so it holds for a caller with no key too.
+    // A caller with no key is not told about its body: nobody read it.
     let (status, _) = post_raw(&state, None, vec![b' '; 17 * 1024]).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // And a body just inside it is read.
     let inside = serde_json::json!({

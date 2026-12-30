@@ -5395,6 +5395,11 @@ run_case "masking: an excerpt is cut inside a card" fail \
 	"$(py 'edit("crates/core/src/injection.rs", "last.end = last.end.max(f.end);", "last.end = last.end.max(f.start);")')" \
 	"a_card_that_a_secret_covers_in_part_is_never_quoted_in_part ... FAILED"
 
+run_case "exit code: a reader that panics is not caught" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact cli_exit_codes::a_trace_that_cannot_be_read_is_not_an_empty_one" \
+	"$(py 'edit("crates/gateway/src/sqlq.rs", "Err(ended) => Err(ended.to_string()),", "Err(ended) => std::panic::resume_unwind(ended.into_panic()),")')" \
+	"a_trace_that_cannot_be_read_is_not_an_empty_one ... FAILED"
+
 run_case "held question: a declined approval stays pending" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact mcp_broker::a_decline_withdraws_the_approval_it_names_and_nothing_else_does" \
 	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "if let Some(state) = &brought.declined {", "if let Some(state) = brought.declined.as_ref().filter(|_| false) {")')" \

@@ -1066,3 +1066,4 @@
 6	25	masking: raw text is masked by hand
 3	25	masking: an excerpt is scanned without its document
 4	25	masking: an excerpt is cut inside a card
+1	25	exit code: a reader that panics is not caught
