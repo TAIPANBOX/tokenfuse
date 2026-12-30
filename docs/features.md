@@ -6,7 +6,7 @@
 <sub>One shared core, enabled as config-gated capability packs.</sub>
 </div>
 
-Everything below is **implemented and tested in CI**, and is in the tagged **v1.38.0** release (see [Project status](../README.md#-project-status) for the current release, and [docs/releases](releases/README.md) for the ones before it).
+Everything below is **implemented and tested in CI**, and is in the tagged **v1.39.0** release (see [Project status](../README.md#-project-status) for the current release, and [docs/releases](releases/README.md) for the ones before it).
 
 **Cost & control**
 - 💰 **Per-run budgets**: a hard cap for a whole task, with hierarchical roll-up so a sub-agent's spend counts against its parent.
@@ -27,7 +27,7 @@ Everything below is **implemented and tested in CI**, and is in the tagged **v1.
 - 🔒 **Agent firewall (taint)**: block risky actions after an agent touches untrusted data. A tool the policy names nowhere is one of those risky actions: after untrusted input the starter policy refuses it as capability `unclassified` rather than presuming it harmless. A tool call the model asks for is judged whether the answer is buffered or streamed: a streamed answer's text flows as it arrives, its tool calls are held to the end of the stream and judged, and a denied one is replaced by an error event the client library raises on (see [docs/26](26-the-openai-door.md) section 8). A label does not have to take the agent's word: `TOKENFUSE_MCP_UPSTREAM_LABELS` classifies an upstream, so a read through the MCP broker labels the run before the agent has the page, whatever the tool was called, and a search the provider ran labels the run from the provider's own answer (see [docs/07](07-taint-model.md)).
 - 🕵️ **DLP**: catches a recognisable secret pasted into a prompt and refuses the call before it leaves (`TOKENFUSE_DLP`, `block` by default). It reads contiguous text and matches patterns, so it catches carelessness, not intent: a secret with no distinctive prefix, or one split across the text, goes through. See [Safe by default](safe-defaults.md) for the measured cases.
 - 🔑 **MCP credential-broker** + a free tool-poisoning / rug-pull scanner, CI-gated - see [Scan your MCP servers & gate CI](mcp-scan.md).
-- 🧷 **Agent skills, scanned and pinned**: `tokenfuse skill-scan <dir>` reads skill folders for hidden text, credentials, links out, and scripts that run what they fetch, and compares each with the digest somebody reviewed; a changed skill fails the pull request and its paths are named. See [Scan and pin agent skills](skill-scan.md).
+- 🧷 **Agent skills, scanned and pinned** (from v1.40.0): `tokenfuse skill-scan <dir>` reads skill folders for hidden text, credentials, links out, and scripts that run what they fetch, and compares each with the digest somebody reviewed; a changed skill fails the pull request and its paths are named. See [Scan and pin agent skills](skill-scan.md).
 - 📡 **eBPF Radar**: discover shadow agents on a host, zero config (Linux).
 
 **Ops & platform**
