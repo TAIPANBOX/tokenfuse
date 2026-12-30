@@ -16,8 +16,7 @@
 use std::fmt;
 
 use base64::Engine as _;
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{json, Map, Number, Value};
+use serde_json::{json, Map, Value};
 use tokenfuse_core::pricing::Usage;
 
 /// The longest model id, percent-encoded, a route may carry.
@@ -521,76 +520,6 @@ pub struct Checked {
     pub extra_scan_text: Vec<String>,
 }
 
-/// A JSON value parsed so that a duplicate object key is an error.
-struct StrictValue(Value);
-
-impl<'de> Deserialize<'de> for StrictValue {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_any(StrictVisitor)
-    }
-}
-
-struct StrictVisitor;
-
-impl<'de> Visitor<'de> for StrictVisitor {
-    type Value = StrictValue;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-
-    fn visit_bool<E: de::Error>(self, v: bool) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::Bool(v)))
-    }
-
-    fn visit_i64<E: de::Error>(self, v: i64) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::Number(v.into())))
-    }
-
-    fn visit_u64<E: de::Error>(self, v: u64) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::Number(v.into())))
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<StrictValue, E> {
-        Number::from_f64(v)
-            .map(|n| StrictValue(Value::Number(n)))
-            .ok_or_else(|| E::custom("a number JSON cannot hold"))
-    }
-
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::String(v.to_owned())))
-    }
-
-    fn visit_string<E: de::Error>(self, v: String) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::String(v)))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<StrictValue, E> {
-        Ok(StrictValue(Value::Null))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<StrictValue, A::Error> {
-        let mut out = Vec::new();
-        while let Some(StrictValue(v)) = seq.next_element()? {
-            out.push(v);
-        }
-        Ok(StrictValue(Value::Array(out)))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<StrictValue, A::Error> {
-        let mut out = Map::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if out.contains_key(&key) {
-                let name = shown(&key);
-                return Err(de::Error::custom(format!("duplicate member `{name}`")));
-            }
-            let StrictValue(v) = map.next_value()?;
-            out.insert(key, v);
-        }
-        Ok(StrictValue(Value::Object(out)))
-    }
-}
-
 struct Ctx<'a> {
     rules: &'a Rules,
     texts: Vec<String>,
@@ -706,7 +635,7 @@ pub fn check_request_guarded(
     guardrail: Option<&crate::guardrail::Guardrail>,
     stream: bool,
 ) -> Result<(Checked, bool), ConverseError> {
-    let StrictValue(mut request) = serde_json::from_slice::<StrictValue>(raw).map_err(|e| {
+    let mut request = tokenfuse_core::onereading::parse(raw).map_err(|e| {
         let text = clip(&e.to_string(), 160);
         ConverseError::validation(format!(
             "the request body is not one valid JSON object: {text}"

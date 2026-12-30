@@ -1402,24 +1402,9 @@ const PARAMS_MEMBERS: &[&str] = &["name", "arguments", "_meta"];
 /// The members of one listed tool that a scan reads.
 const TOOL_MEMBERS: &[&str] = &["name", "description", "inputSchema"];
 
-/// Whether an object has a member whose name is one of `known` but for its letter case. A
-/// JSON reader that ignores case may take that member for the known one, so what is judged
-/// and what is read could be two things. Such readers fold two letters outside ASCII too.
-/// Any other name is an unknown member, which is nobody's business.
+/// See [`tokenfuse_core::onereading::other_spelling`].
 fn has_other_spelling(of: Option<&Value>, known: &[&str]) -> bool {
-    fn folded(name: &str) -> impl Iterator<Item = char> + '_ {
-        name.chars().map(|c| match c {
-            '\u{17f}' => 's',
-            '\u{212a}' => 'k',
-            c => c.to_ascii_lowercase(),
-        })
-    }
-    let other = |name: &str| {
-        let mut known = known.iter();
-        known.any(|k| *k != name && folded(k).eq(folded(name)))
-    };
-    of.and_then(Value::as_object)
-        .is_some_and(|members| members.keys().any(|name| other(name)))
+    tokenfuse_core::onereading::other_spelling(of, known).is_some()
 }
 
 /// [`has_other_spelling`], for everything of an upstream's answer that the broker reads.

@@ -204,6 +204,72 @@ pub(crate) fn concat_text_blocks(blocks: &[Value]) -> String {
     buf.trim().to_string()
 }
 
+/// Every member of a request, a message, a block and a tool that something here reads.
+const READ_MEMBERS: &[&str] = &[
+    "arguments",
+    "content",
+    "custom",
+    "data",
+    "function",
+    "function_call",
+    "functions",
+    "id",
+    "inference_geo",
+    "input",
+    "is_error",
+    "max_completion_tokens",
+    "max_tokens",
+    "messages",
+    "model",
+    "n",
+    "name",
+    "role",
+    "service_tier",
+    "source",
+    "speed",
+    "stream",
+    "stream_options",
+    "system",
+    "temperature",
+    "text",
+    "tool_call_id",
+    "tool_calls",
+    "tool_choice",
+    "tool_use_id",
+    "tools",
+    "top_p",
+    "type",
+];
+
+/// Those that hold more of the same. What a caller names itself is not among them: the
+/// arguments of a call, the schema of a tool and the metadata have any names they like.
+const HOLDERS: &[&str] = &[
+    "content",
+    "custom",
+    "function",
+    "function_call",
+    "functions",
+    "messages",
+    "source",
+    "system",
+    "tool_calls",
+    "tool_choice",
+    "tools",
+];
+
+/// The member that a request has in another letter case, where this gateway reads one. A
+/// provider that ignores case would read what was judged by nobody.
+pub(crate) fn other_spelling(of: &serde_json::Value) -> Option<&'static str> {
+    if let Some(items) = of.as_array() {
+        return items.iter().find_map(other_spelling);
+    }
+    tokenfuse_core::onereading::other_spelling(Some(of), READ_MEMBERS).or_else(|| {
+        HOLDERS
+            .iter()
+            .find_map(|name| other_spelling(of.get(name)?))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

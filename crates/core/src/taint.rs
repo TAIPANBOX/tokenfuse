@@ -598,7 +598,7 @@ impl ToolArgs {
     /// Read the raw argument text one call carries (an OpenAI `arguments`
     /// string, or Anthropic `partial_json` fragments joined): empty is no
     /// arguments, longer than the cap is [`ToolArgs::OverCap`], text that does
-    /// not parse is [`ToolArgs::Unreadable`].
+    /// not parse, or can be read in two ways, is [`ToolArgs::Unreadable`].
     pub fn from_raw(raw: &str) -> Self {
         if raw.len() > TOOL_ARGUMENTS_CAP_BYTES {
             return ToolArgs::OverCap;
@@ -606,7 +606,7 @@ impl ToolArgs {
         if raw.trim().is_empty() {
             return ToolArgs::Parsed(serde_json::Value::Null);
         }
-        match serde_json::from_str(raw) {
+        match crate::onereading::parse(raw.as_bytes()) {
             Ok(v) => ToolArgs::Parsed(unwrap_encoded(v, 2)),
             Err(_) => ToolArgs::Unreadable(raw.to_string()),
         }

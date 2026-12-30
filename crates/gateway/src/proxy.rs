@@ -4774,9 +4774,16 @@ pub(crate) fn why_unread(why: dlp::CannotMask) -> &'static str {
 /// The body of a call at a JSON door, read for everything that judges it. This is the
 /// one place that says whether a body can be read (invariant 198): a scanner of its text
 /// takes more than this parser does, half of a surrogate pair for one, and what only the
-/// scanner reads would pass everybody else as an empty call.
+/// scanner reads would pass everybody else as an empty call. The provider gets the bytes
+/// and not this reading of them, so a body that has two readings has none.
 fn read_body(body: &[u8]) -> serde_json::Result<serde_json::Value> {
-    serde_json::from_slice(body)
+    let read = tokenfuse_core::onereading::parse(body)?;
+    match crate::wire::other_spelling(&read) {
+        None => Ok(read),
+        Some(name) => Err(serde::de::Error::custom(format!(
+            "a member is named as `{name}` in another letter case"
+        ))),
+    }
 }
 
 /// Whether something that judges what a call says can stop it (invariant 198). In its
