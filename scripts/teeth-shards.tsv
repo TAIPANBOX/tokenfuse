@@ -1036,3 +1036,21 @@
 9	25	broker door: a large body on a slow line is cut
 1	25	broker door: a byte now and then keeps a place
 2	25	broker door: the body is read before the place is taken
+12	25	masking: a prompt that cannot be masked goes on
+10	25	masking: a PII block is not recorded
+8	25	masking: a card behind an escape is not looked for
+7	25	masking: arguments that cannot be masked are sent
+5	25	masking: an answer that cannot be masked is shown
+6	25	masking: the id of a call is judged
+3	25	masking: a number is no argument
+4	25	doors: a stranger's body is read first at the LLM doors
+9	25	doors: a clearance reads its body before its key
+1	25	doors: a body that stops coming keeps its place
+2	25	doors: an uncounted call is cut for its pace
+12	25	doors: the Cloud reads a stranger's body
+10	25	doors: the Cloud reads the body of a role that may not
+8	25	policy away: a model call is told not to try again
+7	25	policy away: a deny says that it passes
+5	25	policy away: a wrong key says that it passes
+6	25	policy away: a silent taint gate is a verdict
+3	25	exit code: a query that failed exits 0

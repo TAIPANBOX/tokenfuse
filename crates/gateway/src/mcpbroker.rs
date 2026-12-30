@@ -1080,6 +1080,49 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     })
 }
 
+/// The refusal of a call that nothing judged because whoever judges it is away for
+/// now (invariant 196). Closed like every other `-32004`, and it says that nothing
+/// was sent, so the same call may be tried again.
+fn not_judged(id: &Value, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32004,
+            "message": format!("{message}; nothing was sent, so the call can be repeated in a moment"),
+            "data": {
+                "kind": "policy_unavailable",
+                "may_have_run": false,
+                "retry_after_s": crate::wardryx::AWAY_RETRY_AFTER_SECS,
+            },
+        },
+    })
+}
+
+/// A question that got no answer it can be judged by: what happened, and whether
+/// that passes by itself (invariant 196).
+struct Unanswered {
+    what: String,
+    may_pass: bool,
+}
+
+/// Why [`taint_gate`] stopped a call.
+struct Stopped {
+    message: String,
+    /// The gate gave no answer, for a reason that passes.
+    may_pass: bool,
+}
+
+impl Stopped {
+    /// A refusal that would be the same next time.
+    fn for_good(message: impl Into<String>) -> Stopped {
+        Stopped {
+            message: message.into(),
+            may_pass: false,
+        }
+    }
+}
+
 /// How a request to an upstream ended without a whole answer.
 enum Lost {
     /// No connection was made, so the upstream received nothing.
@@ -2557,7 +2600,7 @@ async fn taint_gate(
     ctx: &CallContext,
     tool: &str,
     arguments: Option<&serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<(), Stopped> {
     let Some(base) = st.taint_gateway.as_deref() else {
         return Ok(());
     };
@@ -2566,7 +2609,9 @@ async fn taint_gate(
     }
     let Some(run_id) = ctx.run_id.as_deref().filter(|r| !r.is_empty()) else {
         return if st.taint_failclosed {
-            Err("blocked: the taint gate needs x-fuse-run-id and this call carries none".into())
+            Err(Stopped::for_good(
+                "blocked: the taint gate needs x-fuse-run-id and this call carries none",
+            ))
         } else {
             Ok(())
         };
@@ -2597,7 +2642,7 @@ async fn taint_gate(
             .get("reason")
             .and_then(|r| r.as_str())
             .unwrap_or("tainted context denies this capability");
-        return Err(format!("blocked: {reason}"));
+        return Err(Stopped::for_good(format!("blocked: {reason}")));
     }
     Ok(())
 }
@@ -2610,7 +2655,7 @@ async fn ask_gateway(
     ctx: &CallContext,
     url: &str,
     payload: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, Unanswered> {
     match tokio::time::timeout(
         st.limits.gateway_answer,
         ask_gateway_unbounded(st, ctx, url, payload),
@@ -2618,7 +2663,10 @@ async fn ask_gateway(
     .await
     {
         Ok(answer) => answer,
-        Err(_) => Err("did not answer in time".to_string()),
+        Err(_) => Err(Unanswered {
+            what: "did not answer in time".to_string(),
+            may_pass: true,
+        }),
     }
 }
 
@@ -2627,7 +2675,8 @@ async fn ask_gateway_unbounded(
     ctx: &CallContext,
     url: &str,
     payload: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, Unanswered> {
+    let unanswered = |what: String, may_pass: bool| Unanswered { what, may_pass };
     // Serialized by hand rather than through reqwest's `json` feature: that
     // feature is not on this crate's copy of reqwest, and turning it on for one
     // call would add a codec to the dependency that carries every provider
@@ -2669,12 +2718,21 @@ async fn ask_gateway_unbounded(
         Ok(r) if r.status().is_success() => {
             let body = crate::peer::read_capped(r, GATEWAY_ANSWER_MAX, st.limits.gateway_answer)
                 .await
-                .map_err(|what| format!("answered and the answer could not be used: {what}"))?;
+                .map_err(|what| {
+                    let what = format!("answered and the answer could not be used: {what}");
+                    unanswered(what, true)
+                })?;
             serde_json::from_slice(&body)
-                .map_err(|_| "answered with a body that is not JSON".to_string())
+                .map_err(|_| unanswered("answered with a body that is not JSON".into(), false))
         }
-        Ok(r) => Err(format!("answered {}", r.status().as_u16())),
-        Err(_) => Err("could not be reached".to_string()),
+        Ok(r) => {
+            let status = r.status().as_u16();
+            Err(unanswered(
+                format!("answered {status}"),
+                crate::peer::may_pass(status),
+            ))
+        }
+        Err(_) => Err(unanswered("could not be reached".into(), true)),
     }
 }
 
@@ -2734,7 +2792,7 @@ async fn report_observed_act(
     });
     let answer = match ask_gateway(st, ctx, &url, &payload).await {
         Ok(a) => a,
-        Err(what) => {
+        Err(Unanswered { what, .. }) => {
             record_gateway_unanswered(
                 st,
                 ctx,
@@ -2773,8 +2831,9 @@ fn taint_gate_unanswered(
     ctx: &CallContext,
     run_id: &str,
     url: &str,
-    what: &str,
-) -> Result<(), String> {
+    unanswered: &Unanswered,
+) -> Result<(), Stopped> {
+    let what = &unanswered.what;
     let effect = if st.taint_failclosed {
         DependencyEffect::DeniedUnasked
     } else {
@@ -2797,7 +2856,10 @@ fn taint_gate_unanswered(
         ),
     );
     if st.taint_failclosed {
-        Err(format!("blocked: the taint gate {what}"))
+        Err(Stopped {
+            message: format!("blocked: the taint gate {what}"),
+            may_pass: unanswered.may_pass,
+        })
     } else {
         Ok(())
     }
@@ -3167,71 +3229,63 @@ async fn process_into(
                 tracing::warn!(tool = %quoted(&tool), "mcp broker: forwarding a call to a tool whose definition changed since it was pinned (scan is not block)");
             }
         }
-        // DLP: catch raw secrets the agent pasted directly into the args (before
-        // injection, so vault-injected secrets aren't flagged).
-        // Kept for the pii section below (secrets win on overlap); empty
-        // when st.dlp is Off, same as if the pii code just never looked.
-        let mut secret_findings_in_args: Vec<dlp::Finding> = Vec::new();
-        if st.dlp != DlpMode::Off {
-            if let Some(params) = req.get("params") {
-                let findings = dlp::scan(&params.to_string());
-                if !findings.is_empty() {
-                    tracing::warn!(secrets = %dlp::summary(&findings), "mcp broker: raw secret in tool args");
-                    if st.dlp == DlpMode::Block {
-                        return rpc_error(
-                            &id,
-                            -32002,
-                            &format!(
-                                "blocked: raw secret in tool arguments ({})",
-                                dlp::summary(&findings)
-                            ),
-                        );
-                    }
-                }
-                secret_findings_in_args = findings;
-            }
-        }
-
-        // PII masks: a separate, opt-in extension of the same scan, switched
-        // independently of st.dlp above (see tokenfuse_core::dlp's module
-        // doc for the conservative-by-design limits). Unlike the secret
-        // path, Mask here actually redacts the args before forwarding -
-        // there is no existing secret-args-masking behavior to stay
-        // byte-identical with at this site.
-        if st.dlp_pii != DlpMode::Off {
-            if let Some(params_text) = req.get("params").map(|p| p.to_string()) {
-                let pii_findings = dlp::scan_pii(&params_text);
-                if !pii_findings.is_empty() {
-                    let pii_summary = dlp::pii_summary(&pii_findings);
-                    tracing::warn!(pii = %pii_summary, "mcp broker: pii in tool args");
-                    match st.dlp_pii {
-                        DlpMode::Block => {
+        // DLP: raw secrets the agent pasted into the args, before injection, so a
+        // vault's own secret is not flagged. The scan reads the values and not
+        // their JSON text, where an escape can hide one (invariant 194).
+        // PII is a separate, opt-in scan with its own switch. Its Mask is the only
+        // one that rewrites arguments: `TOKENFUSE_MCP_DLP` has no such mode.
+        if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
+            if let Some(params) = req.get("params").map(Value::to_string) {
+                if st.dlp != DlpMode::Off {
+                    let Some(findings) = secrets_in(&params, st.dlp) else {
+                        let why = format!("blocked: tool arguments hold {UNREAD}");
+                        return rpc_error(&id, SECRET_RPC_CODE, &why);
+                    };
+                    if !findings.is_empty() {
+                        let summary = dlp::summary(&findings);
+                        tracing::warn!(secrets = %summary, "mcp broker: raw secret in tool args");
+                        if st.dlp == DlpMode::Block {
                             return rpc_error(
                                 &id,
-                                -32006,
-                                &format!("blocked: pii in tool arguments ({pii_summary})"),
+                                SECRET_RPC_CODE,
+                                &format!("blocked: raw secret in tool arguments ({summary})"),
                             );
                         }
-                        DlpMode::Mask => {
-                            // Secrets win: never let a pii redaction claim a
-                            // span the secret scan already found.
-                            let to_redact: Vec<dlp::Finding> = pii_findings
-                                .into_iter()
-                                .filter(|p| {
-                                    !secret_findings_in_args
-                                        .iter()
-                                        .any(|f| dlp::spans_overlap(f, p))
-                                })
-                                .collect();
-                            if !to_redact.is_empty() {
-                                if let Ok(redacted) =
-                                    serde_json::from_str(&dlp::redact(&params_text, &to_redact))
-                                {
-                                    req["params"] = redacted;
-                                }
+                    }
+                }
+                let findings = if st.dlp_pii == DlpMode::Off {
+                    Vec::new()
+                } else if let Some(findings) = pii_in(&params, st.dlp_pii) {
+                    findings
+                } else {
+                    let why = format!("blocked: tool arguments hold {UNREAD}");
+                    return rpc_error(&id, PII_RPC_CODE, &why);
+                };
+                if !findings.is_empty() {
+                    let summary = dlp::pii_summary(&findings);
+                    tracing::warn!(pii = %summary, "mcp broker: pii in tool args");
+                    if st.dlp_pii == DlpMode::Block {
+                        return rpc_error(
+                            &id,
+                            PII_RPC_CODE,
+                            &format!("blocked: pii in tool arguments ({summary})"),
+                        );
+                    }
+                    if st.dlp_pii == DlpMode::Mask {
+                        // A call whose arguments cannot be masked is not made.
+                        match masked(&params, false, true) {
+                            Some(clean) => req["params"] = clean,
+                            None => {
+                                return rpc_error(
+                                    &id,
+                                    PII_RPC_CODE,
+                                    &format!(
+                                        "blocked: pii in tool arguments ({summary}) that could \
+                                         not be masked"
+                                    ),
+                                );
                             }
                         }
-                        DlpMode::Shadow | DlpMode::Off => {}
                     }
                 }
             }
@@ -3252,9 +3306,12 @@ async fn process_into(
         // steps above and before secret injection: the check judges what the agent
         // wrote, a `{{secret:NAME}}` handle and not the vault's value.
         let call_args = req.get("params").and_then(|p| p.get("arguments")).cloned();
-        if let Err(msg) = taint_gate(st, ctx, &tool, call_args.as_ref()).await {
+        if let Err(stopped) = taint_gate(st, ctx, &tool, call_args.as_ref()).await {
             tracing::warn!(tool = %quoted(&tool), "mcp broker: taint gate refused tool call");
-            return rpc_error(&id, -32004, &msg);
+            if stopped.may_pass {
+                return not_judged(&id, &stopped.message);
+            }
+            return rpc_error(&id, -32004, &stopped.message);
         }
 
         // Whether the policy gate below already wrote this call's `tool_call`
@@ -3319,6 +3376,16 @@ async fn process_into(
                     judged_and_recorded = true;
                     if st.wardryx.mode == WardryxMode::Enforce {
                         match outcome.decision {
+                            WardryxDecision::Deny if outcome.may_pass => {
+                                tracing::warn!(tool = %quoted(&tool), "mcp broker: wardryx is away, so the tool call is refused unjudged");
+                                return not_judged(
+                                    &id,
+                                    &format!(
+                                        "blocked: no policy decided about tool {tool:?}{}",
+                                        reason_suffix(&outcome.reason)
+                                    ),
+                                );
+                            }
                             WardryxDecision::Deny => {
                                 tracing::warn!(tool = %quoted(&tool), "mcp broker: wardryx denied tool call");
                                 return rpc_error(
@@ -3828,66 +3895,131 @@ async fn process_into(
     //    context. Guarded so an unused DLP (both modes Off, the default)
     //    never even serializes `out` to scan it.
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        // Shadow annotates first (mirrors the wardryx_shadow annotation
-        // above): the redact pass below re-serializes `out` afterward, so
-        // the note is naturally preserved through that round trip instead of
-        // being overwritten by a redact computed from stale offsets.
-        if st.dlp_pii == DlpMode::Shadow {
-            let pii_findings = dlp::scan_pii(&out.to_string());
-            if !pii_findings.is_empty() {
-                let pii_summary = dlp::pii_summary(&pii_findings);
-                tracing::warn!(pii = %pii_summary, "mcp broker: pii in tool response");
-                if let Some(obj) = out.as_object_mut() {
-                    let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
-                    if let Some(t) = entry.as_object_mut() {
-                        t.insert("dlp_pii".into(), json!(format!("found {pii_summary}")));
-                    }
-                }
-            }
-        }
-
-        let text = out.to_string();
-        let secret_findings = if st.dlp != DlpMode::Off {
-            dlp::scan(&text)
-        } else {
-            Vec::new()
+        // The id is the caller's own, sent back so that it finds its call. A long
+        // number there can read as a card, so it is neither judged nor masked.
+        let own_id = match out.get_mut("id") {
+            Some(there) if *there == id => Some(there.take()),
+            _ => None,
         };
-        if !secret_findings.is_empty() {
-            tracing::warn!(secrets = %dlp::summary(&secret_findings), "mcp broker: redacted secrets in tool response");
+        let refused = clean_answer(st, &method, &mut out);
+        if let Some((code, why)) = refused {
+            return rpc_error(&id, code, &why);
         }
-
-        let mut to_redact = secret_findings.clone();
-
-        if st.dlp_pii == DlpMode::Block || st.dlp_pii == DlpMode::Mask {
-            let pii_findings = dlp::scan_pii(&text);
-            if !pii_findings.is_empty() {
-                let pii_summary = dlp::pii_summary(&pii_findings);
-                tracing::warn!(pii = %pii_summary, "mcp broker: pii in tool response");
-                if st.dlp_pii == DlpMode::Block {
-                    return rpc_error(
-                        &id,
-                        -32006,
-                        &format!("blocked: pii in tool response ({pii_summary})"),
-                    );
-                }
-                // Mask: secrets win - never let a pii redaction claim a span
-                // the secret scan already found.
-                to_redact.extend(
-                    pii_findings
-                        .into_iter()
-                        .filter(|p| !secret_findings.iter().any(|f| dlp::spans_overlap(f, p))),
-                );
-            }
-        }
-
-        if !to_redact.is_empty() {
-            if let Ok(redacted) = serde_json::from_str(&dlp::redact(&text, &to_redact)) {
-                out = redacted;
-            }
+        if let (Some(own_id), Some(there)) = (own_id, out.get_mut("id")) {
+            *there = own_id;
         }
     }
 
     out
+}
+
+/// JSON-RPC code of a call stopped for a secret written in it.
+const SECRET_RPC_CODE: i64 = -32002;
+
+/// JSON-RPC code of a call, or an answer, stopped for PII in it.
+const PII_RPC_CODE: i64 = -32006;
+
+/// What a call or an answer that could not be read is refused with.
+const UNREAD: &str = "JSON nested in strings too deep to be scanned";
+
+/// The secrets in the values of one JSON text (invariant 194), or `None` when a
+/// scanner in this `mode` must not let the text through because it could not read
+/// it. Every text here was just written from a [`Value`], so it is JSON.
+fn secrets_in(text: &str, mode: DlpMode) -> Option<Vec<dlp::Finding>> {
+    match dlp::scan_json(text, true, false) {
+        Ok(found) => Some(found.secrets),
+        Err(_) => (mode == DlpMode::Shadow).then(|| dlp::scan(text)),
+    }
+}
+
+/// [`secrets_in`], for PII.
+fn pii_in(text: &str, mode: DlpMode) -> Option<Vec<dlp::Finding>> {
+    match dlp::scan_json(text, false, true) {
+        Ok(found) => Some(found.pii),
+        Err(_) => (mode == DlpMode::Shadow).then(|| dlp::scan_pii(text)),
+    }
+}
+
+/// What is left of `text` once its secrets, its PII or both are masked, or `None`
+/// when they cannot be. The caller then stops: the text it started with still holds
+/// what was found (invariant 194).
+fn masked(text: &str, secrets: bool, pii: bool) -> Option<Value> {
+    let clean = dlp::mask_json(text, secrets, pii).ok()?;
+    serde_json::from_str(&clean).ok()
+}
+
+/// Take the secrets, and in PII mask mode the PII, out of a tool's answer. `Some` is
+/// the code and the words of the refusal that takes the answer's place.
+fn clean_answer(st: &BrokerState, method: &str, out: &mut Value) -> Option<(i64, String)> {
+    // Said of a call, because every other `blocked:` refuses one before it runs.
+    let withheld = if method == "tools/call" {
+        "the call has run and its answer is withheld"
+    } else {
+        "the answer is withheld"
+    };
+    let text = out.to_string();
+    let unread = |code| {
+        let why = format!("blocked: the tool response holds {UNREAD}; {withheld}");
+        Some((code, why))
+    };
+    let secrets = if st.dlp == DlpMode::Off {
+        Vec::new()
+    } else if let Some(found) = secrets_in(&text, st.dlp) {
+        found
+    } else {
+        return unread(SECRET_RPC_CODE);
+    };
+    if !secrets.is_empty() {
+        tracing::warn!(secrets = %dlp::summary(&secrets), "mcp broker: redacted secrets in tool response");
+    }
+    let pii = if st.dlp_pii == DlpMode::Off {
+        Vec::new()
+    } else if let Some(found) = pii_in(&text, st.dlp_pii) {
+        found
+    } else {
+        return unread(PII_RPC_CODE);
+    };
+    let pii_summary = dlp::pii_summary(&pii);
+    if !pii.is_empty() {
+        tracing::warn!(pii = %pii_summary, "mcp broker: pii in tool response");
+        if st.dlp_pii == DlpMode::Block {
+            return Some((
+                PII_RPC_CODE,
+                format!("blocked: pii in tool response ({pii_summary})"),
+            ));
+        }
+    }
+    let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.is_empty();
+    if mask_pii || !secrets.is_empty() {
+        let Some(clean) = masked(&text, !secrets.is_empty(), mask_pii) else {
+            let (code, what) = if secrets.is_empty() {
+                (
+                    PII_RPC_CODE,
+                    format!("pii in tool response ({pii_summary})"),
+                )
+            } else {
+                let summary = dlp::summary(&secrets);
+                (
+                    SECRET_RPC_CODE,
+                    format!("secret in tool response ({summary})"),
+                )
+            };
+            return Some((
+                code,
+                format!("blocked: {what} that could not be masked; {withheld}"),
+            ));
+        };
+        *out = clean;
+    }
+    if st.dlp_pii == DlpMode::Shadow && !pii.is_empty() {
+        if let Some(obj) = out.as_object_mut() {
+            let entry = obj.entry("_tokenfuse").or_insert_with(|| json!({}));
+            if let Some(t) = entry.as_object_mut() {
+                t.insert("dlp_pii".into(), json!(format!("found {pii_summary}")));
+            }
+        }
+    }
+    None
 }
 
 /// Run the broker over **stdio** - newline-delimited JSON-RPC on stdin/stdout,

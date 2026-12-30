@@ -23,6 +23,7 @@ pub mod declaredpins;
 pub mod declaredscan;
 pub mod declassify;
 pub mod defaults;
+pub mod doorbody;
 pub mod embedder;
 pub mod estimate;
 pub mod events;

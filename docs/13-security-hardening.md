@@ -73,6 +73,11 @@ accept the same four values as their `_DLP` counterpart: `off` (default),
 `shadow` (flag, forward unchanged), `mask` (replace with
 `[REDACTED:pii_kind]`), `block` (refuse the call/response).
 
+The scan reads the values of the JSON: strings with their escapes decoded, member
+names and numbers. In `mask` a number that holds a finding becomes the string
+`[REDACTED:pii_card]`, a member name is masked too, and nothing else in the body
+changes. What cannot be masked is refused as in `block`. Since invariant 194.
+
 Four kinds, all pattern-based:
 
 - **`pii_email`**: a standard email-address shape.

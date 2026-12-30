@@ -33,7 +33,11 @@
 //! refusing on behalf of a control the operator turned off.
 
 use axum::response::{IntoResponse, Response};
-use axum::{extract::State, http::HeaderMap, Json};
+use axum::{
+    extract::{Request, State},
+    http::HeaderMap,
+    Json,
+};
 use serde::Deserialize;
 use tokenfuse_core::agent_event::TaintStage;
 use tokenfuse_core::taint::{FirewallMode, Labels};
@@ -73,13 +77,15 @@ pub struct ObservedAct {
 /// The same door as `/v1/fuse/check-tool-call`, relay included (invariant 118): a
 /// client key or an agent token, and the MCP broker's relay of a token beside its
 /// own key.
-pub async fn observed_act(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<ObservedAct>,
-) -> Response {
+pub async fn observed_act(State(st): State<AppState>, req: Request) -> Response {
+    let headers = req.headers().clone();
     let caller = match crate::proxy::resolve_caller(&st, &headers, OBSERVED_ACT_PATH, true) {
         Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    // Invariant 195: the act is read once it is known who reports it.
+    let req: ObservedAct = match crate::doorbody::json(req).await {
+        Ok(req) => req,
         Err(refused) => return refused,
     };
     answer(&st, &headers, &caller, req).into_response()

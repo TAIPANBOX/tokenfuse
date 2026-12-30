@@ -1,0 +1,459 @@
+//! Invariant 194: what DLP finds is masked in the values of a JSON body and never in its
+//! text, so what goes on is whole, and a body that cannot be masked does not go.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::routing::post;
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tokenfuse_core::{DlpMode, Ledger, Mode, Policy};
+use tokenfuse_gateway::events::EventExporter;
+use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, StubProvider};
+use tokenfuse_gateway::sink::{CallRecord, EventSink};
+use tokenfuse_gateway::state::AppState;
+use tower::ServiceExt;
+
+use super::silent_peers::{answering, ask, broker, call, head, response};
+
+const CARD: &str = "4111111111111111";
+const MASKED_CARD: &str = "[REDACTED:pii_card]";
+
+/// The body of an invented key: base64 letters that decode to nothing.
+const KEY_LINES: [&str; 2] = ["MADEUPKEYLINEONEaaaaaaaa", "MADEUPKEYLINETWObbbbbbbb"];
+const KEY_BEGINS: &str = "-----BEGIN PRIVATE KEY-----";
+const KEY_ENDS: &str = "-----END PRIVATE KEY-----";
+
+fn key(newline: &str) -> String {
+    [KEY_BEGINS, KEY_LINES[0], KEY_LINES[1], KEY_ENDS].join(newline)
+}
+
+fn assert_no_key(what: &str, text: &str) {
+    for left in ["MADEUPKEYLINE", "BEGIN PRIVATE KEY", "END PRIVATE KEY"] {
+        assert!(!text.contains(left), "{what}: {left} is in {text}");
+    }
+}
+
+/// Texts that hold a key, as the blocks of one message.
+fn blocks_with_a_key() -> Vec<(&'static str, Vec<String>)> {
+    let whole = key("\n");
+    vec![
+        ("a whole key", vec![format!("here:\n{whole}\nthat is all")]),
+        ("CRLF", vec![key("\r\n")]),
+        ("escaped line ends", vec![key("\\n")]),
+        (
+            "a key cut short",
+            vec![[KEY_BEGINS, KEY_LINES[0], KEY_LINES[1]].join("\n")],
+        ),
+        ("two keys", vec![format!("{whole}\nand\n{whole}")]),
+        (
+            "a key over two blocks",
+            vec![
+                [KEY_BEGINS, KEY_LINES[0]].join("\n"),
+                [KEY_LINES[1], KEY_ENDS].join("\n"),
+            ],
+        ),
+        (
+            "JSON in a string",
+            vec![json!({ "tls": { "key": whole } }).to_string()],
+        ),
+    ]
+}
+
+fn text_blocks(texts: &[String]) -> Value {
+    texts
+        .iter()
+        .map(|text| json!({ "type": "text", "text": text }))
+        .collect()
+}
+
+// --- the LLM door ---
+
+/// Answers every call and keeps the bodies it was sent.
+#[derive(Default)]
+struct Kept {
+    sent: Arc<Mutex<Vec<String>>>,
+    stub: StubProvider,
+}
+
+#[async_trait]
+impl Provider for Kept {
+    async fn send(
+        &self,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        self.sent.lock().unwrap().push(text);
+        self.stub.send(headers, body).await
+    }
+}
+
+#[derive(Default, Clone)]
+struct Rows(Arc<Mutex<Vec<Value>>>);
+
+impl EventSink for Rows {
+    fn record(&self, rec: CallRecord) {
+        let row = serde_json::to_value(&rec).unwrap();
+        self.0.lock().unwrap().push(row);
+    }
+    fn flush(&self) {}
+}
+
+struct Said {
+    status: StatusCode,
+    body: Value,
+    sent: Vec<String>,
+    rows: Vec<Value>,
+    bus: Vec<Value>,
+}
+
+fn bus_file() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("tf-values-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+async fn prompt(dlp: DlpMode, pii: DlpMode, body: &str) -> Said {
+    let provider = Kept::default();
+    let sent = Arc::clone(&provider.sent);
+    let rows = Rows::default();
+    let path = bus_file();
+    let st = AppState::new(
+        Arc::new(Ledger::new()),
+        Arc::new(tokenfuse_gateway::pricebook::default_price_book()),
+        Arc::new(Policy {
+            mode: Mode::Enforce,
+            ..Default::default()
+        }),
+        Arc::new(provider),
+        "masking-test",
+    )
+    .with_dlp(dlp)
+    .with_dlp_pii(pii)
+    .with_sink(Arc::new(rows.clone()))
+    .with_events(Arc::new(
+        EventExporter::open(path.to_str().unwrap()).unwrap(),
+    ));
+    let asked = Request::post("/v1/messages")
+        .header("content-type", "application/json")
+        .header("x-fuse-run-id", "run-masking")
+        .header("x-fuse-agent-id", "agent://acme.example/writer")
+        .header("x-fuse-budget-usd", "1")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = tokenfuse_gateway::app(st).oneshot(asked).await.unwrap();
+    let status = resp.status();
+    let said = resp.into_body().collect().await.unwrap().to_bytes();
+    let bus = std::fs::read_to_string(&path).unwrap_or_default();
+    let _ = std::fs::remove_file(&path);
+    let sent = sent.lock().unwrap().clone();
+    let rows = rows.0.lock().unwrap().clone();
+    Said {
+        status,
+        body: serde_json::from_slice(&said).unwrap_or(Value::Null),
+        sent,
+        rows,
+        bus: bus
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect(),
+    }
+}
+
+/// A prompt whose last tool call has the arguments `input`, written as they stand.
+fn with_input(input: &str) -> String {
+    format!(
+        "{{\"model\":\"claude-haiku-5-5\",\"max_tokens\":10,\"messages\":[\
+         {{\"role\":\"user\",\"content\":\"pay\"}},\
+         {{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t1\",\
+         \"name\":\"pay\",\"input\":{input}}}]}},\
+         {{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\
+         \"content\":\"ok\"}}]}}]}}"
+    )
+}
+
+#[tokio::test]
+async fn a_masked_prompt_is_the_same_body_but_for_what_was_masked() {
+    let around = |card: &str| {
+        with_input(&format!(
+            "{{\"n\":123456789012345678901234567890, \"p\":1.10, \"card\":{card},\"z\":\"\\u0041\"}}"
+        ))
+    };
+    for (what, card) in [
+        ("a number", CARD.to_string()),
+        ("a string", format!("\"{CARD}\"")),
+        ("an escape", format!("\"\\u0034{}\"", &CARD[1..])),
+    ] {
+        let said = prompt(DlpMode::Off, DlpMode::Mask, &around(&card)).await;
+        assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+        assert_eq!(said.sent, [around(&format!("\"{MASKED_CARD}\""))], "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_that_cannot_be_masked_is_refused_and_recorded() {
+    let two = format!("{{\"{CARD}\":1,\"5555555555554444\":2}}");
+    for (what, body) in [
+        ("two names that would be one", with_input(&two)),
+        ("not JSON", format!("card {CARD}")),
+    ] {
+        let said = prompt(DlpMode::Off, DlpMode::Mask, &body).await;
+        assert_refused(what, &said);
+        assert!(
+            said.body.to_string().contains("could not be masked"),
+            "{what}: {}",
+            said.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret() {
+    let body = with_input(&format!("{{\"card\":\"{CARD}\"}}"));
+    let said = prompt(DlpMode::Off, DlpMode::Block, &body).await;
+    assert_refused("pii", &said);
+    let body = with_input(&json!({ "tls": key("\n") }).to_string());
+    let said = prompt(DlpMode::Block, DlpMode::Off, &body).await;
+    assert_refused("a secret", &said);
+}
+
+/// Refused with nothing sent, one row in the trace and one event on the bus, and none of
+/// them shows what was found.
+fn assert_refused(what: &str, said: &Said) {
+    assert_eq!(said.status, StatusCode::FORBIDDEN, "{what}: {}", said.body);
+    assert!(said.sent.is_empty(), "{what}: {:?}", said.sent);
+    let decisions: Vec<_> = said.rows.iter().map(|r| r["decision"].clone()).collect();
+    assert_eq!(decisions, [json!("dlp_blocked")], "{what}");
+    let on_bus: Vec<_> = said.bus.iter().map(|e| e["type"].clone()).collect();
+    assert_eq!(on_bus, [json!("dlp_block")], "{what}");
+    assert_eq!(
+        said.bus[0]["agent_id"],
+        json!("agent://acme.example/writer"),
+        "{what}"
+    );
+    let shown = format!("{} {:?} {}", said.body, said.rows, said.bus[0]["data"]);
+    assert!(!shown.contains(CARD), "{what}: {shown}");
+    assert_no_key(what, &shown);
+}
+
+#[tokio::test]
+async fn no_part_of_a_private_key_goes_to_the_model_in_mask_mode() {
+    for (what, texts) in blocks_with_a_key() {
+        let body = json!({
+            "model": "claude-haiku-5-5",
+            "max_tokens": 10,
+            "messages": [{ "role": "user", "content": text_blocks(&texts) }],
+        });
+        let said = prompt(DlpMode::Mask, DlpMode::Off, &body.to_string()).await;
+        assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+        assert_eq!(said.sent.len(), 1, "{what}");
+        assert_no_key(what, &said.sent[0]);
+        let sent: Value = serde_json::from_str(&said.sent[0]).unwrap();
+        assert_eq!(sent["max_tokens"], 10, "{what}");
+        assert_eq!(sent["messages"][0]["role"], "user", "{what}: {sent}");
+    }
+}
+
+/// JSON written in a string `depth` times over, around a text nobody would mind.
+fn nested(depth: usize) -> Value {
+    (0..depth).fold(
+        json!({ "a": 1 }),
+        |inner, _| json!({ "in": inner.to_string() }),
+    )
+}
+
+/// Eight times is read, and nine is more than a scanner reads.
+#[tokio::test]
+async fn what_a_scanner_cannot_read_is_let_through_in_shadow_mode_only() {
+    for (mode, depth, passes) in [
+        (DlpMode::Mask, 8, true),
+        (DlpMode::Mask, 9, false),
+        (DlpMode::Block, 9, false),
+        (DlpMode::Shadow, 9, true),
+    ] {
+        let what = format!("{mode:?} {depth}");
+        let body = with_input(&nested(depth).to_string());
+        for (dlp, pii) in [(mode, DlpMode::Off), (DlpMode::Off, mode)] {
+            let said = prompt(dlp, pii, &body).await;
+            if passes {
+                assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+                assert_eq!(said.sent, [body.as_str()], "{what}");
+            } else {
+                assert_refused(&what, &said);
+            }
+        }
+
+        let (url, kept) = keeping().await;
+        let mut st = broker(&url);
+        st.dlp_pii = mode;
+        let out = ask(&st, call_with(nested(depth))).await;
+        assert_eq!(out.reply.get("result").is_some(), passes, "{what}");
+        assert_eq!(kept.lock().unwrap().len(), usize::from(passes), "{what}");
+
+        let result = json!({ "structuredContent": nested(depth) }).to_string();
+        let reply = format!("{{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{result}}}");
+        let mut st = broker(&answering(response("200 OK", &reply)).await);
+        st.dlp_pii = mode;
+        let out = ask(&st, call()).await;
+        assert_eq!(out.reply.get("result").is_some(), passes, "{what}");
+        if !passes {
+            let words = out.reply["error"]["message"].as_str().unwrap();
+            assert!(words.contains("has run"), "{what}: {words}");
+        }
+    }
+}
+
+// --- the broker ---
+
+/// An MCP server that keeps the calls it was sent.
+async fn keeping() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::clone(&kept);
+    let app = Router::new().route(
+        "/",
+        post(move |axum::Json(req): axum::Json<Value>| {
+            let calls = Arc::clone(&calls);
+            async move {
+                let id = req["id"].clone();
+                calls.lock().unwrap().push(req);
+                axum::Json(json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [] } }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, kept)
+}
+
+fn call_with(arguments: Value) -> Value {
+    let mut req = call();
+    req["params"]["arguments"] = arguments;
+    req
+}
+
+#[tokio::test]
+async fn arguments_are_masked_whatever_a_card_is_written_as() {
+    let (url, kept) = keeping().await;
+    let mut st = broker(&url);
+    st.dlp_pii = DlpMode::Mask;
+    let nested = json!({ "card": CARD.parse::<u64>().unwrap() }).to_string();
+    let out = ask(
+        &st,
+        call_with(json!({
+            "n": CARD.parse::<u64>().unwrap(), "s": CARD, "nested": nested, "amount": 1200,
+        })),
+    )
+    .await;
+    assert_eq!(out.reply["result"], json!({ "content": [] }));
+    let kept = kept.lock().unwrap();
+    let args = &kept[0]["params"]["arguments"];
+    assert_eq!(args["n"], json!(MASKED_CARD));
+    assert_eq!(args["s"], json!(MASKED_CARD));
+    assert_eq!(args["amount"], json!(1200));
+    assert_eq!(kept[0]["params"]["name"], "deploy");
+    let nested: Value = serde_json::from_str(args["nested"].as_str().unwrap()).unwrap();
+    assert_eq!(nested, json!({ "card": MASKED_CARD }));
+}
+
+#[tokio::test]
+async fn a_call_whose_arguments_cannot_be_masked_is_not_made() {
+    let (url, kept) = keeping().await;
+    let mut st = broker(&url);
+    st.dlp_pii = DlpMode::Mask;
+    let out = ask(&st, call_with(json!({ CARD: 1, "5555555555554444": 2 }))).await;
+    assert_eq!(out.reply["error"]["code"], -32006, "{}", out.reply);
+    assert!(!out.reply.to_string().contains(CARD), "{}", out.reply);
+    assert!(kept.lock().unwrap().is_empty());
+}
+
+/// A tool's answer to call 7, as JSON and as a stream.
+async fn both_ways(result: &Value) -> [(&'static str, String); 2] {
+    let reply = json!({ "jsonrpc": "2.0", "id": 7, "result": result }).to_string();
+    let streamed = head("text/event-stream")
+        + "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n"
+        + &format!("data: {reply}\n\n");
+    [
+        ("json", answering(response("200 OK", &reply)).await),
+        ("a stream", answering(streamed).await),
+    ]
+}
+
+#[tokio::test]
+async fn an_answer_is_masked_whatever_a_card_is_written_as() {
+    let result = json!({
+        "content": [{ "type": "text", "text": format!("paid with {CARD}") }],
+        "structuredContent": { "card": CARD.parse::<u64>().unwrap(), "amount": 12 },
+    });
+    for (what, url) in both_ways(&result).await {
+        let mut st = broker(&url);
+        st.dlp_pii = DlpMode::Mask;
+        let out = ask(&st, call()).await;
+        assert_eq!(
+            out.reply,
+            json!({ "jsonrpc": "2.0", "id": 7, "result": {
+                "content": [{ "type": "text", "text": format!("paid with {MASKED_CARD}") }],
+                "structuredContent": { "card": MASKED_CARD, "amount": 12 },
+            } }),
+            "{what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_masked_is_withheld_and_says_that_the_call_ran() {
+    let result = json!({ "structuredContent": { CARD: 1, "5555555555554444": 2 } });
+    for (what, url) in both_ways(&result).await {
+        let mut st = broker(&url);
+        st.dlp_pii = DlpMode::Mask;
+        let out = ask(&st, call()).await;
+        let error = &out.reply["error"];
+        assert_eq!(error["code"], -32006, "{what}: {}", out.reply);
+        assert!(
+            error["message"].as_str().unwrap().contains("has run"),
+            "{what}: {error}"
+        );
+        assert_eq!(out.reply["id"], 7, "{what}");
+        assert!(!out.reply.to_string().contains(CARD), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn no_part_of_a_private_key_comes_back_from_a_tool() {
+    for (block, texts) in blocks_with_a_key() {
+        for (how, url) in both_ways(&json!({ "content": text_blocks(&texts) })).await {
+            let mut st = broker(&url);
+            st.dlp = DlpMode::Block;
+            let out = ask(&st, call()).await;
+            let what = format!("{block}, {how}");
+            assert!(out.reply.get("result").is_some(), "{what}: {}", out.reply);
+            assert_no_key(&what, &out.reply.to_string());
+        }
+    }
+}
+
+/// The caller finds its call by its id, and a long number there can read as a card.
+#[tokio::test]
+async fn the_id_of_a_call_is_never_masked_or_judged() {
+    let id: u64 = CARD.parse().unwrap();
+    for mode in [DlpMode::Mask, DlpMode::Block] {
+        let (url, _) = keeping().await;
+        let mut st = broker(&url);
+        st.dlp_pii = mode;
+        let mut req = call();
+        req["id"] = json!(id);
+        let out = ask(&st, req).await;
+        assert_eq!(
+            out.reply,
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [] } })
+        );
+    }
+}

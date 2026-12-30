@@ -21,7 +21,7 @@ use crate::unitledger::UnitReservation;
 use crate::wardryx::{DecideContext, WardryxDecision, WardryxMode, WardryxOutcome};
 use crate::wire::Wire;
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{response::Builder, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
@@ -455,19 +455,15 @@ pub async fn healthz(
 /// The Anthropic Messages door. Everything it does lives in [`handle`]; this
 /// exists so the route table names a handler per door and the shape is chosen
 /// in exactly one place.
-pub async fn messages(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    handle(Wire::Anthropic, st, headers, body).await
+pub async fn messages(State(st): State<AppState>, req: Request) -> Response {
+    handle(Wire::Anthropic, st, req).await
 }
 
 /// The OpenAI Chat Completions door. Same handler, same enforcement, a
 /// different body shape. Requires an OpenAI-compatible upstream; see
 /// `docs/26-the-openai-door.md`.
-pub async fn chat_completions(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    handle(Wire::OpenAi, st, headers, body).await
+pub async fn chat_completions(State(st): State<AppState>, req: Request) -> Response {
+    handle(Wire::OpenAi, st, req).await
 }
 
 /// The Bedrock Converse door: `POST /model/{modelId}/converse` and
@@ -482,10 +478,9 @@ pub async fn chat_completions(
 pub async fn converse_door(
     State(st): State<AppState>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
-    headers: HeaderMap,
-    body: Bytes,
+    req: Request,
 ) -> Response {
-    let mut headers = headers;
+    let mut headers = req.headers().clone();
     if st.wire != Wire::Converse {
         return wire_mismatch(Wire::Converse, st.wire);
     }
@@ -563,7 +558,7 @@ pub async fn converse_door(
         upstream_status: None,
         guardrail: None,
     };
-    handle_with(Wire::Converse, st, headers, body, Some(call)).await
+    handle_with(Wire::Converse, st, headers, req, Some(call)).await
 }
 
 /// A SigV4-signed call to the Converse door, put on the bus at most once a
@@ -870,18 +865,21 @@ fn ceiling_usd_string(ceiling: Microusd) -> String {
 /// `x-fuse-budget: raise-refused; kept=<usd>` on whatever answer it produced,
 /// a refusal and a stream included, so no return path inside `handle_call`
 /// can forget either.
-async fn handle(wire: Wire, st: AppState, headers: HeaderMap, body: Bytes) -> Response {
-    handle_with(wire, st, headers, body, None).await
+async fn handle(wire: Wire, st: AppState, req: Request) -> Response {
+    let headers = req.headers().clone();
+    handle_with(wire, st, headers, req, None).await
 }
 
 /// [`handle`], with what the Converse door brings (its parsed route) and takes
 /// back (the headers Bedrock sent, the status it answered with). The other doors
-/// pass `None` and are exactly what they were.
+/// pass `None` and are exactly what they were. `headers` are the request's, with the
+/// run id the Converse door read; of `req` only the body is used, and it is still
+/// unread here (invariant 195).
 async fn handle_with(
     wire: Wire,
     st: AppState,
     headers: HeaderMap,
-    body: Bytes,
+    req: Request,
     mut conv: Option<ConverseCall>,
 ) -> Response {
     let mut clamped: Option<Microusd> = None;
@@ -892,7 +890,7 @@ async fn handle_with(
         wire,
         st,
         headers,
-        body,
+        req,
         &mut clamped,
         &mut raise_kept,
         &mut permit,
@@ -943,7 +941,7 @@ async fn handle_call(
     wire: Wire,
     st: AppState,
     headers: HeaderMap,
-    mut body: Bytes,
+    req: Request,
     clamped: &mut Option<Microusd>,
     raise_kept: &mut Option<Microusd>,
     permit_slot: &mut Option<crate::ratelimit::Permit>,
@@ -1006,6 +1004,16 @@ async fn handle_call(
             }
         }
     }
+
+    // Invariant 195: the caller is known, and only now is its body read. With a
+    // per-key limit on, the call already counts as one in flight, so its body has
+    // to keep coming.
+    let mut body = match crate::doorbody::whole(req, permit_slot.is_some()).await {
+        Ok(body) => body,
+        // A refusal of axum's own carries no JSON for boto3 to read.
+        Err(refused) if conv.is_some() => return converse_rejections(refused).await,
+        Err(refused) => return refused,
+    };
 
     let (request, mut parsed): (serde_json::Value, crate::wire::ParsedRequest) = match conv.as_mut()
     {
@@ -1700,108 +1708,31 @@ async fn handle_call(
     // other scanner then refused is never reported as let through.
     let mut dlp_shadow: Vec<serde_json::Value> = Vec::new();
     if st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off {
-        let mut text = String::from_utf8_lossy(&body).into_owned();
-        // Text the canonical body does not show a scanner (the decoded bytes of
-        // a text document on the Converse door) is scanned beside it, after the
-        // body, so a finding in it starts past `body_len`. It is found and it
-        // is never masked: there is nowhere in the body to mask it.
-        let body_len = text.len();
-        if let Some(call) = conv.as_ref() {
-            for extra in &call.extra_scan_text {
-                text.push('\n');
-                text.push_str(extra);
-            }
-        }
-        let findings = if st.dlp != DlpMode::Off {
-            dlp::scan(&text)
+        let text = String::from_utf8_lossy(&body).into_owned();
+        // Text the canonical body does not show a scanner (the decoded bytes of a
+        // text document on the Converse door) is scanned beside it. What is found
+        // there is never masked: there is nowhere in the body to mask it.
+        let beside: &[String] = conv.as_ref().map_or(&[], |c| &c.extra_scan_text[..]);
+        // Why the prompt goes no further, when a scanner refuses it.
+        let mut refused: Option<String> = None;
+
+        let secrets = if st.dlp == DlpMode::Off {
+            Scanned::default()
         } else {
-            Vec::new()
+            Scanned::secrets(&text, beside)
         };
-        // Findings actually slated for redaction below - built up by the
-        // secret and pii sections so a Mask+Mask combination does ONE
-        // redact() pass over `text` instead of two sequential ones (a
-        // second pass over an already-redacted string would see stale byte
-        // offsets and corrupt the result).
-        let mut to_redact: Vec<dlp::Finding> = Vec::new();
-        if !findings.is_empty() {
-            let summary = dlp::summary(&findings);
-            // A secret that can be found and cannot be masked is a block.
-            let secret_mode =
-                if st.dlp == DlpMode::Mask && findings.iter().any(|f| f.end > body_len) {
-                    DlpMode::Block
-                } else {
-                    st.dlp
-                };
-            match secret_mode {
-                DlpMode::Block => {
-                    let step = st
-                        .ledger
-                        .snapshot(&run_id)
-                        .await
-                        .map(|s| s.steps + 1)
-                        .unwrap_or(1);
-                    st.sink.record(CallRecord {
-                        ts_millis: now_millis(),
-                        run_id: run_id.clone(),
-                        model: parsed.model.clone(),
-                        decision: "dlp_blocked".into(),
-                        input_tokens: 0,
-                        output_tokens: 0,
-                        cost_microusd: 0,
-                        step,
-                        agent_id: agent_id.clone(),
-                        saved_microusd: 0,
-                        parent_run_id: parent_run_id.clone(),
-                        on_behalf_of: on_behalf_of.clone(),
-                        outcome: outcome_tag.clone(),
-                        key_id: key_id.clone(),
-                        unit: unit.clone(),
-                        // Blocked before the request ever reached the
-                        // provider (I1).
-                        tool_calls: None,
-                        tools_offered: None,
-                        tools_would_prune: None,
-                        pruned_schema_tokens_est: None,
-                        identity_reason: identity_reason.clone(),
-                        pii_findings: None,
-                        price_basis: None,
-                        cache_read_tokens: None,
-                        cache_write_tokens: None,
-                        cache_write_1h_tokens: None,
-                        reasoning_tokens: None,
-                        reasoning_basis: None,
-                        provider_name: None,
-                        invoice_issuer_name: None,
-                        tool_result_tokens_est: None,
-                        tool_result_new_tokens_est: None,
-                        tool_result_count: None,
-                        price_mode: requested_mode(&st, &parsed),
-                    });
-                    let outcome = st.events.emit(
-                        EventType::DlpBlock,
-                        now_millis(),
-                        Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),
-                        Some(&run_id),
-                        chain_on_record,
-                        serde_json::json!({
-                            "summary": summary,
-                            // The resolved business unit (docs/20); null when
-                            // the identity map is off or nothing matched. The
-                            // ledger row directly above carries it, and until
-                            // 2026-08-11 this envelope did not, alone with
-                            // `taint_block` among the enforcement events.
-                            "unit": (!unit.is_empty()).then_some(&unit),
-                        }),
-                    );
-                    crate::events::log_outcome(EventType::DlpBlock, outcome);
-                    return dlp_block(&run_id, &summary);
-                }
+        if secrets.stops_unread(st.dlp) {
+            refused = Some(UNREAD.to_string());
+        }
+        if !secrets.found.is_empty() {
+            let summary = dlp::summary(&secrets.found);
+            match secrets.mode(st.dlp) {
+                DlpMode::Block => refused = Some(summary),
                 DlpMode::Mask => {
-                    to_redact.extend(findings.iter().cloned());
                     dlp_note = Some(format!("masked {summary}"));
                     dlp_shadow.push(dlp_shadow_data(
                         &summary,
-                        &findings,
+                        &secrets.found,
                         "mask",
                         Some(unit.as_str()),
                     ));
@@ -1810,7 +1741,7 @@ async fn handle_call(
                     dlp_note = Some(format!("found {summary}"));
                     dlp_shadow.push(dlp_shadow_data(
                         &summary,
-                        &findings,
+                        &secrets.found,
                         "shadow",
                         Some(unit.as_str()),
                     ));
@@ -1823,62 +1754,117 @@ async fn handle_call(
         // dlp::scan_pii's doc comment for its conservative-by-design
         // limits). Switches independently of st.dlp, so a secret-only
         // deployment sees no behavior change until it also turns this on.
-        if st.dlp_pii != DlpMode::Off {
-            let pii_findings = dlp::scan_pii(&text);
-            if !pii_findings.is_empty() {
-                let pii_summary = dlp::pii_summary(&pii_findings);
-                if matches!(st.dlp_pii, DlpMode::Shadow | DlpMode::Mask) {
-                    pii_counts = Some(dlp::kind_counts(&pii_findings));
-                    let mode = if st.dlp_pii == DlpMode::Mask {
-                        "mask"
-                    } else {
-                        "shadow"
-                    };
-                    dlp_shadow.push(dlp_shadow_data(
-                        &pii_summary,
-                        &pii_findings,
-                        mode,
-                        Some(&unit),
-                    ));
-                }
-                let pii_mode = if st.dlp_pii == DlpMode::Mask
-                    && pii_findings.iter().any(|f| f.end > body_len)
-                {
-                    DlpMode::Block
+        let pii = if st.dlp_pii == DlpMode::Off || refused.is_some() {
+            Scanned::default()
+        } else {
+            Scanned::pii(&text, beside)
+        };
+        if pii.stops_unread(st.dlp_pii) {
+            refused = Some(UNREAD.to_string());
+        }
+        if !pii.found.is_empty() {
+            let summary = dlp::pii_summary(&pii.found);
+            let mode = pii.mode(st.dlp_pii);
+            if mode == DlpMode::Block {
+                refused = Some(summary);
+            } else {
+                let (word, said) = if mode == DlpMode::Mask {
+                    ("mask", "masked")
                 } else {
-                    st.dlp_pii
+                    ("shadow", "found")
                 };
-                match pii_mode {
-                    DlpMode::Block => return dlp_block(&run_id, &pii_summary),
-                    DlpMode::Mask => {
-                        let note = format!("masked {pii_summary}");
-                        dlp_note = Some(match dlp_note.take() {
-                            Some(existing) => format!("{existing}; {note}"),
-                            None => note,
-                        });
-                        // Secrets win: drop any pii span that overlaps a
-                        // secret finding before it joins the shared redact
-                        // list (see the to_redact doc comment above).
-                        to_redact.extend(
-                            pii_findings
-                                .into_iter()
-                                .filter(|p| !findings.iter().any(|f| dlp::spans_overlap(f, p))),
-                        );
-                    }
-                    DlpMode::Shadow => {
-                        let note = format!("found {pii_summary}");
-                        dlp_note = Some(match dlp_note.take() {
-                            Some(existing) => format!("{existing}; {note}"),
-                            None => note,
-                        });
-                    }
-                    DlpMode::Off => {}
+                pii_counts = Some(dlp::kind_counts(&pii.found));
+                dlp_shadow.push(dlp_shadow_data(&summary, &pii.found, word, Some(&unit)));
+                let note = format!("{said} {summary}");
+                dlp_note = Some(match dlp_note.take() {
+                    Some(existing) => format!("{existing}; {note}"),
+                    None => note,
+                });
+            }
+        }
+
+        // One pass for both, on the values of the body and not on its text
+        // (invariant 194). A body that cannot be masked does not go: it still
+        // holds what was found.
+        let mask_secrets = st.dlp == DlpMode::Mask && !secrets.found.is_empty();
+        let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();
+        if refused.is_none() && (mask_secrets || mask_pii) {
+            match dlp::mask_json(&text, mask_secrets, mask_pii) {
+                Ok(clean) => body = Bytes::from(clean.into_bytes()),
+                Err(_) => {
+                    let found = if mask_secrets {
+                        dlp::summary(&secrets.found)
+                    } else {
+                        dlp::pii_summary(&pii.found)
+                    };
+                    refused = Some(format!("{found} that could not be masked"));
                 }
             }
         }
 
-        if !to_redact.is_empty() {
-            body = Bytes::from(dlp::redact(&text[..body_len], &to_redact).into_bytes());
+        // One record of a refusal, whichever scanner made it.
+        if let Some(summary) = refused {
+            let step = st
+                .ledger
+                .snapshot(&run_id)
+                .await
+                .map(|s| s.steps + 1)
+                .unwrap_or(1);
+            st.sink.record(CallRecord {
+                ts_millis: now_millis(),
+                run_id: run_id.clone(),
+                model: parsed.model.clone(),
+                decision: "dlp_blocked".into(),
+                input_tokens: 0,
+                output_tokens: 0,
+                cost_microusd: 0,
+                step,
+                agent_id: agent_id.clone(),
+                saved_microusd: 0,
+                parent_run_id: parent_run_id.clone(),
+                on_behalf_of: on_behalf_of.clone(),
+                outcome: outcome_tag.clone(),
+                key_id: key_id.clone(),
+                unit: unit.clone(),
+                // Blocked before the request ever reached the
+                // provider (I1).
+                tool_calls: None,
+                tools_offered: None,
+                tools_would_prune: None,
+                pruned_schema_tokens_est: None,
+                identity_reason: identity_reason.clone(),
+                pii_findings: None,
+                price_basis: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                cache_write_1h_tokens: None,
+                reasoning_tokens: None,
+                reasoning_basis: None,
+                provider_name: None,
+                invoice_issuer_name: None,
+                tool_result_tokens_est: None,
+                tool_result_new_tokens_est: None,
+                tool_result_count: None,
+                price_mode: requested_mode(&st, &parsed),
+            });
+            let outcome = st.events.emit(
+                EventType::DlpBlock,
+                now_millis(),
+                Some(crate::refusedkeys::subject_or_unidentified(&event_agent_id)),
+                Some(&run_id),
+                chain_on_record,
+                serde_json::json!({
+                    "summary": summary,
+                    // The resolved business unit (docs/20); null when
+                    // the identity map is off or nothing matched. The
+                    // ledger row directly above carries it, and until
+                    // 2026-08-11 this envelope did not, alone with
+                    // `taint_block` among the enforcement events.
+                    "unit": (!unit.is_empty()).then_some(&unit),
+                }),
+            );
+            crate::events::log_outcome(EventType::DlpBlock, outcome);
+            return dlp_block(&run_id, &summary);
         }
     }
     // Both scanners have let the prompt through: say so on the bus.
@@ -4734,6 +4720,64 @@ fn report_price_fallback(
     crate::events::log_outcome(EventType::PriceFallback, outcome);
 }
 
+/// What one scanner found in a prompt.
+#[derive(Default)]
+struct Scanned {
+    found: Vec<dlp::Finding>,
+    /// Some of it stands where nothing can mask it.
+    beside: bool,
+    /// The body is JSON that could not be read to its end.
+    unread: bool,
+}
+
+/// What a prompt that could not be read is refused with.
+const UNREAD: &str = "JSON nested in strings too deep to be scanned";
+
+impl Scanned {
+    fn secrets(body: &str, beside: &[String]) -> Scanned {
+        let in_body = dlp::scan_json(body, true, false).map(|f| f.secrets);
+        Scanned::of(body, in_body, beside, dlp::scan)
+    }
+
+    fn pii(body: &str, beside: &[String]) -> Scanned {
+        let in_body = dlp::scan_json(body, false, true).map(|f| f.pii);
+        Scanned::of(body, in_body, beside, dlp::scan_pii)
+    }
+
+    /// `in_body`, or what `scan` finds in the text of a body whose values cannot be
+    /// read, and what it finds in the texts beside it.
+    fn of(
+        body: &str,
+        in_body: Result<Vec<dlp::Finding>, dlp::CannotMask>,
+        beside: &[String],
+        scan: fn(&str) -> Vec<dlp::Finding>,
+    ) -> Scanned {
+        let unread = matches!(in_body, Err(dlp::CannotMask::TooDeep));
+        let mut found = in_body.unwrap_or_else(|_| scan(body));
+        let in_body = found.len();
+        found.extend(beside.iter().flat_map(|text| scan(text)));
+        Scanned {
+            beside: found.len() > in_body,
+            found,
+            unread,
+        }
+    }
+
+    /// A scanner that stops or masks does not let through what it could not read.
+    fn stops_unread(&self, mode: DlpMode) -> bool {
+        self.unread && matches!(mode, DlpMode::Block | DlpMode::Mask)
+    }
+
+    /// `mode`, or a block when what was found is to be masked and cannot be.
+    fn mode(&self, mode: DlpMode) -> DlpMode {
+        if mode == DlpMode::Mask && self.beside {
+            DlpMode::Block
+        } else {
+            mode
+        }
+    }
+}
+
 fn dlp_block(run_id: &str, summary: &str) -> Response {
     let body = serde_json::json!({
         "error": {
@@ -5079,6 +5123,9 @@ pub(crate) fn identity_block(run_id: &str, reason: &str) -> Response {
 /// Wardryx deny: the PDP denied this agent action outright. Mirrors
 /// `dlp_block`/`firewall_block`'s response shape (a 403, not the 402 budget
 /// breaker): this is a policy denial, not a budget one.
+///
+/// With no verdict because the policy plane is away for now, the call is refused
+/// all the same and the refusal says that it may be tried again (invariant 196).
 fn wardryx_deny_response(run_id: &str, outcome: &WardryxOutcome) -> Response {
     let reason = outcome.reason.as_deref().unwrap_or("denied by policy");
     let body = serde_json::json!({
@@ -5087,11 +5134,17 @@ fn wardryx_deny_response(run_id: &str, outcome: &WardryxOutcome) -> Response {
             "run_id": run_id,
             "reason": reason,
             "policy_version": outcome.policy_version,
-            "retryable": false,
+            "retryable": outcome.may_pass,
         }
     });
-    Response::builder()
-        .status(StatusCode::FORBIDDEN)
+    let mut builder = Response::builder().status(StatusCode::FORBIDDEN);
+    if outcome.may_pass {
+        builder = builder.header(
+            "retry-after",
+            crate::wardryx::AWAY_RETRY_AFTER_SECS.to_string(),
+        );
+    }
+    builder
         .header("content-type", "application/json")
         .header("x-fuse", "blocked")
         .header("x-fuse-run-id", run_id.to_string())
@@ -5751,7 +5804,7 @@ pub(crate) mod tests {
         // 200. `.with_require_run_id(false)` restores the unmanaged
         // pass-through the brief's plain 200 assumed.
         let st = state(Mode::Enforce, StubProvider::default()).with_require_run_id(false);
-        let resp = handle(Wire::Anthropic, st, HeaderMap::new(), Bytes::from(body(64))).await;
+        let resp = handle(Wire::Anthropic, st, Request::new(Body::from(body(64)))).await;
         assert_eq!(resp.status(), StatusCode::OK);
     }
 
