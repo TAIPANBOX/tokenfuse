@@ -456,6 +456,8 @@ WANTED = {
         "--only-binary :all:", "--no-binary pandasql,focus-validator",
     ],
 }
+# Counted apart: the workflows have to show installs of their own below.
+validator_checked = 0
 seen = set()
 try:
     validator = open(VALIDATOR).read()
@@ -465,7 +467,7 @@ validator = "\n".join(strip_comment(line) for line in validator.split("\n"))
 for line in validator.replace("\\\n", " ").split("\n"):
     if not re.search(r"\bpip3?[\"']?\s+install\b", line):
         continue
-    checked += 1
+    validator_checked += 1
     reads = re.search(r"\s-r\s+[\"']?(\$\w+)", line)
     name = reads.group(1) if reads else None
     if name not in WANTED:
@@ -499,7 +501,7 @@ if problems:
     sys.exit(1)
 
 print(
-    f"{checked} tool install(s), {zig_checked} zig check(s), {containers} container image(s) "
+    f"{checked} tool install(s), {validator_checked} in {VALIDATOR}, {zig_checked} zig check(s), {containers} container image(s) "
     f"and {runners} runner label(s) across "
     f"{len(WORKFLOWS)} workflow file(s), every one pinned."
 )
