@@ -79,7 +79,7 @@ async fn a_text_document_beside_the_prompt_is_scanned() {
                 let said = scanned(wire, mode, &body).await;
                 if mode == DlpMode::Shadow {
                     assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
-                    assert_eq!(said.sent, [body.clone()], "{what}");
+                    assert_eq!(said.sent, std::slice::from_ref(&body), "{what}");
                     assert_eq!(said.note, "found 1 pii finding(s): pii_card", "{what}");
                 } else {
                     assert_refused(&what, &said);
@@ -159,7 +159,7 @@ async fn a_text_is_read_whatever_it_is_called() {
         for (wire, body) in placed(kind, &encoded(&bytes)) {
             let what = format!("{kind}, {wire:?}, {bytes:?}");
             let said = scanned(wire, DlpMode::Shadow, &body).await;
-            assert_eq!(said.sent, [body.clone()], "{what}");
+            assert_eq!(said.sent, std::slice::from_ref(&body), "{what}");
             let note = &said.note;
             assert!(note.contains("pii finding(s)"), "{what}: {note}");
             assert_refused(&what, &scanned(wire, DlpMode::Mask, &body).await);
@@ -227,7 +227,7 @@ async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
                 let what = format!("{kind}, {wire:?}, {mode:?}");
                 let said = scanned(wire, mode, &body).await;
                 if mode == DlpMode::Shadow {
-                    assert_eq!(said.sent, [body.clone()], "{what}");
+                    assert_eq!(said.sent, std::slice::from_ref(&body), "{what}");
                     let note = &said.note;
                     assert!(note.contains("not scanned to its end"), "{what}: {note}");
                 } else {
@@ -308,7 +308,7 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
         for mode in MODES {
             let said = scanned(wire, mode, &body).await;
             assert_eq!(said.status, StatusCode::OK, "{body}: {}", said.body);
-            assert_eq!(said.sent, [body.clone()]);
+            assert_eq!(said.sent, std::slice::from_ref(&body));
             assert_eq!(said.note, "", "{body}");
         }
     }

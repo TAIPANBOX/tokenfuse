@@ -213,7 +213,11 @@ async fn a_text_handle_is_judged_and_a_number_is_not() {
                 let (url, kept) = tools().await;
                 let out = ask(&scanning(&url, DlpMode::Block, pii), message.clone()).await;
                 assert!(out.reply["error"].is_null(), "{what}: {}", out.reply);
-                assert_eq!(sent(&kept), [message.clone()], "{what}, {pii:?}");
+                assert_eq!(
+                    sent(&kept),
+                    std::slice::from_ref(&message),
+                    "{what}, {pii:?}"
+                );
             }
         }
     }
