@@ -107,7 +107,7 @@ Decisions:
   revision 2026-07-28 that declares `elicitation.url` is not refused when the
   operator set `TOKENFUSE_APPROVAL_URL_BASE`. It is answered with a result it
   acts on by itself:
-  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>"}`.
+  `{"resultType":"input_required","inputRequests":{"io.taipanbox/approval":{"method":"elicitation/create","params":{"mode":"url","message":"...","url":"<base>/approvals/<id>"}}},"requestState":"tbx1.<id>.<mark>"}`.
   The base is the address of a console that opens the approval `<id>` at
   `/approvals/<id>`; Genaryx does from 0.4.0, so set the variable together with
   that version.
@@ -449,7 +449,8 @@ was spent on it, and it can be repeated.
 The caller is known from its headers before the body is read, and the body is read once the
 call has its place (invariant 193). When every place is taken, a body over 64 KiB, or one
 that is not here within 5 s, is not read for its id: the answer is then status 503 with the
-same error under a null id.
+same error under a null id. A body also has to keep coming: it is given 5 s, and half a megabit a
+second for what came, and then it is answered 408.
 
 A call its caller cancelled is waited for 5 s more and then given up.
 

@@ -18,6 +18,7 @@ Feature: How a brokered call ended is on the bus
     Then no record of an outcome is written
 
   # @test:a_caller_that_disconnects_leaves_one_abandoned_outcome
+  # @test:a_cancel_and_a_reset_on_one_http2_connection_are_recorded
   Scenario: The caller leaves before the answer
     Given a tool call that is with its server
     When the caller disconnects
@@ -41,7 +42,14 @@ Feature: How a brokered call ended is on the bus
 
   # @test:nobody_cancels_a_call_that_is_not_theirs
   # @test:a_cancel_that_could_mean_two_calls_cancels_neither
+  # @test:an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record
   Scenario: A cancellation names somebody else's call
     Given two callers that both count their calls from one
     When one of them cancels a call with the number of the other's
     Then the other's call goes on, and no record says it was cancelled
+
+  # @test:a_tool_name_writes_no_line_of_the_log
+  Scenario: A tool's name looks like a line of the log
+    Given a tool name with a line break in it
+    When its call is cancelled, lost, left or declined
+    Then the log has it inside the broker's own line

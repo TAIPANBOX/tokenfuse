@@ -5756,7 +5756,7 @@ fn a_hold_a_repeat_opens() -> Value {
     a_hold(json!({ "approval_delivery": "retry" }))
 }
 
-fn the_question(approval: &str) -> Value {
+fn the_question(approval: &str, state: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": 11,
@@ -5773,7 +5773,7 @@ fn the_question(approval: &str) -> Value {
                     },
                 },
             },
-            "requestState": format!("tbx1.{approval}"),
+            "requestState": state,
         },
     })
 }
@@ -5782,9 +5782,12 @@ fn the_question(approval: &str) -> Value {
 async fn a_held_call_is_a_question_for_a_client_that_can_ask_its_user() {
     let on = Asked::start(a_hold_a_repeat_opens(), Some(PAGES)).await;
     let said = on.ask(&call_of_2026_07_28(json!({})), &[]).await;
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let state = &said["result"]["requestState"];
+    assert!(state.as_str().unwrap().starts_with("tbx1.appr-7."));
     assert_eq!(
-        serde_json::from_str::<Value>(&said).unwrap(),
-        the_question("appr-7"),
+        said,
+        the_question("appr-7", state),
         "the reason of the policy plane is not in it either"
     );
     assert!(on.forwarded().is_empty(), "a held call is not sent");
@@ -5984,68 +5987,90 @@ fn a_reply(action: &str, state: &str) -> Value {
     }))
 }
 
+/// A broker that asks its users, over `plane`, with `change` made to its state.
+async fn asks_its_users(
+    plane: &str,
+    mode: WardryxMode,
+    change: impl FnOnce(&mut BrokerState),
+) -> String {
+    let up = spawn_server(Router::new().route("/", post(stub))).await;
+    let mut st = Arc::into_inner(broker_state(
+        up,
+        ScanMode::Off,
+        tokenfuse_core::DlpMode::Off,
+        None,
+        Default::default(),
+        asking(plane.to_string(), mode),
+    ))
+    .unwrap();
+    st.approval_pages = tokenfuse_gateway::heldinput::ApprovalPages::from(Some(PAGES)).unwrap();
+    change(&mut st);
+    spawn_server(app(Arc::new(st))).await
+}
+
+/// The answer to `req` from `agent`, admitted by `key` where the broker has keys.
+async fn said_as(url: &str, agent: &str, key: &str, req: &Value) -> Value {
+    let sent = reqwest::Client::new()
+        .post(url)
+        .header(CLIENT_KEY_HEADER, key)
+        .header("x-fuse-agent-id", format!("agent://acme.example/{agent}"))
+        .json(req)
+        .send();
+    sent.await.unwrap().json().await.unwrap()
+}
+
+/// The state this broker gives with its question.
+async fn asked_state(url: &str, agent: &str, key: &str) -> String {
+    let said = said_as(url, agent, key, &call_of_2026_07_28(json!({}))).await;
+    let state = said["result"]["requestState"].as_str();
+    state.unwrap_or_else(|| panic!("{said}")).to_string()
+}
+
+/// The withdrawals `heard`, once the background had time for one.
+async fn withdrawals(heard: &std::sync::Mutex<Vec<(String, Value)>>) -> Vec<(String, Value)> {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let heard = heard.lock().unwrap();
+    let to_withdraw = heard.iter().filter(|(path, _)| path != "/v1/decide");
+    to_withdraw.cloned().collect()
+}
+
 /// Exactly the hold that was declined, under the agent and the run it was made for, and
-/// nothing for any other word or for an id the client made up.
+/// nothing for any other word or for a state the client made up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_decline_withdraws_the_approval_it_names_and_nothing_else_does() {
     let (plane, heard) = a_plane_that_can_withdraw().await;
-    let up = spawn_server(Router::new().route("/", post(stub))).await;
-    let state = |mode| {
-        let wardryx = asking(plane.clone(), mode);
-        let dlp = tokenfuse_core::DlpMode::Off;
-        broker_state(
-            up.clone(),
-            ScanMode::Off,
-            dlp,
-            None,
-            Default::default(),
-            wardryx,
-        )
-    };
-    let on = Asked {
-        broker: spawn_server(app(state(WardryxMode::Enforce))).await,
-        policy: Default::default(),
-        upstream: Default::default(),
-    };
-    on.ask(&call_of_2026_07_28(json!({})), &[]).await;
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |_| {}).await;
+    let state = asked_state(&url, "tool-user", "").await;
     let run = heard.lock().unwrap()[0].1["run_id"].clone();
+    let mark = state.rsplit('.').next().unwrap();
 
-    let shadow = Asked {
-        broker: spawn_server(app(state(WardryxMode::Shadow))).await,
-        policy: Default::default(),
-        upstream: Default::default(),
-    };
-    shadow.ask(&a_reply("decline", "tbx1.shadow"), &[]).await;
+    let shadow = asks_its_users(&plane, WardryxMode::Shadow, |_| {}).await;
+    said_as(&shadow, "tool-user", "", &a_reply("decline", &state)).await;
+    let other_id = format!("tbx1.appr-8.{mark}");
+    let zeros = format!("tbx1.appr-7.{}", "0".repeat(mark.len()));
+    let old = "tbx1.appr-7";
     for (action, of) in [
-        ("cancel", "tbx1.dismissed"),
-        ("Decline", "tbx1.unknown-word"),
+        ("cancel", state.as_str()),
+        ("Decline", state.as_str()),
+        ("decline", old),
+        ("decline", other_id.as_str()),
+        ("decline", zeros.as_str()),
+        ("decline", &state[..state.len() - 1]),
+        ("decline", &state[..state.len() - 2]),
         ("decline", "tbx1.x/../../policies"),
-        ("decline", "tbx1."),
         ("decline", "theirs"),
     ] {
-        let said = on.ask(&a_reply(action, of), &[]).await;
-        assert!(said.contains("declined or cancelled"), "{said}");
+        let said = said_as(&url, "tool-user", "", &a_reply(action, of)).await;
+        assert_eq!(said["error"]["code"], -32004, "{said}");
+        let words = said["error"]["message"].as_str().unwrap();
+        assert!(words.contains("declined or cancelled"), "{said}");
     }
-    // No agent named: nobody a hold could have been made for.
-    let nobody = reqwest::Client::new()
-        .post(&on.broker)
-        .json(&a_reply("decline", "tbx1.nobody"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(nobody.status(), 400);
+    assert_eq!(withdrawals(&heard).await, []);
 
-    let said = on.ask(&a_reply("decline", "tbx1.appr-7"), &[]).await;
-    assert!(said.contains("nothing was sent"), "{said}");
-    for _ in 0..200 {
-        if heard.lock().unwrap().len() > 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let said = said_as(&url, "tool-user", "", &a_reply("decline", &state)).await;
+    assert_eq!(said["error"]["code"], -32004, "{said}");
     assert_eq!(
-        heard.lock().unwrap()[1..],
+        withdrawals(&heard).await,
         [(
             "/v1/approvals/appr-7/withdraw".to_string(),
             json!({ "agent_id": "agent://acme.example/tool-user", "run_id": run }),
@@ -6053,36 +6078,48 @@ async fn a_decline_withdraws_the_approval_it_names_and_nothing_else_does() {
     );
 }
 
+/// These keys are bound to no agent, so the agent is what the header says. A caller still
+/// withdraws only what it was asked about itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_caller_withdraws_only_what_it_was_asked_about_itself() {
+    let (plane, heard) = a_plane_that_can_withdraw().await;
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |st| {
+        st.keys = ClientKeys::from_spec("s3cret-a:first,s3cret-b:second").expect("a key spec");
+    })
+    .await;
+    let state = asked_state(&url, "tool-user", "s3cret-a").await;
+    let no = a_reply("decline", &state);
+    for (agent, key) in [("tool-user", "s3cret-b"), ("another", "s3cret-a")] {
+        let said = said_as(&url, agent, key, &no).await;
+        assert_eq!(said["error"]["code"], -32004, "{said}");
+        assert_eq!(withdrawals(&heard).await, [], "{agent} with {key}");
+    }
+    said_as(&url, "tool-user", "s3cret-a", &no).await;
+    assert_eq!(withdrawals(&heard).await.len(), 1);
+}
+
 /// The map is not enforced here, so the key may name another agent and its call goes on. It
 /// does not take back what that agent asked for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_key_that_does_not_speak_for_the_agent_withdraws_nothing() {
     let (plane, heard) = a_plane_that_can_withdraw().await;
-    let up = spawn_server(Router::new().route("/", post(stub))).await;
-    let mut st = key_map_state(
-        up,
+    let mapped = key_map_state(
+        String::new(),
         tokenfuse_gateway::identitymap::StrictMode::Off,
         "withdraw",
-        asking(plane, WardryxMode::Enforce),
+        Wardryx::disabled(),
     );
-    Arc::get_mut(&mut st).unwrap().approval_pages = None;
-    let url = spawn_server(app(st)).await;
-    for agent in ["r3-normal", "r3-spender"] {
-        reqwest::Client::new()
-            .post(&url)
-            .header(CLIENT_KEY_HEADER, "s3cret-spender")
-            .header(
-                "x-fuse-agent-id",
-                format!("agent://acme.example/agents/{agent}"),
-            )
-            .json(&a_reply("decline", &format!("tbx1.{agent}")))
-            .send()
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+    let url = asks_its_users(&plane, WardryxMode::Enforce, |st| {
+        st.keys = ClientKeys::from_spec("s3cret-spender:r3-spender").expect("a key spec");
+        st.identity = Arc::clone(&mapped.identity);
+        st.identity_strict = tokenfuse_gateway::identitymap::StrictMode::Off;
+    })
+    .await;
+    for (agent, withdrawn) in [("agents/r3-normal", 0), ("agents/r3-spender", 1)] {
+        let state = asked_state(&url, agent, "s3cret-spender").await;
+        said_as(&url, agent, "s3cret-spender", &a_reply("decline", &state)).await;
+        assert_eq!(withdrawals(&heard).await.len(), withdrawn, "{agent}");
     }
-    let paths: Vec<_> = heard.lock().unwrap().iter().map(|h| h.0.clone()).collect();
-    assert_eq!(paths, ["/v1/approvals/r3-spender/withdraw"]);
 }
 
 /// The door reads the headers first, and a call that names no agent is refused by its
@@ -6312,7 +6349,11 @@ async fn hostile_input_never_opens_a_call_or_shapes_an_address() {
             );
         } else if good_meta && state_is_ours && !others && !agreed && approval == good_id {
             asked += 1;
-            assert_eq!(said, the_question("ap_0f3c-7"), "seed {seed}");
+            assert_eq!(
+                said,
+                the_question("ap_0f3c-7", &said["result"]["requestState"]),
+                "seed {seed}"
+            );
         } else {
             before += 1;
             assert_eq!(said["error"]["code"], -32004, "seed {seed}: {text}");

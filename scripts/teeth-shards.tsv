@@ -1020,3 +1020,19 @@
 7	25	held question: a missing withdraw route is said at every decline
 5	25	held question: a policy plane that hangs is sent any number of withdrawals
 3	25	broker outcome: a call that is over stays in memory
+6	25	held question: a caller withdraws what another credential was asked about
+4	25	held question: a caller withdraws what another agent was asked about
+9	25	held question: a mark is good for any approval
+1	25	held question: a mark cut short is a mark
+2	25	held question: a refusal for want of an agent token is said at every decline
+12	25	broker outcome: a caller cancels a call of another agent
+10	25	broker outcome: a caller cancels a call of another run
+8	25	broker outcome: a caller cancels a call for another person
+7	25	broker outcome: a caller cancels a call to another server
+5	25	broker outcome: an id as long as a body is kept
+6	25	broker outcome: a tool name as long as a body is kept
+3	25	broker outcome: a tool name writes a line of the log
+4	25	broker door: a body that stops coming keeps its place
+9	25	broker door: a large body on a slow line is cut
+1	25	broker door: a byte now and then keeps a place
+2	25	broker door: the body is read before the place is taken

@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::mcpbroker::{CallContext, SessionId};
+use crate::wardryx::quoted;
 
 /// The calls of one broker that a cancellation can still name.
 #[derive(Default)]
@@ -43,11 +44,24 @@ pub struct Named {
     id: String,
 }
 
+/// The most of a caller's own words that is kept for each call under way. An id or a tool
+/// name may be as long as the body it came in, and here it would be a second copy of it.
+const KEPT_MAX: usize = 256;
+
+/// A tool's name as the records of a call have it: cut at [`KEPT_MAX`] bytes, at a character.
+pub fn shown_tool(tool: &str) -> &str {
+    &tool[..tool.floor_char_boundary(KEPT_MAX)]
+}
+
 impl Named {
     /// `None` for an id that is not one (MCP's are text or a number), and for a caller
-    /// that names neither its run nor its session.
+    /// that names neither its run nor its session. An id over [`KEPT_MAX`] bytes names
+    /// nothing either: cut, it could be another call's.
     pub fn of(ctx: &CallContext, upstream_url: &str, id: &Value) -> Option<Named> {
         if !(id.is_string() || id.is_number()) || (ctx.run_id.is_none() && ctx.session.is_none()) {
+            return None;
+        }
+        if id.as_str().is_some_and(|id| id.len() > KEPT_MAX) {
             return None;
         }
         Some(Named {
@@ -193,10 +207,11 @@ impl Call {
         };
         if caller_left {
             tracing::warn!(
-                tool = %self.record.tool,
+                tool = %quoted(&self.record.tool),
                 upstream = %self.record.upstream,
                 call_id = %self.call_id,
-                "mcp broker: the caller left before the upstream answered; the call may have run"
+                "mcp broker: the caller left, or this broker stopped, before the upstream answered; \
+                 the call may have run"
             );
         }
         self.write(
@@ -212,7 +227,7 @@ impl Call {
 
     fn write_cancelled(&self, may_have_run: bool) {
         tracing::info!(
-            tool = %self.record.tool,
+            tool = %quoted(&self.record.tool),
             upstream = %self.record.upstream,
             call_id = %self.call_id,
             may_have_run,

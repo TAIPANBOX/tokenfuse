@@ -10,14 +10,15 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokenfuse_core::agent_event::Exporter;
 use tokenfuse_gateway::clientkeys::ClientKeys;
+use tokenfuse_gateway::heldinput::{ask_the_user, ApprovalPages, HeldFor};
 use tokenfuse_gateway::mcpbroker::{process_call, BrokerState, CallContext, Outcome, SessionId};
 use tokenfuse_gateway::wardryx::{FailMode, Wardryx, WardryxMode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinHandle;
 
 use super::silent_peers::{
-    answer, answering, ask, broker, call, caller, eventually, head, peer, response, served, silent,
-    talking, unknown_outcome, within, After, Logged, BOUND, SHORT,
+    answer, answering, ask, broker, call, caller, eventually, frame, head, peer, post_fields,
+    response, served, silent, talking, unknown_outcome, within, After, Logged, BOUND, SHORT,
 };
 
 const AGENT: &str = "agent://acme.example/deployer";
@@ -451,6 +452,14 @@ async fn nobody_cancels_a_call_that_is_not_theirs() {
                 ..mine()
             },
         ),
+        (
+            "another server",
+            json!(7),
+            CallContext {
+                upstream: Some("other".to_string()),
+                ..mine()
+            },
+        ),
         ("the text of the number", json!("7"), mine()),
         ("another id", json!(8), mine()),
         ("no id", json!(null), mine()),
@@ -459,6 +468,8 @@ async fn nobody_cancels_a_call_that_is_not_theirs() {
     let (up, hits) = silent().await;
     let mut st = broker(&up);
     st.limits.upstream_silence = Duration::from_millis(1500);
+    st.named_upstreams
+        .insert("other".to_string(), format!("{up}/other"));
     st.limits.after_cancel = Duration::ZERO;
     let bus = Bus::of(&mut st);
     let st = Arc::new(st);
@@ -551,6 +562,144 @@ async fn a_call_cancelled_while_it_is_judged_is_never_sent() {
     );
     assert_eq!(bus.story(), [CALL, NEVER_SENT]);
     assert_eq!(hits.load(Ordering::SeqCst), 1, "the cancel, and no call");
+}
+
+/// Over HTTP/2 one connection carries both, and a client leaves a call by resetting its
+/// stream while the connection stays open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_and_a_reset_on_one_http2_connection_are_recorded() {
+    let (up, hits) = silent().await;
+    let mut st = broker(&up);
+    st.limits.upstream_silence = Duration::from_secs(60);
+    st.limits.after_cancel = Duration::from_secs(60);
+    let bus = Bus::of(&mut st);
+    let url = served(st).await;
+    let fields = post_fields(&[("x-fuse-agent-id", AGENT), ("x-fuse-run-id", "run-7")]);
+    let request = |stream: u8, req: Value| {
+        let mut sent = frame(1, 4, stream, &fields);
+        sent.extend(frame(0, 1, stream, req.to_string().as_bytes()));
+        sent
+    };
+    let mut client = connected(&url).await;
+    let mut asked = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    asked.extend(frame(4, 0, 0, &[]));
+    asked.extend(request(1, call()));
+    client.write_all(&asked).await.unwrap();
+    eventually("the call to be with the upstream", || {
+        hits.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    client
+        .write_all(&request(3, cancel(json!(7))))
+        .await
+        .unwrap();
+    eventually("the cancel", || bus.calls().len() == 2).await;
+    // RST_STREAM of the call, with CANCEL.
+    client
+        .write_all(&frame(3, 0, 1, &[0, 0, 0, 8]))
+        .await
+        .unwrap();
+    eventually("the outcome", || bus.calls().len() == 3).await;
+    assert_eq!(bus.story(), [CALL, CANCELLED, ABANDONED]);
+}
+
+/// An id and a tool name may be as long as a body. What is kept for a call is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_id_over_the_cap_names_nothing_and_a_tool_name_is_cut_alike_in_every_record() {
+    for (length, names_it) in [(256, true), (257, false)] {
+        let (up, hits) = silent().await;
+        let mut st = broker(&up);
+        st.limits.upstream_silence = Duration::from_secs(1);
+        st.limits.after_cancel = Duration::ZERO;
+        let bus = Bus::of(&mut st);
+        let st = Arc::new(st);
+        let id = json!("x".repeat(length));
+        let mut req = call();
+        req["id"] = id.clone();
+        // Two bytes a character, and an odd place to cut at.
+        req["params"]["name"] = json!(format!("a{}", "\u{e9}".repeat(200)));
+        let asked = in_background(&st, req, agent());
+        eventually("the call to be with the upstream", || {
+            hits.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        in_background(&st, cancel(id), agent());
+        within("the call", asked).await.unwrap();
+        let story: &[&str] = if names_it {
+            &[CALL, CANCELLED, ABANDONED]
+        } else {
+            &[CALL, UNKNOWN]
+        };
+        assert_eq!(bus.story(), story, "{length}");
+        for r in bus.calls() {
+            assert_eq!(r["data"]["tool"], format!("a{}", "\u{e9}".repeat(127)));
+        }
+    }
+}
+
+/// The log is where an operator reads these when the bus is off, and a tool's name is the
+/// caller's text: it writes no line of its own.
+#[tokio::test]
+async fn a_tool_name_writes_no_line_of_the_log() {
+    let mut named = call();
+    named["params"]["name"] = json!("deploy\nFORGED");
+    let log = Logged::default();
+    let guard = log.here();
+
+    // Cancelled, and then without an answer.
+    let (up, hits) = silent().await;
+    let mut st = broker(&up);
+    st.limits.after_cancel = Duration::ZERO;
+    let st = Arc::new(st);
+    let asked = in_background(&st, named.clone(), agent());
+    eventually("the call to be with the upstream", || {
+        hits.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    in_background(&st, cancel(json!(7)), agent());
+    within("the call", asked).await.unwrap();
+    // Dropped.
+    let asked = in_background(&st, named.clone(), agent());
+    eventually("the second call", || hits.load(Ordering::SeqCst) == 3).await;
+    asked.abort();
+    let _ = asked.await;
+    // A cancel of nothing.
+    within("a cancel", process_call(&st, cancel(json!(9)), &agent())).await;
+    // Declined: withdrawn, refused by the policy plane, and with a state of nobody's.
+    for (status, body, state) in [
+        ("200 OK", "{}", None),
+        (
+            "409 Conflict",
+            r#"{"error":"approval was already decided"}"#,
+            None,
+        ),
+        ("200 OK", "{}", Some("tbx1.appr-7")),
+    ] {
+        let mut st = broker(&up);
+        st.wardryx = enforcing(&answering(response(status, body)).await, None);
+        let mut req = declined();
+        req["params"]["name"] = named["params"]["name"].clone();
+        if let Some(state) = state {
+            req["params"]["requestState"] = json!(state);
+        }
+        ask(&st, req).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    drop(guard);
+    let text = log.text();
+    for said in [
+        "the caller cancelled a tool call",
+        "no answer from the upstream",
+        "the caller left, or this broker stopped",
+        "a cancellation names no one call",
+        "did not approve a held tool call",
+        "a declined approval is withdrawn",
+        "a declined approval was not withdrawn and stays",
+        "did not make its state for this caller",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    assert!(!text.lines().any(|l| l.starts_with("FORGED")), "{text}");
 }
 
 // --- the door before the body (invariant 193) ---
@@ -657,6 +806,32 @@ async fn a_slow_body_holds_a_place_for_no_longer_than_its_limit() {
     assert!(said.contains("\"done\""), "{said}");
 }
 
+/// The pace is asked for long before the client limit of the server, which is not set here.
+/// The figures are in the tests of `tokenfuse_inbound::paced`, over a paused clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_body_that_stops_coming_gives_its_place_back_in_seconds() {
+    let (up, _) = talking().await;
+    let url = served(behind_a_key(&up)).await;
+    let mut slow = connected(&url).await;
+    let begun = post_head(1 << 20, KEY) + "{\"jsonrpc\":";
+    slow.write_all(begun.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let req = call().to_string();
+    let asked = post_head(req.len(), KEY) + &req;
+    let mut other = connected(&url).await;
+    other.write_all(asked.as_bytes()).await.unwrap();
+    let said = said_to(&mut other, BOUND).await;
+    assert!(said.contains("\"busy\""), "{said}");
+
+    let said = said_to(&mut slow, Duration::from_secs(8)).await;
+    assert!(said.starts_with("HTTP/1.1 408 "), "{said}");
+    assert!(said.contains("\"request_timeout\""), "{said}");
+    let mut again = connected(&url).await;
+    again.write_all(asked.as_bytes()).await.unwrap();
+    let said = said_to(&mut again, BOUND).await;
+    assert!(said.contains("\"done\""), "{said}");
+}
+
 /// A call over the limit is refused by its id when its body is small and here. Any other
 /// is refused by its status, and its body is not read to the end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -684,6 +859,7 @@ async fn a_call_over_the_limit_is_not_read_to_the_end() {
         over.write_all(asked.as_bytes()).await.unwrap();
         let said = said_to(&mut over, Duration::from_secs(9)).await;
         assert!(said.starts_with("HTTP/1.1 503 "), "{what}: {said}");
+        assert!(said.contains("\r\nretry-after: 1\r\n"), "{what}: {said}");
         let body: Value = serde_json::from_str(said.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(body["id"], Value::Null, "{what}");
         assert_eq!(body["error"]["code"], -32011, "{what}");
@@ -718,24 +894,39 @@ async fn a_body_that_is_no_call_is_refused_by_its_type_its_json_and_its_size() {
 
 // --- a decline and a policy plane that cannot be told (invariant 191) ---
 
+/// The state of a question about `appr-7` asked for a call of `agent` through `principal`.
+fn made_for(agent: &str, principal: &str) -> Value {
+    let mut req = call();
+    req["params"]["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "url": {} } },
+    });
+    let pages = ApprovalPages::from(Some("https://console.example")).unwrap();
+    let whom = HeldFor { agent, principal };
+    let asked = ask_the_user(pages.as_ref(), &req, &json!(7), "appr-7", whom);
+    asked.expect("a question")["result"]["requestState"].clone()
+}
+
 fn declined() -> Value {
     let mut req = call();
     req["params"]["inputResponses"] = json!({ "io.taipanbox/approval": { "action": "decline" } });
-    req["params"]["requestState"] = json!("tbx1.appr-7");
+    req["params"]["requestState"] = made_for(AGENT, "");
     req
 }
 
 /// One thread, so that what the background task logs is captured too.
 #[tokio::test]
-async fn a_withdrawal_that_fails_is_a_warning_and_a_missing_route_is_said_once() {
+async fn a_withdrawal_that_fails_is_a_warning_and_what_never_works_is_said_once() {
     let router_404 = response("404 Not Found", "404 page not found\n");
     let theirs_404 = response("404 Not Found", r#"{"error":"approval not found"}"#);
+    let no_token = response("403 Forbidden", r#"{"error":"agent_token_required"}"#);
     let closed = response(
         "409 Conflict",
         r#"{"error":"approval was already decided"}"#,
     );
     for (answer, why, lines) in [
         (router_404, "no withdraw route", 1),
+        (no_token, "only with the agent's own token", 1),
         (theirs_404, "approval not found", 2),
         (closed, "approval was already decided", 2),
     ] {

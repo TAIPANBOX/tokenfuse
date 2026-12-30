@@ -10,7 +10,11 @@
 //!
 //! The shapes are those of the official schema, kept in `testdata/`.
 
+use hmac::{Hmac, Mac};
 use serde_json::{json, Map, Value};
+use sha2::Sha256;
+
+use crate::mcpsession::{hex, process_key, unhex, TAG_BYTES};
 
 /// Sets the start of the address a held call is approved at.
 pub const URL_BASE_VAR: &str = "TOKENFUSE_APPROVAL_URL_BASE";
@@ -22,7 +26,7 @@ const SINCE: &str = "2026-07-28";
 /// Our one entry in `inputRequests`, and in the `inputResponses` that come back.
 const KEY: &str = "io.taipanbox/approval";
 
-/// Begins every `requestState` of ours.
+/// Begins every `requestState` of ours: this, the approval id, a dot and a mark.
 const STATE: &str = "tbx1.";
 
 /// What the client shows beside the address. Fixed: nothing the agent, the tool or the
@@ -88,13 +92,54 @@ fn plain(approval_id: &str) -> bool {
     (1..=64).contains(&approval_id.len()) && approval_id.bytes().all(word)
 }
 
+/// Whom a held call was held for: the agent the policy plane was asked about, and the
+/// credential the door admitted the call by (empty when the door is open).
+#[derive(Clone, Copy, Debug)]
+pub struct HeldFor<'a> {
+    pub agent: &'a str,
+    pub principal: &'a str,
+}
+
+/// Made as a session id's mark is ([`crate::mcpsession`]) and with the same key, drawn once
+/// per process. The first line keeps a mark of one kind from being one of the other.
+fn mark(key: &[u8], whom: HeldFor<'_>, approval_id: &str) -> Hmac<Sha256> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("hmac takes any key length");
+    mac.update(b"tokenfuse held approval v1");
+    // Length-prefixed, so no two different holds serialize alike.
+    for field in [whom.agent, whom.principal, approval_id] {
+        mac.update(&(field.len() as u64).to_be_bytes());
+        mac.update(field.as_bytes());
+    }
+    mac
+}
+
+fn state_of(key: &[u8], whom: HeldFor<'_>, approval_id: &str) -> String {
+    let full = mark(key, whom, approval_id).finalize().into_bytes();
+    format!("{STATE}{approval_id}.{}", hex(&full[..TAG_BYTES]))
+}
+
+fn approval_with<'s>(key: &[u8], whom: HeldFor<'_>, state: &'s str) -> Option<&'s str> {
+    let (approval_id, tag) = state.strip_prefix(STATE)?.split_once('.')?;
+    let tag = unhex(tag).filter(|t| t.len() == TAG_BYTES)?;
+    // `verify_truncated_left` compares in constant time.
+    mark(key, whom, approval_id)
+        .verify_truncated_left(&tag)
+        .ok()?;
+    plain(approval_id).then_some(approval_id)
+}
+
+/// The approval in a `requestState` this process made for this very caller, or `None`.
+pub fn approval_of<'s>(whom: HeldFor<'_>, state: &'s str) -> Option<&'s str> {
+    approval_with(process_key(), whom, state)
+}
+
 /// What a request brought back from an earlier answer of ours.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Brought {
     /// The user was asked and did not agree.
     pub refused: bool,
-    /// The approval the user declined, when they said so in that word and our state names
-    /// one. The client wrote both, so it is a claim about an approval and not a right to it.
+    /// Our state, when the user said "decline" in that word. The client wrote it, so it names
+    /// an approval only where [`approval_of`] says that it does.
     pub declined: Option<String>,
     /// The user was asked and agreed to open the page. Not an approval.
     pub asked: bool,
@@ -132,9 +177,9 @@ pub fn take_ours(req: &mut Value) -> Brought {
         }
     }
     if params.get("requestState").is_some_and(is_ours) {
-        let state = params.remove("requestState");
-        let named = state.as_ref().and_then(|s| s.as_str()?.strip_prefix(STATE));
-        brought.declined = named.filter(|a| declined && plain(a)).map(str::to_string);
+        if let Some(Value::String(state)) = params.remove("requestState") {
+            brought.declined = declined.then_some(state);
+        }
     }
     brought.of_others =
         params.contains_key("inputResponses") || params.contains_key("requestState");
@@ -184,6 +229,7 @@ pub fn ask_the_user(
     req: &Value,
     id: &Value,
     approval_id: &str,
+    whom: HeldFor<'_>,
 ) -> Option<Value> {
     if !can_be_asked(req) {
         return None;
@@ -203,7 +249,7 @@ pub fn ask_the_user(
         "result": {
             "resultType": "input_required",
             "inputRequests": requests,
-            "requestState": format!("{STATE}{approval_id}"),
+            "requestState": state_of(process_key(), whom, approval_id),
         },
     }))
 }
@@ -245,6 +291,11 @@ mod tests {
         }
     }
 
+    const WHOM: HeldFor<'_> = HeldFor {
+        agent: "agent://acme.example/a",
+        principal: "key:first",
+    };
+
     fn pages() -> ApprovalPages {
         ApprovalPages::from(Some("https://console.example/tbx/"))
             .unwrap()
@@ -271,12 +322,14 @@ mod tests {
     #[test]
     fn the_question_has_the_shape_of_the_official_schema() {
         let req = call(json!("2026-07-28"), able());
-        let answer = ask_the_user(Some(&pages()), &req, &json!(11), "ap_7f").unwrap();
+        let answer = ask_the_user(Some(&pages()), &req, &json!(11), "ap_7f", WHOM).unwrap();
         assert_eq!(answer["id"], 11);
         let result = &answer["result"];
         is_a(result, &["Result", "InputRequiredResult"]);
         assert_eq!(result["resultType"], "input_required");
-        assert_eq!(result["requestState"], "tbx1.ap_7f");
+        let state = result["requestState"].as_str().unwrap();
+        assert_eq!(approval_of(WHOM, state), Some("ap_7f"));
+        assert_eq!(state.len(), "tbx1.ap_7f.".len() + 2 * TAG_BYTES);
         let requests = result["inputRequests"].as_object().unwrap();
         assert_eq!(requests.len(), 1);
         let question = &requests[KEY];
@@ -303,7 +356,7 @@ mod tests {
     fn a_client_that_did_not_say_it_can_be_asked_is_not() {
         let asked = |version: Value, capabilities: Value| {
             let req = call(version, capabilities);
-            ask_the_user(Some(&pages()), &req, &json!(1), "ap_7f").is_some()
+            ask_the_user(Some(&pages()), &req, &json!(1), "ap_7f", WHOM).is_some()
         };
         for version in ["2026-07-28", "2026-07-29", "2026-10-01", "2027-01-01"] {
             assert!(asked(json!(version), able()), "{version}");
@@ -339,7 +392,7 @@ mod tests {
             );
         }
         let req = call(json!("2026-07-28"), able());
-        assert!(ask_the_user(None, &req, &json!(1), "ap_7f").is_none());
+        assert!(ask_the_user(None, &req, &json!(1), "ap_7f", WHOM).is_none());
     }
 
     #[test]
@@ -465,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_decline_beside_our_state_names_an_approval() {
+    fn only_a_decline_brings_our_state_back() {
         let declined = |answer: Value, state: Value| {
             take_ours(&mut json!({ "params": {
                 "inputResponses": { KEY: answer }, "requestState": state,
@@ -473,27 +526,66 @@ mod tests {
             .declined
         };
         let no = || json!({ "action": "decline" });
-        assert_eq!(declined(no(), json!("tbx1.ap_7f")), Some("ap_7f".into()));
+        assert_eq!(declined(no(), json!("tbx1.a.b")), Some("tbx1.a.b".into()));
         // A dismissed page is not a no, and neither is a word this build does not know.
         for answer in ["cancel", "accept", "Decline", ""] {
             let answer = json!({ "action": answer });
-            assert_eq!(declined(answer, json!("tbx1.ap_7f")), None);
+            assert_eq!(declined(answer, json!("tbx1.a.b")), None);
         }
-        for state in [
-            json!("tbx1."),
-            json!("tbx1.../x"),
-            json!("tbx1.a/b"),
-            json!("tbx1.a?b"),
-            json!("tbx1.a%2f"),
-            json!("ap_7f"),
-            json!(format!("tbx1.{}", "a".repeat(65))),
-            json!(["tbx1.ap_7f"]),
-            json!(null),
-        ] {
+        for state in [json!("ap_7f"), json!(["tbx1.a.b"]), json!(null)] {
             assert_eq!(declined(no(), state.clone()), None, "{state}");
         }
-        let mut alone = json!({ "params": { "requestState": "tbx1.ap_7f" } });
+        let mut alone = json!({ "params": { "requestState": "tbx1.a.b" } });
         assert_eq!(take_ours(&mut alone).declined, None);
+    }
+
+    #[test]
+    fn a_state_names_its_approval_to_the_caller_it_was_made_for_and_to_no_other() {
+        const KEY: &[u8] = b"a fixed key for the tests, 32 b!";
+        let state = state_of(KEY, WHOM, "ap_7f");
+        assert_eq!(approval_with(KEY, WHOM, &state), Some("ap_7f"));
+
+        let whom = |agent, principal| HeldFor { agent, principal };
+        for other in [
+            whom("agent://acme.example/b", WHOM.principal),
+            whom(WHOM.agent, "key:second"),
+            whom(WHOM.agent, ""),
+            whom("", WHOM.principal),
+            // Fields cannot slide into each other.
+            whom("agent://acme.example/akey:", "first"),
+        ] {
+            assert_eq!(approval_with(KEY, other, &state), None, "{other:?}");
+        }
+        // The process that made it is gone.
+        assert_eq!(
+            approval_with(b"another key entirely, 32 bytes!!", WHOM, &state),
+            None
+        );
+        let tag = state.rsplit_once('.').unwrap().1;
+        let session = crate::mcpsession::Binding {
+            upstream: WHOM.agent,
+            principal: WHOM.principal,
+        };
+        let of_a_session = crate::mcpsession::wrap_with(KEY, session, "ap_7f").unwrap();
+        for forged in [
+            "tbx1.ap_7f".to_string(),
+            "tbx1.ap_7f.".to_string(),
+            "tbx1.".to_string(),
+            format!("tbx1.ap_8f.{tag}"),
+            format!("tbx1.ap_7f.{}", &tag[..tag.len() - 2]),
+            format!("tbx1.ap_7f.{tag}00"),
+            format!("tbx1.ap_7f.{}", "0".repeat(tag.len())),
+            format!("tbx1.ap_7f.x.{tag}"),
+            format!("tbx1.{tag}"),
+            format!("tbx1.ap_7f.{}", of_a_session.split('.').nth(1).unwrap()),
+        ] {
+            assert_eq!(approval_with(KEY, WHOM, &forged), None, "{forged}");
+        }
+        // Ours, and still no address: a mark is never put on such an id, and none is read.
+        for id in ["", "a/b", "../x", "a?b", "a%2f"] {
+            let state = state_of(KEY, WHOM, id);
+            assert_eq!(approval_with(KEY, WHOM, &state), None, "{id}");
+        }
     }
 
     #[test]

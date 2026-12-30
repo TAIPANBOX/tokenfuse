@@ -15,6 +15,14 @@ Feature: The broker's door is before the body
     When the time the operator allows for a body has passed
     Then it is answered 408, and its place is free
 
+  # @test:a_body_that_stops_coming_gives_its_place_back_in_seconds
+  # @test:a_paced_body_is_cut_for_its_pace_and_never_for_its_size
+  Scenario: An admitted caller stops in the middle of its body
+    Given an admitted caller that has a place
+    When its body stops coming, or comes a byte at a time
+    Then it is answered 408 within seconds, and its place is free
+    And a large body on a slow line is still read whole
+
   # @test:a_call_over_the_limit_is_not_read_to_the_end
   Scenario: A large call comes when every place is taken
     Given a broker that is busy with as many calls as it may hold

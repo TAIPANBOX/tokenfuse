@@ -1080,15 +1080,30 @@ async fn a_call_over_the_limit_is_refused_before_the_policy_or_the_upstream_hear
     assert!(said.contains("may have run"), "{said}");
 }
 
+/// One HTTP/2 frame with a payload of less than 256 bytes.
+pub(super) fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
+    f.extend_from_slice(payload);
+    f
+}
+
+/// The header block of a POST of JSON to `/` with `more` fields.
+pub(super) fn post_fields(more: &[(&str, &str)]) -> Vec<u8> {
+    let mut fields = vec![0x83, 0x84, 0x86, 0x41, 1, b'x'];
+    for (name, value) in [("content-type", "application/json")].iter().chain(more) {
+        fields.push(0);
+        for text in [name, value] {
+            fields.push(text.len() as u8);
+            fields.extend_from_slice(text.as_bytes());
+        }
+    }
+    fields
+}
+
 /// One HTTP/2 connection carries many calls and answers a PING whatever its client does with
 /// their answers, so nothing about the connection itself would ever give the places back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_http2_client_that_takes_no_answer_gives_its_place_back() {
-    fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
-        let mut f = vec![0, 0, payload.len() as u8, kind, flags, 0, 0, 0, stream];
-        f.extend_from_slice(payload);
-        f
-    }
     // More than the one piece the HTTP library takes before it asks for a window.
     let result = "x".repeat(1 << 20);
     let body = json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": result } }).to_string();
@@ -1113,17 +1128,7 @@ async fn an_http2_client_that_takes_no_answer_gives_its_place_back() {
     // SETTINGS with an initial window of 0, then a POST whose answer has no window.
     let mut asked = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
     asked.extend(frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]));
-    let mut fields = vec![0x83, 0x84, 0x86, 0x41, 1, b'x'];
-    for (name, value) in [
-        ("content-type", "application/json"),
-        ("x-fuse-agent-id", "agent://acme.example/deployer"),
-    ] {
-        fields.push(0);
-        for text in [name, value] {
-            fields.push(text.len() as u8);
-            fields.extend_from_slice(text.as_bytes());
-        }
-    }
+    let fields = post_fields(&[("x-fuse-agent-id", "agent://acme.example/deployer")]);
     asked.extend(frame(1, 4, 1, &fields));
     asked.extend(frame(0, 1, 1, call().to_string().as_bytes()));
     let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();

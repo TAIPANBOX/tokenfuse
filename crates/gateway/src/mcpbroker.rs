@@ -73,10 +73,10 @@ use tokenfuse_core::agent_event::{EventType, Exporter as EventExporter};
 use tokenfuse_core::mcp::{self, Lock};
 use tokenfuse_core::{dlp, inject_secrets, DlpMode, SecretVault};
 
-use crate::brokeredcall::{Brokered, InFlight, Named, Record};
+use crate::brokeredcall::{shown_tool, Brokered, InFlight, Named, Record};
 use crate::clientkeys::{ClientKeys, CLIENT_KEY_HEADER};
 use crate::wardryx::{
-    DecideContext, ListAnswer, ToolCall, Wardryx, WardryxDecision, WardryxMode, Withdrawal,
+    quoted, DecideContext, ListAnswer, ToolCall, Wardryx, WardryxDecision, WardryxMode, Withdrawal,
 };
 use tokenfuse_core::agent_event::{
     dependency_failed_data, Dependency, DependencyEffect, DependencyStage,
@@ -1178,11 +1178,12 @@ async fn unless_taken_back<T>(
     }
 }
 
-/// A lost answer in the broker's own log, which is there when the bus is not. `upstream` is [`upstream_target`]'s name and never the URL.
+/// A lost answer in the broker's own log, which is there when the bus is not. `upstream` is
+/// [`upstream_target`]'s name and never the URL.
 fn log_lost(tool: &str, method: &str, upstream: &str, lost: &Lost) {
     tracing::warn!(
-        tool = %tool,
-        method = %method,
+        tool = %quoted(tool),
+        method = %quoted(method),
         upstream = %upstream,
         may_have_run = lost.may_have_run(method),
         "mcp broker: no answer from the upstream: {}",
@@ -1470,7 +1471,7 @@ fn emit_tool_call_refused(
         chain,
         json!({
             "call_id": call_id,
-            "tool": tool,
+            "tool": shown_tool(tool),
             "upstream": crate::peer::shown_url(upstream),
             "decision": DRIFT_DECISION,
         }),
@@ -1529,7 +1530,7 @@ fn emit_tool_call(
         chain,
         json!({
             "call_id": call_id,
-            "tool": tool,
+            "tool": shown_tool(tool),
             "upstream": crate::peer::shown_url(upstream),
             "decision": decision_str,
         }),
@@ -1558,7 +1559,7 @@ fn begin<'a>(
             run: record_run_id(ctx).map(str::to_string),
             on_behalf_of: ctx.on_behalf_of.clone(),
             proof: ctx.delegation_proof.clone(),
-            tool: tool.to_string(),
+            tool: shown_tool(tool).to_string(),
             upstream: crate::peer::shown_url(upstream_url),
         },
     )
@@ -1570,11 +1571,19 @@ fn policy_run(agent_id: &str) -> String {
     format!("mcp:{agent_id}")
 }
 
-/// Withdraw the approval a user declined (invariant 191). The client wrote its id, so it
-/// goes to the policy plane under the agent this call was admitted for, and the policy
-/// plane withdraws a hold of that agent and that run and no other. A caller whose
-/// credential does not speak for the agent it names withdraws nothing, in every mode.
-fn withdraw_declined(st: &BrokerState, ctx: &CallContext, approval_id: &str, tool: &str) {
+fn held_for<'a>(ctx: &'a CallContext, agent: &'a str) -> crate::heldinput::HeldFor<'a> {
+    crate::heldinput::HeldFor {
+        agent,
+        principal: &ctx.principal,
+    }
+}
+
+/// Withdraw the approval a user declined (invariant 191). The client sent `state`, and it
+/// names an approval only if this broker made it for a call of this agent through this
+/// credential. So a caller withdraws what it was itself asked about and nothing it has only
+/// heard of, also where the agent is no more than a header. A caller whose credential does
+/// not speak for the agent it names withdraws nothing, in every mode.
+fn withdraw_declined(st: &BrokerState, ctx: &CallContext, state: &str, tool: &str) {
     if st.wardryx.mode != WardryxMode::Enforce {
         return;
     }
@@ -1583,13 +1592,22 @@ fn withdraw_declined(st: &BrokerState, ctx: &CallContext, approval_id: &str, too
     };
     if identity_contradicted(ctx) || key_binding_mismatch(st, ctx).is_some() {
         tracing::warn!(
-            agent = %agent_id,
-            tool = %tool,
+            agent = %quoted(agent_id),
+            tool = %quoted(tool),
             "mcp broker: a declined approval was not withdrawn: the credential of this call \
              does not speak for the agent it names"
         );
         return;
     }
+    let Some(approval_id) = crate::heldinput::approval_of(held_for(ctx, agent_id), state) else {
+        tracing::warn!(
+            agent = %quoted(agent_id),
+            tool = %quoted(tool),
+            "mcp broker: a declined approval was not withdrawn: this broker did not make its \
+             state for this caller, or made it before it was restarted"
+        );
+        return;
+    };
     st.wardryx.withdraw_in_background(Withdrawal {
         approval_id: approval_id.to_string(),
         agent_id: agent_id.to_string(),
@@ -1957,9 +1975,16 @@ async fn finish(st: &BrokerState, slots: &Slots, req: Request, ctx: CallContext)
         let status = Some(axum::http::StatusCode::SERVICE_UNAVAILABLE);
         return over_the_limit(st, &ctx, &Value::Null, false, status);
     };
+    // A place is held for this body, so it has to keep coming.
+    let (parts, body) = req.into_parts();
+    let (body, late) = tokenfuse_inbound::paced(body);
     // axum's own refusals of a body: its type, its size and its JSON.
-    let req = match Json::<Value>::from_request(req, &()).await {
+    let read = Json::<Value>::from_request(Request::from_parts(parts, body), &()).await;
+    let req = match read {
         Ok(Json(req)) => req,
+        Err(_) if late.load(std::sync::atomic::Ordering::Relaxed) => {
+            return tokenfuse_inbound::too_late("the request body came too slowly");
+        }
         Err(refused) => return refused.into_response(),
     };
     // Refused here rather than inside `process` so the answer is the LLM
@@ -2019,7 +2044,14 @@ fn over_the_limit(
         status,
         upstream_session: None,
     };
-    http_answer(out, &ctx.principal, (), st.limits.client_takes)
+    let mut answer = http_answer(out, &ctx.principal, (), st.limits.client_takes);
+    if status.is_some() {
+        let soon = axum::http::HeaderValue::from_static("1");
+        answer
+            .headers_mut()
+            .insert(axum::http::header::RETRY_AFTER, soon);
+    }
+    answer
 }
 
 /// `req` with its body in memory, or `None` when that is not both small and here soon
@@ -2127,8 +2159,8 @@ async fn handle(
                 .filter(|h| !h.is_empty() && *h != agent.subject)
             {
                 tracing::warn!(
-                    proven = %agent.subject,
-                    claimed = %claimed,
+                    proven = %quoted(&agent.subject),
+                    claimed = %quoted(&claimed),
                     "mcp broker: refused a header naming another agent than its token"
                 );
                 return crate::agenttoken::contradicted_response(&agent.subject, &claimed);
@@ -2293,8 +2325,8 @@ async fn handle(
     //
     // Off unless `TOKENFUSE_MCP_KEYS` is configured, so a loopback deployment
     // is untouched. No byte of the body has been read by the time this runs
-    // (invariant 193). The check lives here rather than in a `route_layer` so a future route reaching
-    // this handler cannot be added without it.
+    // (invariant 193). The check lives here rather than in a `route_layer` so a
+    // future route reaching this handler cannot be added without it.
     // `door_proof`: whether the door itself verified a proof of possession on
     // this request, one of the two facts the attestation method is derived
     // from (invariant 116).
@@ -2883,7 +2915,7 @@ async fn narrow_listing(st: &BrokerState, ctx: &CallContext, answer: &mut Value)
         if !hide.is_empty() {
             let left_out = leave_out(answer, &hide);
             tracing::info!(
-                agent = %agent,
+                agent = %quoted(agent),
                 tools = ?hide,
                 left_out,
                 "mcp broker: tools/list leaves out the tools the policy refuses outright"
@@ -2894,7 +2926,7 @@ async fn narrow_listing(st: &BrokerState, ctx: &CallContext, answer: &mut Value)
     let would = count_named(answer, &hide);
     if would > 0 {
         tracing::info!(
-            agent = %agent,
+            agent = %quoted(agent),
             tools = ?hide,
             would,
             "mcp broker: shadow, tools/list would leave out the tools the policy refuses outright"
@@ -3007,11 +3039,11 @@ async fn process_into(
     if brought.refused && method == "tools/call" {
         tracing::warn!(
             agent = record_agent_id.unwrap_or_default(),
-            tool = %tool,
+            tool = %quoted(&tool),
             "mcp broker: the client's user did not approve a held tool call"
         );
-        if let Some(approval_id) = &brought.declined {
-            withdraw_declined(st, ctx, approval_id, &tool);
+        if let Some(state) = &brought.declined {
+            withdraw_declined(st, ctx, state, &tool);
         }
         return rpc_error(
             &id,
@@ -3062,11 +3094,15 @@ async fn process_into(
     // A caller takes one of its own calls back (invariant 192). The message still goes to
     // the upstream, which is the one that can stop the tool.
     if method == "notifications/cancelled" && out.notification {
-        if let Some(named) = req
+        let named = req
             .get("params")
-            .and_then(|p| Named::of(ctx, &upstream_url, p.get("requestId")?))
-        {
-            st.in_flight.take_back(&named);
+            .and_then(|p| Named::of(ctx, &upstream_url, p.get("requestId")?));
+        if !named.is_some_and(|named| st.in_flight.take_back(&named)) {
+            tracing::info!(
+                agent = %quoted(record_agent_id.unwrap_or_default()),
+                "mcp broker: a cancellation names no one call of its caller that is still \
+                 waited for, so it is passed on and not recorded"
+            );
         }
     }
 
@@ -3093,7 +3129,7 @@ async fn process_into(
         // forwarded, whatever the taint gate's own fail mode says: the header is
         // the caller's to send, and leaving it off must not be the way out.
         if observed.is_some() && record_run_id(ctx).is_none() {
-            tracing::warn!(tool = %tool, "mcp broker: refused a call to a classified upstream with no x-fuse-run-id");
+            tracing::warn!(tool = %quoted(&tool), "mcp broker: refused a call to a classified upstream with no x-fuse-run-id");
             return rpc_error(
                 &id,
                 -32004,
@@ -3108,7 +3144,7 @@ async fn process_into(
         // ever marked.
         if st.lock.is_some() && st.drifted.is_drifted(&upstream_url, &tool) {
             if st.scan == ScanMode::Block {
-                tracing::warn!(tool = %tool, "mcp broker: refused a call to a tool whose definition changed since it was pinned");
+                tracing::warn!(tool = %quoted(&tool), "mcp broker: refused a call to a tool whose definition changed since it was pinned");
                 emit_tool_call_refused(
                     st,
                     call_id,
@@ -3128,7 +3164,7 @@ async fn process_into(
                 );
             }
             if st.drifted.first_warning(&upstream_url, &tool) {
-                tracing::warn!(tool = %tool, "mcp broker: forwarding a call to a tool whose definition changed since it was pinned (scan is not block)");
+                tracing::warn!(tool = %quoted(&tool), "mcp broker: forwarding a call to a tool whose definition changed since it was pinned (scan is not block)");
             }
         }
         // DLP: catch raw secrets the agent pasted directly into the args (before
@@ -3217,7 +3253,7 @@ async fn process_into(
         // wrote, a `{{secret:NAME}}` handle and not the vault's value.
         let call_args = req.get("params").and_then(|p| p.get("arguments")).cloned();
         if let Err(msg) = taint_gate(st, ctx, &tool, call_args.as_ref()).await {
-            tracing::warn!(tool = %tool, "mcp broker: taint gate refused tool call");
+            tracing::warn!(tool = %quoted(&tool), "mcp broker: taint gate refused tool call");
             return rpc_error(&id, -32004, &msg);
         }
 
@@ -3284,7 +3320,7 @@ async fn process_into(
                     if st.wardryx.mode == WardryxMode::Enforce {
                         match outcome.decision {
                             WardryxDecision::Deny => {
-                                tracing::warn!(tool = %tool, "mcp broker: wardryx denied tool call");
+                                tracing::warn!(tool = %quoted(&tool), "mcp broker: wardryx denied tool call");
                                 return rpc_error(
                                     &id,
                                     -32004,
@@ -3302,7 +3338,7 @@ async fn process_into(
                                 // as it was, when Wardryx said it applies the
                                 // grant to the repeat, or retried with
                                 // x-fuse-approval-token (invariant 179).
-                                tracing::warn!(tool = %tool, "mcp broker: wardryx held tool call (approval required)");
+                                tracing::warn!(tool = %quoted(&tool), "mcp broker: wardryx held tool call (approval required)");
                                 let approval = outcome
                                     .approval_id
                                     .as_deref()
@@ -3337,6 +3373,7 @@ async fn process_into(
                                             &req,
                                             &id,
                                             a,
+                                            held_for(ctx, aid),
                                         )
                                     })
                                 {
@@ -3422,7 +3459,7 @@ async fn process_into(
                 tracing::warn!(
                     secrets = ?inj.refused,
                     agent_id = agent_id.unwrap_or(""),
-                    tool = %tool,
+                    tool = %quoted(&tool),
                     "mcp broker: secret handle scope-denied for this agent/tool"
                 );
                 return rpc_error(
@@ -3442,11 +3479,11 @@ async fn process_into(
                 // Refused for the same reason as above, and said apart from
                 // it, because the agent and the tool are not what is wrong.
                 tracing::warn!(
-                    secret = %name,
+                    secret = %quoted(name),
                     path = ?path,
                     count = inj.misplaced.len(),
                     agent_id = agent_id.unwrap_or(""),
-                    tool = %tool,
+                    tool = %quoted(&tool),
                     "mcp broker: secret handle where the secret may not stand"
                 );
                 return rpc_error(
@@ -3672,7 +3709,7 @@ async fn process_into(
     // a page it refused after fetching.
     if let Some(up) = observed {
         if let Err(msg) = report_observed_act(st, ctx, up).await {
-            tracing::warn!(tool = %tool, "mcp broker: withheld an answer whose label could not be recorded");
+            tracing::warn!(tool = %quoted(&tool), "mcp broker: withheld an answer whose label could not be recorded");
             // Said, because every other `blocked:` refuses a call before it runs.
             return rpc_error(
                 &id,
