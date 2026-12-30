@@ -901,6 +901,22 @@ async fn a_secret_in_any_text_member_is_found_whatever_its_json_spelling() {
     assert_eq!(d.up.calls().len(), served, "no secret reached Bedrock");
 }
 
+/// Invariant 200: a text document that is JSON is read as JSON, escapes and all.
+#[tokio::test]
+async fn a_converse_document_is_read_as_a_value() {
+    let d = door("dlp-json-document").await;
+    let holds = r#"{"key":"\u0041KIAIOSFODNN7EXAMPLE"}"#;
+    let bytes = base64::engine::general_purpose::STANDARD.encode(holds);
+    let block =
+        json!({ "document": { "format": "txt", "name": "a", "source": { "bytes": bytes } } });
+    let body = json!({ "messages": [{ "role": "user", "content": [block] }], "inferenceConfig": { "maxTokens": 20 } });
+    let asked = call(&converse_path(), &body.to_string()).run("run-json-document");
+    let a = send(&d.st, asked).await;
+    typed(&a, 403, "AccessDeniedException");
+    assert_eq!(a.json()["error"]["type"], "dlp_blocked");
+    assert!(d.up.calls().is_empty());
+}
+
 #[tokio::test]
 async fn a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on() {
     let b64 = base64::engine::general_purpose::STANDARD;

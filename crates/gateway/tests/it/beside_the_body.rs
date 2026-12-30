@@ -93,14 +93,90 @@ async fn a_text_document_beside_the_prompt_is_scanned() {
     assert_refused("bare", &said);
 }
 
+/// What the sender calls a document does not decide whether it is read.
 #[tokio::test]
-async fn a_text_document_nobody_can_read_is_let_through_in_shadow_only() {
-    let utf16: Vec<u8> = CARD.encode_utf16().flat_map(u16::to_le_bytes).collect();
+async fn a_text_is_read_whatever_it_is_called() {
+    let text = format!("the card is {CARD}");
+    let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let big_endian: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let marked = [&[0xff, 0xfe][..], &utf16].concat();
+    let svg = format!("<svg><text>{CARD}</text></svg>");
+    let one_bad_byte = [text.as_bytes(), &[0xff]].concat();
+    for (kind, data) in [
+        ("image/png", encoded(&text)),
+        ("application/pdf", encoded(&text)),
+        ("audio/wav", encoded(format!("GIF89a {text}"))),
+        ("image/svg+xml", encoded(svg)),
+        ("text/plain", encoded(&utf16)),
+        ("application/octet-stream", encoded(big_endian)),
+        ("image/png", encoded(marked)),
+        ("image/png", encoded(&one_bad_byte)),
+        ("application/octet-stream", encoded(&one_bad_byte)),
+        (
+            "image/gif",
+            encoded([&b"GIF89a "[..], &one_bad_byte].concat()),
+        ),
+    ] {
+        for (wire, body) in placed(kind, &data) {
+            let what = format!("{kind}, {wire:?}");
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_eq!(said.sent, [body.clone()], "{what}");
+            let note = &said.note;
+            assert!(note.contains("pii_card"), "{what}: {note}");
+            assert_refused(&what, &scanned(wire, DlpMode::Mask, &body).await);
+        }
+    }
+    let clean = "https://a.example/a.pdf";
+    let holds = format!("data:text/plain;base64,{}", encoded(&text));
+    for (what, wire, content) in [
+        (
+            "a file and an address, the file",
+            Wire::OpenAi,
+            json!([{ "type": "file", "file": { "file_data": holds, "url": clean } }]),
+        ),
+        (
+            "a file and an address, the address",
+            Wire::OpenAi,
+            json!([{ "type": "file", "file": { "file_data": clean, "url": holds } }]),
+        ),
+    ] {
+        let said = scanned(wire, DlpMode::Block, &asks(content)).await;
+        assert_refused(what, &said);
+    }
+}
+
+/// The names of a document have one spelling, as every name that is read has.
+#[tokio::test]
+async fn a_document_is_named_in_one_spelling() {
+    let data = encoded(CARD);
+    let source = json!({ "type": "base64", "media_type": "text/plain", "Data": data });
+    let file = json!({ "File_Data": format!("data:text/plain;base64,{data}") });
+    for (wire, content) in [
+        (
+            Wire::Anthropic,
+            json!([{ "type": "document", "source": source }]),
+        ),
+        (Wire::OpenAi, json!([{ "type": "file", "file": file }])),
+        (Wire::OpenAi, json!([{ "type": "file", "File": file }])),
+    ] {
+        let said = scanned(wire, DlpMode::Mask, &asks(content)).await;
+        assert_eq!(said.status, StatusCode::BAD_REQUEST, "{}", said.body);
+        assert!(said.sent.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_document_nobody_can_read_is_let_through_in_shadow_only() {
+    let bytes = encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]);
     for (kind, data) in [
         ("text/plain", "%%%%".to_string()),
-        ("text/csv", encoded([0xff, 0xfe, 0x41])),
-        ("application/json", encoded(utf16)),
+        ("text/csv", encoded([b'a', 0xe9, b'b'])),
+        ("text/plain", encoded(PNG)),
         ("application/octet-stream", "not base64!".to_string()),
+        ("image/png", "not base64!".to_string()),
+        ("application/octet-stream", bytes.clone()),
+        ("application/pdfx", bytes.clone()),
+        ("", bytes),
     ] {
         for (wire, body) in placed(kind, &data) {
             for mode in MODES {
@@ -118,22 +194,45 @@ async fn a_text_document_nobody_can_read_is_let_through_in_shadow_only() {
     }
 }
 
+/// The first bytes of a picture.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
 /// No scanner here reads these, and what is only a text to its tool is no document.
 #[tokio::test]
 async fn a_picture_goes_on_as_it_came() {
-    let bytes = encoded([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
     let mut bodies = Vec::new();
-    for kind in ["image/png", "application/pdf", "audio/wav", "video/mp4"] {
-        bodies.extend(placed(kind, &bytes));
+    for kind in ["image/png", "application/octet-stream", ""] {
+        bodies.extend(placed(kind, &encoded(PNG)));
     }
-    // A document of an office is not a text.
-    bodies.extend(placed("application/msword", &bytes));
+    let unknown = encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]);
+    for kind in ["image/x-raw", "application/pdf", "audio/wav", "video/mp4"] {
+        bodies.extend(placed(kind, &unknown));
+    }
+    // An office document in each of its two forms.
+    bodies.extend(placed(
+        "application/msword",
+        &encoded(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+    ));
+    let zip = b"PK\x03\x04\x14\0\0\0\x08\0\xff\xfe";
+    bodies.extend(placed(
+        "application/vnd.openxmlformats-officedocument",
+        &encoded(zip),
+    ));
     bodies.extend(placed("text/plain", &encoded("a clean note")));
+    let wide: Vec<u8> = "a clean note"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    bodies.extend(placed("text/plain", &encoded(wide)));
     let call = json!({ "type": "tool_use", "id": "t", "name": "save", "input": {
         "type": "base64", "media_type": "text/plain", "data": "%%%%",
         "url": "data:text/plain;base64,%%%%",
     } });
     bodies.push((Wire::Anthropic, asks(json!([call]))));
+    let written = json!({ "type": "document", "source": {
+        "type": "text", "media_type": "text/plain", "data": "a note as it is",
+    } });
+    bodies.push((Wire::Anthropic, asks(json!([written]))));
     let link = json!({ "type": "image_url", "image_url": { "url": "https://a.example/b.png" } });
     bodies.push((Wire::OpenAi, asks(json!([link]))));
     for (wire, body) in bodies {
