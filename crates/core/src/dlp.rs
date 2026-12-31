@@ -26,12 +26,22 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+mod auth;
+mod cards;
+pub mod check;
+pub mod config;
+pub mod context;
+pub mod engine;
+pub mod lex;
+pub mod packs;
+mod view;
 
 mod json;
 
 pub use json::{
-    each_reading, mask_json, scan_json, scan_text, CannotMask, JsonFindings, MAX_NESTING,
+    each_reading, mask_json, scan_json, scan_text, CannotMask, JsonFindings, People, MAX_NESTING,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -47,12 +57,217 @@ pub enum DlpMode {
     Block,
 }
 
-/// A detected secret: its kind and byte span in the scanned text.
+impl DlpMode {
+    fn strength(self) -> u8 {
+        match self {
+            DlpMode::Off => 0,
+            DlpMode::Shadow => 1,
+            DlpMode::Mask => 2,
+            DlpMode::Block => 3,
+        }
+    }
+
+    /// The one of the two that does less.
+    pub fn weaker(self, other: DlpMode) -> DlpMode {
+        if self.strength() <= other.strength() {
+            self
+        } else {
+            other
+        }
+    }
+}
+
+/// How sure the scanner is of a finding. A match it does not trust at all is
+/// never reported, so there is no level for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Worth a line on the record, never a reason to change or stop a call.
+    Medium,
+    /// Sure enough to act on.
+    High,
+}
+
+/// What to do with one finding at one door.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Record,
+    Mask,
+    Block,
+}
+
+/// A finding's name, e.g. `pii_card`. The built-in ones are static; one an
+/// operator wrote in a rule of their own is shared.
+#[derive(Debug, Clone)]
+pub struct Kind(KindRepr);
+
+#[derive(Debug, Clone)]
+enum KindRepr {
+    Builtin(&'static str),
+    /// Behind one pointer, so that a kind is no longer than its name's slice.
+    Custom(Arc<String>),
+}
+
+impl Kind {
+    /// The name of a rule an operator wrote.
+    pub fn custom(name: &str) -> Self {
+        Kind(KindRepr::Custom(Arc::new(name.to_string())))
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            KindRepr::Builtin(name) => name,
+            KindRepr::Custom(name) => name,
+        }
+    }
+
+    /// The static name of a built-in kind; `None` for an operator's own.
+    pub fn builtin(&self) -> Option<&'static str> {
+        match &self.0 {
+            KindRepr::Builtin(name) => Some(name),
+            KindRepr::Custom(_) => None,
+        }
+    }
+}
+
+impl From<&'static str> for Kind {
+    fn from(name: &'static str) -> Self {
+        Kind(KindRepr::Builtin(name))
+    }
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Two kinds are one kind when they read the same, wherever each came from.
+impl PartialEq for Kind {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Kind {}
+
+impl PartialEq<str> for Kind {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Kind {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+/// A country by its ISO 3166-1 alpha-2 code, upper case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Country([u8; 2]);
+
+impl Country {
+    /// `None` unless `code` is two upper-case ASCII letters.
+    pub fn new(code: &str) -> Option<Self> {
+        match code.as_bytes() {
+            [a, b] if a.is_ascii_uppercase() && b.is_ascii_uppercase() => Some(Country([*a, *b])),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("")
+    }
+}
+
+/// Something detected: its kind, its byte span in the scanned text, how sure
+/// the scanner is, and the most that may be done about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    pub kind: &'static str,
+    pub kind: Kind,
     pub start: usize,
     pub end: usize,
+    pub level: Level,
+    /// Whose number it is, when one country's rule found it.
+    pub country: Option<Country>,
+    /// The strongest action this finding may take, whatever the door's mode.
+    pub ceiling: DlpMode,
+}
+
+impl Finding {
+    /// A High finding of no country that may act as far as the door's mode
+    /// goes: what every finding was before levels existed.
+    pub fn new(kind: impl Into<Kind>, start: usize, end: usize) -> Self {
+        Self {
+            kind: kind.into(),
+            start,
+            end,
+            level: Level::High,
+            country: None,
+            ceiling: DlpMode::Block,
+        }
+    }
+
+    /// The same finding in a text that starts `by` bytes later.
+    pub fn shifted_back(&self, by: usize) -> Self {
+        self.at((self.start - by, self.end - by))
+    }
+
+    /// The same finding at `start..end`.
+    fn at(&self, (start, end): (usize, usize)) -> Self {
+        Self {
+            start,
+            end,
+            ..self.clone()
+        }
+    }
+
+    /// Whether some door may mask it or block on it.
+    pub fn acts(&self) -> bool {
+        self.action(DlpMode::Block) != Action::Record
+    }
+
+    /// How far it may go: a Medium one only ever records.
+    fn strength(&self) -> (Level, u8) {
+        match self.level {
+            Level::Medium => (Level::Medium, 0),
+            Level::High => (Level::High, self.ceiling.strength()),
+        }
+    }
+
+    /// Take in `other`, which overlaps it and starts no earlier. Where only one
+    /// of the two acts it is that one, alone: what is only recorded is not
+    /// masked. Otherwise it covers both and may go as far as either.
+    fn join(&mut self, other: &mut Finding) {
+        if self.acts() != other.acts() {
+            if other.acts() {
+                std::mem::swap(self, other);
+            }
+            return;
+        }
+        self.end = self.end.max(other.end);
+        if other.strength() > self.strength() {
+            (self.level, self.ceiling) = (other.level, other.ceiling);
+        }
+    }
+
+    /// What to do about this finding at a door in mode `door`.
+    pub fn action(&self, door: DlpMode) -> Action {
+        if self.level == Level::Medium {
+            return Action::Record;
+        }
+        match door.weaker(self.ceiling) {
+            DlpMode::Off | DlpMode::Shadow => Action::Record,
+            DlpMode::Mask => Action::Mask,
+            DlpMode::Block => Action::Block,
+        }
+    }
+}
+
+/// What a door in mode `door` masks or stops a call for, and what it only records.
+pub fn by_action(found: &[Finding], door: DlpMode) -> (Vec<Finding>, Vec<Finding>) {
+    let acts = |f: &Finding| f.action(door) != Action::Record;
+    found.iter().cloned().partition(acts)
 }
 
 /// `true` if two findings' byte spans intersect at all. Used by callers that
@@ -115,11 +330,7 @@ pub fn scan(text: &str) -> Vec<Finding> {
 pub(crate) fn scan_to_name(text: &str) -> Vec<Finding> {
     let begins = private_key_marks()[0]
         .find_iter(text)
-        .map(|m| Finding {
-            kind: "private_key",
-            start: m.start(),
-            end: m.end(),
-        })
+        .map(|m| Finding::new(PRIVATE_KEY, m.start(), m.end()))
         .collect();
     dedup_overlaps(scan_with(text, begins, ALL))
 }
@@ -143,6 +354,8 @@ fn scan_open(text: &str, most: usize) -> (Vec<Finding>, Option<String>) {
 
 /// No end to how many findings are looked for.
 const ALL: usize = usize::MAX;
+
+const PRIVATE_KEY: &str = "private_key";
 
 /// What a private key is called between `-----BEGIN ` and `-----`.
 const KEY_LABEL: &str = "[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?";
@@ -354,15 +567,11 @@ fn private_keys(text: &str, whole_value: bool, most: usize) -> (Vec<Finding>, bo
             };
         }
         for (i, (start, end)) in parts.into_iter().enumerate() {
-            found.push(Finding {
-                kind: "private_key",
-                start: if i == 0 {
-                    first.start()
-                } else {
-                    first.end() + start
-                },
-                end: first.end() + end,
-            });
+            let start = match i {
+                0 => first.start(),
+                _ => first.end() + start,
+            };
+            found.push(Finding::new(PRIVATE_KEY, start, first.end() + end));
         }
         if found.len() > most {
             break;
@@ -378,11 +587,7 @@ fn scan_with(text: &str, mut found: Vec<Finding>, most: usize) -> Vec<Finding> {
             if found.len() > most {
                 return found;
             }
-            found.push(Finding {
-                kind,
-                start: m.start(),
-                end: m.end(),
-            });
+            found.push(Finding::new(*kind, m.start(), m.end()));
         }
     }
     found
@@ -439,6 +644,16 @@ pub fn scan_pii(text: &str) -> Vec<Finding> {
 
 /// [`scan_pii`], which stops at one finding more than `most`.
 fn scan_pii_up_to(text: &str, most: usize) -> Vec<Finding> {
+    let found = pii_candidates(text, most);
+    // Joined they may be fewer, and nobody would know that some are missing.
+    match found.len() > most {
+        true => found,
+        false => join_overlaps(found),
+    }
+}
+
+/// What [`scan_pii`] settles on, before it does: overlaps included.
+fn pii_candidates(text: &str, most: usize) -> Vec<Finding> {
     // IBANs first, so an IBAN wins the de-overlap against a card candidate
     // inside its own digits (leftmost, then longer, then earlier).
     let mut found = scan_ibans(text, most);
@@ -456,18 +671,10 @@ fn scan_pii_up_to(text: &str, most: usize) -> Vec<Finding> {
                     continue;
                 }
             }
-            found.push(Finding {
-                kind,
-                start: m.start(),
-                end: m.end(),
-            });
+            found.push(Finding::new(*kind, m.start(), m.end()));
         }
     }
-    // Joined they may be fewer, and nobody would know that some are missing.
-    if found.len() > most {
-        return found;
-    }
-    join_overlaps(found)
+    found
 }
 
 /// A digit as ASCII writes it, also one of full width (`４`).
@@ -497,42 +704,6 @@ fn part_of_a_decimal(text: &[u8], start: usize, end: usize) -> bool {
         decimals.any(|b| *b != b'0')
     };
     fraction || integer_part
-}
-
-/// Invariant 110: whether a JSON number is a card by its value, however it is written:
-/// `4111111111111111.0` and `4.111111111111111e15` are both `4111111111111111`. With an
-/// exponent it has to spell at least the 13 digits of a card itself, or `4.2e15`, which
-/// is a magnitude, would be one.
-fn is_card_by_value(number: &str) -> bool {
-    const CARD_DIGITS: std::ops::RangeInclusive<usize> = 13..=19;
-    let number = number.trim_start_matches('-');
-    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()),
-        None => (number, Some(0)),
-    };
-    let Some(exponent) = exponent else {
-        return false;
-    };
-    let (whole, decimals) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let mut digits = format!("{whole}{decimals}");
-    digits = digits.trim_start_matches('0').to_string();
-    if digits.len() < *CARD_DIGITS.start() {
-        return false;
-    }
-    // The value is `digits` and so many zeros more, or fewer.
-    let mut zeros = i64::from(exponent) - decimals.len() as i64;
-    while zeros < 0 && digits.ends_with('0') {
-        digits.pop();
-        zeros += 1;
-    }
-    let Ok(zeros) = usize::try_from(zeros) else {
-        return false;
-    };
-    if !CARD_DIGITS.contains(&digits.len().saturating_add(zeros)) {
-        return false;
-    }
-    digits.extend(std::iter::repeat_n('0', zeros));
-    !all_same_digit(&digits) && luhn_valid(&digits)
 }
 
 /// The ISO 13616 IBAN registry: each country code and its IBAN's exact
@@ -677,11 +848,7 @@ fn scan_ibans(text: &str, most: usize) -> Vec<Finding> {
             continue;
         }
         if iban_checksum_holds(&compact) {
-            out.push(Finding {
-                kind: "pii_iban",
-                start: s,
-                end: i,
-            });
+            out.push(Finding::new("pii_iban", s, i));
         }
     }
     out
@@ -772,9 +939,9 @@ fn join_overlaps(mut found: Vec<Finding>) -> Vec<Finding> {
     found.dedup_by(|f, last| {
         let joins = f.start < last.end;
         if joins {
-            last.end = last.end.max(f.end);
-            if f.kind == "private_key" {
-                last.kind = f.kind;
+            last.join(f);
+            if f.kind == PRIVATE_KEY {
+                last.kind = f.kind.clone();
             }
         }
         joins
@@ -782,19 +949,20 @@ fn join_overlaps(mut found: Vec<Finding>) -> Vec<Finding> {
     found
 }
 
-/// What to redact for both scans: as [`join_overlaps`], and where personal data
-/// overlaps a secret the whole of both is named after the secret.
+/// What to redact for both scans, which is what acts: as [`join_overlaps`], and
+/// where personal data overlaps a secret the whole of both is named after the
+/// secret.
 fn join_scans(secrets: Vec<Finding>, pii: Vec<Finding>) -> Vec<Finding> {
     let mut found = Vec::with_capacity(secrets.len() + pii.len());
     found.extend(secrets.into_iter().map(|f| (f, true)));
-    found.extend(pii.into_iter().map(|f| (f, false)));
+    found.extend(pii.into_iter().filter(Finding::acts).map(|f| (f, false)));
     found.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
     found.dedup_by(|(f, secret), (last, named)| {
         let joins = f.start < last.end;
         if joins {
             last.end = last.end.max(f.end);
             if *secret && !*named {
-                last.kind = f.kind;
+                last.kind = f.kind.clone();
                 *named = true;
             }
         }
@@ -803,11 +971,11 @@ fn join_scans(secrets: Vec<Finding>, pii: Vec<Finding>) -> Vec<Finding> {
     found.into_iter().map(|(f, _)| f).collect()
 }
 
-/// Mask plain text, which is anything [`mask_json`] says is not JSON.
-pub fn mask_text(text: &str, secrets: bool, pii: bool) -> String {
+/// Mask plain text, which is anything [`mask_json`] says is not JSON: every
+/// secret, and what `people` finds and may act on.
+pub fn mask_text<'a>(text: &str, secrets: bool, people: impl Into<People<'a>>) -> String {
     let secrets = if secrets { scan(text) } else { Vec::new() };
-    let pii = if pii { scan_pii(text) } else { Vec::new() };
-    redact(text, &join_scans(secrets, pii))
+    redact(text, &join_scans(secrets, people.into().scan(text)))
 }
 
 /// Replace each finding with `[REDACTED:kind]`, preserving the rest of the text.
@@ -842,16 +1010,47 @@ pub fn pii_summary(findings: &[Finding]) -> String {
     format_summary(findings, "pii finding(s)")
 }
 
+/// How many kinds one record names; the Cloud reads no more than this
+/// (invariant 106).
+const MAX_KINDS: usize = 16;
+
+/// The largest count the Cloud accepts; more is written as this.
+const MAX_COUNT: usize = 100_000;
+
+/// The kind that stands for all the kinds a record has no room to name.
+const MORE_KINDS: &str = "pii_more";
+
+/// Each kind found and how often, by name. At most [`MAX_KINDS`] entries: past
+/// that the most frequent stay and [`MORE_KINDS`] counts the findings of the
+/// rest, so a record says that there was more and how much.
+pub(crate) fn bounded_counts(findings: &[Finding]) -> Vec<(String, usize)> {
+    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for f in findings {
+        *counts.entry(f.kind.as_str()).or_insert(0) += 1;
+    }
+    let mut named: Vec<(String, usize)> = counts
+        .into_iter()
+        .map(|(k, n)| (k.to_string(), n))
+        .collect();
+    if named.len() > MAX_KINDS {
+        // Stable, so kinds found equally often stay in the order of their names.
+        named.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let rest: usize = named.drain(MAX_KINDS - 1..).map(|(_, n)| n).sum();
+        named.push((MORE_KINDS.to_string(), rest));
+        named.sort();
+    }
+    for (_, n) in &mut named {
+        *n = (*n).min(MAX_COUNT);
+    }
+    named
+}
+
 /// Each kind found and how often, `kind=count` joined by `,` and sorted by
 /// kind: `pii_card=1,pii_email=2`. Kinds and counts only, never a matched
 /// span, so it can go into a trace column and onto the Cloud wire (invariant
-/// 106). Empty for no findings.
+/// 106). Bounded by [`bounded_counts`]. Empty for no findings.
 pub fn kind_counts(findings: &[Finding]) -> String {
-    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-    for f in findings {
-        *counts.entry(f.kind).or_insert(0) += 1;
-    }
-    counts
+    bounded_counts(findings)
         .iter()
         .map(|(k, n)| format!("{k}={n}"))
         .collect::<Vec<_>>()
@@ -861,12 +1060,20 @@ pub fn kind_counts(findings: &[Finding]) -> String {
 /// Shared by `summary`/`pii_summary` so the two label formats cannot drift
 /// apart. `noun` supplies only the trailing label ("secret(s)" vs
 /// "pii finding(s)"); the count and the sorted, de-duplicated kind list are
-/// built identically either way.
+/// built identically either way. Past [`MAX_KINDS`] kinds the list ends in how
+/// many it leaves out.
 fn format_summary(findings: &[Finding], noun: &str) -> String {
-    let mut kinds: Vec<&str> = findings.iter().map(|f| f.kind).collect();
+    let mut kinds: Vec<&str> = findings.iter().map(|f| f.kind.as_str()).collect();
     kinds.sort_unstable();
     kinds.dedup();
-    format!("{} {}: {}", findings.len(), noun, kinds.join(", "))
+    let more = kinds.len().saturating_sub(MAX_KINDS);
+    kinds.truncate(MAX_KINDS);
+    let list = kinds.join(", ");
+    if more == 0 {
+        format!("{} {noun}: {list}", findings.len())
+    } else {
+        format!("{} {noun}: {list} and {more} more", findings.len())
+    }
 }
 
 #[cfg(test)]
@@ -887,7 +1094,7 @@ mod tests {
     fn detects_common_key_shapes() {
         let text = "here is sk-ant-abc12345678901234567890 and AKIA1234567890ABCDEF end";
         let f = scan(text);
-        let kinds: Vec<_> = f.iter().map(|x| x.kind).collect();
+        let kinds: Vec<_> = f.iter().map(|x| x.kind.as_str()).collect();
         assert!(kinds.contains(&"anthropic_key"));
         assert!(kinds.contains(&"aws_access_key"));
     }
@@ -1030,14 +1237,14 @@ mod tests {
         // text sits in the same request.
         let text = "email jane.doe@example.com key AKIA1234567890ABCDEF phone +14155552671";
         let f = scan(text);
-        let kinds: Vec<_> = f.iter().map(|x| x.kind).collect();
+        let kinds: Vec<_> = f.iter().map(|x| x.kind.as_str()).collect();
         assert_eq!(kinds, vec!["aws_access_key"]);
     }
 
     // -- Invariant 110: IBANs, and digits inside a decimal are not a card ----
 
-    fn kinds(text: &str) -> Vec<&'static str> {
-        let mut k: Vec<&'static str> = scan_pii(text).iter().map(|f| f.kind).collect();
+    fn kinds(text: &str) -> Vec<String> {
+        let mut k: Vec<String> = scan_pii(text).iter().map(|f| f.kind.to_string()).collect();
         k.sort_unstable();
         k
     }
@@ -1085,7 +1292,7 @@ mod tests {
             "GB82WEST12345698765432X",
         ] {
             assert!(
-                !kinds(text).contains(&"pii_iban"),
+                !kinds(text).iter().any(|k| k == "pii_iban"),
                 "{text}: {:?}",
                 scan_pii(text)
             );
@@ -1120,7 +1327,7 @@ mod tests {
                 };
                 s.push(c);
             }
-            if kinds(&s).contains(&"pii_iban") {
+            if kinds(&s).iter().any(|k| k == "pii_iban") {
                 hits += 1;
             }
         }
@@ -1149,6 +1356,164 @@ mod tests {
         ] {
             assert_eq!(kinds(text), vec!["pii_card"], "{text}");
         }
+    }
+
+    // -- What a finding is, and what may be done about it --------------------
+
+    #[test]
+    fn a_finding_built_the_old_way_is_high_and_unbounded() {
+        let f = Finding::new("pii_email", 3, 9);
+        assert_eq!((f.start, f.end), (3, 9));
+        assert_eq!(f.level, Level::High);
+        assert_eq!(f.country, None);
+        for (door, action) in [
+            (DlpMode::Off, Action::Record),
+            (DlpMode::Shadow, Action::Record),
+            (DlpMode::Mask, Action::Mask),
+            (DlpMode::Block, Action::Block),
+        ] {
+            assert_eq!(f.action(door), action, "{door:?}");
+        }
+        let moved = f.shifted_back(2);
+        assert_eq!((moved.start, moved.end), (1, 7));
+        assert_eq!(moved.kind, f.kind);
+    }
+
+    #[test]
+    fn a_medium_finding_only_records_whatever_the_door_says() {
+        let f = Finding {
+            level: Level::Medium,
+            ..Finding::new("pii_nl_bsn", 0, 9)
+        };
+        for door in [DlpMode::Off, DlpMode::Shadow, DlpMode::Mask, DlpMode::Block] {
+            assert_eq!(f.action(door), Action::Record, "{door:?}");
+        }
+    }
+
+    #[test]
+    fn a_high_finding_acts_no_further_than_its_ceiling() {
+        let act = |ceiling, door| {
+            Finding {
+                ceiling,
+                ..Finding::new("pii_nl_bsn", 0, 9)
+            }
+            .action(door)
+        };
+        assert_eq!(act(DlpMode::Shadow, DlpMode::Block), Action::Record);
+        assert_eq!(act(DlpMode::Mask, DlpMode::Block), Action::Mask);
+        assert_eq!(act(DlpMode::Block, DlpMode::Mask), Action::Mask);
+        assert_eq!(act(DlpMode::Block, DlpMode::Shadow), Action::Record);
+        assert_eq!(act(DlpMode::Off, DlpMode::Block), Action::Record);
+    }
+
+    #[test]
+    fn a_kind_compares_with_a_plain_string() {
+        let builtin = Kind::from("pii_card");
+        assert_eq!(builtin, "pii_card");
+        assert!(builtin == *"pii_card" && builtin != "pii_email");
+        assert_eq!(builtin.builtin(), Some("pii_card"));
+        // An operator's rule of the same name is the same kind to a reader,
+        // and still says that it is not one of ours.
+        let custom = Kind::custom("pii_card");
+        assert_eq!(custom, builtin);
+        assert_eq!(custom.builtin(), None);
+        assert_eq!(custom.to_string(), "pii_card");
+    }
+
+    #[test]
+    fn a_country_is_two_upper_case_letters() {
+        assert_eq!(Country::new("NL").unwrap().as_str(), "NL");
+        for bad in ["", "N", "nl", "NLD", "N1", "\u{c9}"] {
+            assert_eq!(Country::new(bad), None, "{bad:?}");
+        }
+    }
+
+    // -- What only records -----------------------------------------------------
+
+    #[test]
+    fn what_only_records_neither_grows_nor_shrinks_what_acts() {
+        let high = |a, b| Finding::new("pii_card", a, b);
+        let medium = |a, b| Finding {
+            level: Level::Medium,
+            ..Finding::new("pii_x", a, b)
+        };
+        let watched = |a, b| Finding {
+            ceiling: DlpMode::Shadow,
+            ..high(a, b)
+        };
+        let spans = |found: Vec<Finding>| -> Vec<(usize, usize, bool)> {
+            let found = join_overlaps(found);
+            found.iter().map(|f| (f.start, f.end, f.acts())).collect()
+        };
+        let less: [&dyn Fn(usize, usize) -> Finding; 2] = [&medium, &watched];
+        for less in less {
+            assert_eq!(spans(vec![high(0, 5), less(3, 9)]), [(0, 5, true)]);
+            assert_eq!(spans(vec![less(0, 5), high(3, 9)]), [(3, 9, true)]);
+            assert_eq!(spans(vec![less(0, 9), high(3, 5)]), [(3, 5, true)]);
+            assert_eq!(spans(vec![less(0, 5), less(3, 9)]), [(0, 9, false)]);
+            // The gap between two that act is not theirs.
+            assert_eq!(
+                spans(vec![less(0, 9), high(1, 3), high(6, 8)]),
+                [(1, 3, true), (6, 8, true)]
+            );
+            assert_eq!(join_scans(Vec::new(), vec![less(0, 5)]), []);
+        }
+        // Joined, they go as far as the stricter of them.
+        let mask = |a, b| Finding {
+            ceiling: DlpMode::Mask,
+            ..high(a, b)
+        };
+        for two in [vec![mask(0, 5), high(3, 9)], vec![high(0, 5), mask(3, 9)]] {
+            assert_eq!(join_overlaps(two)[0].ceiling, DlpMode::Block);
+        }
+    }
+
+    /// Up to 131,072 of them are held at once for one document.
+    #[test]
+    fn a_finding_is_small() {
+        assert!(std::mem::size_of::<Finding>() <= 40);
+    }
+
+    // -- What a record can hold ----------------------------------------------
+
+    fn found(kind: &str, times: usize) -> Vec<Finding> {
+        let one = Finding::new(Kind::custom(kind), 0, 1);
+        vec![one; times]
+    }
+
+    #[test]
+    fn seventeen_kinds_are_fifteen_and_pii_more() {
+        let names: Vec<String> = ('a'..='q').map(|c| format!("pii_{c}")).collect();
+        let sixteen: Vec<Finding> = names[..16].iter().flat_map(|k| found(k, 1)).collect();
+        assert_eq!(kind_counts(&sixteen).split(',').count(), 16);
+        assert!(!kind_counts(&sixteen).contains("pii_more"));
+        assert!(!pii_summary(&sixteen).contains("more"));
+
+        // `pii_q` is last by name and the most frequent: it stays. The two
+        // that go are the last by name of those found once.
+        let mut all = sixteen;
+        all.extend(found("pii_q", 3));
+        let counts = kind_counts(&all);
+        let pairs: Vec<&str> = counts.split(',').collect();
+        assert_eq!(pairs.len(), 16, "{counts}");
+        assert!(pairs.contains(&"pii_q=3"), "{counts}");
+        assert!(pairs.contains(&"pii_more=2"), "{counts}");
+        assert!(!counts.contains("pii_o=") && !counts.contains("pii_p="));
+        assert!(pairs.is_sorted(), "{counts}");
+        assert!(pii_summary(&all).ends_with("pii_p and 1 more"));
+        assert!(pii_summary(&all).starts_with("19 pii finding(s): pii_a, "));
+    }
+
+    #[test]
+    fn a_count_above_the_clouds_limit_is_written_as_the_limit() {
+        assert_eq!(
+            kind_counts(&found("pii_email", 100_000)),
+            "pii_email=100000"
+        );
+        assert_eq!(
+            kind_counts(&found("pii_email", 100_001)),
+            "pii_email=100000"
+        );
     }
 
     // -- A private key is found whole ----------------------------------------
@@ -1253,16 +1618,8 @@ mod tests {
         }
         let two = |a: (usize, usize), b: (usize, usize)| {
             let found = join_scans(
-                vec![Finding {
-                    kind: "jwt",
-                    start: a.0,
-                    end: a.1,
-                }],
-                vec![Finding {
-                    kind: "pii_card",
-                    start: b.0,
-                    end: b.1,
-                }],
+                vec![Finding::new("jwt", a.0, a.1)],
+                vec![Finding::new("pii_card", b.0, b.1)],
             );
             redact("0123456789", &found)
         };
@@ -1286,7 +1643,10 @@ mod tests {
         let token = format!("ghp_{}", "a1B2".repeat(9));
         let api = format!("sk-{}", "x1".repeat(12));
         let kinds = |text: &str| -> Vec<&'static str> {
-            scan_to_name(text).iter().map(|f| f.kind).collect()
+            scan_to_name(text)
+                .iter()
+                .filter_map(|f| f.kind.builtin())
+                .collect()
         };
         assert_eq!(
             kinds(&format!("{begin}\n...\n{token}")),

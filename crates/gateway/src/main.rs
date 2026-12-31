@@ -556,6 +556,10 @@ async fn mcp_broker() {
     // Shadow: PII masking is new, and every existing mcp-broker deployment
     // must see zero behavior change until it explicitly opts in.
     let dlp_pii = tokenfuse_gateway::defaults::mcp_dlp_pii_mode_from_env();
+    // The packs of countries, the operator's own rules: a file, or as before there was one.
+    let pii =
+        tokenfuse_gateway::piiconfig::from_env(tokenfuse_gateway::piiconfig::Door::Broker, dlp_pii);
+    tracing::info!(file = pii.is_some(), "packs of personal data");
     // How long the broker waits on an upstream, and how much it reads (invariant 187).
     let limits = tokenfuse_gateway::defaults::mcp_upstream_limits_from_env();
     let inbound = tokenfuse_gateway::defaults::inbound_limits_from_env();
@@ -842,6 +846,7 @@ async fn mcp_broker() {
         scan,
         dlp,
         dlp_pii,
+        pii,
         lock,
         drifted: Default::default(),
         wardryx,
@@ -1712,7 +1717,12 @@ async fn serve() {
     // still `off` when unset, deliberately; `defaults` says why.
     let dlp_pii = tokenfuse_gateway::defaults::dlp_pii_mode_from_env();
     tracing::info!(?dlp_pii, "PII masks (DLP extension)");
-    state = state.with_dlp_pii(dlp_pii);
+    let pii = tokenfuse_gateway::piiconfig::from_env(
+        tokenfuse_gateway::piiconfig::Door::Gateway,
+        dlp_pii,
+    );
+    tracing::info!(file = pii.is_some(), "packs of personal data");
+    state = state.with_dlp_pii(dlp_pii).with_pii(pii);
 
     // Model router: TOKENFUSE_ROUTER = off | shadow | on (default off), rules
     // from TOKENFUSE_ROUTER_RULES (optional JSON path; built-in default

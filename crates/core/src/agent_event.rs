@@ -535,14 +535,10 @@ pub fn dlp_shadow_data(
     mode: &str,
     unit: Option<&str>,
 ) -> serde_json::Value {
-    let mut counts = serde_json::Map::new();
-    for f in findings {
-        let n = counts
-            .get(f.kind)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        counts.insert(f.kind.to_string(), serde_json::Value::from(n + 1));
-    }
+    let counts: serde_json::Map<String, serde_json::Value> = crate::dlp::bounded_counts(findings)
+        .into_iter()
+        .map(|(kind, n)| (kind, serde_json::Value::from(n)))
+        .collect();
     serde_json::json!({
         "summary": summary,
         "counts": counts,

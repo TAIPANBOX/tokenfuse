@@ -1,0 +1,125 @@
+ua|Клієнт надіслав анкету: {word} {number}, адреса у додатку.
+ua|Додайте до договору {word}: {number}.
+ua|{number} - це {word} нового працівника.
+ua|У заяві вказано {word} № {number}.
+ua|Перевірте, будь ласка, {word} ({number}) ще раз.
+ua|The customer wrote: {word} {number}, address to follow.
+ua|Please add {word}: {number} to the file.
+ua|{number} is the {word} of the new hire.
+ua|The form says {word} # {number}.
+ua|Please check the {word} ({number}) again.
+de|Der Kunde schreibt: {word} {number}, Anschrift folgt.
+de|Bitte {word}: {number} eintragen.
+de|{number} ist die {word} der neuen Kollegin.
+de|Im Antrag steht {word} Nr. {number}.
+de|Bitte {word} ({number}) noch einmal prüfen.
+de|The customer wrote: {word} {number}, address to follow.
+de|Please add {word}: {number} to the file.
+de|{number} is the {word} of the new hire.
+de|The form says {word} # {number}.
+de|Please check the {word} ({number}) again.
+us|The customer wrote: {word} {number}, address to follow.
+us|Please add {word}: {number} to the file.
+us|{number} is the {word} of the new hire.
+us|The form says {word} # {number}.
+us|Please check the {word} ({number}) again.
+gb|The customer wrote: {word} {number}, address to follow.
+gb|Please add {word}: {number} to the file.
+gb|{number} is the {word} of the new hire.
+gb|The form says {word} # {number}.
+gb|Please check the {word} ({number}) again.
+ch|Der Kunde schreibt: {word} {number}, Anschrift folgt.
+ch|Bitte {word}: {number} eintragen.
+ch|{number} ist die {word} der neuen Kollegin.
+ch|Im Antrag steht {word} Nr. {number}.
+ch|Bitte {word} ({number}) noch einmal prüfen.
+ch|Le client écrit : {word} {number}, adresse à suivre.
+ch|Merci d’ajouter {word} : {number}.
+ch|{number} est le {word} du nouveau collègue.
+ch|Le formulaire indique {word} n° {number}.
+ch|Merci de vérifier {word} ({number}) encore une fois.
+ch|Il cliente scrive: {word} {number}, indirizzo a parte.
+ch|Aggiungere {word}: {number} alla pratica.
+ch|{number} è il {word} della nuova collega.
+ch|Nel modulo si legge {word} n. {number}.
+ch|Ricontrollare {word} ({number}) per favore.
+ch|The customer wrote: {word} {number}, address to follow.
+ch|Please add {word}: {number} to the file.
+ch|{number} is the {word} of the new hire.
+ch|The form says {word} # {number}.
+ch|Please check the {word} ({number}) again.
+nl|De klant schrijft: {word} {number}, adres volgt.
+nl|Voeg {word}: {number} toe aan het dossier.
+nl|{number} is het {word} van de nieuwe collega.
+nl|Op het formulier staat {word} nr. {number}.
+nl|Controleer {word} ({number}) nog een keer.
+nl|The customer wrote: {word} {number}, address to follow.
+nl|Please add {word}: {number} to the file.
+nl|{number} is the {word} of the new hire.
+nl|The form says {word} # {number}.
+nl|Please check the {word} ({number}) again.
+ie|The customer wrote: {word} {number}, address to follow.
+ie|Please add {word}: {number} to the file.
+ie|{number} is the {word} of the new hire.
+ie|The form says {word} # {number}.
+ie|Please check the {word} ({number}) again.
+fr|Le client écrit : {word} {number}, adresse à suivre.
+fr|Merci d’ajouter {word} : {number}.
+fr|{number} est le {word} du nouveau collègue.
+fr|Le formulaire indique {word} n° {number}.
+fr|Merci de vérifier {word} ({number}) encore une fois.
+fr|The customer wrote: {word} {number}, address to follow.
+fr|Please add {word}: {number} to the file.
+fr|{number} is the {word} of the new hire.
+fr|The form says {word} # {number}.
+fr|Please check the {word} ({number}) again.
+es|El cliente escribe: {word} {number}, dirección aparte.
+es|Añada {word}: {number} al expediente.
+es|{number} es el {word} de la nueva empleada.
+es|En la solicitud figura {word} n.º {number}.
+es|Compruebe {word} ({number}) otra vez.
+es|The customer wrote: {word} {number}, address to follow.
+es|Please add {word}: {number} to the file.
+es|{number} is the {word} of the new hire.
+es|The form says {word} # {number}.
+es|Please check the {word} ({number}) again.
+it|Il cliente scrive: {word} {number}, indirizzo a parte.
+it|Aggiungere {word}: {number} alla pratica.
+it|{number} è il {word} della nuova collega.
+it|Nel modulo si legge {word} n. {number}.
+it|Ricontrollare {word} ({number}) per favore.
+it|The customer wrote: {word} {number}, address to follow.
+it|Please add {word}: {number} to the file.
+it|{number} is the {word} of the new hire.
+it|The form says {word} # {number}.
+it|Please check the {word} ({number}) again.
+dk|Kunden skriver: {word} {number}, adresse følger.
+dk|Tilføj {word}: {number} til sagen.
+dk|{number} er {word} på den nye kollega.
+dk|I ansøgningen står {word} nr. {number}.
+dk|Kontroller {word} ({number}) igen.
+dk|The customer wrote: {word} {number}, address to follow.
+dk|Please add {word}: {number} to the file.
+dk|{number} is the {word} of the new hire.
+dk|The form says {word} # {number}.
+dk|Please check the {word} ({number}) again.
+se|Kunden skriver: {word} {number}, adress följer.
+se|Lägg till {word}: {number} i ärendet.
+se|{number} är {word} för den nya kollegan.
+se|I ansökan står {word} nr {number}.
+se|Kontrollera {word} ({number}) igen.
+se|The customer wrote: {word} {number}, address to follow.
+se|Please add {word}: {number} to the file.
+se|{number} is the {word} of the new hire.
+se|The form says {word} # {number}.
+se|Please check the {word} ({number}) again.
+no|Kunden skriver: {word} {number}, adresse følger.
+no|Legg til {word}: {number} i saken.
+no|{number} er {word} til den nye kollegaen.
+no|I søknaden står {word} nr. {number}.
+no|Kontroller {word} ({number}) på nytt.
+no|The customer wrote: {word} {number}, address to follow.
+no|Please add {word}: {number} to the file.
+no|{number} is the {word} of the new hire.
+no|The form says {word} # {number}.
+no|Please check the {word} ({number}) again.

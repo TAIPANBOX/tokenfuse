@@ -1,0 +1,15 @@
+Invoice no. ######## dated 14 March 2026
+Order ### ### #### is ready for collection
+Customer reference ##########
+Purchase order AB######C approved
+Delivery note ##########, 25 items
+Warehouse phone 020 #### ####
+Booking reference JK ## ## ## A
+Amount due: £1,2##.50
+Contract ######## runs until 31/12/2027
+Serial number ###########
+Parcel ############## was delivered
+Batch ###### expires 12/2027
+Sort code ##-##-##, account ########
+Meter reading ##### on 30.04.2026
+Ticket ######### closed

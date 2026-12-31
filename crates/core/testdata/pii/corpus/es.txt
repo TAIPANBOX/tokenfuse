@@ -1,0 +1,15 @@
+Factura n.º ######## de 14/03/2026
+Pedido ########A enviado
+Albarán ##########, 25 unidades
+Número de cliente #########
+Referencia X#######B en almacén
+Teléfono 91 ### ## ##
+Código postal #####, Madrid
+Importe: 1.2##,50 EUR
+Contrato ############ renovado
+Expediente ##/########/## cerrado
+Número de serie A########
+Paquete ############## entregado
+Lote ######, caduca en 12/2027
+Presupuesto ###-##-#### aceptado
+Vence el 30/04/2026

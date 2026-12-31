@@ -106,12 +106,112 @@ format like `(415) 555-2671` or a national number with no `+` will not be
 caught. When a PII span and a secret span overlap, the name of the
 secret stands for both and all of both is hidden, where secrets are masked. See `crates/core/src/dlp.rs`'s module doc for the full writeup.
 
+### Countries and your own rules
+
+`TOKENFUSE_PII_CONFIG` (gateway) and `TOKENFUSE_MCP_PII_CONFIG` (MCP broker) each
+name one JSON file. With no file the four kinds above are all that is looked for.
+The mode (`TOKENFUSE_DLP_PII`, `TOKENFUSE_MCP_DLP_PII`) stays the main switch.
+Where the broker asks a gateway about its calls (`TOKENFUSE_MCP_TAINT_GATEWAY`), give
+both the same file: the broker's decides which text ids of a call the gateway is shown.
+
+```json
+{
+  "version": 1,
+  "packs": { "de": "mask", "ua": "block", "auth": "mask", "custom": "block" },
+  "rules": [
+    { "kind": "pii_x_patient", "pattern": "PT-[0-9]{8}", "words": ["patient"], "level": "high" }
+  ],
+  "allow": [ { "kind": "pii_email", "values": ["support@example.com"] } ]
+}
+```
+
+- **`packs`**: how far a pack may go, `off`, `shadow`, `mask` or `block`. A door does
+  the weaker of this and its own mode. A country that is not named is off, and `base`
+  (e-mail, card, IBAN, phone) is on.
+- **`auth`** is passwords and one-time codes beside a word for them, **`custom`** is
+  the rules of this file.
+- **`levels`**: per kind, `with_word` and `without_word`, each `off`, `medium` or `high`.
+- **`rules`**: up to 64 patterns, each named `pii_x_...`, with words that may have to
+  stand near.
+- **`allow`**: values that are never a finding.
+- **`context_window`**: how far a word may stand from its number, in characters.
+
+A number the scanner is sure of (its check digit or its format is right and its own
+word stands near) is masked or blocked. One it is not sure of, and every company
+number, is a line on the record and goes on as it came.
+
+| Pack | Personal numbers | Recorded only |
+|---|---|---|
+| `ua` | RNOKPP (the tax number), UNZR | EDRPOU |
+| `de` | Steuer-ID, Krankenversichertennummer | |
+| `us` | SSN, ITIN | EIN, NPI |
+| `gb` | NHS number, National Insurance number | |
+| `ch` | AHV | UID |
+| `nl` | BSN | BTW, KVK |
+| `ie` | PPSN | VAT number |
+| `fr` | NIR, numéro fiscal | SIRET, SIREN |
+| `es` | DNI, NIE | NIF, número de afiliación |
+| `it` | codice fiscale | partita IVA |
+| `dk` | CPR | CVR |
+| `se` | personnummer | organisationsnummer |
+| `no` | fødselsnummer | organisasjonsnummer |
+
+A file with a name nobody knows, a pattern that costs too much or a word that could
+never match stops the start. The reason says where it is wrong and repeats no value.
+Start with `shadow`, read `x-fuse-dlp` and `pii_findings`, then go to `mask`.
+
+#### How much it finds
+
+What decides is the name of the number beside it: `BSN 174559434` is masked,
+`174559434` alone is not. On 130 sentences written by somebody who had not seen the
+rules, ten for each country, 89 numbers were found, and 60 of them were masked or
+stopped by a door in `block`. Measured on 2026-12-30:
+
+| Pack | Masked or stopped | Only recorded | Not found |
+|---|---|---|---|
+| `ch` | 6 | 1 | 3 |
+| `de` | 5 | 2 | 3 |
+| `dk` | 6 | 0 | 4 |
+| `es` | 4 | 2 | 4 |
+| `fr` | 1 | 5 | 4 |
+| `gb` | 6 | 0 | 4 |
+| `ie` | 6 | 0 | 4 |
+| `it` | 5 | 4 | 1 |
+| `nl` | 5 | 0 | 5 |
+| `no` | 4 | 5 | 1 |
+| `se` | 4 | 5 | 1 |
+| `ua` | 4 | 4 | 2 |
+| `us` | 4 | 1 | 5 |
+| all, of 130 | **60** | **29** | **41** |
+
+Most of what was not masked had no name of the number near it, or one that the pack
+does not know. `most_of_what_people_write_is_found` keeps these figures from going
+down. It reads a first set of 130 sentences too, which the packs were improved on;
+that one is a regression test and says nothing of how much is found in new text.
+
+#### Stricter, for numbers with a check digit
+
+A number with a check digit can be acted on with no word near it. The operator asks
+for that by kind, with `without_word`:
+
+```json
+{
+  "version": 1,
+  "packs": { "nl": "mask" },
+  "levels": { "pii_nl_bsn": { "without_word": "high" } }
+}
+```
+
+Now `174559434` alone is masked. The price is more false finds: about one in eleven
+numbers of nine digits passes the check of a BSN, so some order and invoice numbers
+are masked too. Try it in `shadow` on your own texts first. Since invariant 201.
+
 **What shadow and mask record (invariant 106, 2026-10-14).** A call the
 gateway forwards with PII in its prompt, as written (`shadow`) or redacted
 (`mask`), carries the kinds found and how often on its `allow` trace row, the
 nullable `pii_findings` column (`pii_card=1,pii_email=2`), and on its Cloud
 record; the control plane counts `pii_calls` per run on `/v1/runs` and
-`pii_calls` plus `pii_kinds` (most calls first, at most 16 kinds) on
+`pii_calls` plus `pii_kinds` (most calls first, at most 64 kinds) on
 `/v1/summary`, reading only strings shaped like the scanner's output. Kinds
 and counts only, never a matched span. A `block` refusal is unchanged (a
 `403 dlp_blocked`). The agent-event bus carries no shadow finding yet: the

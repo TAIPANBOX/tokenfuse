@@ -11,8 +11,8 @@
 #
 # The validator and all it installs are pinned by hash in
 # scripts/focus-validator-requirements.txt. The rule set is the release asset
-# model-1.5.json of the specification repository's v1.5 release (tag commit
-# 09d09ab07fbbb098eea09452222154c5d14eb407), pinned by sha256 below. A download
+# model-1.5.0.1.json of the specification repository's v1.5 release (tag commit
+# 381876ab3ede90dcf23b74ea92af70c9c044a189), pinned by sha256 below. A download
 # that fails, or bytes that are not the pinned ones, means nothing was measured,
 # and that is a failure here, never a pass.
 #
@@ -39,8 +39,8 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 ROOT=$(pwd)
 
 VERSION="1.5"
-RULES_URL="https://github.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS_Spec/releases/download/v1.5/model-1.5.json"
-RULES_SHA256="a0719758aeebab3dac0fb3a51d94f000fbe73830008cdf32a78e769ff83b5018"
+RULES_URL="https://github.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS_Spec/releases/download/v1.5/model-1.5.0.1.json"
+RULES_SHA256="59344286dede4bd99428c21d70e23d3a76ad287066af1599d3fe886138013506"
 CONDITIONS="IncludesRequesterAttribution,IncludesResourceTypeAssignment,IncludesUnitPricing,IncludesUsageMeasurement"
 ABSENT_COLUMNS="CommitmentDiscountStatus ContractApplied AllocatedMethodDetails CommitmentProgramEligibilityDetails"
 REQUIREMENTS="$ROOT/scripts/focus-validator-requirements.txt"

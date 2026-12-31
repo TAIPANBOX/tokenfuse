@@ -76,6 +76,7 @@ impl Door {
             scan: ScanMode::Off,
             dlp: tokenfuse_core::DlpMode::Off,
             dlp_pii: tokenfuse_core::DlpMode::Off,
+            pii: None,
             lock: None,
             drifted: Default::default(),
             wardryx: Arc::new(Wardryx::disabled()),

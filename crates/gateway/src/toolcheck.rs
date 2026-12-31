@@ -224,7 +224,7 @@ fn answer(
             &labels,
             &own,
             args,
-            st.dlp_pii == tokenfuse_core::DlpMode::Block,
+            st.people_that_stop(),
             &st.firewall.rules,
         )
     });

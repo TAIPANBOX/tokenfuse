@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokenfuse_core::taint::FirewallMode;
-use tokenfuse_core::{Ledger, Mode, Policy};
+use tokenfuse_core::{DlpMode, Ledger, Mode, Policy};
 use tokenfuse_gateway::events::EventExporter;
 use tokenfuse_gateway::firewall::FirewallConfig;
 use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, UsageSlot};
@@ -577,6 +577,57 @@ async fn the_check_refuses_a_read_whose_arguments_carry_data() {
     .await;
     assert_eq!(clean["decision"], "allow", "{clean}");
     assert_eq!(clean["arguments_judged"], true, "{clean}");
+}
+
+/// Invariant 201: a read is refused for a personal number of a pack the file turns on, as
+/// for a card, and not for a number that is only recorded.
+#[tokio::test]
+async fn the_check_reads_arguments_with_the_scanner_of_the_file() {
+    let dutch = |ceiling: &str| {
+        let file = format!(r#"{{"version":1,"packs":{{"nl":"{ceiling}"}}}}"#);
+        let file = tokenfuse_core::dlp::engine::Scanner::from_config(&file).unwrap();
+        Some(Arc::new(file))
+    };
+    let file = dutch("block");
+    for (mode, file, query, decision) in [
+        (DlpMode::Block, file.clone(), "BSN 174559434", "deny"),
+        (DlpMode::Block, file.clone(), "KVK-nummer 12345678", "allow"),
+        (DlpMode::Mask, file, "BSN 174559434", "allow"),
+        // Nothing masks an argument that is only judged.
+        (DlpMode::Block, dutch("mask"), "BSN 174559434", "deny"),
+        (DlpMode::Block, dutch("shadow"), "BSN 174559434", "allow"),
+        (DlpMode::Block, None, "BSN 174559434", "allow"),
+        (DlpMode::Block, None, "4111 1111 1111 1111", "deny"),
+    ] {
+        let (st, _) = gateway(Wire::OpenAi, FirewallMode::Enforce, &[], "check-packs");
+        let st = st.with_dlp_pii(mode).with_pii(file);
+        tokenfuse_gateway::taintraise::Raiser {
+            agent_id: "agent://test/executor",
+            run_id: "run-packs",
+            chain: None,
+            prompt: None,
+            unit: "",
+        }
+        .raise(
+            &st,
+            tokenfuse_core::agent_event::TaintStage::RequestHeader,
+            ["file".to_string()].into_iter().collect(),
+            &[],
+        );
+        let asked = serde_json::json!({
+            "run_id": "run-packs", "tool": "web_search", "arguments": { "query": query },
+        });
+        let req = Request::post("/v1/fuse/check-tool-call")
+            .header("content-type", "application/json")
+            .header("x-fuse-agent-id", "agent://test/executor")
+            .body(Body::from(asked.to_string()))
+            .unwrap();
+        let resp = tokenfuse_gateway::app(st).oneshot(req).await.unwrap();
+        let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(said["decision"], decision, "{mode:?} {query}: {said}");
+        assert!(!said.to_string().contains("174559434"), "{said}");
+    }
 }
 
 /// A 2xx answer this gateway cannot parse (a tool input nested past the

@@ -50,6 +50,7 @@ pub mod observedact;
 pub mod otel;
 pub mod outcomescli;
 pub mod peer;
+pub mod piiconfig;
 pub mod policyplane;
 pub mod pricebook;
 pub mod pricebookreport;

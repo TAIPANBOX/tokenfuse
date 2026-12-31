@@ -16,8 +16,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::{is_line_of_key, join_overlaps, join_scans, scan_open, scan_pii_up_to};
-use super::{without_prefix, Finding, KEY_HEADERS, KEY_LABEL, LINE};
+use super::engine::{Around, Scanner, AROUND};
+use super::{is_line_of_key, join_overlaps, join_scans, scan_open, scan_pii, scan_pii_up_to};
+use super::{without_prefix, Finding, KEY_HEADERS, KEY_LABEL, LINE, PRIVATE_KEY};
 
 /// How many times JSON may be written inside a string of other JSON. More than
 /// this is refused rather than read as plain text.
@@ -73,37 +74,52 @@ impl std::fmt::Display for CannotMask {
 
 impl std::error::Error for CannotMask {}
 
-/// Find secrets and personal data in a JSON document.
-pub fn scan_json(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, CannotMask> {
-    Ok(find(text, secrets, pii, Work::on(text, MOST_WORK))?.found)
+/// Find secrets and personal data in a JSON document. To a [`Scanner`] a word counts
+/// beside a number also where the document has it in the name of the field or in a
+/// field next to it.
+pub fn scan_json<'a>(
+    text: &str,
+    secrets: bool,
+    people: impl Into<People<'a>>,
+) -> Result<JsonFindings, CannotMask> {
+    let work = Work::on(text, MOST_WORK);
+    Ok(find(text, secrets, people.into(), work)?.found)
 }
 
 /// [`scan_json`] for a text of any kind: a document of JSON is read as one, and anything
 /// else as one string is, as it stands and with its escapes decoded. For what is scanned
 /// and not masked.
-pub fn scan_text(text: &str, secrets: bool, pii: bool) -> Result<JsonFindings, CannotMask> {
+pub fn scan_text<'a>(
+    text: &str,
+    secrets: bool,
+    people: impl Into<People<'a>>,
+) -> Result<JsonFindings, CannotMask> {
+    let people = people.into();
     if is_json(text) {
-        return scan_json(text, secrets, pii);
+        return scan_json(text, secrets, people);
     }
     let mut work = Work::on(text, MOST_WORK);
     let mut found = JsonFindings::default();
     if secrets {
         (found.secrets, _) = secrets_in(text, 0, &mut work)?;
     }
-    if pii {
-        found.pii = personal_data(text, 0, &mut work)?;
-    }
+    found.pii = people.in_both(text, Around::default(), 0, &mut work)?;
     Ok(found)
 }
 
-/// Replace what [`scan_json`] finds with `[REDACTED:kind]`.
-pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotMask> {
+/// Replace what [`scan_json`] finds and may act on ([`Finding::acts`]) with
+/// `[REDACTED:kind]`. What is only recorded stays as it is.
+pub fn mask_json<'a>(
+    text: &str,
+    secrets: bool,
+    people: impl Into<People<'a>>,
+) -> Result<String, CannotMask> {
     let Finder {
         found,
         numbers,
         keys,
         ..
-    } = find(text, secrets, pii, Work::on(text, MOST_WORK))?;
+    } = find(text, secrets, people.into(), Work::on(text, MOST_WORK))?;
     keys_stay_apart(text, keys)?;
 
     let quotes: usize = numbers.iter().map(|(_, depth)| 2 << depth).sum();
@@ -112,7 +128,7 @@ pub fn mask_json(text: &str, secrets: bool, pii: bool) -> Result<String, CannotM
     let taken: usize = found.iter().map(|f| f.end - f.start).sum();
     let put: usize = found
         .iter()
-        .map(|f| "[REDACTED:]".len() + f.kind.len())
+        .map(|f| "[REDACTED:]".len() + f.kind.as_str().len())
         .sum();
     let mut out = String::with_capacity(text.len() - taken + put + quotes);
     let mut done = 0;
@@ -243,6 +259,8 @@ struct Leaf<'a> {
     slot: Slot,
     /// The key it is the value of, as it is written. Only for a member.
     key: &'a str,
+    /// What is before and after it in the JSON it is in.
+    around: Around<'a>,
     step: Step<'a>,
     /// How many strings it is in.
     depth: usize,
@@ -256,7 +274,7 @@ impl Leaf<'_> {
             Slot::Number => (0, self.text.len()),
             _ => (f.start, f.end),
         };
-        self.step.source(f.kind, start, end)
+        f.at(self.step.span(start, end))
     }
 
     fn object(&self) -> Object {
@@ -335,14 +353,14 @@ struct LinesUp {
 }
 
 impl Step<'_> {
-    /// A finding in the decoded text as one in the source.
-    fn source(&self, kind: &'static str, mut start: usize, mut end: usize) -> Finding {
+    /// Bytes of the decoded text as bytes of the source.
+    fn span(&self, mut start: usize, mut end: usize) -> (usize, usize) {
         let mut step = Some(self);
         while let Some(s) = step {
             (start, end) = (s.back(start).0, s.back(end - 1).1);
             step = s.outer;
         }
-        Finding { kind, start, end }
+        (start, end)
     }
 
     /// The last mark that is `before`, or where both texts start.
@@ -403,7 +421,7 @@ fn document(
     let bytes = text.as_bytes();
     // The object each open brace began; `None` for a bracket.
     let mut open: Vec<Option<Object>> = Vec::new();
-    let begins = outer.map_or(0, |step| step.source("", 0, 1).start);
+    let begins = outer.map_or(0, |step| step.span(0, 1).0);
     let mut key = "";
     let mut i = 0;
     while i < bytes.len() {
@@ -454,6 +472,7 @@ fn document(
                             text: &decoded,
                             slot,
                             key,
+                            around: around(text, at, end),
                             step,
                             depth,
                         },
@@ -480,6 +499,7 @@ fn document(
                             text: &text[at..i],
                             slot: Slot::Number,
                             key,
+                            around: around(text, at, i),
                             step: Step {
                                 at,
                                 content: &bytes[at..i],
@@ -496,6 +516,31 @@ fn document(
         }
     }
     Ok(())
+}
+
+/// What is before and after `start..end` of `text`, as far as a word may be.
+fn around(text: &str, start: usize, end: usize) -> Around<'_> {
+    let from = text.ceil_char_boundary(start.saturating_sub(AROUND));
+    let to = text.floor_char_boundary(text.len().min(end + AROUND));
+    Around {
+        before: &text[from..start],
+        after: &text[end..to],
+    }
+}
+
+/// `text` with its escapes read. It may begin or end in the middle of one.
+pub(super) fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(plain) = text[i..].find('\\') {
+        out.push_str(&text[i..i + plain]);
+        i += plain;
+        let (c, len) = escape(&text.as_bytes()[i..]).unwrap_or(('\\', 1));
+        out.push(c);
+        i += len;
+    }
+    out.push_str(&text[i..]);
+    out
 }
 
 /// Where the string whose content starts at `i` ends: its closing quote.
@@ -593,17 +638,150 @@ const SHORTEST_PII: usize = 6;
 const SHORTEST_SECRET: usize = 8;
 /// A card is 13 digits or more, and nothing else fits in a number.
 const SHORTEST_NUMBER: usize = 13;
+/// The most digits of any card.
+const LONGEST_NUMBER: usize = 19;
+/// The fewest bytes of what a [`Scanner`] finds, a code of four digits.
+const SHORTEST_BY_SCANNER: usize = 4;
+/// How much of a [`Scanner`]'s work is one of [`Work`].
+const STEPS: usize = 128;
+
+/// Who looks for personal data.
+#[derive(Debug, Clone, Copy)]
+pub enum People<'a> {
+    Nobody,
+    /// [`crate::dlp::scan_pii`], what there was before packs existed.
+    BuiltIn,
+    /// What the operator's file asks for.
+    Scanner(&'a Scanner),
+}
+
+impl From<bool> for People<'_> {
+    fn from(built_in: bool) -> Self {
+        match built_in {
+            true => People::BuiltIn,
+            false => People::Nobody,
+        }
+    }
+}
+
+impl<'a> From<&'a Scanner> for People<'a> {
+    fn from(scanner: &'a Scanner) -> Self {
+        People::Scanner(scanner)
+    }
+}
+
+impl People<'_> {
+    /// What is found in plain text, as it stands.
+    pub fn scan(self, text: &str) -> Vec<Finding> {
+        match self {
+            People::Nobody => Vec::new(),
+            People::BuiltIn => scan_pii(text),
+            People::Scanner(scanner) => scanner.scan(text),
+        }
+    }
+
+    /// The fewest bytes a string or a number has with something in it.
+    fn shortest(&self, slot: Slot) -> usize {
+        match (self, slot) {
+            (People::Nobody, _) => usize::MAX,
+            (People::BuiltIn, Slot::Number) => SHORTEST_NUMBER,
+            (People::BuiltIn, _) => SHORTEST_PII,
+            (People::Scanner(_), _) => SHORTEST_BY_SCANNER,
+        }
+    }
+
+    /// What is found in `text` as it is.
+    fn find(
+        &self,
+        text: &str,
+        around: Around,
+        work: &mut Work,
+    ) -> Result<Vec<Finding>, CannotMask> {
+        let most = work.findings();
+        match self {
+            People::Nobody => Ok(Vec::new()),
+            People::BuiltIn => {
+                let found = scan_pii_up_to(text, most);
+                match found.len() > most {
+                    true => Err(CannotMask::TooMany),
+                    false => Ok(found),
+                }
+            }
+            People::Scanner(scanner) => {
+                let found = scanner.scan_value(text, around, most);
+                let (found, steps) = found.ok_or(CannotMask::TooMany)?;
+                work.spend(steps / STEPS)?;
+                Ok(found)
+            }
+        }
+    }
+
+    /// Personal data in one string, in both of its readings.
+    fn in_both(
+        &self,
+        text: &str,
+        around: Around,
+        depth: usize,
+        work: &mut Work,
+    ) -> Result<Vec<Finding>, CannotMask> {
+        if text.len() < self.shortest(Slot::Element) {
+            return Ok(Vec::new());
+        }
+        let plain = self.find(text, around, work)?;
+        let Some((inner, step)) = read_again(text, depth, work)? else {
+            return Ok(plain);
+        };
+        let found = self.in_both(&inner, around, depth + 1, work)?;
+        let found = both_readings(plain, &found, &step);
+        work.release(step.lines_up.holds);
+        Ok(found)
+    }
+}
+
+/// Invariant 110: a number is what it says, however it is written. The digits of
+/// one that is whole and is not written so: `4111111111111111.0` and
+/// `4.111111111111111e15` are both `4111111111111111`. With an exponent it has to
+/// spell at least the 13 digits of a card itself, or `4.2e15`, which is a
+/// magnitude, would be one. `None` for any other.
+fn written_out(number: &str) -> Option<String> {
+    let number = number.trim_start_matches('-');
+    let (mantissa, power) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let (whole, decimals) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if whole.len() == number.len() {
+        return None;
+    }
+    let power: i32 = power.parse().ok()?;
+    let digits = [whole, decimals].concat();
+    let digits = digits.trim_start_matches('0');
+    if power != 0 && digits.len() < SHORTEST_NUMBER {
+        return None;
+    }
+    // The value is `digits` and so many zeros more, or fewer.
+    let zeros = i64::from(power) - decimals.len() as i64;
+    let Ok(more) = usize::try_from(zeros) else {
+        let fewer = usize::try_from(-zeros).ok()?;
+        let (kept, cut) = digits.split_at_checked(digits.len().checked_sub(fewer)?)?;
+        return cut.bytes().all(|b| b == b'0').then(|| kept.to_string());
+    };
+    (digits.len() + more <= LONGEST_NUMBER).then(|| [digits, &"0".repeat(more)].concat())
+}
+
 /// Members that say what an object is. They are words of the format it is in,
 /// and never a piece of a key.
 const FORMAT_WORDS: [&str; 4] = ["type", "role", "name", "id"];
 
-fn find(text: &str, secrets: bool, pii: bool, mut work: Work) -> Result<Finder, CannotMask> {
+fn find<'a>(
+    text: &str,
+    secrets: bool,
+    people: People<'a>,
+    mut work: Work,
+) -> Result<Finder<'a>, CannotMask> {
     if !is_json(text) {
         return Err(CannotMask::NotJson);
     }
     let mut finder = Finder {
         secrets,
-        pii,
+        people,
         found: JsonFindings::default(),
         numbers: Vec::new(),
         keys: Vec::new(),
@@ -615,12 +793,12 @@ fn find(text: &str, secrets: bool, pii: bool, mut work: Work) -> Result<Finder, 
     Ok(finder)
 }
 
-struct Finder {
+struct Finder<'a> {
     secrets: bool,
-    pii: bool,
+    people: People<'a>,
     /// In the source, as everything here is.
     found: JsonFindings,
-    /// Where a number was found, and how many strings it is in.
+    /// Where a number to mask was found, and how many strings it is in.
     numbers: Vec<(usize, usize)>,
     /// Each key something was found in: its object, and how it reads masked.
     keys: Vec<(Object, String)>,
@@ -639,29 +817,26 @@ struct OpenKey {
     prefixes: Vec<String>,
 }
 
-impl Visitor for Finder {
+impl Visitor for Finder<'_> {
     fn wants(&self, slot: Slot, len: usize) -> bool {
         match slot {
-            Slot::Number => self.pii && len >= SHORTEST_NUMBER,
+            Slot::Number => len >= self.people.shortest(slot),
             Slot::Member(_) | Slot::Element if self.open.is_some() => true,
-            _ => (self.pii && len >= SHORTEST_PII) || (self.secrets && len >= SHORTEST_SECRET),
+            _ => len >= self.people.shortest(slot) || (self.secrets && len >= SHORTEST_SECRET),
         }
     }
 
     fn leaf(&mut self, leaf: &Leaf, work: &mut Work) -> Result<(), CannotMask> {
         if leaf.slot == Slot::Number {
-            let written = scan_pii_up_to(leaf.text, 1).into_iter().next();
-            let by_value = || {
-                super::is_card_by_value(leaf.text).then_some(Finding {
-                    kind: "pii_card",
-                    start: 0,
-                    end: leaf.text.len(),
-                })
-            };
-            if let Some(f) = written.or_else(by_value) {
+            let whole = written_out(leaf.text);
+            let text = whole.as_deref().unwrap_or(leaf.text);
+            let found = self.people.find(text, leaf.around, work)?;
+            if let Some(f) = found.iter().max_by_key(|f| f.strength()) {
                 work.spend(FINDING)?;
-                let f = leaf.in_source(&f);
-                self.numbers.push((f.start, leaf.depth));
+                let f = leaf.in_source(f);
+                if f.acts() {
+                    self.numbers.push((f.start, leaf.depth));
+                }
                 self.found.pii.push(f);
             }
             return Ok(());
@@ -670,10 +845,7 @@ impl Visitor for Finder {
             true => self.secrets_of(leaf, work)?,
             false => Vec::new(),
         };
-        let pii = match self.pii {
-            true => personal_data(leaf.text, 0, work)?,
-            false => Vec::new(),
-        };
+        let pii = self.people.in_both(leaf.text, leaf.around, 0, work)?;
         work.spend((secrets.len() + pii.len()) * FINDING)?;
         let in_source = |f: &Finding| leaf.in_source(f);
         self.found.secrets.extend(secrets.iter().map(in_source));
@@ -688,7 +860,7 @@ impl Visitor for Finder {
     }
 }
 
-impl Finder {
+impl Finder<'_> {
     /// Secrets in one string, and a private key that goes on in the strings
     /// after the one it begins in.
     ///
@@ -714,7 +886,8 @@ impl Finder {
                         object == key.object && !FORMAT_WORDS.contains(&leaf.key)
                     });
                     if may_be_one && !leaf.text.trim().is_empty() {
-                        let whole = leaf.step.source("private_key", 0, leaf.text.len());
+                        let (start, end) = leaf.step.span(0, leaf.text.len());
+                        let whole = Finding::new(PRIVATE_KEY, start, end);
                         work.spend(FINDING)?;
                         key.passed.push((object, whole));
                     }
@@ -734,11 +907,7 @@ impl Finder {
                 self.found.secrets.extend(of_it.map(|(_, f)| f));
                 key.object = object;
                 if end > 0 {
-                    here.push(Finding {
-                        kind: "private_key",
-                        start: 0,
-                        end,
-                    });
+                    here.push(Finding::new(PRIVATE_KEY, 0, end));
                     here = join_overlaps(here);
                 }
                 if ends {
@@ -781,24 +950,6 @@ fn secrets_in(
     Ok((found, prefixes))
 }
 
-/// Personal data in one string, in both of its readings.
-fn personal_data(text: &str, depth: usize, work: &mut Work) -> Result<Vec<Finding>, CannotMask> {
-    if text.len() < SHORTEST_PII {
-        return Ok(Vec::new());
-    }
-    let plain = scan_pii_up_to(text, work.findings());
-    if plain.len() > work.findings() {
-        return Err(CannotMask::TooMany);
-    }
-    let Some((inner, step)) = read_again(text, depth, work)? else {
-        return Ok(plain);
-    };
-    let found = personal_data(&inner, depth + 1, work)?;
-    let found = both_readings(plain, &found, &step);
-    work.release(step.lines_up.holds);
-    Ok(found)
-}
-
 /// JSON may be quoted in the middle of other text, where it is not read as
 /// JSON, so a string that has escapes in it is also read with them decoded once
 /// more. `None` if it has none.
@@ -830,7 +981,7 @@ fn read_again<'a>(
 fn both_readings(plain: Vec<Finding>, inner: &[Finding], step: &Step) -> Vec<Finding> {
     let mut found: Vec<Finding> = inner
         .iter()
-        .map(|f| step.source(f.kind, f.start, f.end))
+        .map(|f| f.at(step.span(f.start, f.end)))
         .collect();
     let starts: HashSet<usize> = found.iter().map(|f| f.start).collect();
     found.extend(plain.into_iter().map(|mut f| {
@@ -928,7 +1079,7 @@ fn reads_as_key(text: &str, prefixes: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scan_pii;
+    use super::super::{mask_text, scan_pii};
     use super::*;
 
     const CARD: &str = "4111111111111111";
@@ -1213,11 +1364,7 @@ mod tests {
         let spans: Vec<(usize, usize)> = (0..6)
             .flat_map(|a| (a + 1..=6).map(move |b| (a, b)))
             .collect();
-        let finding = |n: usize, (start, end): (usize, usize)| Finding {
-            kind: kinds[n],
-            start,
-            end,
-        };
+        let finding = |n: usize, (start, end): (usize, usize)| Finding::new(kinds[n], start, end);
         let plain = Step {
             at: 0,
             content: b"abcdef",
@@ -1278,7 +1425,9 @@ mod tests {
                 text.push_str(pieces[pick % pieces.len()]);
             }
             let mut work = Work::on(&text, MOST_WORK);
-            let masked = personal_data(&text, 0, &mut work).unwrap();
+            let masked = People::BuiltIn
+                .in_both(&text, Around::default(), 0, &mut work)
+                .unwrap();
             let (inner, lines_up) = decode(&text, &mut work).unwrap();
             let step = Step {
                 at: 0,
@@ -1289,7 +1438,7 @@ mod tests {
             let plain = scan_pii(&text);
             let again: Vec<Finding> = scan_pii(&inner)
                 .iter()
-                .map(|f| step.source(f.kind, f.start, f.end))
+                .map(|f| f.at(step.span(f.start, f.end)))
                 .collect();
             differ += usize::from(plain != again && !plain.is_empty());
             for f in plain.iter().chain(&again) {
@@ -1831,7 +1980,7 @@ mod tests {
             assert!(started.elapsed().as_secs() < 20, "{piece}");
             // A clock is no measure on a busy machine; this is.
             assert!(
-                find(&text, true, true, Work::on(&text, 0)).is_ok(),
+                find(&text, true, People::BuiltIn, Work::on(&text, 0)).is_ok(),
                 "{piece}"
             );
         }
@@ -1938,7 +2087,7 @@ mod tests {
             (json([json(["12345678"])]), 10),
             (json([begin(""), "ab".into()]), 2 * (4 + FINDING)),
         ] {
-            let read = |work| find(&text, true, true, Work::on(&text, work)).map(|_| ());
+            let read = |work| find(&text, true, People::BuiltIn, Work::on(&text, work)).map(|_| ());
             assert_eq!(read(least), Ok(()), "{text}");
             if least > 0 {
                 assert_eq!(read(least - 1), Err(CannotMask::TooMany), "{text}");
@@ -1965,5 +2114,206 @@ mod tests {
     fn sixteen_mebibytes_of_zeros_are_read() {
         let text = format!("[0{}]", ",0".repeat(8 * 1024 * 1024 - 2));
         assert_eq!(scan_json(&text, true, true), Ok(JsonFindings::default()));
+    }
+
+    // -- With a scanner ------------------------------------------------------
+
+    fn by(json: &str) -> Scanner {
+        Scanner::from_config(json).unwrap()
+    }
+
+    /// A number of ten digits is one to mask beside `badge`, and one to record
+    /// anywhere else.
+    fn badges() -> Scanner {
+        by(
+            r#"{"version":1,"packs":{"base":"block","auth":"mask","custom":"mask"},
+            "rules":[{"kind":"pii_x_badge","pattern":"[0-9]{10}","words":["badge"],
+                      "level":"high","without_word":"medium"}]}"#,
+        )
+    }
+
+    #[test]
+    fn a_scanner_reads_the_words_around_a_value() {
+        let scanner = badges();
+        let mask = |text: &str| mask_json(text, true, &scanner).unwrap();
+        for (text, masked) in [
+            (
+                r#"{"badge":"1234567890"}"#,
+                r#"{"badge":"[REDACTED:pii_x_badge]"}"#,
+            ),
+            (
+                r#"{"badge":1234567890}"#,
+                r#"{"badge":"[REDACTED:pii_x_badge]"}"#,
+            ),
+            (
+                r#"[{"value":1234567890, "kind":"badge"}]"#,
+                r#"[{"value":"[REDACTED:pii_x_badge]", "kind":"badge"}]"#,
+            ),
+            (
+                r#"{"\u0062adge":"a \u0031234567890\n"}"#,
+                r#"{"\u0062adge":"a [REDACTED:pii_x_badge]\n"}"#,
+            ),
+            (
+                r#"{"badge":["1234567890",1234567891.0]}"#,
+                r#"{"badge":["[REDACTED:pii_x_badge]","[REDACTED:pii_x_badge]"]}"#,
+            ),
+            (
+                r#"{"password":"hunter2 \"Blue\""}"#,
+                r#"{"password":"[REDACTED:pii_password]"}"#,
+            ),
+        ] {
+            assert_eq!(mask(text), masked);
+            // The same as JSON in a string of other JSON.
+            assert_eq!(mask(&json([text])), json([masked]));
+        }
+    }
+
+    #[test]
+    fn what_only_records_is_found_and_not_masked() {
+        let scanner = badges();
+        let text = r#"{"id":1234567890,"b":"1234567891","card":4111111111111111}"#;
+        let found = scan_json(text, true, &scanner).unwrap().pii;
+        let acts: Vec<bool> = found.iter().map(Finding::acts).collect();
+        assert_eq!(acts, [false, false, true]);
+        assert_eq!(&text[found[0].start..found[0].end], "1234567890");
+        assert_eq!(
+            mask_json(text, true, &scanner).unwrap(),
+            r#"{"id":1234567890,"b":"1234567891","card":"[REDACTED:pii_card]"}"#
+        );
+        // A key that is only recorded is no reason to refuse two that are equal.
+        let keys = r#"{"1234567890":1,"1234567891":2}"#;
+        assert_eq!(mask_json(keys, true, &scanner).unwrap(), keys);
+        // A pack that watches masks nothing.
+        let watch = by(r#"{"version":1,"packs":{"base":"shadow"}}"#);
+        let text = json(["jane@example.com"]);
+        assert_eq!(scan_json(&text, true, &watch).unwrap().pii.len(), 1);
+        assert_eq!(mask_json(&text, true, &watch).unwrap(), text);
+        assert_eq!(
+            mask_text("jane@example.com", true, &watch),
+            "jane@example.com"
+        );
+        assert_eq!(
+            mask_text("jane@example.com", true, &scanner),
+            "[REDACTED:pii_email]"
+        );
+    }
+
+    /// What a scanner masks when it has nothing but the base is what is masked
+    /// without one, and a card written with wide spaces or digits too.
+    #[test]
+    fn a_scanner_of_the_base_masks_what_is_masked_without_one() {
+        let base = by(r#"{"version":1,"packs":{"base":"block"}}"#);
+        for text in [
+            r#"{"t":"Hi\njane@example.com"}"#,
+            r#"{"t":"card:\n4111 1111 1111 1111\tok","n":[4111111111111111]}"#,
+            r#"["jane@example.com","+14155552671","GB82WEST12345698765432"]"#,
+            r#"{"jane@example.com":"\"4111111111111111\""}"#,
+        ] {
+            let masked = mask_json(text, true, true).unwrap();
+            assert_eq!(mask_json(text, true, &base).unwrap(), masked);
+            assert_eq!(
+                scan_json(text, true, &base).unwrap(),
+                scan_json(text, true, true).unwrap()
+            );
+            assert!(!masked.contains("1111") && !masked.contains('@'));
+        }
+        for card in [
+            r"4111\u00a01111\u00a01111\u00a01111",
+            "4111\u{a0}1111\u{a0}1111\u{a0}1111",
+        ] {
+            assert_eq!(
+                mask_json(&format!(r#"["\"{card}\""]"#), true, &base).unwrap(),
+                r#"["\"[REDACTED:pii_card]\""]"#
+            );
+        }
+        // Escapes in text that is not all JSON, and signs of full width.
+        for (text, masked) in [
+            (
+                r#"["log jane\\u0040example.com"]"#,
+                r#"["log [REDACTED:pii_email]"]"#,
+            ),
+            (
+                r#"["log {\"card\":\"4111\\u00a01111\\u00a01111\\u00a01111\"}"]"#,
+                r#"["log {\"card\":\"[REDACTED:pii_card]\"}"]"#,
+            ),
+            (
+                "[\"jane\u{FF20}example.com\"]",
+                r#"["[REDACTED:pii_email]"]"#,
+            ),
+        ] {
+            assert_eq!(mask_json(text, true, &base).unwrap(), masked);
+        }
+    }
+
+    #[test]
+    fn a_whole_number_written_as_a_fraction_is_read_as_one() {
+        let mask = r#"["[REDACTED:pii_card]"]"#;
+        for card in [
+            "4111111111111111.0",
+            "4111111111111111.00",
+            "4111111111111111e0",
+            "4.111111111111111e15",
+            "4.111111111111111E+15",
+            "4.111111111113e15",
+            "-4111111111111111.0",
+        ] {
+            assert_eq!(pii(&format!("[{card}]")), mask, "{card}");
+        }
+        for number in [
+            "4.2e15",
+            "4.11111111117e15",
+            "4111111111111111.5",
+            "0.4111111111111111",
+            "4111111111111111e-3",
+            "4111111111111111e5",
+            "4111111111111111e99999999999",
+            "4.111111111111111e99999999999999999999",
+        ] {
+            let text = format!("[{number}]");
+            assert_eq!(pii(&text), text);
+        }
+    }
+
+    #[test]
+    fn a_code_of_four_digits_is_long_enough() {
+        for (text, masked) in [
+            (
+                r#"{"otp":4829}"#,
+                r#"{"otp":"[REDACTED:pii_one_time_code]"}"#,
+            ),
+            (
+                r#"{"otp":"4829"}"#,
+                r#"{"otp":"[REDACTED:pii_one_time_code]"}"#,
+            ),
+        ] {
+            assert_eq!(mask_json(text, true, &badges()).unwrap(), masked);
+        }
+    }
+
+    /// Reading the words around each of many short values is work too.
+    #[test]
+    fn what_a_scanner_reads_counts_as_work() {
+        let text = json(vec!["1234 words"; 1_000]);
+        let read = |people, work| find(&text, true, people, Work::on(&text, work)).map(|_| ());
+        let scanner = badges();
+        assert_eq!(read(People::BuiltIn, 4_000), Ok(()));
+        assert_eq!(
+            read(People::Scanner(&scanner), 4_000),
+            Err(CannotMask::TooMany)
+        );
+        assert_eq!(read(People::Scanner(&scanner), 100_000), Ok(()));
+    }
+
+    #[test]
+    fn a_scanner_that_finds_too_much_is_refused() {
+        let base = by(r#"{"version":1,"packs":{"base":"shadow"}}"#);
+        let most = MOST_WORK / FINDING;
+        for text in [
+            json(["jane@example.com ".repeat(most + 1)]),
+            json(vec!["jane@example.com"; most + 1]),
+        ] {
+            assert_eq!(scan_json(&text, false, &base), Err(CannotMask::TooMany));
+            assert_eq!(mask_json(&text, false, &base), Err(CannotMask::TooMany));
+        }
     }
 }

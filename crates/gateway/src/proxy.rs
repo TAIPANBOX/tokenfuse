@@ -1778,7 +1778,7 @@ async fn handle_call(
         {
             Scanned::default()
         } else {
-            Scanned::pii(&body, unread.is_none(), &beside)
+            Scanned::pii(&body, unread.is_none(), &beside, st.people())
         };
         let stopped = secrets
             .stops_unread(st.dlp)
@@ -1787,19 +1787,24 @@ async fn handle_call(
             refused.get_or_insert_with(|| why.to_string());
         }
         if !pii.found.is_empty() {
-            let summary = dlp::pii_summary(&pii.found);
             let mode = pii.mode(st.dlp_pii);
+            // What is only recorded is no reason of a refusal and is not masked.
+            let (acted, recorded) = dlp::by_action(&pii.found, st.dlp_pii);
             if mode == DlpMode::Block {
-                refused = Some(summary);
+                refused = Some(dlp::pii_summary(&acted));
             } else {
-                let (word, said) = if mode == DlpMode::Mask {
-                    ("mask", "masked")
+                let word = if mode == DlpMode::Mask {
+                    "mask"
                 } else {
-                    ("shadow", "found")
+                    "shadow"
                 };
                 pii_counts = Some(dlp::kind_counts(&pii.found));
+                let summary = dlp::pii_summary(&pii.found);
                 dlp_shadow.push(dlp_shadow_data(&summary, &pii.found, word, Some(&unit)));
-                let note = format!("{said} {summary}");
+                let said = [("masked", acted), ("found", recorded)];
+                let said = said.into_iter().filter(|(_, found)| !found.is_empty());
+                let said = said.map(|(said, found)| format!("{said} {}", dlp::pii_summary(&found)));
+                let note = said.collect::<Vec<_>>().join("; ");
                 dlp_note = Some(match dlp_note.take() {
                     Some(existing) => format!("{existing}; {note}"),
                     None => note,
@@ -1823,17 +1828,21 @@ async fn handle_call(
         // (invariant 194). A body that cannot be masked does not go: it still
         // holds what was found.
         let mask_secrets = st.dlp == DlpMode::Mask && !secrets.found.is_empty();
-        let mask_pii = st.dlp_pii == DlpMode::Mask && !pii.found.is_empty();
+        let mask_pii = pii.mode(st.dlp_pii) == DlpMode::Mask;
+        let people = match mask_pii {
+            true => st.people(),
+            false => dlp::People::Nobody,
+        };
         if refused.is_none() && (mask_secrets || mask_pii) {
             let clean = json_text(&body, unread.is_none())
-                .and_then(|t| dlp::mask_json(t, mask_secrets, mask_pii));
+                .and_then(|t| dlp::mask_json(t, mask_secrets, people));
             match clean {
                 Ok(clean) => body = Bytes::from(clean.into_bytes()),
                 Err(_) => {
                     let found = if mask_secrets {
                         dlp::summary(&secrets.found)
                     } else {
-                        dlp::pii_summary(&pii.found)
+                        dlp::pii_summary(&dlp::by_action(&pii.found, st.dlp_pii).0)
                     };
                     refused = Some(format!("{found} that could not be masked"));
                 }
@@ -3362,7 +3371,6 @@ fn judge_model_tool_calls(
     // invariant 121). `evaluate` never refuses it on its labels alone. Each call is
     // judged on its OWN arguments and its own capability: a large write beside a
     // clean read is not a read carrying data.
-    let pii_blocks = st.dlp_pii == DlpMode::Block;
     let verdict = taint::evaluate(labels, &requested, &st.firewall.rules).or_else(|| {
         resp_calls.iter().find_map(|call| {
             let own = taint::capabilities_for_tools(
@@ -3370,7 +3378,13 @@ fn judge_model_tool_calls(
                 &st.firewall.capabilities,
                 &st.firewall.sources,
             );
-            taint::read_call_verdict(labels, &own, &call.args, pii_blocks, &st.firewall.rules)
+            taint::read_call_verdict(
+                labels,
+                &own,
+                &call.args,
+                st.people_that_stop(),
+                &st.firewall.rules,
+            )
         })
     });
     if let Some(verdict) = verdict {
@@ -4762,9 +4776,10 @@ fn report_price_fallback(
 /// What one scanner found in a prompt.
 #[derive(Default)]
 struct Scanned {
+    /// Those in the body first.
     found: Vec<dlp::Finding>,
-    /// Some of it stands where nothing can mask it.
-    beside: bool,
+    /// How many are in the body. The others stand where nothing can mask them.
+    in_body: usize,
     /// Why the call could not be read to its end, when it could not.
     unread: Option<&'static str>,
 }
@@ -4824,11 +4839,16 @@ impl Scanned {
         Scanned::of(body, in_body, beside, read, dlp::scan)
     }
 
-    fn pii(body: &[u8], read: bool, beside: &crate::wire::Beside) -> Scanned {
-        let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, false, true));
+    fn pii(
+        body: &[u8],
+        read: bool,
+        beside: &crate::wire::Beside,
+        people: dlp::People<'_>,
+    ) -> Scanned {
+        let in_body = json_text(body, read).and_then(|t| dlp::scan_json(t, false, people));
         let in_body = in_body.map(|f| f.pii);
-        let read = |text: &str| dlp::scan_text(text, false, true).map(|f| f.pii);
-        Scanned::of(body, in_body, beside, read, dlp::scan_pii)
+        let read = |text: &str| dlp::scan_text(text, false, people).map(|f| f.pii);
+        Scanned::of(body, in_body, beside, read, |text| people.scan(text))
     }
 
     /// `in_body`, and what `read` finds in the texts beside it. Of a text that cannot be
@@ -4838,7 +4858,7 @@ impl Scanned {
         in_body: Result<Vec<dlp::Finding>, dlp::CannotMask>,
         beside: &crate::wire::Beside,
         read: impl Fn(&str) -> Result<Vec<dlp::Finding>, dlp::CannotMask>,
-        scan: fn(&str) -> Vec<dlp::Finding>,
+        scan: impl Fn(&str) -> Vec<dlp::Finding>,
     ) -> Scanned {
         let mut unread = in_body.as_ref().err().copied().map(why_unread);
         let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
@@ -4854,8 +4874,8 @@ impl Scanned {
         }
         unread = unread.or(beside.unread);
         Scanned {
-            beside: found.len() > in_body,
             found,
+            in_body,
             unread,
         }
     }
@@ -4867,12 +4887,17 @@ impl Scanned {
             .filter(|_| matches!(mode, DlpMode::Block | DlpMode::Mask))
     }
 
-    /// `mode`, or a block when what was found is to be masked and cannot be.
+    /// What a door in this `mode` does about all of it: the strongest that one finding
+    /// asks for, and a block when one is to be masked and cannot be.
     fn mode(&self, mode: DlpMode) -> DlpMode {
-        if mode == DlpMode::Mask && self.beside {
+        let asks = |found: &[dlp::Finding], for_it| found.iter().any(|f| f.action(mode) == for_it);
+        let beside = &self.found[self.in_body..];
+        if asks(&self.found, dlp::Action::Block) || asks(beside, dlp::Action::Mask) {
             DlpMode::Block
+        } else if asks(&self.found, dlp::Action::Mask) {
+            DlpMode::Mask
         } else {
-            mode
+            mode.weaker(DlpMode::Shadow)
         }
     }
 }
