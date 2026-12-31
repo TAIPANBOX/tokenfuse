@@ -6951,7 +6951,7 @@ run_case "focus validator: a waiver that no longer fires" fail \
 
 run_case "focus validator: a rule set that is not the pinned one" fail \
 	"./scripts/focus-validator.sh" \
-	"$(py 'edit("scripts/focus-validator.sh", "RULES_SHA256=\"a0719758", "RULES_SHA256=\"b0719758")')" \
+	"$(py 'edit("scripts/focus-validator.sh", "RULES_SHA256=\"59344286", "RULES_SHA256=\"69344286")')" \
 	"measured nothing"
 
 run_case "focus validator: a work directory others can write" fail_env \
