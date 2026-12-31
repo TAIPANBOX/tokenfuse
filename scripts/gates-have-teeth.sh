@@ -5492,7 +5492,7 @@ run_case "what is sent: an id is not put back" fail \
 
 run_case "what is sent: an id that reads as a card refuses the message" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact what_is_sent_is_what_was_judged::a_text_handle_is_judged_and_a_number_is_not" \
-	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "found.retain(|f| can_mask || f.kind != CARD);", "found.retain(|f| can_mask || !f.kind.is_empty());")')" \
+	"$(py 'edit("crates/gateway/src/mcpbroker.rs", "found.retain(|f| can_mask || f.kind != CARD);", "found.retain(|f| can_mask || !f.kind.as_str().is_empty());")')" \
 	"a_text_handle_is_judged_and_a_number_is_not ... FAILED"
 
 run_case "what is sent: the taint gate is asked about the arguments alone" fail \
