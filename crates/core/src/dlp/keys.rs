@@ -14,7 +14,8 @@
 //!
 //! A search goes on one letter after a match it did not take, so a key that comes
 //! later in the same run is found. It takes time in proportion to the text: a match is
-//! looked for with a bound on its length, and [`Ahead`] reads no byte twice.
+//! looked for with a bound on its length, and what is read ahead of it is remembered in
+//! [`Ahead`].
 
 use std::sync::OnceLock;
 
@@ -61,8 +62,8 @@ fn shapes() -> &'static [Shape] {
                 r"AKIA[0-9A-Z]{16}",
                 |_| false,
                 |text, at, _| {
-                    let before = text.as_bytes()[at - 1];
-                    !(before.is_ascii_uppercase() || before.is_ascii_digit())
+                    let before = text.as_bytes()[..at].last();
+                    before.is_none_or(|b| !(b.is_ascii_uppercase() || b.is_ascii_digit()))
                 },
             ),
             shape(
@@ -157,7 +158,7 @@ fn ends_in_an_escape(before: &[u8]) -> bool {
     static ESCAPE: OnceLock<bytes::Regex> = OnceLock::new();
     let escape = ESCAPE.get_or_init(|| {
         bytes::Regex::new(
-            r"(?-u)(?:\\(?:[bfnrt0]|[0-7]{3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|%[0-9A-Fa-f]{2,6}|=[0-9A-F]{2}|\[[0-9;?]{1,20}[A-Za-z])$",
+            r"(?-u)(?:\\(?:[abefnrtv0]|[0-7]{3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|%[0-9A-Fa-f]{2,6}|=[0-9A-F]{2}|\[[0-9;?]{1,20}[A-Za-z])$",
         )
         .unwrap()
     });

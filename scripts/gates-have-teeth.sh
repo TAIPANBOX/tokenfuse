@@ -7239,7 +7239,7 @@ run_case "keys: escapes are not read" fail \
 
 run_case "keys: the letter of an escape" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
-	"$(py 'edit("crates/core/src/dlp/keys.rs", "[bfnrt0]|", "")')" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "[abefnrtv0]|", "")')" \
 	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
 
 run_case "keys: an octal escape" fail \
@@ -7304,7 +7304,7 @@ run_case "keys: any digit is a workspace of Slack" fail \
 
 run_case "keys: AKIA inside base32" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::other_random_text_has_no_key_in_it" \
-	"$(py 'edit("crates/core/src/dlp/keys.rs", "!(before.is_ascii_uppercase() || before.is_ascii_digit())", "!before.is_ascii_control()")')" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "!(b.is_ascii_uppercase() || b.is_ascii_digit())", "!b.is_ascii_control()")')" \
 	"other_random_text_has_no_key_in_it ... FAILED"
 
 run_case "keys: any AIza inside a run" fail \
@@ -7351,6 +7351,16 @@ run_case "keys: a long run before a line is a name" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_short_prefix_inside_a_run_is_no_key" \
 	"$(py 'edit("crates/core/src/dlp/keys.rs", ".checked_sub(32)", ".checked_sub(64)")')" \
 	"a_short_prefix_inside_a_run_is_no_key ... FAILED"
+
+run_case "keys: the end of a run is looked for once" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "if self.run <= at {", "if self.run == 0 {")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
+
+run_case "keys: the mark of a key before counts for this one" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "Some(mark) if mark >= at => mark", "Some(mark) if mark > 0 => mark")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
 
 # --- invariant 201: a door acts only on what the scanner is sure of -----------
 run_case "pii scanner: a medium finding acts" fail \

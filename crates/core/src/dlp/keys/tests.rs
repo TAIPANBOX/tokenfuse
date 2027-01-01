@@ -285,6 +285,9 @@ fn a_key_after_an_escape_nobody_decoded_is_found() {
             r"a\b",
             r"a\f",
             r"a\0",
+            r"a\v",
+            r"a\a",
+            r"a\e",
             r"a\012",
             r"a\x3d",
             r"a\x3D",
@@ -331,7 +334,7 @@ fn a_key_with_a_structure_is_found_inside_a_run() {
 
 #[test]
 fn a_key_hidden_in_encrypted_notes_is_found() {
-    // A false one stands right before it, and may not take it along.
+    // A false one stands right before it, and may not hide it.
     let notes = format!("gAAAA{}sk-{}q", noise(BASE32, 50), letters(7));
     for (kind, key) in known_by_structure() {
         let body = format!(r#"{{"encrypted_content":"{notes}{key}"}}"#);
@@ -384,6 +387,11 @@ fn the_mark_of_openai_is_looked_for_in_the_key_and_near() {
     let two = format!("qsk-{}{}", letters(300), with(20, 20));
     assert_eq!(found(&two).len(), 1);
     assert_eq!(found(&two)[0].1, 305);
+    // What was read ahead for one run says nothing about the next.
+    let two = format!("qsk-{} x{}", letters(30), &with(20, 20)[1..]);
+    assert_eq!(found(&two), [("openai_key".into(), 36, two.len())]);
+    let old = format!("{}. {}sk-{}", with(20, 5), letters(40), letters(40));
+    assert_eq!(found(&old), NOTHING);
 }
 
 #[test]
@@ -407,21 +415,28 @@ fn a_search_stops_at_one_more_than_it_may_find() {
     assert_eq!(scan_open(&text, 9).0.len(), 10);
 }
 
-/// Each would take hours if a byte were read once for every match before it.
+/// Most have tens of thousands of matches that are not taken.
 #[test]
 fn hostile_text_takes_time_in_proportion() {
-    for unit in [
-        "sk-",
-        "sk-ant-",
-        "xsk-T3BlbkFJ",
-        "T3BlbkFJ",
-        "AIza",
-        "xoxb-1",
-        "-",
-        "q",
+    let (short, long) = (letters(22), letters(25));
+    let many = |unit: &str| unit.repeat((2 << 20) / unit.len());
+    for text in [
+        many("sk-"),
+        many("sk-ant-"),
+        many(&format!("xsk-{long}T3BlbkFJ.")),
+        many(&format!("xsk-{short}")) + "T3BlbkFJ",
+        many("T3BlbkFJ"),
+        many("AIza"),
+        many("xoxb-1"),
+        many(&format!("ghp_{}", letters(36))),
+        many("-"),
+        many("q"),
     ] {
-        let text = format!("q{}", unit.repeat((2 << 20) / unit.len()));
-        scan(&format!("{text}sk-{}", letters(24)));
+        let text = format!("{}{text}sk-{short}", letters(40));
+        let started = std::time::Instant::now();
+        scan(&text);
+        // In proportion it is a second or two in a debug build, and otherwise hours.
+        assert!(started.elapsed().as_secs() < 60, "{}", &text[40..80]);
     }
 }
 

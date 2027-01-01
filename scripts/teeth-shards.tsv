@@ -1246,3 +1246,5 @@
 3	25	keys: a long run before a line is a name
 4	25	keys: small letters are not asked for
 7	25	keys: digits are not asked for
+6	25	keys: the end of a run is looked for once
+9	25	keys: the mark of a key before counts for this one
