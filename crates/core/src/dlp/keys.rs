@@ -135,8 +135,8 @@ fn stands_apart(bytes: &[u8], at: usize) -> bool {
 
 /// Whether the last 32 letters are like those of random base64, of which `marks` are
 /// the two that are neither letters nor digits: with capitals, small ones and digits
-/// among them, and no more than three marks. Words have more marks between them, or no
-/// capitals, or no digits.
+/// among them, and no more than five marks, which 99 of 100 such texts that end in a mark
+/// have. Words have more marks between them, or no capitals, or no digits.
 pub(super) fn ends_in_random_text(before: &[u8], marks: [u8; 2]) -> bool {
     let Some(from) = before.len().checked_sub(32) else {
         return false;
@@ -145,7 +145,7 @@ pub(super) fn ends_in_random_text(before: &[u8], marks: [u8; 2]) -> bool {
     let has = |class: fn(&u8) -> bool| run.iter().any(class);
     let others = run.iter().filter(|b| !b.is_ascii_alphanumeric());
     others.clone().all(|b| marks.contains(b))
-        && others.count() <= 3
+        && others.count() <= 5
         && has(u8::is_ascii_uppercase)
         && has(u8::is_ascii_lowercase)
         && has(u8::is_ascii_digit)

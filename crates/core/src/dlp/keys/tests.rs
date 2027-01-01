@@ -257,7 +257,7 @@ fn a_key_that_stands_apart_is_found() {
             "my_",
             "backup-",
             "MY_SERVICE_2_OPENAI_KEY_FOR_ALL_OF_THE_TESTS_",
-            "MyService_2_OpenAi_Key_For_All_Of_The_Tests_",
+            "MyService_OpenAi_Key_2_For_All_Of_The_Tests_",
             "the-key-of-a-service-with-a-long-name-2-",
             "thekeyofaservicewithalongname2withoutcapitals_",
             "THEKEYOFASERVICEWITHALONGNAME2WITHOUTSMALLONES_",

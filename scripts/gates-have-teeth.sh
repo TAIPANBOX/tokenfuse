@@ -7219,7 +7219,7 @@ run_case "keys: the start of a text is no edge" fail \
 
 run_case "keys: a name before a key hides it" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
-	"$(py 'edit("crates/core/src/dlp/keys.rs", "&& others.count() <= 3", "&& others.count() <= 32")')" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "&& others.count() <= 5", "&& others.count() <= 32")')" \
 	"a_key_that_stands_apart_is_found ... FAILED"
 
 run_case "keys: a false match takes the key after it along" fail \

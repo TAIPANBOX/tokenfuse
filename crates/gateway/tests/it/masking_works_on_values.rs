@@ -284,7 +284,7 @@ async fn the_encrypted_notes_of_a_model_go_on_and_a_key_in_them_does_not() {
         for mode in [DlpMode::Mask, DlpMode::Block] {
             let said = at_a_door(wire, mode, mode, kept.as_bytes()).await;
             assert_eq!(said.status, StatusCode::OK, "{mode:?}: {}", said.body);
-            assert_eq!(said.sent, [kept.clone()], "{mode:?}");
+            assert_eq!(said.sent, std::slice::from_ref(&kept), "{mode:?}");
         }
         let leaks = body(wire, &hidden);
         let said = at_a_door(wire, DlpMode::Block, DlpMode::Off, leaks.as_bytes()).await;
