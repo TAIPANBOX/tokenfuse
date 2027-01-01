@@ -346,6 +346,9 @@ fn a_key_hidden_in_encrypted_notes_is_found() {
 fn a_false_match_does_not_hide_the_key_after_it() {
     let key = ("anthropic_key", format!("sk-ant-api03-{}AA", letters(93)));
     finds(&format!("q{}sk-{}", letters(9), letters(5)), &key, "");
+    // The false one is of the same vendor, and takes some of the letters of the key.
+    let key = ("openai_key", format!("sk-or-v1-{}", hex(64)));
+    finds(&format!("q{}sk-{}", letters(9), letters(5)), &key, "");
     // Two that are glued, and one that stands apart after them.
     let bare = ("openai_key", format!("sk-{}", letters(24)));
     finds(
