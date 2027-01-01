@@ -207,11 +207,14 @@ pub(crate) fn concat_text_blocks(blocks: &[Value]) -> String {
 /// Every member of a request, a message, a block and a tool that something here reads.
 const READ_MEMBERS: &[&str] = &[
     "arguments",
+    "audio_url",
     "content",
     "custom",
     "data",
+    "description",
     "file",
     "file_data",
+    "format",
     "function",
     "function_call",
     "functions",
@@ -219,6 +222,8 @@ const READ_MEMBERS: &[&str] = &[
     "image_url",
     "inference_geo",
     "input",
+    "input_audio",
+    "input_schema",
     "is_error",
     "max_completion_tokens",
     "max_tokens",
@@ -227,6 +232,7 @@ const READ_MEMBERS: &[&str] = &[
     "model",
     "n",
     "name",
+    "parameters",
     "role",
     "service_tier",
     "source",
@@ -244,11 +250,13 @@ const READ_MEMBERS: &[&str] = &[
     "top_p",
     "type",
     "url",
+    "video_url",
 ];
 
 /// Those that hold more of the same. What a caller names itself is not among them: the
 /// arguments of a call, the schema of a tool and the metadata have any names they like.
 const HOLDERS: &[&str] = &[
+    "audio_url",
     "content",
     "custom",
     "file",
@@ -256,12 +264,14 @@ const HOLDERS: &[&str] = &[
     "function_call",
     "functions",
     "image_url",
+    "input_audio",
     "messages",
     "source",
     "system",
     "tool_calls",
     "tool_choice",
     "tools",
+    "video_url",
 ];
 
 /// The member that a request has in another letter case, where this gateway reads one. A
@@ -303,12 +313,15 @@ pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
 /// The members in which a request, a message or a block holds a document. The arguments
 /// of a call are not among them: what looks like a document there is a value of a tool.
 const DOCUMENT_HOLDERS: &[&str] = &[
+    "audio_url",
     "content",
     "file",
     "image_url",
+    "input_audio",
     "messages",
     "source",
     "system",
+    "video_url",
 ];
 
 /// The members that hold a document as an address, each read where it stands.
@@ -329,27 +342,82 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
         let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
             continue;
         };
-        if let Some((kind, data)) = data_url(address) {
-            read_document(kind, data, out);
-        } else if *name == "file_data" {
-            // A file may be given as its base64 alone.
+        // A file may be given as its base64 alone.
+        if !read_address(address, out) && *name == "file_data" {
             read_document("", address, out);
         }
     }
     for name in DOCUMENT_HOLDERS {
-        if let Some(inner) = of.get(name) {
-            read_documents(inner, out);
+        let Some(inner) = of.get(name) else {
+            continue;
+        };
+        // Some servers take an address in the place of the object that holds it.
+        if let Some(address) = inner.as_str().filter(|_| name.ends_with("_url")) {
+            read_address(address, out);
         }
+        if *name == "input_audio" {
+            read_sound(inner, out);
+        }
+        read_documents(inner, out);
     }
 }
 
-/// What a `data:` address in base64 says that it holds, and its base64.
-fn data_url(url: &str) -> Option<(&str, &str)> {
-    let (scheme, rest) = url.trim_start().split_once(':')?;
-    let (says, data) = rest.split_once(',')?;
-    let (kind, how) = says.rsplit_once(';')?;
-    let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
-    is.then_some((kind, data))
+/// A sound is its base64 and the name of its format.
+fn read_sound(sound: &serde_json::Value, out: &mut Beside) {
+    let member = |name: &str| sound.get(name).and_then(|v| v.as_str());
+    let (data, format) = (member("data"), member("format"));
+    if let Some(data) = data.filter(|data| !read_address(data, out)) {
+        read_document(format.unwrap_or_default(), data, out);
+    }
+}
+
+/// Read the document that is written in an address, and say whether it is one of data.
+///
+/// Without base64 it is a text that stands in the body as it is, but for the characters
+/// that are written in percent. Only with those does it say more than the body does.
+fn read_address(url: &str, out: &mut Beside) -> bool {
+    let Some((scheme, rest)) = url.trim_start().split_once(':') else {
+        return false;
+    };
+    let Some((says, data)) = rest.split_once(',') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("data") {
+        return false;
+    }
+    let bytes = from_percent(data);
+    match says.rsplit_once(';') {
+        Some((kind, how)) if how.trim().eq_ignore_ascii_case("base64") => {
+            read_document(kind, &String::from_utf8_lossy(&bytes), out);
+        }
+        _ if *bytes != *data.as_bytes() => read_bytes(says, &bytes, out),
+        _ => {}
+    }
+    true
+}
+
+/// The bytes of a text in which any may be written in percent. A percent that is followed
+/// by no two hex digits is one itself.
+fn from_percent(text: &str) -> std::borrow::Cow<'_, [u8]> {
+    let mut rest = text.as_bytes();
+    if !rest.contains(&b'%') {
+        return rest.into();
+    }
+    let digit = |b: &u8| char::from(*b).to_digit(16);
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let Some((first, after)) = rest.split_first() {
+        let written = match after {
+            [high, low, ..] if *first == b'%' => digit(high).zip(digit(low)),
+            _ => None,
+        };
+        bytes.push(written.map_or(*first, |(high, low)| (high * 16 + low) as u8));
+        rest = if written.is_some() {
+            &after[2..]
+        } else {
+            after
+        };
+    }
+    bytes.into()
 }
 
 /// Read a document written in base64, which its sender calls `kind`.
@@ -365,19 +433,24 @@ fn read_document(kind: &str, data: &str, out: &mut Beside) {
         out.unread = Some(UNREAD_DOCUMENT);
         return;
     };
-    let utf8 = std::str::from_utf8(&bytes).is_ok();
-    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
-    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
-    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
+    read_bytes(kind, &bytes, out);
+}
+
+/// Read the bytes of a document, which its sender calls `kind`.
+fn read_bytes(kind: &str, bytes: &[u8], out: &mut Beside) {
+    let utf8 = std::str::from_utf8(bytes).is_ok();
+    let (little, little_reads) = utf16(bytes, u16::from_le_bytes);
+    let (big, big_reads) = utf16(bytes, u16::from_be_bytes);
+    if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
         // The first line of a PDF can be printed, and what follows it cannot.
-        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(&bytes)) {
+        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
-        .push(without_zeros(&String::from_utf8_lossy(&bytes)));
+        .push(without_zeros(&String::from_utf8_lossy(bytes)));
     if utf8 && !bytes.contains(&0) {
         return;
     }
