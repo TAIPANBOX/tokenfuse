@@ -1175,6 +1175,10 @@
 2	27	beside the body: the Converse door does not look at a PDF
 3	27	beside the body: the firewall lets by an answer that nobody read
 1	27	beside the body: the operator cannot open an answer that nobody read
+9	27	beside the body: what is called a PDF is a picture
+10	27	beside the body: a picture in the place of a document is one
+11	27	beside the body: a picture inside a page is a document of its own
+5	27	beside the body: a PDF without the word base64 is a text
 12	27	card by value: an exponent is not read
 8	27	card by value: a fraction of zeros is a decimal
 11	27	card by value: a round magnitude is one

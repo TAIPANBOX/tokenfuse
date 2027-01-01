@@ -805,7 +805,7 @@ fn check_block(b: &Value, path: &str, ctx: &mut Ctx) -> Check {
     let p = child(path, k);
     match k {
         "text" => need_str(v, &p),
-        "image" | "video" | "audio" => check_media(v, &p, ctx),
+        "image" | "video" | "audio" => check_media(v, &p, k == "image", ctx),
         "document" => check_document(v, &p, ctx),
         "toolUse" => check_tool_use(v, &p),
         "toolResult" => check_tool_result(v, &p, ctx),
@@ -829,7 +829,7 @@ fn refuse_s3(source: &Map<String, Value>, source_path: &str) -> Check {
 
 /// A picture, a sound or a film, whatever its bytes are: a text under that name is scanned
 /// as one.
-fn check_media(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
+fn check_media(v: &Value, p: &str, picture: bool, ctx: &mut Ctx) -> Check {
     let o = need_object(v, p)?;
     closed(o, p, &["format", "source"])?;
     if let Some(f) = o.get("format") {
@@ -841,7 +841,8 @@ fn check_media(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
     closed(s, &sp, &["bytes"])?;
     let bytes = need_member(s, "bytes", &sp)?;
     need_str(bytes, &child(&sp, "bytes"))?;
-    crate::wire::read_document("", bytes.as_str().unwrap_or_default(), &mut ctx.beside);
+    let data = bytes.as_str().unwrap_or_default();
+    crate::wire::read_document("", picture, data, &mut ctx.beside);
     Ok(())
 }
 
@@ -894,7 +895,7 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         } else if !is_binary_format(format) {
             return Err(bad(&child(p, "format"), "is required for document bytes"));
         } else {
-            crate::wire::read_document("", b64, &mut ctx.beside);
+            crate::wire::read_document("", false, b64, &mut ctx.beside);
         }
     }
     Ok(())
@@ -931,9 +932,9 @@ fn check_tool_result(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         match k {
             "text" => need_str(x, &kp)?,
             "json" => {}
-            "image" => check_media(x, &kp, ctx)?,
+            "image" => check_media(x, &kp, true, ctx)?,
             "document" => check_document(x, &kp, ctx)?,
-            "video" => check_media(x, &kp, ctx)?,
+            "video" => check_media(x, &kp, false, ctx)?,
             _ => return Err(not_served(&kp)),
         }
         // By its name and not by its bytes: what is called a PDF is in no text that the
@@ -964,7 +965,7 @@ fn check_guard_content(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
             }
             Ok(())
         }
-        "image" => check_media(x, &kp, ctx),
+        "image" => check_media(x, &kp, true, ctx),
         _ => Err(not_served(&kp)),
     }
 }

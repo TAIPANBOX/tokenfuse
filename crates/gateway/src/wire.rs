@@ -416,7 +416,7 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
     if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
         if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
             let kind = of.get("media_type").and_then(|v| v.as_str());
-            read_document(kind.unwrap_or_default(), data, out);
+            read_document(kind.unwrap_or_default(), held == Some(true), data, out);
         }
     }
     for name in ADDRESSES {
@@ -424,7 +424,7 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
             continue;
         };
         match *name {
-            "file_data" => read_base64("", address, out),
+            "file_data" => read_base64("", held == Some(true), address, out),
             _ => read_link(address, held, out),
         }
     }
@@ -441,7 +441,7 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
         if *name == "input_audio" {
             let member = |name: &str| inner.get(name).and_then(|v| v.as_str());
             if let Some(data) = member("data") {
-                read_base64(member("format").unwrap_or_default(), data, out);
+                read_base64(member("format").unwrap_or_default(), false, data, out);
             }
         }
         read_documents(inner, held, out);
@@ -450,7 +450,7 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
 
 /// Read a document that is written in an address, or count the one it leads to.
 fn read_link(address: &str, held: Option<bool>, out: &mut Beside) {
-    if read_address(address, false, out) {
+    if read_address(address, false, held == Some(true), out) {
         return;
     }
     if let Some(picture) = held {
@@ -459,9 +459,9 @@ fn read_link(address: &str, held: Option<bool>, out: &mut Beside) {
 }
 
 /// Read a member that is the base64 of a document, which some callers write as an address.
-fn read_base64(kind: &str, written: &str, out: &mut Beside) {
-    if !read_address(written, true, out) {
-        read_document(kind, written, out);
+fn read_base64(kind: &str, picture: bool, written: &str, out: &mut Beside) {
+    if !read_address(written, true, picture, out) {
+        read_document(kind, picture, written, out);
     }
 }
 
@@ -472,7 +472,7 @@ fn read_base64(kind: &str, written: &str, out: &mut Beside) {
 /// characters that are written in percent: only with those does it say more than the body
 /// does. Its readers differ in where they look for the word, and some take what follows
 /// the comma for base64 without it, so every such reading is one here.
-fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
+fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
     let Some((scheme, rest)) = url.trim_start().split_once(':') else {
         return false;
     };
@@ -487,38 +487,46 @@ fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
     let is_base64 = |part: &str| part.trim().eq_ignore_ascii_case("base64");
     let parts = || says.split(';').skip(1);
     if !parts().last().is_some_and(is_base64) && *bytes != *data.as_bytes() {
-        read_bytes(says, &bytes, out);
+        read_bytes(says, picture, &bytes, out);
     }
     if base64 || parts().any(is_base64) {
-        read_document(says, &letters, out);
+        read_document(says, picture, &letters, out);
         return true;
     }
     // A comma in quotation marks does not end what an address says.
     let word = letters.to_ascii_lowercase().find(";base64,");
     let after_word = word.map(|at| &letters[at + ";base64,".len()..]);
     if let Some(data) = after_word.filter(|_| says.matches('"').count() % 2 == 1) {
-        read_document(says, data, out);
+        read_document(says, picture, data, out);
     }
     let after_comma = letters.rsplit(',').next();
     let mut all_the_same = Beside::default();
     for data in [Some(&*letters), after_comma, after_word] {
-        let of_base64 = |c: &char| c.is_ascii_alphanumeric() || "+/-_".contains(*c);
-        let data = data.unwrap_or_default().chars();
-        let mut data: String = data.filter(of_base64).collect();
-        // One letter more than whole bytes take says nothing.
-        data.truncate(data.len() - usize::from(data.len() % 4 == 1));
-        read_document(says, &data, &mut all_the_same);
+        let data = data.unwrap_or_default();
+        // Two alphabets differ in two letters, which a reader of the other one passes over.
+        let other = data.contains(['-', '_']).then_some("+/");
+        for more in [Some("+/-_"), other].into_iter().flatten() {
+            let of_base64 = |c: &char| c.is_ascii_alphanumeric() || more.contains(*c);
+            let mut data: String = data.chars().filter(of_base64).collect();
+            // One letter more than whole bytes take says nothing.
+            data.truncate(data.len() - usize::from(data.len() % 4 == 1));
+            read_document(says, picture, &data, &mut all_the_same);
+        }
     }
     out.texts.append(&mut all_the_same.texts);
-    // Of one document there may be three readings, and it is one.
-    for picture in [true, false] {
-        let any = match picture {
-            true => all_the_same.unscanned.pictures,
-            false => all_the_same.unscanned.documents,
-        };
-        if any > 0 {
-            out.unscanned.sent(picture);
-        }
+    // A page may hold a picture in an address of its own, and is a text that was read.
+    let may_be_base64 = |c: char| c.is_ascii_alphanumeric() || "+/-_=,;:\r\n\t ".contains(c);
+    if !letters.chars().all(may_be_base64) {
+        return true;
+    }
+    // Of one document there may be several readings, and it is one.
+    let Unscanned {
+        pictures,
+        documents,
+        ..
+    } = all_the_same.unscanned;
+    if pictures + documents > 0 {
+        out.unscanned.sent(documents == 0);
     }
     true
 }
@@ -547,32 +555,35 @@ fn from_percent(text: &str) -> std::borrow::Cow<'_, [u8]> {
     bytes.into()
 }
 
-/// Read a document written in base64, which its sender calls `kind`.
-pub(crate) fn read_document(kind: &str, data: &str, out: &mut Beside) {
+/// Read a document written in base64, which its sender calls `kind`. `picture` is whether it
+/// stands in a place for a picture.
+pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded, and a large
     // PDF by its first streams.
     let begins = decoded(data, 24).unwrap_or_default();
     let known = !is_declared_text(kind) && is_known_format(&begins);
     if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
-        out.unscanned.sent(is_picture(&begins));
+        out.unscanned
+            .sent(picture && may_be_picture(kind) && is_picture(&begins));
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
         out.unread = Some(UNREAD_DOCUMENT);
         return;
     };
-    read_bytes(kind, &bytes, out);
+    read_bytes(kind, picture, &bytes, out);
 }
 
 /// Read the bytes of a document, which its sender calls `kind`.
-fn read_bytes(kind: &str, bytes: &[u8], out: &mut Beside) {
+fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
     let utf8 = std::str::from_utf8(bytes).is_ok();
     let (little, little_reads) = utf16(bytes, u16::from_le_bytes);
     let (big, big_reads) = utf16(bytes, u16::from_be_bytes);
     if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
         // The first line of a PDF can be printed, and what follows it cannot.
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
-            out.unscanned.sent(is_picture(after_a_few_bytes(bytes)));
+            out.unscanned
+                .sent(picture && may_be_picture(kind) && is_picture(after_a_few_bytes(bytes)));
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
@@ -644,6 +655,13 @@ fn after_a_few_bytes(bytes: &[u8]) -> &[u8] {
 
 fn without_zeros(text: &str) -> String {
     text.replace('\0', "")
+}
+
+/// Whether its sender says of a document nothing but that it is a picture. The bytes of a
+/// picture may hold a PDF too, which a reader of documents finds.
+fn may_be_picture(kind: &str) -> bool {
+    let kind = kind.trim().to_ascii_lowercase();
+    kind.is_empty() || kind.starts_with("image/")
 }
 
 /// Whether its sender calls a document a text. Such a document is always read as one.

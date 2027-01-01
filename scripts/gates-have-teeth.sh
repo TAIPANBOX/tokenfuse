@@ -5792,7 +5792,7 @@ run_case "beside the body: the word base64 counts wherever it stands" fail \
 
 run_case "beside the body: letters that are none of base64 end it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "data.filter(of_base64).collect();", "data.take_while(of_base64).collect();")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "data.chars().filter(of_base64).collect();", "data.chars().take_while(of_base64).collect();")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a comma in quotation marks ends what an address says" fail \
@@ -5872,12 +5872,12 @@ run_case "beside the body: a switch nobody can read opens everything" fail \
 
 run_case "beside the body: the Converse door does not look at a picture" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_text_under_image_is_scanned_at_the_converse_door" \
-	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", bytes.as_str().unwrap_or_default(), &mut ctx.beside);", "crate::wire::read_document(\"\", bytes.as_str().unwrap_or_default(), &mut Default::default());\n    let _ = &ctx.beside;")')" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", picture, data, &mut ctx.beside);", "crate::wire::read_document(\"\", picture, data, &mut Default::default());\n    let _ = &ctx.beside;")')" \
 	"a_text_under_image_is_scanned_at_the_converse_door ... FAILED"
 
 run_case "beside the body: the Converse door does not look at a PDF" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on" \
-	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", b64, &mut ctx.beside);", "crate::wire::read_document(\"\", b64, &mut Default::default());")')" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", false, b64, &mut ctx.beside);", "crate::wire::read_document(\"\", false, b64, &mut Default::default());")')" \
 	"a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on ... FAILED"
 
 run_case "beside the body: the firewall lets by an answer that nobody read" fail \
@@ -5889,6 +5889,26 @@ run_case "beside the body: the operator cannot open an answer that nobody read" 
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_tool_result_nobody_read_stops_the_firewall" \
 	"$(py 'edit("crates/gateway/src/proxy.rs", "&& st.dlp_unread != crate::defaults::DlpUnread::Note,", "|| st.dlp_unread == crate::defaults::DlpUnread::Note,")')" \
 	"a_tool_result_nobody_read_stops_the_firewall ... FAILED"
+
+run_case "beside the body: what is called a PDF is a picture" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_picture_sent_as_a_document_is_one" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "kind.is_empty() || kind.starts_with(\"image/\")", "kind.len() < 4096 || kind.starts_with(\"image/\")")')" \
+	"a_picture_sent_as_a_document_is_one ... FAILED"
+
+run_case "beside the body: a picture in the place of a document is one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_picture_sent_as_a_document_is_one" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "read_document(kind.unwrap_or_default(), held == Some(true), data, out);", "read_document(kind.unwrap_or_default(), held.is_some(), data, out);")')" \
+	"a_picture_sent_as_a_document_is_one ... FAILED"
+
+run_case "beside the body: a picture inside a page is a document of its own" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if !letters.chars().all(may_be_base64) {", "if !letters.chars().any(may_be_base64) {")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: a PDF without the word base64 is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    if pictures + documents > 0 {", "    if pictures + documents > 9 {")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \

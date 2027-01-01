@@ -221,7 +221,7 @@ async fn a_percent_encoded_address_is_read() {
         ("called a picture", format!("data:image/png,{all}")),
         (
             "a percent that is none",
-            format!("data:,100% %zz %4 {digits} %"),
+            format!("data:,100% %zz %4x {digits} %"),
         ),
         ("base64", format!("data:text/plain;base64,{base64}")),
     ] {
@@ -292,6 +292,7 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
         format!("data:,{text},"),
         format!("data:,{text},AAAA"),
         format!("data:,={text}"),
+        format!("data:,{begins}-_-_{ends}"),
         format!("data:,{one_line}{}", &"AAAAA"[..5 - one_line.len() % 4]),
         format!("data:,{begins}!{ends}"),
         format!("data:,{begins},{ends}"),
@@ -306,6 +307,15 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
                 "{body}: {}",
                 said.note
             );
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
+    }
+    // A PDF is one without the word too, where every letter may be of base64.
+    let pdf = encoded(b"%PDF-1.4\n\x9c\0\x01\xff");
+    for address in [format!("data:,{pdf}"), format!("data:,AAAA,{pdf}")] {
+        for (wire, body) in at_every_address(&address) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
             assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
         }
     }
@@ -567,6 +577,25 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
     }
 }
 
+fn image(kind: &str, data: &str) -> Value {
+    json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } })
+}
+
+/// One picture in every place a door has for it.
+fn pictured(kind: &str, data: &str) -> Vec<(Wire, String)> {
+    let one = image(kind, data);
+    let url = format!("data:{kind};base64,{data}");
+    let by_object = json!({ "type": "image_url", "image_url": { "url": url } });
+    let by_address = json!({ "type": "image_url", "image_url": url });
+    let in_a_result = json!({ "type": "tool_result", "tool_use_id": "t", "content": [one] });
+    vec![
+        (Wire::Anthropic, asks(json!([one]))),
+        (Wire::Anthropic, asks(json!([in_a_result]))),
+        (Wire::OpenAi, asks(json!([by_object]))),
+        (Wire::OpenAi, asks(json!([by_address]))),
+    ]
+}
+
 /// Pictures by their first bytes.
 fn pictures() -> Vec<Vec<u8>> {
     let end = b"\0\x01\xff\x02";
@@ -663,8 +692,8 @@ fn assert_noted(what: &str, body: &str, said: &Said, note: &str) {
 #[tokio::test]
 async fn a_picture_goes_on_and_says_so() {
     for bytes in pictures() {
-        for kind in ["image/png", "application/octet-stream", ""] {
-            for (wire, body) in placed(kind, &encoded(&bytes)) {
+        for kind in ["image/png", "Image/x-acme", ""] {
+            for (wire, body) in pictured(kind, &encoded(&bytes)) {
                 for mode in MODES {
                     let what = format!("{kind}, {wire:?}, {mode:?}, {bytes:?}");
                     let said = scanned(wire, mode, &body).await;
@@ -673,15 +702,12 @@ async fn a_picture_goes_on_and_says_so() {
             }
         }
     }
-    let two = json!([
-        document("image/png", &encoded(PNG)),
-        document("", &encoded(PNG))
-    ]);
+    let two = json!([image("image/png", &encoded(PNG)), image("", &encoded(PNG))]);
     let said = scanned(Wire::Anthropic, DlpMode::Block, &asks(two.clone())).await;
     assert_noted("two", &asks(two), &said, "not scanned: 2 picture(s)");
     // Beside what was found.
     let found = json!([
-        document("image/png", &encoded(PNG)),
+        image("image/png", &encoded(PNG)),
         document("text/plain", &encoded(CARD)),
     ]);
     let said = scanned(Wire::Anthropic, DlpMode::Shadow, &asks(found.clone())).await;
@@ -689,6 +715,24 @@ async fn a_picture_goes_on_and_says_so() {
     assert_noted("found", &asks(found.clone()), &said, note);
     let said = scanned(Wire::Anthropic, DlpMode::Block, &asks(found)).await;
     assert_refused("found", &said);
+}
+
+/// The bytes of a picture may hold a PDF, and a reader of documents finds it there. So
+/// what is not sent as a picture is none.
+#[tokio::test]
+async fn a_picture_sent_as_a_document_is_one() {
+    let data = encoded([PNG, b"\0\xff%PDF-1.4\n\x9c\0\x01\xff"].concat());
+    let mut bodies = placed("application/pdf", &data);
+    bodies.extend(pictured("application/pdf", &data));
+    bodies.push((Wire::Anthropic, asks(json!([document("image/png", &data)]))));
+    bodies.push((Wire::Anthropic, asks(json!([document("", &data)]))));
+    let file = json!({ "type": "file", "file": { "file_data": data } });
+    bodies.push((Wire::OpenAi, asks(json!([file]))));
+    for (wire, body) in bodies {
+        let said = scanned(wire, DlpMode::Shadow, &body).await;
+        assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
 }
 
 /// A scanner that stops a call stops a document it cannot read, whatever door it is at.
@@ -801,7 +845,11 @@ async fn the_switch_opens_known_formats_only() {
         (DlpUnread::Note, [true, true]),
     ] {
         for ((kind, data, note), goes_on) in [&picture, &pdf].into_iter().zip(opens) {
-            for (wire, body) in placed(kind, data) {
+            let bodies = match *kind {
+                "image/png" => pictured(kind, data),
+                _ => placed(kind, data),
+            };
+            for (wire, body) in bodies {
                 for mode in MODES {
                     let what = format!("{unread:?}, {kind}, {wire:?}, {mode:?}");
                     let said = treated(wire, mode, unread, &body).await;
