@@ -23,6 +23,14 @@ Feature: A mistyped security switch refuses to start instead of falling to a wea
     Then the read is refused naming the variable, the value and "off|shadow|mask|block"
     And an unset or empty value still means off
 
+  # @test:a_misspelt_switch_stops_the_start
+  # @test:a_mistyped_dlp_unread_stops_the_gateway_before_it_serves
+  Scenario: A mistyped TOKENFUSE_DLP_UNREAD is refused, not read as note
+    Given TOKENFUSE_DLP_UNREAD is "notes"
+    When the gateway reads which unread documents go on
+    Then the read is refused naming the variable, the value and "refuse|pictures|note"
+    And an unset value still means pictures
+
   # @test:mcp_dlp_refuses_a_mistyped_word
   Scenario: A mistyped TOKENFUSE_MCP_DLP is refused, not read as shadow
     Given TOKENFUSE_MCP_DLP is "blcok"

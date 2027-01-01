@@ -65,7 +65,7 @@ Feature: The Bedrock Converse door, a third front on one gateway
   # @test:a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on
   Scenario: Content that cannot be inspected is not forwarded
     Given the firewall or DLP on
-    When a request carries a PDF document, a video, an audio block or any s3Location
+    When a request carries a PDF document, a video or an audio block
     Then it is refused with a validation error naming the member, and with every content rule off only the s3Location is still refused
 
   # @test:a_member_the_table_does_not_name_is_refused

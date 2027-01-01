@@ -68,8 +68,37 @@ Feature: What is sent is what was judged
   # @test:a_document_with_nothing_to_find_goes_on_as_it_came
   # @test:a_large_converse_document_with_backslashes_goes_on
   Scenario: A document has nothing in it to find
-    When a picture, an archive, an office document or a clean text comes, large or small
+    When a clean text comes in any encoding, large or small
     Then it goes on as it came
+
+  # @test:a_percent_encoded_address_is_read
+  # @test:an_address_is_read_as_every_reader_of_it_reads_it
+  # @test:a_text_that_is_called_a_sound_or_a_film_is_read
+  Scenario: A document is written in an address
+    Given a gateway that masks or blocks personal data
+    When the address is in percent, or in base64 that it does not name in the usual way
+    Then it is read in every way that a provider may read it, and a card in it stops the call
+
+  # @test:a_document_no_scanner_reads_is_refused_where_a_scanner_stops
+  # @test:a_document_by_address_is_refused_as_one_sent_whole
+  # @test:a_picture_sent_as_a_document_is_one
+  Scenario: A document that no scanner reads comes
+    Given a gateway that masks or blocks personal data
+    When a PDF, an office document, a sound, a film or an archive comes, whole or as an address
+    Then the call is refused and says why, and in shadow it goes on with a note
+
+  # @test:a_picture_goes_on_and_says_so
+  # @test:the_switch_opens_known_formats_only
+  Scenario: A picture comes
+    Given a gateway that masks or blocks personal data
+    When a picture comes where a picture is sent
+    Then it goes on and the answer says that nobody read it, unless the operator refuses these too
+
+  # @test:a_text_under_image_is_scanned_at_the_converse_door
+  # @test:a_tool_result_nobody_read_stops_the_firewall
+  Scenario: The Converse door is sent media
+    When the bytes of a picture or a film are a text with a secret in it
+    Then the call is refused, and a film in the result of a tool stops at the firewall
 
   # @test:a_document_nobody_can_read_is_let_through_in_shadow_only
   Scenario: A document is of no known format and is no text

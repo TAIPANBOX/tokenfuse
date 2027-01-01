@@ -226,6 +226,9 @@
           "TOKENFUSE_DLP_PII": {
             "required": false
           },
+          "TOKENFUSE_DLP_UNREAD": {
+            "required": false
+          },
           "TOKENFUSE_EVENTS": {
             "required": false
           },
