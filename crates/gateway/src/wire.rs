@@ -652,8 +652,11 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
     if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
         // The first line of a PDF can be printed, and what follows it cannot.
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
-            out.unscanned
-                .sent(picture && may_be_picture(kind) && is_picture(after_a_few_bytes(bytes)));
+            let begins = after_a_few_bytes(bytes);
+            out.saw(
+                picture && may_be_picture(kind) && is_picture(begins),
+                begins,
+            );
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
