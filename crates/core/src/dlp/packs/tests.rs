@@ -23,6 +23,7 @@ const CASES: &[Case] = &[
     case("pii_ua_edrpou", &["12345678"], "1234567"),
     case("pii_de_steuer_id", &["86095742719"], "86095742718"),
     case("pii_de_kvnr", &["A000500015", "C000500021"], "C000500029"),
+    case("pii_de_kvnr", &["a000500015"], "c000500029"),
     case("pii_us_ssn", &["536904399"], "666123456"),
     case("pii_us_itin", &["912701234"], "912691234"),
     case("pii_us_ein", &["123456789"], "073456789"),
@@ -794,6 +795,87 @@ fn a_number_as_it_is_typed_is_found_beside_its_own_word() {
             "pii_ch_ahv",
             Level::High,
         ),
+        // Of the sentences of the second set: short names, other forms and other groups.
+        ("податковий код 3591636096", "pii_ua_rnokpp", Level::High),
+        (
+            "My Ukrainian tax number is 3591636096",
+            "pii_ua_rnokpp",
+            Level::High,
+        ),
+        (
+            "Запис 19900101-52682 в ID-картці",
+            "pii_ua_unzr",
+            Level::High,
+        ),
+        (
+            "die steuernummer 86095742719",
+            "pii_de_steuer_id",
+            Level::High,
+        ),
+        ("IdNr 86/095/742/719", "pii_de_steuer_id", Level::High),
+        ("versichertennr a000500015", "pii_de_kvnr", Level::High),
+        ("social: 536904399", "pii_us_ssn", Level::High),
+        ("mi seguro social es 536-90-4399", "pii_us_ssn", Level::High),
+        (
+            "national insurance AB-12-34-56-C",
+            "pii_gb_nino",
+            Level::High,
+        ),
+        ("national insurance ab-123456-c", "pii_gb_nino", Level::High),
+        ("NIN AB123456C", "pii_gb_nino", Level::High),
+        ("mon no avs 756 1234 5678 97", "pii_ch_ahv", Level::High),
+        (
+            "Swiss social security number 756.1234.5678.97",
+            "pii_ch_ahv",
+            Level::High,
+        ),
+        ("sofinummer 174 55 94 34", "pii_nl_bsn", Level::High),
+        ("PPSN 1234567-T", "pii_ie_ppsn", Level::High),
+        ("mon num de sécu 151024610204325", "pii_fr_nir", Level::High),
+        (
+            "N\u{B0} SS 1 51 02 46 102 043 25",
+            "pii_fr_nir",
+            Level::High,
+        ),
+        (
+            "sécurité sociale 1 51 02 46 102043 25",
+            "pii_fr_nir",
+            Level::High,
+        ),
+        (
+            "sécurité sociale 1.51.02.46.102.043.25",
+            "pii_fr_nir",
+            Level::High,
+        ),
+        (
+            "sécurité sociale 151 02 46 102 043 25",
+            "pii_fr_nir",
+            Level::High,
+        ),
+        ("D.N.I.: 00.054.237-A", "pii_es_dni", Level::High),
+        ("dni 00.054.237-a", "pii_es_dni", Level::High),
+        (
+            "numero de la seg social 281234567840",
+            "pii_es_naf",
+            Level::Medium,
+        ),
+        (
+            "tessera sanitaria DML PRY 77D15 H501F",
+            "pii_it_cf",
+            Level::High,
+        ),
+        (
+            "Swedish personal identity number 640823-3234",
+            "pii_se_personnummer",
+            Level::High,
+        ),
+        ("personnr 02013299997", "pii_no_fnr", Level::High),
+        (
+            "Norwegian national ID number 02013299997",
+            "pii_no_fnr",
+            Level::High,
+        ),
+        ("fnr 02.01.32 99997", "pii_no_fnr", Level::High),
     ] {
         let found = kinds(text);
         if found != one(kind, level) {
@@ -824,6 +906,17 @@ fn small_letters_and_groups_need_the_own_word() {
         "BSN 174 559 435",
         "BSN 174 559.434",
         "Lot 1234567 T",
+        "Lot 1234567-T",
+        "part a000500015 in stock",
+        "versichertennr a000500016",
+        "social media order 536904399",
+        "bolts of ss 304, lot 536904399",
+        "SS 536904399",
+        "NI 12-34-56",
+        "Bestelling 174 55 94 34",
+        "AHV 756 1234 567 897",
+        "fnr 02.01.32 99998",
+        "Modelo 00.054.237-A",
     ] {
         assert_eq!(kinds(text), [], "{text}");
     }
