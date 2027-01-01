@@ -332,7 +332,7 @@ fn a_key_with_a_structure_is_found_inside_a_run() {
 #[test]
 fn a_key_hidden_in_encrypted_notes_is_found() {
     // A false one stands right before it, and may not take it along.
-    let notes = format!("gAAAA{}sk-{}q", letters(50), letters(7));
+    let notes = format!("gAAAA{}sk-{}q", noise(BASE32, 50), letters(7));
     for (kind, key) in known_by_structure() {
         let body = format!(r#"{{"encrypted_content":"{notes}{key}"}}"#);
         let secrets = scan_json(&body, true, false).unwrap().secrets;
@@ -381,7 +381,7 @@ fn the_mark_of_openai_is_looked_for_in_the_key_and_near() {
         letters(30)
     )));
     // The one it is asked about first has none near, the next has.
-    let two = format!("qsk-{}{}", letters(300), &with(20, 20));
+    let two = format!("qsk-{}{}", letters(300), with(20, 20));
     assert_eq!(found(&two).len(), 1);
     assert_eq!(found(&two)[0].1, 305);
 }
