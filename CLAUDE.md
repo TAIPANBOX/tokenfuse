@@ -294,6 +294,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 115 A tool the policy names nowhere is not harmless after untrusted input.
 - 143 A label an enforcement point reports comes from the act it saw, and a name the caller wrote cannot take it off or avoid it.
 - 160 Tool output on the OpenAI chat wire raises the taint it raises on the Anthropic wire, and a tool call on that wire is judged in every shape the wire records one.
+- 202 A key with a short prefix is a key where it stands apart from what is before it, or where its own structure says so.
 
 ### MCP broker and tool scan
 

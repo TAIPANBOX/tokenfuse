@@ -255,6 +255,44 @@ async fn a_masked_prompt_is_the_same_body_but_for_what_was_masked() {
     }
 }
 
+/// Invariant 202: an agent sends the encrypted notes of a model back with every turn, and
+/// the short prefix of a key stands in such a text by chance. The notes go on as they
+/// are, and are still read: a key that somebody put in them is found.
+#[tokio::test]
+async fn the_encrypted_notes_of_a_model_go_on_and_a_key_in_them_does_not() {
+    let random = "Xy0aZ9bY8cX7dW6eV5fU4gT3hS2iR1jQ";
+    let notes = |inside: &str| format!("gAAAAABn{random}{inside}{random}");
+    let by_chance = notes("sk-Jk6Lm_7No8-Pq9Rs0TuVw1Xy");
+    let hidden = notes(&format!("sk-proj-{random}T3BlbkFJ"));
+    let body = |wire: Wire, notes: &str| {
+        let said = match wire {
+            Wire::OpenAi => json!({ "role": "assistant", "content": "ok", "reasoning_details": [
+                { "type": "reasoning.encrypted", "data": notes, "id": "rs_1" },
+            ] }),
+            _ => json!({ "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": notes },
+                { "type": "redacted_thinking", "data": notes },
+                { "type": "text", "text": "ok" },
+            ] }),
+        };
+        let asks = json!({ "role": "user", "content": "go on" });
+        let messages = [asks.clone(), said, asks];
+        json!({ "model": "claude-haiku-5-5", "max_tokens": 10, "messages": messages }).to_string()
+    };
+    for wire in [Wire::Anthropic, Wire::OpenAi] {
+        let kept = body(wire, &by_chance);
+        for mode in [DlpMode::Mask, DlpMode::Block] {
+            let said = at_a_door(wire, mode, mode, kept.as_bytes()).await;
+            assert_eq!(said.status, StatusCode::OK, "{mode:?}: {}", said.body);
+            assert_eq!(said.sent, std::slice::from_ref(&kept), "{mode:?}");
+        }
+        let leaks = body(wire, &hidden);
+        let said = at_a_door(wire, DlpMode::Block, DlpMode::Off, leaks.as_bytes()).await;
+        assert_eq!(said.status, StatusCode::FORBIDDEN, "{}", said.body);
+        assert!(said.sent.is_empty());
+    }
+}
+
 /// An OpenAI prompt with a card and a token in every place that door has for a text, and
 /// with a card written as a number in the arguments of a call. `more` stands at its end.
 fn openai_prompt(card: &str, number: &str, token: &str, more: &str) -> String {

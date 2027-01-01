@@ -7206,6 +7206,162 @@ run_case "focus validator: a rule waived as unnamed-condition that is about no p
 edit("scripts/focus-validator-waivers.txt", "fires fails the script.\n", "fires fails the script.\nCAU-ServiceCategory-C-003-M | unnamed-condition | planted\n")')" \
 	"is not about a PricingCurrency column"
 
+# --- invariant 202: a key stands apart, or its own structure says it is one ----
+run_case "keys: a run of random letters counts as an edge" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::random_base64url_has_no_key_in_it" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "=> ends_in_an_escape(before),", "=> ends_in_an_escape(before) || true,")')" \
+	"random_base64url_has_no_key_in_it ... FAILED"
+
+run_case "keys: the start of a text is no edge" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        _ => true,\n", "        _ => !before.is_empty(),\n")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: a name before a key hides it" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "&& others.count() <= 5", "&& others.count() <= 32")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: a false match takes the key after it along" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_false_match_does_not_hide_the_key_after_it" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "from = at + 1;", "from = m.end();")')" \
+	"a_false_match_does_not_hide_the_key_after_it ... FAILED"
+
+run_case "keys: a key ends at its shortest" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::all_of_a_key_is_masked" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "run_end(bytes, m.end(), shape.more);", "run_end(bytes, m.end(), shape.more).min(m.end());")')" \
+	"all_of_a_key_is_masked ... FAILED"
+
+run_case "keys: escapes are not read" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "=> ends_in_an_escape(before),", "=> ends_in_an_escape(before) && at == 0,")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: the letter of an escape" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "[abefnrtv0]|", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: an octal escape" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "[0-7]{3}|", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: a hexadecimal escape" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "x[0-9A-Fa-f]{2}|", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: a unicode escape" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "|u[0-9A-Fa-f]{4}", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: an escape of an address" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "%[0-9A-Fa-f]{2,6}|", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: an escape of a mail" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "=[0-9A-F]{2}|", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: a colour of a terminal" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_after_an_escape_nobody_decoded_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "|\\[[0-9;?]{1,20}[A-Za-z]", "")')" \
+	"a_key_after_an_escape_nobody_decoded_is_found ... FAILED"
+
+run_case "keys: the mark of OpenAI looked for too near" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_with_a_structure_is_found_inside_a_run" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "const MARK_WITHIN: usize = 200;", "const MARK_WITHIN: usize = 80;")')" \
+	"a_key_with_a_structure_is_found_inside_a_run ... FAILED"
+
+run_case "keys: the mark of OpenAI looked for anywhere" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "mark <= at + MARK_WITHIN &&", "mark <= at + 2 * MARK_WITHIN &&")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
+
+run_case "keys: the letters after the mark not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "const AFTER_MARK: usize = 20;", "const AFTER_MARK: usize = 0;")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
+
+run_case "keys: the longer prefix of Anthropic" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_with_a_structure_is_found_inside_a_run" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "sk-ant-[a-z]{2,16}[0-9]{2}-|", "")')" \
+	"a_key_with_a_structure_is_found_inside_a_run ... FAILED"
+
+run_case "keys: the longer prefix of OpenRouter" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_with_a_structure_is_found_inside_a_run" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "sk-or-v1-[0-9a-f]{20}|", "")')" \
+	"a_key_with_a_structure_is_found_inside_a_run ... FAILED"
+
+run_case "keys: any digit is a workspace of Slack" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_short_prefix_inside_a_run_is_no_key" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "[0-9]{8,}-)", "[0-9]{1,}-)")')" \
+	"a_short_prefix_inside_a_run_is_no_key ... FAILED"
+
+run_case "keys: AKIA inside base32" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::other_random_text_has_no_key_in_it" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "!(b.is_ascii_uppercase() || b.is_ascii_digit())", "!b.is_ascii_control()")')" \
+	"other_random_text_has_no_key_in_it ... FAILED"
+
+run_case "keys: any AIza inside a run" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_short_prefix_inside_a_run_is_no_key" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "starts_with(\"AIzaSy\")", "starts_with(\"AIza\")")')" \
+	"a_short_prefix_inside_a_run_is_no_key ... FAILED"
+
+run_case "keys: the checksum of GitHub not compared" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_github_token_inside_a_run_is_one_only_with_its_checksum" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        *b == digit\n", "        *b == digit || digit > 0\n")')" \
+	"a_github_token_inside_a_run_is_one_only_with_its_checksum ... FAILED"
+
+run_case "keys: another checksum" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_checksum_is_the_one_github_uses" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "0xEDB8_8320", "0x82F6_3B78")')" \
+	"the_checksum_is_the_one_github_uses ... FAILED"
+
+run_case "keys: a plus in base64 begins a phone number" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_plus_inside_base64_begins_no_phone_number" \
+	"$(py 'edit("crates/core/src/dlp.rs", "in_base64(text.as_bytes(), m.start(), m.end())", "in_base64(text.as_bytes(), 0, m.end())")')" \
+	"a_plus_inside_base64_begins_no_phone_number ... FAILED"
+
+run_case "keys: capitals are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_uppercase)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: a number at the end of random text is base64" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_plus_inside_base64_begins_no_phone_number" \
+	"$(py 'edit("crates/core/src/dlp.rs", "matches!(text.get(end), ", "matches!(text.get(end.min(start)), ")')" \
+	"a_plus_inside_base64_begins_no_phone_number ... FAILED"
+
+run_case "keys: small letters are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_lowercase)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: digits are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_digit)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: a long run before a line is a name" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_short_prefix_inside_a_run_is_no_key" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", ".checked_sub(32)", ".checked_sub(64)")')" \
+	"a_short_prefix_inside_a_run_is_no_key ... FAILED"
+
+run_case "keys: the end of a run is looked for once" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "if self.run <= at {", "if self.run == 0 {")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
+
+run_case "keys: the mark of a key before counts for this one" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::the_mark_of_openai_is_looked_for_in_the_key_and_near" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "Some(mark) if mark >= at => mark", "Some(mark) if mark > 0 => mark")')" \
+	"the_mark_of_openai_is_looked_for_in_the_key_and_near ... FAILED"
+
 # --- invariant 201: a door acts only on what the scanner is sure of -----------
 run_case "pii scanner: a medium finding acts" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::tests::a_medium_finding_only_records_whatever_the_door_says" \

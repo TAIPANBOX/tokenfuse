@@ -34,6 +34,7 @@ pub mod check;
 pub mod config;
 pub mod context;
 pub mod engine;
+mod keys;
 pub mod lex;
 pub mod packs;
 mod view;
@@ -278,29 +279,12 @@ pub fn spans_overlap(a: &Finding, b: &Finding) -> bool {
     a.start < b.end && b.start < a.end
 }
 
+/// The secrets that no random text looks like: they have a `.` or a space in them.
+/// Those with a short prefix are in [`keys`].
 fn patterns() -> &'static [(&'static str, Regex)] {
     static PATTERNS: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
-        // Order matters: more specific patterns first so overlap dedup keeps them.
         vec![
-            (
-                "anthropic_key",
-                Regex::new(r"sk-ant-[A-Za-z0-9_\-]{20,}").unwrap(),
-            ),
-            ("openai_key", Regex::new(r"sk-[A-Za-z0-9_\-]{20,}").unwrap()),
-            ("aws_access_key", Regex::new(r"AKIA[0-9A-Z]{16}").unwrap()),
-            (
-                "google_api_key",
-                Regex::new(r"AIza[0-9A-Za-z_\-]{35}").unwrap(),
-            ),
-            (
-                "github_token",
-                Regex::new(r"gh[pousr]_[A-Za-z0-9]{36,}").unwrap(),
-            ),
-            (
-                "slack_token",
-                Regex::new(r"xox[baprs]-[A-Za-z0-9\-]{10,}").unwrap(),
-            ),
             (
                 "jwt",
                 Regex::new(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+").unwrap(),
@@ -582,6 +566,7 @@ fn private_keys(text: &str, whole_value: bool, most: usize) -> (Vec<Finding>, bo
 
 /// `found` and what every other pattern matches, overlaps and all.
 fn scan_with(text: &str, mut found: Vec<Finding>, most: usize) -> Vec<Finding> {
+    keys::find(text, &mut found, most);
     for (kind, re) in patterns() {
         for m in re.find_iter(text) {
             if found.len() > most {
@@ -671,10 +656,24 @@ fn pii_candidates(text: &str, most: usize) -> Vec<Finding> {
                     continue;
                 }
             }
+            if *kind == "pii_phone" && in_base64(text.as_bytes(), m.start(), m.end()) {
+                continue;
+            }
             found.push(Finding::new(*kind, m.start(), m.end()));
         }
     }
     found
+}
+
+/// Invariant 202: whether the digits at `start..end`, which follow a `+`, are letters
+/// of base64 and no phone number: random text comes right before them, and it goes on
+/// after them. Numbers in a row (`+14155552671+14155552672`) and a sentence in an
+/// address (`Call+Ann+at+9+on+14155552671`) are no random text.
+fn in_base64(text: &[u8], start: usize, end: usize) -> bool {
+    let before = &text[..start];
+    before.last().is_some_and(u8::is_ascii_alphanumeric)
+        && matches!(text.get(end), Some(b'+' | b'/'))
+        && keys::ends_in_random_text(before, *b"+/")
 }
 
 /// A digit as ASCII writes it, also one of full width (`４`).
