@@ -7219,7 +7219,7 @@ run_case "keys: the start of a text is no edge" fail \
 
 run_case "keys: a name before a key hides it" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
-	"$(py 'edit("crates/core/src/dlp/keys.rs", "const LABEL: usize = 32;", "const LABEL: usize = 4;")')" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "&& others.count() <= 3", "&& others.count() <= 32")')" \
 	"a_key_that_stands_apart_is_found ... FAILED"
 
 run_case "keys: a false match takes the key after it along" fail \
@@ -7324,22 +7324,32 @@ run_case "keys: another checksum" fail \
 
 run_case "keys: a plus in base64 begins a phone number" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_plus_inside_base64_begins_no_phone_number" \
-	"$(py 'edit("crates/core/src/dlp.rs", "in_base64(text.as_bytes(), m.start())", "in_base64(&text.as_bytes()[..0], m.start() * 0)")')" \
+	"$(py 'edit("crates/core/src/dlp.rs", "in_base64(text.as_bytes(), m.start(), m.end())", "in_base64(text.as_bytes(), 0, m.end())")')" \
 	"a_plus_inside_base64_begins_no_phone_number ... FAILED"
 
-run_case "keys: numbers in a row are base64" fail \
-	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::phone_numbers_in_a_row_are_all_found" \
-	"$(py 'edit("crates/core/src/dlp.rs", "has(u8::is_ascii_uppercase)\n        && has(u8::is_ascii_lowercase)\n        && has(u8::is_ascii_digit)\n        && run.iter()", "run.iter()")')" \
-	"phone_numbers_in_a_row_are_all_found ... FAILED"
+run_case "keys: capitals are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_uppercase)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
 
-run_case "keys: a sentence in an address is base64" fail \
+run_case "keys: a number at the end of random text is base64" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_plus_inside_base64_begins_no_phone_number" \
-	"$(py 'edit("crates/core/src/dlp.rs", "== b'"'"'+'"'"').count() <= 2", "== b'"'"'+'"'"').count() <= 32")')" \
+	"$(py 'edit("crates/core/src/dlp.rs", "matches!(text.get(end), ", "matches!(text.get(end.min(start)), ")')" \
 	"a_plus_inside_base64_begins_no_phone_number ... FAILED"
+
+run_case "keys: small letters are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_lowercase)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
+
+run_case "keys: digits are not asked for" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_key_that_stands_apart_is_found" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", "        && has(u8::is_ascii_digit)\n", "")')" \
+	"a_key_that_stands_apart_is_found ... FAILED"
 
 run_case "keys: a long run before a line is a name" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::keys::tests::a_short_prefix_inside_a_run_is_no_key" \
-	"$(py 'edit("crates/core/src/dlp/keys.rs", "const LABEL: usize = 32;", "const LABEL: usize = 64;")')" \
+	"$(py 'edit("crates/core/src/dlp/keys.rs", ".checked_sub(32)", ".checked_sub(64)")')" \
 	"a_short_prefix_inside_a_run_is_no_key ... FAILED"
 
 # --- invariant 201: a door acts only on what the scanner is sure of -----------

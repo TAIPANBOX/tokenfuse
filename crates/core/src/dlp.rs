@@ -656,7 +656,7 @@ fn pii_candidates(text: &str, most: usize) -> Vec<Finding> {
                     continue;
                 }
             }
-            if *kind == "pii_phone" && in_base64(text.as_bytes(), m.start()) {
+            if *kind == "pii_phone" && in_base64(text.as_bytes(), m.start(), m.end()) {
                 continue;
             }
             found.push(Finding::new(*kind, m.start(), m.end()));
@@ -665,23 +665,15 @@ fn pii_candidates(text: &str, most: usize) -> Vec<Finding> {
     found
 }
 
-/// Invariant 202: whether the `+` at `at` is a letter of base64 and begins no phone
-/// number: right before it are 32 letters of base64 with capitals, small ones and
-/// digits among them. Numbers in a row (`+14155552671+14155552672`) have no letters,
-/// and a sentence in an address (`Call+Ann+at+9+on+14155552671`) has more of `+`.
-fn in_base64(text: &[u8], at: usize) -> bool {
-    let Some(from) = at.checked_sub(32) else {
-        return false;
-    };
-    let run = &text[from..at];
-    let has = |class: fn(&u8) -> bool| run.iter().any(class);
-    run.iter()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
-        && run[31].is_ascii_alphanumeric()
-        && has(u8::is_ascii_uppercase)
-        && has(u8::is_ascii_lowercase)
-        && has(u8::is_ascii_digit)
-        && run.iter().filter(|b| **b == b'+').count() <= 2
+/// Invariant 202: whether the digits at `start..end`, which follow a `+`, are letters
+/// of base64 and no phone number: random text comes right before them, and it goes on
+/// after them. Numbers in a row (`+14155552671+14155552672`) and a sentence in an
+/// address (`Call+Ann+at+9+on+14155552671`) are no random text.
+fn in_base64(text: &[u8], start: usize, end: usize) -> bool {
+    let before = &text[..start];
+    before.last().is_some_and(u8::is_ascii_alphanumeric)
+        && matches!(text.get(end), Some(b'+' | b'/'))
+        && keys::ends_in_random_text(before, *b"+/")
 }
 
 /// A digit as ASCII writes it, also one of full width (`４`).

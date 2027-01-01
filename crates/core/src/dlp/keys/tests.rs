@@ -256,7 +256,13 @@ fn a_key_that_stands_apart_is_found() {
             "say __",
             "my_",
             "backup-",
-            "MY_SERVICE_2_OPENAI_KEY_FOR_TEST_",
+            "MY_SERVICE_2_OPENAI_KEY_FOR_ALL_OF_THE_TESTS_",
+            "MyService_2_OpenAi_Key_For_All_Of_The_Tests_",
+            "the-key-of-a-service-with-a-long-name-2-",
+            "thekeyofaservicewithalongname2withoutcapitals_",
+            "THEKEYOFASERVICEWITHALONGNAME2WITHOUTSMALLONES_",
+            "aServiceWithANameOfMoreThanThirtyTwo_",
+            "----------------------------------------",
             "~~",
             "**",
             "ключ",
@@ -423,6 +429,9 @@ fn a_plus_inside_base64_begins_no_phone_number() {
     let run = letters(32);
     assert!(scan_pii(&format!("{run}+14155552671/{run}")).is_empty());
     assert!(scan_pii(&format!("ab/+{run}+14155552671+{run}")).is_empty());
+    for after in ["", " ", "\"", "=", ","] {
+        assert_eq!(scan_pii(&format!("{run}+14155552671{after}")).len(), 1);
+    }
     for before in [
         "",
         "call",
@@ -436,10 +445,11 @@ fn a_plus_inside_base64_begins_no_phone_number() {
         &"a".repeat(40),
         "Please+call+Ann+at+10am+or+later+on",
     ] {
-        let text = format!("{before}+14155552671");
+        let text = format!("{before}+14155552671/ok");
         let found = scan_pii(&text);
         assert_eq!(found.len(), 1, "{text}");
-        assert_eq!((found[0].start, found[0].end), (before.len(), text.len()));
+        let end = text.len() - "/ok".len();
+        assert_eq!((found[0].start, found[0].end), (before.len(), end));
     }
 }
 

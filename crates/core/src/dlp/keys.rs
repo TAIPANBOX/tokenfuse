@@ -8,7 +8,7 @@
 //! skipped, as a real key can be put in one. What is asked for instead is either
 //!
 //! - an edge: what comes before is no letter or digit, or is the end of an escape that
-//!   nobody decoded (`\n`, `%3D`, a colour of a terminal), or a short name and a `_`; or
+//!   nobody decoded (`\n`, `%3D`, a colour of a terminal), or a name and a `_`; or
 //! - a structure that random text does not have: what OpenAI writes into each of its
 //!   keys, a vendor's longer prefix, the checksum of a GitHub token.
 //!
@@ -119,22 +119,35 @@ fn run_end(bytes: &[u8], at: usize, of: fn(u8) -> bool) -> usize {
     at + more.count()
 }
 
-/// The longest name that may stand before a key with `-` or `_` between them.
-const LABEL: usize = 32;
-
 /// Whether what begins at `at` is no part of a run of letters and digits. `-` and `_`
-/// are letters of base64url, so after one of them it is the length of the run that
-/// tells: `--sk-...`, `_sk-..._` and `my_service_sk-...` are short.
+/// are letters of base64url, so after one of them it is what the run looks like that
+/// tells: a line, as in `--sk-...`, and a name, as in `my_service_sk-...`, are no
+/// random text.
 fn stands_apart(bytes: &[u8], at: usize) -> bool {
     let before = &bytes[..at];
     match before.last() {
-        Some(b'-' | b'_') => {
-            let run = before.iter().rev().take(LABEL + 1);
-            run.take_while(|b| of_base64url(**b)).count() <= LABEL
-        }
+        Some(b'-' | b'_') => !ends_in_random_text(before, *b"-_"),
         Some(b) if b.is_ascii_alphanumeric() => ends_in_an_escape(before),
         _ => true,
     }
+}
+
+/// Whether the last 32 letters are like those of random base64, of which `marks` are
+/// the two that are neither letters nor digits: with capitals, small ones and digits
+/// among them, and no more than three marks. Words have more marks between them, or no
+/// capitals, or no digits.
+pub(super) fn ends_in_random_text(before: &[u8], marks: [u8; 2]) -> bool {
+    let Some(from) = before.len().checked_sub(32) else {
+        return false;
+    };
+    let run = &before[from..];
+    let has = |class: fn(&u8) -> bool| run.iter().any(class);
+    let others = run.iter().filter(|b| !b.is_ascii_alphanumeric());
+    others.clone().all(|b| marks.contains(b))
+        && others.count() <= 3
+        && has(u8::is_ascii_uppercase)
+        && has(u8::is_ascii_lowercase)
+        && has(u8::is_ascii_digit)
 }
 
 /// Whether the last letter or digit is of an escape, in a text that is read as it

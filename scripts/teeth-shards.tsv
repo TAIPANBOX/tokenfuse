@@ -1241,6 +1241,8 @@
 10	25	keys: the checksum of GitHub not compared
 11	25	keys: another checksum
 12	25	keys: a plus in base64 begins a phone number
-1	25	keys: numbers in a row are base64
-2	25	keys: a sentence in an address is base64
+1	25	keys: capitals are not asked for
+2	25	keys: a number at the end of random text is base64
 3	25	keys: a long run before a line is a name
+4	25	keys: small letters are not asked for
+7	25	keys: digits are not asked for
