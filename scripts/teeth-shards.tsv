@@ -34,6 +34,12 @@
 5	0	honest-claims: the MCP door row upgraded to Enforced, which is over-claiming
 5	0	honest-claims: the OWASP MCP framework id renamed in FRAMEWORK_VERSIONS
 5	0	honest-claims: README stops stating a limitation
+8	27	honest-claims: FOCUS 1.5 called a release candidate again
+7	27	honest-claims: the hyphenated spelling in the --spec refusal
+2	27	honest-claims: release candidate wrapped over two comment lines
+3	27	honest-claims: 1.5 RC in the subcommand help
+1	27	honest-claims: a release candidate of something that is not FOCUS
+4	27	honest-claims: nothing names FOCUS 1.5, so the wording rule measured nothing
 1	1	honest-claims: the catalog parse broke, so it measured nothing
 5	0	honest-claims: a merely-relevant framework promoted to enforced
 5	0	honest-claims: a new relevance claim nobody recorded
@@ -349,6 +355,18 @@
 9	22	focus-cache: the allow row never carries the cache read
 7	24	focus-cache: the export reads the cache write as the cache read
 9	25	focus-cache: the 1.5 split drops the rounding remainder
+9	27	tool-results: measured without being asked
+10	27	tool-results: the estimate exported under a name that does not say estimate
+12	27	tool-results: the estimate added to the billed input
+8	27	price-mode column: the settled row names no mode
+11	27	tool-results: the guardrail cost row repeats the call's estimate
+5	27	tool-results: a server-side result dropped from the measurement
+6	27	tool-results: an encrypted payload measured as text
+7	27	otel: an old name gone under transition
+2	27	otel: the agent written on a row refused for identity
+3	27	otel: a free-text agent header written as the agent
+1	27	otel: the current input tokens leave the cache out
+4	27	otel: serve never reading the names variable
 12	4	pii-iban: the checksum skipped
 12	5	pii-card: the decimal rule removed
 4	12	run-models: the model taken in arrival order
@@ -1130,6 +1148,12 @@
 4	27	beside the body: a document is scanned as it stands
 9	27	beside the body: nobody minds a document nobody can read
 10	27	beside the body: the headers are not scanned
+9	27	beside the body: letters in percent are read as they stand
+10	27	beside the body: a text that the body shows cannot be masked
+12	27	beside the body: an address in the place of its object is not read
+8	27	beside the body: a sound is not read
+11	27	beside the body: a film is not read
+5	27	beside the body: a tool is described in two spellings
 12	27	card by value: an exponent is not read
 8	27	card by value: a fraction of zeros is a decimal
 11	27	card by value: a round magnitude is one
@@ -1154,6 +1178,10 @@
 12	27	pii scanner: a word makes a number less
 10	27	pii scanner: a shared word makes a number act
 3	27	pii scanner: a number that is no card read as one
+6	27	country packs: a short name is one in small letters
+7	27	country packs: a number in small letters needs no name
+2	27	country packs: a way to group a number is not known
+3	27	country packs: a number of a firm is acted on
 2	27	pii doors: the file ignored
 11	27	pii doors: the broker refuses what it is to mask
 5	27	pii doors: the gateway does not stop what it cannot mask

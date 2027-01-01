@@ -5697,7 +5697,7 @@ run_case "what is sent: a question over the cap is asked as it is" fail \
 
 run_case "beside the body: one bad byte hides the letters of UTF-8" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_is_read_whatever_it_is_called" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "&String::from_utf8_lossy(&bytes)", "&String::from_utf8(bytes.clone()).unwrap_or_default()")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "&String::from_utf8_lossy(bytes)", "&String::from_utf8(bytes.to_vec()).unwrap_or_default()")')" \
 	"a_text_is_read_whatever_it_is_called ... FAILED"
 
 run_case "beside the body: UTF-16 is not read" fail \
@@ -5717,7 +5717,7 @@ run_case "beside the body: a letter of an old encoding joins a number" fail \
 
 run_case "beside the body: bytes of no encoding count as read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "|| is_text_in_bytes(&bytes)) {", "|| is_text_in_bytes(&bytes) || true) {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "|| is_text_in_bytes(bytes)) {", "|| is_text_in_bytes(bytes) || true) {")')" \
 	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
 
 run_case "beside the body: a clean text in an old encoding is refused" fail \
@@ -5737,7 +5737,7 @@ run_case "beside the body: only the first of two addresses is read" fail \
 
 run_case "beside the body: a document with two spellings goes on" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_is_named_in_one_spelling" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    \"file_data\",\n    \"function\",", "    \"function\",")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"file_data\",\n    \"format\",", "    \"format\",")')" \
 	"a_document_is_named_in_one_spelling ... FAILED"
 
 run_case "beside the body: a document is scanned as it stands" fail \
@@ -5754,6 +5754,36 @@ run_case "beside the body: the headers are not scanned" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_forwarded_header_is_scanned" \
 	"$(py 'edit("crates/gateway/src/proxy.rs", "forwarded_texts(&headers));", "forwarded_texts(&headers).into_iter().take(0));")')" \
 	"a_forwarded_header_is_scanned ... FAILED"
+
+run_case "beside the body: letters in percent are read as they stand" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if !rest.contains(&b'\''%'\'') {", "if !rest.contains(&b'\''%'\'') || rest.len() > 1 {")')" \
+	"a_percent_encoded_address_is_read ... FAILED"
+
+run_case "beside the body: a text that the body shows cannot be masked" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "_ if *bytes != *data.as_bytes() =>", "_ if !bytes.is_empty() =>")')" \
+	"a_percent_encoded_address_is_read ... FAILED"
+
+run_case "beside the body: an address in the place of its object is not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "name.ends_with(\"_url\")", "name.ends_with(\"_url/\")")')" \
+	"a_percent_encoded_address_is_read ... FAILED"
+
+run_case "beside the body: a sound is not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_that_is_called_a_sound_or_a_film_is_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if *name == \"input_audio\" {", "if *name == \"input_audio\" && inner.is_null() {")')" \
+	"a_text_that_is_called_a_sound_or_a_film_is_read ... FAILED"
+
+run_case "beside the body: a film is not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_that_is_called_a_sound_or_a_film_is_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"system\",\n    \"video_url\",\n];", "    \"system\",\n];")')" \
+	"a_text_that_is_called_a_sound_or_a_film_is_read ... FAILED"
+
+run_case "beside the body: a tool is described in two spellings" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_tool_is_described_in_one_spelling" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"file\",", "    \"file\",")')" \
+	"a_tool_is_described_in_one_spelling ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \
@@ -7051,6 +7081,26 @@ run_case "pii scanner: a number that is no card read as one" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::engine::tests::a_number_that_shadows_a_card_is_never_one" \
 	"$(py 'edit("crates/core/src/dlp/engine.rs", "                if no_card.contains(&(start, end)) {", "                if no_card.contains(&(start, end)) && false {")')" \
 	"a_number_that_shadows_a_card_is_never_one ... FAILED"
+
+run_case "country packs: a short name is one in small letters" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::packs::tests::small_letters_and_groups_need_the_own_word" \
+	"$(py 'edit("crates/core/src/dlp/packs/us.rs", "acronym(\"SOCIAL\")", "word(\"social\")")')" \
+	"small_letters_and_groups_need_the_own_word ... FAILED"
+
+run_case "country packs: a number in small letters needs no name" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::packs::tests::small_letters_and_groups_need_the_own_word" \
+	"$(py 'edit("crates/core/src/dlp/packs/de.rs", "// As it is typed in a hurry.\n        KindSpec {\n            kind: \"pii_de_kvnr\",\n            class: Class::CheckedNeedsWord,", "KindSpec {\n            kind: \"pii_de_kvnr\",\n            class: Class::Strong,")')" \
+	"small_letters_and_groups_need_the_own_word ... FAILED"
+
+run_case "country packs: a way to group a number is not known" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::packs::tests::a_number_as_it_is_typed_is_found_beside_its_own_word" \
+	"$(py 'edit("crates/core/src/dlp/packs/nl.rs", "                split(\" .\", &[digits(3), digits(2), digits(2), digits(2)]),\n", "")')" \
+	"a_number_as_it_is_typed_is_found_beside_its_own_word ... FAILED"
+
+run_case "country packs: a number of a firm is acted on" fail \
+	"cargo test -p tokenfuse-core --lib -- --exact dlp::packs::tests::the_numbers_of_a_business_are_not_taken_for_a_persons" \
+	"$(py 'edit("crates/core/src/dlp/engine.rs", "(Class::FormatOnly | Class::Organisation, _, true) => Some(Level::Medium),", "(Class::FormatOnly | Class::Organisation, _, true) => Some(Level::High),")')" \
+	"the_numbers_of_a_business_are_not_taken_for_a_persons ... FAILED"
 
 run_case "pii doors: the file ignored" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact packs_at_the_doors::a_prompt_with_a_persons_number_is_treated_as_the_file_says" \
