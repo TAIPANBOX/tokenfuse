@@ -2,10 +2,22 @@
 //! Steueridentifikationsnummer"; GKV-Spitzenverband, annex 1 (KVNR).
 
 use super::super::check::mod_11_10;
+use super::super::context::Word;
 use super::super::Country;
 use super::{
-    digits, mixed, run, split, valid_if, word, Class, KindSpec, Pack, SharedWords, Verdict,
+    any_case, digits, mixed, run, split, valid_if, word, Class, KindSpec, Pack, SharedWords,
+    Verdict,
 };
+
+const KVNR_WORDS: &[Word<'static>] = &[
+    word("KVNR"),
+    word("Krankenversichertennummer"),
+    word("Krankenversicherungsnummer"),
+    word("Versichertennummer"),
+    word("Versicherten-Nr"),
+    word("Krankenversicherungs-Nr"),
+    word("health insurance number"),
+];
 
 pub static PACK: Pack = Pack {
     id: "de",
@@ -17,7 +29,7 @@ pub static PACK: Pack = Pack {
             sources: &["https://download.elster.de/download/schnittstellen/Pruefung_der_Steuer_und_Steueridentifikatsnummer.pdf"],
             layouts: &[
                 run(&[digits(11)]),
-                split(" ", &[digits(2), digits(3), digits(3), digits(3)]),
+                split(" /", &[digits(2), digits(3), digits(3), digits(3)]),
             ],
             check: steuer_id,
             words: &[
@@ -27,6 +39,11 @@ pub static PACK: Pack = Pack {
                 word("Steueridentifikationsnummer"),
                 word("steuerliche Identifikationsnummer"),
                 word("Identifikationsnummer"),
+                word("Steuer-Identnummer"),
+                word("Steuernummer"),
+                word("Steuer-Nr"),
+                word("German tax ID"),
+                word("German tax number"),
             ],
             shared: &[SharedWords::TaxId],
             self_labelled: false,
@@ -39,17 +56,24 @@ pub static PACK: Pack = Pack {
             sources: &["https://www.gkv-datenaustausch.de/media/dokumente/kvnr/Anlage_1_20230102_Pruefziffernberechnung-KVNR.pdf"],
             layouts: &[run(&[mixed(10)])],
             check: kvnr,
-            words: &[
-                word("KVNR"),
-                word("Krankenversichertennummer"),
-                word("Krankenversicherungsnummer"),
-                word("Versichertennummer"),
-                word("Versicherten-Nr"),
-            ],
+            words: KVNR_WORDS,
             shared: &[],
             self_labelled: false,
             shadows_card: false,
             samples: &["A000500015", "C000500021"],
+        },
+        // As it is typed in a hurry.
+        KindSpec {
+            kind: "pii_de_kvnr",
+            class: Class::CheckedNeedsWord,
+            sources: &["https://www.gkv-datenaustausch.de/media/dokumente/kvnr/Anlage_1_20230102_Pruefziffernberechnung-KVNR.pdf"],
+            layouts: &[run(&[any_case(10)])],
+            check: kvnr,
+            words: KVNR_WORDS,
+            shared: &[],
+            self_labelled: false,
+            shadows_card: false,
+            samples: &[],
         },
     ],
 };

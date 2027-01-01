@@ -25,6 +25,10 @@ pub static PACK: Pack = Pack {
                 word("social security number"),
                 word("social security"),
                 word("soc sec"),
+                word("SS number"),
+                word("SS no"),
+                word("seguro social"),
+                acronym("SOCIAL"),
             ],
             // The IRS calls it a TIN as well.
             shared: &[SharedWords::SocialSecurity, SharedWords::TaxId],

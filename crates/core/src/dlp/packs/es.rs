@@ -5,7 +5,7 @@ use super::super::context::Word;
 use super::super::Country;
 use super::{
     acronym, any_case, digits, format_only, mixed, run, split, upper, valid_if, word, Class,
-    KindSpec, Pack, SharedWords, Verdict,
+    KindSpec, Layout, Pack, SharedWords, Verdict,
 };
 
 const DNI_WORDS: &[Word<'static>] = &[
@@ -13,6 +13,9 @@ const DNI_WORDS: &[Word<'static>] = &[
     acronym("NIF"),
     word("documento nacional de identidad"),
     word("número de identificación fiscal"),
+    word("Spanish ID number"),
+    word("Spanish national ID"),
+    word("Spanish tax ID"),
 ];
 
 pub static PACK: Pack = Pack {
@@ -23,7 +26,16 @@ pub static PACK: Pack = Pack {
             kind: "pii_es_dni",
             class: Class::CheckedNeedsWord,
             sources: &["https://taxation-customs.ec.europa.eu/document/download/d416448b-e055-472d-b0e0-4ffc07a7a407_en?v=1739664000066"],
-            layouts: &[run(&[mixed(9)]), split("- ", &[mixed(8), upper(1)])],
+            layouts: &[
+                run(&[mixed(9)]),
+                split("- ", &[mixed(8), upper(1)]),
+                // 12.345.678-A
+                Layout {
+                    groups: &[digits(2), digits(3), digits(3), upper(1)],
+                    seps: ".- ",
+                    uniform: false,
+                },
+            ],
             check: dni,
             words: DNI_WORDS,
             shared: &[SharedWords::TaxId, SharedWords::NationalId],
@@ -39,6 +51,11 @@ pub static PACK: Pack = Pack {
             layouts: &[
                 run(&[any_case(9)]),
                 split("- ", &[any_case(8), any_case(1)]),
+                Layout {
+                    groups: &[digits(2), digits(3), digits(3), any_case(1)],
+                    seps: ".- ",
+                    uniform: false,
+                },
             ],
             check: dni,
             words: DNI_WORDS,
@@ -98,6 +115,8 @@ pub static PACK: Pack = Pack {
                 word("número de afiliación"),
                 word("número de la seguridad social"),
                 word("seguridad social"),
+                word("seg social"),
+                word("Spanish social security number"),
             ],
             shared: &[SharedWords::SocialSecurity],
             self_labelled: false,

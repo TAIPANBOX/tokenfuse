@@ -15,6 +15,7 @@ const PPSN_WORDS: &[Word<'static>] = &[
     word("PPS"),
     word("personal public service number"),
     word("uimhir PSP"),
+    word("Irish tax number"),
 ];
 
 pub static PACK: Pack = Pack {
@@ -28,8 +29,8 @@ pub static PACK: Pack = Pack {
             layouts: &[
                 run(&[mixed(8)]),
                 run(&[mixed(9)]),
-                split(" ", &[digits(7), upper(1)]),
-                split(" ", &[digits(7), upper(2)]),
+                split(" -", &[digits(7), upper(1)]),
+                split(" -", &[digits(7), upper(2)]),
             ],
             check: ppsn,
             words: PPSN_WORDS,

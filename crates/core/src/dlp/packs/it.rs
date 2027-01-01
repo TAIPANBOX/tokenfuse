@@ -12,6 +12,10 @@ use super::{
 const CF_WORDS: &[Word<'static>] = &[
     word("codice fiscale"),
     word("cod. fisc."),
+    word("cod. fiscale"),
+    word("fiscal code"),
+    word("Italian tax code"),
+    word("Italian tax ID"),
     word("tessera sanitaria"),
     acronym("C.F."),
     acronym("CF"),
@@ -28,6 +32,7 @@ pub static PACK: Pack = Pack {
             layouts: &[
                 run(&[mixed(16)]),
                 split(" ", &[upper(6), mixed(5), mixed(5)]),
+                split(" ", &[upper(3), upper(3), mixed(5), mixed(5)]),
             ],
             check: codice_fiscale,
             words: CF_WORDS,
