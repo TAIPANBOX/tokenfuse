@@ -315,7 +315,7 @@
         "flag": "--spec 1.5 --dataset sku-price",
         "operator_contract_id": "tokenfuse-price-book-file"
       },
-      "status": "FOCUS 1.5 (the specification repository's v1.5 tag, commit 09d09ab, read 2026-12-29)"
+      "status": "FOCUS 1.5 (the specification repository's v1.5 tag, commit 381876a, read 2027-01-01)"
     }
   },
   "generated_by": "tokenfuse constants (crates/gateway/src/constants.rs)",

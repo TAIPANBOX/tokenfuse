@@ -101,6 +101,8 @@ pub struct AppState {
     /// existing secret-scanning deployment sees no behavior change until an
     /// operator turns this on too.
     pub dlp_pii: DlpMode,
+    /// Which documents that no scanner reads go on (`TOKENFUSE_DLP_UNREAD`).
+    pub dlp_unread: crate::defaults::DlpUnread,
     /// What looks for personal data when the operator has given a file
     /// (`TOKENFUSE_PII_CONFIG`, `crate::piiconfig`). `None` scans as before packs
     /// existed.
@@ -756,6 +758,7 @@ impl AppState {
             require_run_id: true,
             profile: crate::defaults::Profile::Observe,
             dlp_pii: DlpMode::Off,
+            dlp_unread: Default::default(),
             pii: None,
             router: Arc::new(Router::disabled()),
             wasm: None,
@@ -1122,6 +1125,12 @@ impl AppState {
     /// deployment gets on upgrade.
     pub fn with_dlp_pii(mut self, dlp_pii: DlpMode) -> Self {
         self.dlp_pii = dlp_pii;
+        self
+    }
+
+    /// Set which documents that no scanner reads go on. Chainable.
+    pub fn with_dlp_unread(mut self, dlp_unread: crate::defaults::DlpUnread) -> Self {
+        self.dlp_unread = dlp_unread;
         self
     }
 

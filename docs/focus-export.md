@@ -13,8 +13,13 @@ tokenfuse focus-export --spec 1.5 --traces <dir-or-glob> --out <file.csv> \
 `--dataset sku-price` writes the price list instead: [The price list](#the-price-list---dataset-sku-price).
 
 The rules are read from the ratified text: `FinOps-Open-Cost-and-Usage-Spec/FOCUS_Spec`, tag `v1.5`, commit
-`09d09ab07fbbb098eea09452222154c5d14eb407`, Cost and Usage dataset, read 2026-12-29 (invariant 178). The
-columns are published in `contracts/tokenfuse-constants.json` as `focus_export.spec_1_5.columns`. The rules this
+`381876ab3ede90dcf23b74ea92af70c9c044a189`, Cost and Usage dataset, read 2027-01-01 (invariant 178).
+Its authors moved that tag on 2026-12-30, from commit `09d09ab`, which this page was first read at, and wrote what
+they corrected in the repository's `ERRATA.md`. None of it changes a column, a value or an exception on this page: the
+corrected rules are about commitment discounts, contract commitments, split cost allocation, a payment model of
+purchases and a service with no subcategory of its own, and this file writes none of those.
+
+The columns are published in `contracts/tokenfuse-constants.json` as `focus_export.spec_1_5.columns`. The rules this
 file does not keep are listed under [Where the text is not kept](#where-the-text-is-not-kept).
 
 ## Which column is the cost

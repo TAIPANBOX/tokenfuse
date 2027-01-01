@@ -14,6 +14,8 @@ const NINO_WORDS: &[Word<'static>] = &[
     word("NI number"),
     word("NI no"),
     word("NINO"),
+    acronym("NIN"),
+    acronym("NI"),
 ];
 
 pub static PACK: Pack = Pack {
@@ -41,8 +43,8 @@ pub static PACK: Pack = Pack {
             sources: &["https://www.gov.uk/hmrc-internal-manuals/national-insurance-manual/nim39110"],
             layouts: &[
                 run(&[mixed(9)]),
-                split(" ", &[upper(2), digits(2), digits(2), digits(2), upper(1)]),
-                split(" ", &[upper(2), digits(6), upper(1)]),
+                split(" -", &[upper(2), digits(2), digits(2), digits(2), upper(1)]),
+                split(" -", &[upper(2), digits(6), upper(1)]),
             ],
             check: nino,
             words: NINO_WORDS,
@@ -58,8 +60,8 @@ pub static PACK: Pack = Pack {
             sources: &["https://www.gov.uk/hmrc-internal-manuals/national-insurance-manual/nim39110"],
             layouts: &[
                 run(&[any_case(9)]),
-                split(" ", &[any_case(2), digits(2), digits(2), digits(2), any_case(1)]),
-                split(" ", &[any_case(2), digits(6), any_case(1)]),
+                split(" -", &[any_case(2), digits(2), digits(2), digits(2), any_case(1)]),
+                split(" -", &[any_case(2), digits(6), any_case(1)]),
             ],
             check: nino,
             words: NINO_WORDS,

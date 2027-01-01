@@ -1724,6 +1724,15 @@ async fn serve() {
     tracing::info!(file = pii.is_some(), "packs of personal data");
     state = state.with_dlp_pii(dlp_pii).with_pii(pii);
 
+    // What no scanner reads: TOKENFUSE_DLP_UNREAD = refuse | pictures | note
+    // (default pictures, invariant 200).
+    //
+    // process-local: only the gateway's doors read the documents of a prompt. The
+    // broker scans the values of a tool call and looks at no document.
+    let dlp_unread = tokenfuse_gateway::defaults::dlp_unread_from_env();
+    tracing::info!(?dlp_unread, "documents that no scanner reads");
+    state = state.with_dlp_unread(dlp_unread);
+
     // Model router: TOKENFUSE_ROUTER = off | shadow | on (default off), rules
     // from TOKENFUSE_ROUTER_RULES (optional JSON path; built-in default
     // table otherwise). Picks the cheapest model that still meets a task's

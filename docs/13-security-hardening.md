@@ -164,30 +164,38 @@ Start with `shadow`, read `x-fuse-dlp` and `pii_findings`, then go to `mask`.
 
 What decides is the name of the number beside it: `BSN 174559434` is masked,
 `174559434` alone is not. On 130 sentences written by somebody who had not seen the
-rules, ten for each country, 89 numbers were found, and 60 of them were masked or
-stopped by a door in `block`. Measured on 2026-12-30:
+rules, ten for each country, 94 numbers were found, and 76 of them were masked or
+stopped by a door in `block`. Measured on 2027-01-01:
 
 | Pack | Masked or stopped | Only recorded | Not found |
 |---|---|---|---|
-| `ch` | 6 | 1 | 3 |
-| `de` | 5 | 2 | 3 |
-| `dk` | 6 | 0 | 4 |
-| `es` | 4 | 2 | 4 |
-| `fr` | 1 | 5 | 4 |
-| `gb` | 6 | 0 | 4 |
-| `ie` | 6 | 0 | 4 |
-| `it` | 5 | 4 | 1 |
-| `nl` | 5 | 0 | 5 |
-| `no` | 4 | 5 | 1 |
+| `ch` | 5 | 0 | 5 |
+| `de` | 6 | 1 | 3 |
+| `dk` | 5 | 0 | 5 |
+| `es` | 6 | 2 | 2 |
+| `fr` | 7 | 3 | 0 |
+| `gb` | 5 | 0 | 5 |
+| `ie` | 7 | 0 | 3 |
+| `it` | 7 | 2 | 1 |
+| `nl` | 7 | 0 | 3 |
+| `no` | 6 | 3 | 1 |
 | `se` | 4 | 5 | 1 |
-| `ua` | 4 | 4 | 2 |
-| `us` | 4 | 1 | 5 |
-| all, of 130 | **60** | **29** | **41** |
+| `ua` | 6 | 2 | 2 |
+| `us` | 5 | 0 | 5 |
+| all, of 130 | **76** | **18** | **36** |
 
-Most of what was not masked had no name of the number near it, or one that the pack
-does not know. `most_of_what_people_write_is_found` keeps these figures from going
-down. It reads a first set of 130 sentences too, which the packs were improved on;
-that one is a regression test and says nothing of how much is found in new text.
+The rules of 1.42.0 found 89 of the same numbers and acted on 67. Most of what was not
+found had no name of the number near it. Such a number is left alone: it cannot be told
+from an order number, and one that has a check digit can be acted on by kind, as below.
+
+What is taken for a person's number by mistake was measured on 260 sentences of business
+letters with order, invoice, parcel and part numbers in them, twenty for each country:
+1 was acted on and 10 were recorded, the same as with the rules of 1.42.0.
+
+`most_of_what_people_write_is_found` and `the_numbers_of_a_business_are_not_taken_for_a_persons`
+keep these figures from getting worse. The first reads two older sets of 130 sentences
+too. The packs were improved on those, so they are regression tests and say nothing of
+how much is found in new text.
 
 #### Stricter, for numbers with a check digit
 
@@ -205,6 +213,19 @@ for that by kind, with `without_word`:
 Now `174559434` alone is masked. The price is more false finds: about one in eleven
 numbers of nine digits passes the check of a BSN, so some order and invoice numbers
 are masked too. Try it in `shadow` on your own texts first. Since invariant 201.
+
+**What no scanner reads.** A picture, a PDF, an office document, a sound, a film or an
+archive holds no text that a scanner here can read, and a document that is only named by
+an address never comes through the gateway. Where a scanner masks or blocks, a picture
+goes on and the answer says so (`x-fuse-dlp: not scanned: 1 picture(s)`), and everything
+else of these is refused. `TOKENFUSE_DLP_UNREAD=refuse` stops pictures too, and `note`
+lets all of them go on with a note. Send the text of a document instead of the file where
+you can: then it is read.
+
+A refused file stays in the history of a conversation, so every later turn is refused
+too, until the file is taken out. The refusal says where it stands, what it is, and which
+setting lets it go on. This stops a leak by accident and not one on purpose: a page of a
+PDF sent as a picture goes on with a note. Since invariant 200.
 
 **What shadow and mask record (invariant 106, 2026-10-14).** A call the
 gateway forwards with PII in its prompt, as written (`shadow`) or redacted

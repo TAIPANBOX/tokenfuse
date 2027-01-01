@@ -207,11 +207,17 @@ pub(crate) fn concat_text_blocks(blocks: &[Value]) -> String {
 /// Every member of a request, a message, a block and a tool that something here reads.
 const READ_MEMBERS: &[&str] = &[
     "arguments",
+    "audio_url",
     "content",
     "custom",
     "data",
+    "description",
+    "document_url",
     "file",
     "file_data",
+    "file_id",
+    "file_url",
+    "format",
     "function",
     "function_call",
     "functions",
@@ -219,6 +225,8 @@ const READ_MEMBERS: &[&str] = &[
     "image_url",
     "inference_geo",
     "input",
+    "input_audio",
+    "input_schema",
     "is_error",
     "max_completion_tokens",
     "max_tokens",
@@ -227,6 +235,7 @@ const READ_MEMBERS: &[&str] = &[
     "model",
     "n",
     "name",
+    "parameters",
     "role",
     "service_tier",
     "source",
@@ -244,24 +253,30 @@ const READ_MEMBERS: &[&str] = &[
     "top_p",
     "type",
     "url",
+    "video_url",
 ];
 
 /// Those that hold more of the same. What a caller names itself is not among them: the
 /// arguments of a call, the schema of a tool and the metadata have any names they like.
 const HOLDERS: &[&str] = &[
+    "audio_url",
     "content",
     "custom",
+    "document_url",
     "file",
+    "file_url",
     "function",
     "function_call",
     "functions",
     "image_url",
+    "input_audio",
     "messages",
     "source",
     "system",
     "tool_calls",
     "tool_choice",
     "tools",
+    "video_url",
 ];
 
 /// The member that a request has in another letter case, where this gateway reads one. A
@@ -278,12 +293,118 @@ pub(crate) fn other_spelling(of: &serde_json::Value) -> Option<&'static str> {
 }
 
 /// What a call carries beside the text of its body (invariant 200).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Beside {
     /// The texts a scan of the body does not show: decoded documents and headers.
     pub texts: Vec<String>,
     /// Why one of them could not be read.
     pub unread: Option<&'static str>,
+    pub unscanned: Unscanned,
+    /// The place in the body that is being read.
+    pub at: String,
+    /// How many bytes of text the readings took that only a tolerant reader makes.
+    tolerant: usize,
+}
+
+/// The most that such readings of one call may take. An address may be read in several ways
+/// and each keeps several texts, so without an end to it a large one takes many times its size.
+const MOST_TOLERANT: usize = 32 * 1024 * 1024;
+
+impl Beside {
+    /// Read what stands at `step` from here.
+    fn within(&mut self, step: std::fmt::Arguments<'_>, read: impl FnOnce(&mut Beside)) {
+        let here = self.at.len();
+        let _ = std::fmt::Write::write_fmt(&mut self.at, step);
+        read(self);
+        self.at.truncate(here);
+    }
+
+    fn saw(&mut self, picture: bool, begins: &[u8]) {
+        let what = if picture {
+            "a picture"
+        } else {
+            name_of(begins)
+        };
+        self.unscanned.sent(picture, &self.at, what);
+    }
+}
+
+/// How many documents of a call are of a known kind that no scanner here reads. A remote
+/// one is named by its address or its id, and only the provider sees it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Unscanned {
+    pictures: usize,
+    remote_pictures: usize,
+    documents: usize,
+    remote_documents: usize,
+    /// Where the first picture stands and what it is, for the one who sent it.
+    first_picture: Option<String>,
+    first_document: Option<String>,
+}
+
+impl Unscanned {
+    fn sent(&mut self, picture: bool, at: &str, what: &str) {
+        *(if picture {
+            &mut self.pictures
+        } else {
+            &mut self.documents
+        }) += 1;
+        self.first(picture, at, what);
+    }
+
+    fn named(&mut self, picture: bool, at: &str) {
+        *(if picture {
+            &mut self.remote_pictures
+        } else {
+            &mut self.remote_documents
+        }) += 1;
+        let what = if picture {
+            "a picture that is only named by its address or id"
+        } else {
+            "a file that is only named by its address or id"
+        };
+        self.first(picture, at, what);
+    }
+
+    fn first(&mut self, picture: bool, at: &str, what: &str) {
+        let first = if picture {
+            &mut self.first_picture
+        } else {
+            &mut self.first_document
+        };
+        first.get_or_insert_with(|| format!("{at}: {what}"));
+    }
+
+    /// What there is of them, in words. `None` when there is nothing.
+    pub fn said(&self) -> Option<String> {
+        let kinds = [
+            (self.pictures, "picture(s)"),
+            (self.remote_pictures, "remote picture(s)"),
+            (self.documents, "document(s)"),
+            (self.remote_documents, "remote document(s)"),
+        ];
+        let said = kinds.iter().filter(|(many, _)| *many > 0);
+        let said: Vec<_> = said.map(|(many, what)| format!("{many} {what}")).collect();
+        (!said.is_empty()).then(|| said.join(", "))
+    }
+
+    /// Why a scanner that stops calls stops this one, as the operator chose. It names the
+    /// place, because a file stays in a conversation and stops every later turn of it too,
+    /// and the setting, so that nobody has to switch the scanner off.
+    pub fn refused(&self, by: crate::defaults::DlpUnread) -> Option<String> {
+        use crate::defaults::DlpUnread;
+        let (first, lets_go) = match (by, &self.first_document, &self.first_picture) {
+            (DlpUnread::Note, ..) => return None,
+            (_, Some(document), _) => (document, "note"),
+            (DlpUnread::Refuse, None, Some(picture)) => (picture, "pictures"),
+            _ => return None,
+        };
+        Some(format!(
+            "{first}, that no scanner here reads. Take it out of the conversation or send its \
+             text, or let such files go on unread with TOKENFUSE_DLP_UNREAD={lets_go} on the \
+             gateway"
+        ))
+    }
 }
 
 const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
@@ -291,93 +412,285 @@ const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 /// The documents of a request that are written as data, as the texts they hold.
 ///
 /// What its sender calls a text is always read. Anything else is told by its first bytes: a
-/// picture, a PDF, an archive and the like pass, unless they are a text for all that, and
-/// what is in them is not read. The rest is read in every encoding it may be in. Bytes that
+/// picture, a PDF, an archive and the like are counted, unless they are a text for all that,
+/// and what is in them is not read. The rest is read in every encoding it may be in. Bytes that
 /// are a text in none of them, and letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
-    read_documents(request, &mut out);
+    read_documents(request, None, &mut out);
     out
 }
 
 /// The members in which a request, a message or a block holds a document. The arguments
 /// of a call are not among them: what looks like a document there is a value of a tool.
 const DOCUMENT_HOLDERS: &[&str] = &[
+    "audio_url",
     "content",
+    "document_url",
     "file",
+    "file_url",
     "image_url",
+    "input_audio",
     "messages",
     "source",
     "system",
+    "video_url",
+];
+
+/// Those of them that hold one document, and not a list of anything.
+const ONE_DOCUMENT: &[&str] = &[
+    "audio_url",
+    "document_url",
+    "file",
+    "file_url",
+    "image_url",
+    "input_audio",
+    "source",
+    "video_url",
 ];
 
 /// The members that hold a document as an address, each read where it stands.
 const ADDRESSES: &[&str] = &["file_data", "url"];
 
-fn read_documents(of: &serde_json::Value, out: &mut Beside) {
+/// `held` is whether the holder around `of` holds one document, and says that it is a
+/// picture. Nothing outside of one names a document by an address or an id: the page that a
+/// search found has an address too.
+fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) {
     if let Some(items) = of.as_array() {
-        items.iter().for_each(|item| read_documents(item, out));
+        for (i, item) in items.iter().enumerate() {
+            out.within(format_args!("[{i}]"), |out| read_documents(item, held, out));
+        }
         return;
+    }
+    let kind = of.get("type").and_then(|v| v.as_str());
+    let by_id = of.get("file_id").is_some_and(|id| id.is_string());
+    if let Some(picture) = held.or((kind == Some("container_upload")).then_some(false)) {
+        if by_id {
+            out.unscanned.named(picture, &out.at);
+        }
     }
     if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
         if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
             let kind = of.get("media_type").and_then(|v| v.as_str());
-            read_document(kind.unwrap_or_default(), data, out);
+            read_document(kind.unwrap_or_default(), held == Some(true), data, out);
         }
     }
     for name in ADDRESSES {
         let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
             continue;
         };
-        if let Some((kind, data)) = data_url(address) {
-            read_document(kind, data, out);
-        } else if *name == "file_data" {
-            // A file may be given as its base64 alone.
-            read_document("", address, out);
+        match *name {
+            "file_data" => read_base64("", held == Some(true), address, out),
+            _ => read_link(address, held, out),
         }
     }
     for name in DOCUMENT_HOLDERS {
-        if let Some(inner) = of.get(name) {
-            read_documents(inner, out);
+        let Some(inner) = of.get(name) else {
+            continue;
+        };
+        // Some servers take an address in the place of the object that holds it.
+        let picture = *name == "image_url" || (*name == "source" && kind == Some("image"));
+        let held = ONE_DOCUMENT.contains(name).then_some(picture);
+        let dot = if out.at.is_empty() { "" } else { "." };
+        out.within(format_args!("{dot}{name}"), |out| {
+            if let Some(address) = inner.as_str().filter(|_| name.ends_with("_url")) {
+                read_link(address, held, out);
+            }
+            if *name == "input_audio" {
+                let member = |name: &str| inner.get(name).and_then(|v| v.as_str());
+                if let Some(data) = member("data") {
+                    read_base64(member("format").unwrap_or_default(), false, data, out);
+                }
+            }
+            read_documents(inner, held, out);
+        });
+    }
+}
+
+/// Read a document that is written in an address, or count the one it leads to.
+fn read_link(address: &str, held: Option<bool>, out: &mut Beside) {
+    if read_address(address, false, held == Some(true), out) {
+        return;
+    }
+    if let Some(picture) = held {
+        out.unscanned.named(picture, &out.at);
+    }
+}
+
+/// Read a member that is the base64 of a document, which some callers write as an address.
+fn read_base64(kind: &str, picture: bool, written: &str, out: &mut Beside) {
+    if !read_address(written, true, picture, out) {
+        read_document(kind, picture, written, out);
+    }
+}
+
+/// Read the document that is written in an address, and say whether it is one of data.
+/// `base64` is whether it can be nothing else where it stands.
+///
+/// An address that names no base64 is a text that stands in the body as it is, but for the
+/// characters that are written in percent: only with those does it say more than the body
+/// does. Its readers differ in where they look for the word, and some take what follows
+/// the comma for base64 without it, so every such reading is one here.
+fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
+    let Some((scheme, rest)) = url.trim_start().split_once(':') else {
+        return false;
+    };
+    let Some((says, data)) = rest.split_once(',') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("data") {
+        return false;
+    }
+    let bytes = from_percent(data);
+    let letters = String::from_utf8_lossy(&bytes);
+    let is_base64 = |part: &str| part.trim().eq_ignore_ascii_case("base64");
+    let parts = || says.split(';').skip(1);
+    if !parts().last().is_some_and(is_base64) && *bytes != *data.as_bytes() {
+        read_bytes(says, picture, &bytes, out);
+    }
+    if base64 || parts().any(is_base64) {
+        read_document(says, picture, &letters, out);
+        return true;
+    }
+    // A comma in quotation marks does not end what an address says.
+    let word = letters.to_ascii_lowercase().find(";base64,");
+    let after_word = word.map(|at| &letters[at + ";base64,".len()..]);
+    if let Some(data) = after_word.filter(|_| says.matches('"').count() % 2 == 1) {
+        read_document(says, picture, data, out);
+    }
+    let after_comma = letters.rsplit(',').next();
+    let mut all_the_same = Beside::default();
+    let mut read: Vec<String> = Vec::new();
+    for data in [Some(&*letters), after_comma, after_word] {
+        let data = only_letters(data.unwrap_or_default(), "+/-_");
+        if data.is_empty() || read.contains(&data) {
+            continue;
+        }
+        let (texts, seen) = (all_the_same.texts.len(), all_the_same.unscanned.said());
+        read_document("", true, &data, &mut all_the_same);
+        // What is called a text is read as one whatever its first bytes are.
+        if is_declared_text(says) && all_the_same.unscanned.said() != seen {
+            read_document(says, true, &data, &mut all_the_same);
+        }
+        let new = all_the_same.texts[texts..].iter().map(String::len);
+        out.tolerant += new.sum::<usize>();
+        if out.tolerant > MOST_TOLERANT {
+            out.unread = Some(UNREAD_DOCUMENT);
+            break;
+        }
+        read.push(data);
+    }
+    out.texts.append(&mut all_the_same.texts);
+    // Of one document there may be several readings, and it is one. A picture is none that
+    // its sender calls a text, even where it stands inside a page.
+    let seen = all_the_same.unscanned;
+    if let Some(what) = seen.first_document {
+        out.unscanned
+            .sent(false, &out.at, what.trim_start_matches(": "));
+    } else if seen.pictures > 0 {
+        out.saw(picture && may_be_picture(says), A_PICTURE);
+    }
+    true
+}
+
+/// The bytes of a text in which any may be written in percent. A percent that is followed
+/// by no two hex digits is one itself.
+fn from_percent(text: &str) -> std::borrow::Cow<'_, [u8]> {
+    let mut rest = text.as_bytes();
+    if !rest.contains(&b'%') {
+        return rest.into();
+    }
+    let digit = |b: &u8| char::from(*b).to_digit(16);
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let Some((first, after)) = rest.split_first() {
+        let written = match after {
+            [high, low, ..] if *first == b'%' => digit(high).zip(digit(low)),
+            _ => None,
+        };
+        bytes.push(written.map_or(*first, |(high, low)| (high * 16 + low) as u8));
+        rest = if written.is_some() {
+            &after[2..]
+        } else {
+            after
+        };
+    }
+    bytes.into()
+}
+
+/// Read a document written in base64, which its sender calls `kind`. `picture` is whether it
+/// stands in a place for a picture.
+pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Beside) {
+    let (pictures, documents) = (out.unscanned.pictures, out.unscanned.documents);
+    read_letters(kind, picture, data, out);
+    // The two alphabets differ in two letters, and a reader of the older one may pass over
+    // those of the other.
+    if data.contains(['-', '_']) {
+        let mut other = Beside::default();
+        read_letters(kind, picture, &only_letters(data, "+/"), &mut other);
+        out.texts.append(&mut other.texts);
+        // One document in two readings is one, and the stricter of the two kinds.
+        let seen = other.unscanned;
+        if let Some(what) = seen
+            .first_document
+            .filter(|_| out.unscanned.documents == documents)
+        {
+            out.unscanned.pictures = pictures;
+            out.unscanned
+                .sent(false, &out.at, what.trim_start_matches(": "));
+        } else if seen.pictures > 0 && out.unscanned.pictures == pictures {
+            out.saw(true, A_PICTURE);
         }
     }
 }
 
-/// What a `data:` address in base64 says that it holds, and its base64.
-fn data_url(url: &str) -> Option<(&str, &str)> {
-    let (scheme, rest) = url.trim_start().split_once(':')?;
-    let (says, data) = rest.split_once(',')?;
-    let (kind, how) = says.rsplit_once(';')?;
-    let is = scheme.eq_ignore_ascii_case("data") && how.trim().eq_ignore_ascii_case("base64");
-    is.then_some((kind, data))
+/// What a tolerant reader of base64 takes of `data`: letters, digits and `more`. One letter
+/// more than whole bytes take says nothing.
+fn only_letters(data: &str, more: &str) -> String {
+    let of_base64 = |c: &char| c.is_ascii_alphanumeric() || more.contains(*c);
+    let mut data: String = data.chars().filter(of_base64).collect();
+    data.truncate(data.len() - usize::from(data.len() % 4 == 1));
+    data
 }
 
-/// Read a document written in base64, which its sender calls `kind`.
-fn read_document(kind: &str, data: &str, out: &mut Beside) {
+fn read_letters(kind: &str, picture: bool, data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded, and a large
     // PDF by its first streams.
     let begins = decoded(data, 24).unwrap_or_default();
     let known = !is_declared_text(kind) && is_known_format(&begins);
     if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
+        out.saw(
+            picture && may_be_picture(kind) && is_picture(&begins),
+            &begins,
+        );
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
         out.unread = Some(UNREAD_DOCUMENT);
         return;
     };
-    let utf8 = std::str::from_utf8(&bytes).is_ok();
-    let (little, little_reads) = utf16(&bytes, u16::from_le_bytes);
-    let (big, big_reads) = utf16(&bytes, u16::from_be_bytes);
-    if !(utf8 || little_reads || big_reads || is_text_in_bytes(&bytes)) {
+    read_bytes(kind, picture, &bytes, out);
+}
+
+/// Read the bytes of a document, which its sender calls `kind`.
+fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
+    let utf8 = std::str::from_utf8(bytes).is_ok();
+    let (little, little_reads) = utf16(bytes, u16::from_le_bytes);
+    let (big, big_reads) = utf16(bytes, u16::from_be_bytes);
+    if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
         // The first line of a PDF can be printed, and what follows it cannot.
-        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(&bytes)) {
+        if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
+            let begins = after_a_few_bytes(bytes);
+            out.saw(
+                picture && may_be_picture(kind) && is_picture(begins),
+                begins,
+            );
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
-        .push(without_zeros(&String::from_utf8_lossy(&bytes)));
+        .push(without_zeros(&String::from_utf8_lossy(bytes)));
     if utf8 && !bytes.contains(&0) {
         return;
     }
@@ -444,6 +757,14 @@ fn without_zeros(text: &str) -> String {
     text.replace('\0', "")
 }
 
+/// Whether its sender says of a document nothing but that it is a picture. The bytes of a
+/// picture may hold a PDF too, which a reader of documents finds.
+fn may_be_picture(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or_default();
+    let kind = kind.trim().to_ascii_lowercase();
+    kind.is_empty() || kind.starts_with("image/")
+}
+
 /// Whether its sender calls a document a text. Such a document is always read as one.
 fn is_declared_text(kind: &str) -> bool {
     let kind = kind.split(';').next().unwrap_or_default();
@@ -455,23 +776,18 @@ fn is_declared_text(kind: &str) -> bool {
 /// Whether a document is of a known format that is no text, by its first bytes: a
 /// picture, a PDF, a sound, a film, an archive, or an office document in either form.
 fn is_known_format(bytes: &[u8]) -> bool {
-    let at = |from: usize, mark: &[u8]| {
-        let rest = bytes.get(from..);
-        rest.is_some_and(|rest| rest.starts_with(mark))
-    };
-    let first: [&[u8]; 29] = [
-        b"\x89PNG\r\n\x1a\n",
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
+    let first: [&[u8]; 28] = [
         b"%PDF-",
         b"PK\x03\x04",
         b"PK\x05\x06",
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
-        b"II*\0",
-        b"MM\0*",
-        b"\0\0\x01\0",
         b"\x1a\x45\xdf\xa3",
+        b"FLV\x01",
+        b"\0\0\x01\xba",
+        b"\0\0\x01\xb3",
+        b"#!AMR",
+        b"ADIF",
+        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11",
         b"OggS",
         b"fLaC",
         b"ID3\x02",
@@ -490,13 +806,68 @@ fn is_known_format(bytes: &[u8]) -> bool {
         b"Rar!\x1a\x07",
         b"BZh91AY&SY",
     ];
-    let riff = [&b"WEBP"[..], b"WAVE", b"AVI "]
-        .iter()
-        .any(|kind| at(8, kind));
-    first.iter().any(|mark| at(0, mark))
-        || (at(0, b"RIFF") && riff)
-        || (at(0, b"BM") && at(6, &[0; 4]))
-        || (at(0, b"\0") && at(4, b"ftyp"))
+    let riff = [&b"WAVE"[..], b"AVI "];
+    let form = [&b"AIFF"[..], b"AIFC"];
+    let atoms = [&b"ftyp"[..], b"moov", b"mdat", b"wide", b"free", b"skip"];
+    is_picture(bytes)
+        || first.iter().any(|mark| bytes.starts_with(mark))
+        || (bytes.starts_with(b"RIFF") && riff.iter().any(|kind| has_at(bytes, 8, kind)))
+        || (bytes.starts_with(b"FORM") && form.iter().any(|kind| has_at(bytes, 8, kind)))
+        || (bytes.starts_with(b"\0") && atoms.iter().any(|atom| has_at(bytes, 4, atom)))
+        // A film in packets of 188 bytes, each with the same first byte.
+        || [0, 188, 376].iter().all(|at| has_at(bytes, *at, b"G"))
+}
+
+/// What a document of a known format is, for the one who sent it.
+fn name_of(bytes: &[u8]) -> &'static str {
+    let any = |marks: &[&[u8]]| marks.iter().any(|mark| bytes.starts_with(mark));
+    if is_picture(bytes) {
+        return "a picture that is not sent as one";
+    }
+    if any(&[b"%PDF-"]) {
+        return "a PDF";
+    }
+    if any(&[b"PK", b"\xd0\xcf\x11\xe0"]) {
+        return "an office document or an archive";
+    }
+    if any(&[b"\x1f\x8b", b"7z", b"\xfd7z", b"\x28\xb5", b"Rar!", b"BZh"]) {
+        return "an archive";
+    }
+    if any(&[
+        b"OggS", b"fLaC", b"ID3", b"\xff", b"FORM", b"#!AMR", b"ADIF",
+    ]) || has_at(bytes, 8, b"WAVE")
+    {
+        return "a sound";
+    }
+    "a film or a sound"
+}
+
+/// The mark of a picture, for one that was told by another reading.
+const A_PICTURE: &[u8] = b"GIF89a";
+
+/// Whether a document is a picture, by its first bytes.
+fn is_picture(bytes: &[u8]) -> bool {
+    let first: [&[u8]; 7] = [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff",
+        b"GIF87a",
+        b"GIF89a",
+        b"II*\0",
+        b"MM\0*",
+        b"\0\0\x01\0",
+    ];
+    // The brands of HEIC and AVIF. A film has the same beginning and another brand.
+    let brands = [&b"heic"[..], b"heix", b"hevc", b"mif1", b"msf1", b"avif"];
+    first.iter().any(|mark| bytes.starts_with(mark))
+        || (bytes.starts_with(b"RIFF") && has_at(bytes, 8, b"WEBP"))
+        || (bytes.starts_with(b"BM") && has_at(bytes, 6, &[0; 4]))
+        || (bytes.starts_with(b"\0")
+            && has_at(bytes, 4, b"ftyp")
+            && brands.iter().any(|brand| has_at(bytes, 8, brand)))
+}
+
+fn has_at(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
+    bytes.get(at..).is_some_and(|rest| rest.starts_with(mark))
 }
 
 /// Whether every byte is one of a text: printable, a tab, the end of a line, or a letter
@@ -557,6 +928,25 @@ mod tests {
 
     /// A large PDF is told by its first streams. What is after them is not decoded, which
     /// shows here because it cannot be.
+    /// An address that may be read in many ways takes a bounded number of times its size.
+    #[test]
+    fn an_address_read_in_many_ways_is_held_within_a_bound() {
+        let held = |times: usize| {
+            let data = "-_8A".repeat(times);
+            let url = format!("data:text/plain,%41,;base64,{data}");
+            let told = documents_of(&json!({ "content": [
+                { "type": "image_url", "image_url": url },
+                { "type": "image_url", "image_url": url },
+            ] }));
+            let size: usize = told.texts.iter().map(String::len).sum();
+            (size / (2 * url.len()), told.unread)
+        };
+        assert_eq!(held(1_000).1, None);
+        let (times, unread) = held(1_500_000);
+        assert_eq!(unread, Some(UNREAD_DOCUMENT));
+        assert!(times <= 14, "{times}");
+    }
+
     #[test]
     fn a_large_known_document_is_not_decoded_to_its_end() {
         use base64::Engine as _;
@@ -570,6 +960,7 @@ mod tests {
         let stream = [0x9c, 0, 1, 0xff, 0, 0x03].repeat(2_000);
         let told = read(&[&head[..], &stream].concat());
         assert_eq!((told.texts.len(), told.unread), (0, None));
+        assert_eq!(told.unscanned.said().as_deref(), Some("1 document(s)"));
         // As far as it goes this one is a text, so all of it is looked at.
         let words = b"BT (a note) Tj ET\n".repeat(700);
         let told = read(&[&head[..], &words].concat());
@@ -580,7 +971,14 @@ mod tests {
     /// names are taken from the sources, so a new one cannot be forgotten.
     #[test]
     fn every_name_that_is_read_has_one_spelling() {
+        // Of the scan of tools, the part that reads a request: the rest of it reads what
+        // a tool server answers.
+        let scan = include_str!("../../core/src/mcp.rs");
+        let scan = scan.split("pub fn declared_tools(").nth(1).unwrap();
+        let scan = scan.split("\n}\n").next().unwrap();
+        assert!(scan.contains("get(\"parameters\")"));
         let sources = [
+            scan,
             include_str!("wire.rs"),
             include_str!("pricemode.rs"),
             include_str!("declaredscan.rs"),

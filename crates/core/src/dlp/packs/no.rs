@@ -3,7 +3,9 @@
 
 use super::super::check::{number, real_date, weighted_sum};
 use super::super::Country;
-use super::{digits, run, split, valid_if, word, Class, KindSpec, Pack, SharedWords, Verdict};
+use super::{
+    digits, run, split, valid_if, word, Class, KindSpec, Layout, Pack, SharedWords, Verdict,
+};
 
 pub static PACK: Pack = Pack {
     id: "no",
@@ -13,7 +15,16 @@ pub static PACK: Pack = Pack {
             kind: "pii_no_fnr",
             class: Class::Strong,
             sources: &["https://skatteetaten.github.io/folkeregisteret-api-dokumentasjon/nytt-fodselsnummer-fra-2032/"],
-            layouts: &[run(&[digits(11)]), split(" -", &[digits(6), digits(5)])],
+            layouts: &[
+                run(&[digits(11)]),
+                split(" -", &[digits(6), digits(5)]),
+                // 02.01.32 99997
+                Layout {
+                    groups: &[digits(2), digits(2), digits(2), digits(5)],
+                    seps: ". ",
+                    uniform: false,
+                },
+            ],
             check: fodselsnummer,
             words: &[
                 word("fødselsnummer"),
@@ -24,6 +35,11 @@ pub static PACK: Pack = Pack {
                 word("D-nummeret"),
                 word("personnummer"),
                 word("personnummeret"),
+                word("personnr"),
+                word("Norwegian national ID number"),
+                word("Norwegian national identity number"),
+                word("Norwegian ID number"),
+                word("Norwegian personal number"),
                 // And `f.nr.`, whose letters are the same.
                 word("FNR"),
             ],

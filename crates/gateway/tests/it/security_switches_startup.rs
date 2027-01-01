@@ -139,6 +139,18 @@ fn a_mistyped_dlp_pii_stops_the_gateway_before_it_serves() {
     assert_refused(child, "TOKENFUSE_DLP_PII", "blcok", "off|shadow|mask|block");
 }
 
+/// A switch that says which unread documents go on cannot be guessed.
+#[test]
+fn a_mistyped_dlp_unread_stops_the_gateway_before_it_serves() {
+    let child = spawn(gateway(&[("TOKENFUSE_DLP_UNREAD", "notes")]));
+    assert_refused(
+        child,
+        "TOKENFUSE_DLP_UNREAD",
+        "notes",
+        "refuse|pictures|note",
+    );
+}
+
 #[test]
 fn an_empty_dlp_pii_still_starts_the_gateway() {
     let mut child = spawn(gateway(&[("TOKENFUSE_DLP_PII", "")]));

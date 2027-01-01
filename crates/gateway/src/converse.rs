@@ -496,8 +496,11 @@ fn canonical_from_arn(raw: &str, upstream_region: Option<&str>) -> Result<String
 /// What the strict check needs to know about the deployment.
 #[derive(Debug, Clone, Copy)]
 pub struct Rules {
-    /// DLP or the firewall is on: content the rules cannot read is refused.
-    pub content_rules_on: bool,
+    /// The firewall stops calls, and the operator lets no unread document by: a film or a
+    /// document of a tool's answer that the scan for injections cannot read is refused.
+    pub unread_results_stop: bool,
+    /// A scanner is on. With none, nobody reads what the media and the documents hold.
+    pub scans: bool,
     /// The `maxTokens` written into a request that names none.
     pub default_max_tokens: u64,
 }
@@ -515,14 +518,14 @@ pub struct Checked {
     /// `Some(n)` when the gateway wrote `maxTokens: n` because the caller
     /// named none.
     pub max_tokens_added: Option<u64>,
-    /// Texts the canonical body does not show a scanner: the decoded bytes of
-    /// text documents. DLP scans these beside the body.
-    pub extra_scan_text: Vec<String>,
+    /// What the canonical body does not show a scanner: the decoded bytes of its
+    /// documents and media. DLP scans these beside the body (invariant 200).
+    pub(crate) beside: crate::wire::Beside,
 }
 
 struct Ctx<'a> {
     rules: &'a Rules,
-    texts: Vec<String>,
+    beside: crate::wire::Beside,
 }
 
 fn bad(path: &str, why: &str) -> ConverseError {
@@ -648,13 +651,13 @@ pub fn check_request_guarded(
     };
     let mut ctx = Ctx {
         rules,
-        texts: Vec::new(),
+        beside: Default::default(),
     };
     let mut caller_max: Option<u64> = None;
     for (k, v) in obj.iter() {
         match k.as_str() {
             "messages" => check_messages(v, &mut ctx)?,
-            "system" => check_system(v)?,
+            "system" => check_system(v, &mut ctx)?,
             "inferenceConfig" => caller_max = check_inference_config(v)?,
             "toolConfig" => check_tool_config(v)?,
             "additionalModelRequestFields" => check_additional(v)?,
@@ -721,7 +724,7 @@ pub fn check_request_guarded(
         request,
         max_tokens,
         max_tokens_added: added,
-        extra_scan_text: ctx.texts,
+        beside: ctx.beside,
     };
     Ok((checked, caller_trace.is_some()))
 }
@@ -783,7 +786,7 @@ fn check_messages(v: &Value, ctx: &mut Ctx) -> Check {
     Ok(())
 }
 
-fn check_system(v: &Value) -> Check {
+fn check_system(v: &Value, ctx: &mut Ctx) -> Check {
     let path = "system";
     for (i, b) in need_array(v, path)?.iter().enumerate() {
         let p = index(path, i);
@@ -791,7 +794,7 @@ fn check_system(v: &Value) -> Check {
         let kp = child(&p, k);
         match k {
             "text" => need_str(x, &kp)?,
-            "guardContent" => check_guard_content(x, &kp)?,
+            "guardContent" => check_guard_content(x, &kp, ctx)?,
             "cachePoint" => check_cache_point(x, &kp)?,
             _ => return Err(not_served(&kp)),
         }
@@ -804,21 +807,11 @@ fn check_block(b: &Value, path: &str, ctx: &mut Ctx) -> Check {
     let p = child(path, k);
     match k {
         "text" => need_str(v, &p),
-        "image" => check_media(v, &p),
+        "image" | "video" | "audio" => check_media(v, &p, k == "image", ctx),
         "document" => check_document(v, &p, ctx),
-        "video" | "audio" => {
-            check_media(v, &p)?;
-            if ctx.rules.content_rules_on {
-                return Err(bad(
-                    &p,
-                    "carries media the enabled content rules cannot read",
-                ));
-            }
-            Ok(())
-        }
         "toolUse" => check_tool_use(v, &p),
         "toolResult" => check_tool_result(v, &p, ctx),
-        "guardContent" => check_guard_content(v, &p),
+        "guardContent" => check_guard_content(v, &p, ctx),
         "cachePoint" => check_cache_point(v, &p),
         "reasoningContent" => check_reasoning(v, &p),
         "citationsContent" => need_object(v, &p).map(|_| ()),
@@ -836,7 +829,9 @@ fn refuse_s3(source: &Map<String, Value>, source_path: &str) -> Check {
     Ok(())
 }
 
-fn check_media(v: &Value, p: &str) -> Check {
+/// A picture, a sound or a film, whatever its bytes are: a text under that name is scanned
+/// as one.
+fn check_media(v: &Value, p: &str, picture: bool, ctx: &mut Ctx) -> Check {
     let o = need_object(v, p)?;
     closed(o, p, &["format", "source"])?;
     if let Some(f) = o.get("format") {
@@ -846,7 +841,14 @@ fn check_media(v: &Value, p: &str) -> Check {
     let s = need_object(need_member(o, "source", p)?, &sp)?;
     refuse_s3(s, &sp)?;
     closed(s, &sp, &["bytes"])?;
-    need_str(need_member(s, "bytes", &sp)?, &child(&sp, "bytes"))
+    let bytes = need_member(s, "bytes", &sp)?;
+    need_str(bytes, &child(&sp, "bytes"))?;
+    let data = bytes.as_str().unwrap_or_default();
+    if ctx.rules.scans {
+        ctx.beside.at = p.to_string();
+        crate::wire::read_document("", picture, data, &mut ctx.beside);
+    }
+    Ok(())
 }
 
 fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
@@ -892,16 +894,15 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         let b64 = b.as_str().ok_or_else(|| bad(&bp, "must be a string"))?;
         if is_text_format(format) {
             match decode_text(b64) {
-                Some(t) => ctx.texts.push(t),
+                Some(t) if ctx.rules.scans => ctx.beside.texts.push(t),
+                Some(_) => {}
                 None => return Err(bad(&bp, "is not base64 of UTF-8 text")),
             }
         } else if !is_binary_format(format) {
             return Err(bad(&child(p, "format"), "is required for document bytes"));
-        } else if ctx.rules.content_rules_on {
-            return Err(bad(
-                &bp,
-                "is a binary document the enabled content rules cannot read",
-            ));
+        } else if ctx.rules.scans {
+            ctx.beside.at = p.to_string();
+            crate::wire::read_document("", false, b64, &mut ctx.beside);
         }
     }
     Ok(())
@@ -938,24 +939,25 @@ fn check_tool_result(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         match k {
             "text" => need_str(x, &kp)?,
             "json" => {}
-            "image" => check_media(x, &kp)?,
+            "image" => check_media(x, &kp, true, ctx)?,
             "document" => check_document(x, &kp, ctx)?,
-            "video" => {
-                check_media(x, &kp)?;
-                if ctx.rules.content_rules_on {
-                    return Err(bad(
-                        &kp,
-                        "carries media the enabled content rules cannot read",
-                    ));
-                }
-            }
+            "video" => check_media(x, &kp, false, ctx)?,
             _ => return Err(not_served(&kp)),
+        }
+        // By its name and not by its bytes: what is called a PDF is in no text that the
+        // scan for injections is given, whatever it is.
+        let format = x.get("format").and_then(Value::as_str);
+        let has_bytes = x.pointer("/source/bytes").is_some();
+        let binary = k == "video" || (k == "document" && format.is_some_and(is_binary_format));
+        if ctx.rules.unread_results_stop && binary && has_bytes {
+            return Err(bad(&kp, "is an answer of a tool the firewall cannot read; TOKENFUSE_DLP_UNREAD=note on the \
+                 gateway lets it go on unread"));
         }
     }
     Ok(())
 }
 
-fn check_guard_content(v: &Value, p: &str) -> Check {
+fn check_guard_content(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
     let (k, x) = one_member(v, p)?;
     let kp = child(p, k);
     match k {
@@ -971,7 +973,7 @@ fn check_guard_content(v: &Value, p: &str) -> Check {
             }
             Ok(())
         }
-        "image" => check_media(x, &kp),
+        "image" => check_media(x, &kp, true, ctx),
         _ => Err(not_served(&kp)),
     }
 }
@@ -1935,11 +1937,13 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     const OFF: Rules = Rules {
-        content_rules_on: false,
+        unread_results_stop: false,
+        scans: false,
         default_max_tokens: 4096,
     };
     const ON: Rules = Rules {
-        content_rules_on: true,
+        unread_results_stop: true,
+        scans: true,
         default_max_tokens: 4096,
     };
 
@@ -2514,7 +2518,8 @@ mod tests {
         let c = accepted(
             &req,
             &Rules {
-                content_rules_on: false,
+                unread_results_stop: false,
+                scans: true,
                 default_max_tokens: 900,
             },
         );
@@ -2531,7 +2536,8 @@ mod tests {
         let c = accepted(
             &base(),
             &Rules {
-                content_rules_on: false,
+                unread_results_stop: false,
+                scans: true,
                 default_max_tokens: 0,
             },
         );
@@ -2732,34 +2738,31 @@ mod tests {
         accepted(&req, &ON);
     }
 
+    /// Of a prompt they are counted for the scanner to judge. Of a tool's answer the firewall
+    /// stops them here.
     #[test]
-    fn a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on() {
-        let pdf = user_block(
-            json!({"document": {"format": "pdf", "name": "a", "source": {"bytes": "aGk="}}}),
-        );
-        let named_txt = user_block(
-            json!({"document": {"format": "pdf", "name": "a.txt", "source": {"bytes": "aGk="}}}),
-        );
-        let video = user_block(json!({"video": {"format": "mp4", "source": {"bytes": "aGk="}}}));
-        let audio = user_block(json!({"audio": {"format": "mp3", "source": {"bytes": "aGk="}}}));
-        let result_video = user_block(json!({"toolResult": {
-            "toolUseId": "t",
-            "content": [{"video": {"format": "mp4", "source": {"bytes": "aGk="}}}]
-        }}));
-        let result_pdf = user_block(json!({"toolResult": {
-            "toolUseId": "t",
-            "content": [{"document": {"format": "pdf", "name": "a", "source": {"bytes": "aGk="}}}]
-        }}));
-        for req in [&pdf, &named_txt, &video, &audio, &result_video, &result_pdf] {
-            refused(req, &ON, "content rules");
-            accepted(req, &OFF);
+    fn media_and_binary_documents_are_counted_and_a_tools_are_refused() {
+        let pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4\n\x9c\0\x01\xff");
+        let film =
+            base64::engine::general_purpose::STANDARD.encode(b"\0\0\0\x18ftypmp42\0\x01\xff");
+        let mut blocks = vec![
+            json!({"video": {"format": "mp4", "source": {"bytes": film}}}),
+            json!({"document": {"format": "pdf", "name": "a.txt", "source": {"bytes": pdf}}}),
+        ];
+        for format in ["doc", "docx", "xls", "xlsx"] {
+            let source = json!({ "bytes": pdf });
+            blocks.push(json!({"document": {"format": format, "name": "a", "source": source}}));
         }
-        for f in ["doc", "docx", "xls", "xlsx"] {
-            let req = user_block(
-                json!({"document": {"format": f, "name": "a", "source": {"bytes": "aGk="}}}),
-            );
-            refused(&req, &ON, "binary document");
-            accepted(&req, &OFF);
+        for block in blocks {
+            let checked = accepted(&user_block(block.clone()), &ON);
+            let said = checked.beside.unscanned.said();
+            assert_eq!(said.as_deref(), Some("1 document(s)"), "{block}");
+            let result = json!({"toolResult": {"toolUseId": "t", "content": [&block]}});
+            refused(&user_block(result.clone()), &ON, "the firewall cannot read");
+            accepted(&user_block(result), &OFF);
+            // With no scanner on nobody takes the time to read it.
+            let beside = accepted(&user_block(block), &OFF).beside;
+            assert!(beside.texts.is_empty() && beside.unscanned.said().is_none());
         }
     }
 
@@ -2771,10 +2774,7 @@ mod tests {
                 json!({"document": {"format": f, "name": "a", "source": {"bytes": encoded}}}),
             );
             let c = accepted(&req, &ON);
-            assert_eq!(
-                c.extra_scan_text,
-                vec!["the key is sk-live-12345".to_string()]
-            );
+            assert_eq!(c.beside.texts, vec!["the key is sk-live-12345".to_string()]);
             let view = reading_view("m.x", &c.request).to_string();
             assert!(view.contains("sk-live-12345"), "{f}: {view}");
         }
@@ -3215,8 +3215,9 @@ mod tests {
     }
 
     #[test]
-    fn the_maximal_request_is_refused_when_the_rules_cannot_read_its_media() {
-        refused(&maximal_request(), &ON, "content rules");
+    fn the_media_of_the_maximal_request_are_given_to_the_scanner() {
+        let reads = |rules| !accepted(&maximal_request(), rules).beside.texts.is_empty();
+        assert!(reads(&ON) && !reads(&OFF));
     }
 
     #[test]

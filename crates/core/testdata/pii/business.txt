@@ -1,0 +1,260 @@
+ua|Рахунок-фактура № 20261184-771 від 18.12.2026 на суму 48 320,00 грн.
+ua|ТТН Нової пошти 20450918372615, отримання у відділенні 112.
+ua|ЄДРПОУ постачальника 40817263, прошу перевірити перед оплатою.
+ua|Заявка в техпідтримку #8837261905 досі в статусі "в роботі".
+ua|Лічильник газу №0048172639, показники на 1 січня: 14872.
+ua|Договір страхування фургона № 307-118-529046 діє до 30.06.2027.
+ua|Номер справи в податковій: 9912/26-15-07-448213, відповідь чекаємо.
+ua|Зарплатна відомість, пакет 2026120047, 38 рядків, разом 912 450 грн.
+ua|Серійний номер роутера SN73019284465, гарантія 24 місяці.
+ua|UA order_id=5589201473629 status=paid amount=1299.00
+ua|Особовий рахунок за електроенергію 300184726 прострочений на 640 грн.
+ua|Артикул 4820-117-93650, залишок на складі 212 шт.
+ua|Внутрішній номер бухгалтерії 4417, мобільний для кур'єрів не давати.
+ua|[2026-12-29 03:14:07] ERROR txn 7730019284651 timeout after 30000ms
+ua|Версія прошивки 10.4.2.88117, збірка 20261203.
+ua|Платіжне доручення 00045128, референс банку P24A7719038264.
+ua|Податкова накладна №1184 зареєстрована в ЄРПН, реєстраційний номер 9301847725.
+ua|Клієнт 104-55-8821 просить перенести доставку на четвер.
+ua|Медичне обладнання, інвентарний номер 101480027351, кабінет 14.
+ua|CSV: 77120934;2026-11-30;15;3480.50;закрито
+de|Rechnung Nr. 2026-1104882 vom 03.12.2026 über 1.284,50 EUR.
+de|Bitte Kundennummer 40 118 7263 bei Rückfragen angeben.
+de|Sendungsnummer 00340434188726119052 ist unterwegs.
+de|Aktenzeichen des Finanzamts: 143/218/60915, Bescheid folgt.
+de|USt-IdNr. DE281746593 steht auf dem Angebot.
+de|Zählernummer 1EMH0098172635, Stand 45.218 kWh.
+de|Versicherungsschein KFZ-Transporter: 58-204.771.936-2
+de|Lohnlauf 202612-0007 wurde freigegeben, 114 Abrechnungen.
+de|Bestellnr. 304-9918273-5510264, Lieferung bis Freitag.
+de|Seriennummer WX82A71003945 bitte im Ticket INC-00481273 ergänzen.
+de|Durchwahl Buchhaltung: -2291, Fax -2299.
+de|Handelsregister HRB 119384, Amtsgericht München.
+de|Verwendungszweck: RE88172 KD 550193 Dezember
+de|IK-Nummer der Klinik 260591837 laut Abrechnungssoftware.
+de|Vertragsnummer 7001 5582 9043 läuft am 31.03.2027 aus.
+de|2026-12-30T11:02:44Z INFO job=export rows=18273645 ms=9912
+de|Artikel 90.117.384-00, Menge 500, Preis 0,42 €.
+de|Mandatsreferenz M2026000918472 für das Lastschriftverfahren.
+de|{"policenummer":"PV-88120-4471920","objekt":"Lagerhalle"}
+de|Auftrag 11827364 storniert, Gutschrift 11827999 erstellt.
+us|Invoice INV-2026-00981734 due 01/15/2027, total $12,480.00.
+us|UPS tracking 1Z999AA10123456784 out for delivery.
+us|Your case number is 14829-55102, please keep it handy.
+us|EIN 84-3917265 is on the W-9 we sent over.
+us|Part no. 778-40-19283 is backordered until March.
+us|PO 4500187263 was approved by finance on 12/21.
+us|Payroll batch 20261231-004 posted, 212 employees, $488,120.17.
+us|Claim CLM-009-88-172635 for the delivery van windshield.
+us|Group number 00518273, plan year 2027.
+us|Meter #KU839201746 read 55021 on Dec 28.
+us|Call me at ext. 40912 after 2pm.
+us|order_id,qty,total\n 902-55-1837465,3,59.97
+us|Routing ref TRN*1*883019274650012 in the 835 file.
+us|Upgrade to build 24.6.1.119837 before Monday.
+us|IRS notice CP2000, control number 08154-392-11827-6.
+us|Serial C02ZK1ABMD6T, asset tag 00193827.
+us|Tax parcel ID 14-0083-0021-117-5 for the warehouse.
+us|Member services ticket REF#771-920-48817 closed.
+us|Wire confirmation 20261229B1QGC08R002117
+us|Loan account 6600-182739-05, autopay on the 5th.
+gb|Invoice SI-00482917 for £3,240.00 is 14 days overdue.
+gb|Company registration number 11827364, registered in England.
+gb|VAT Reg No 318 7726 45
+gb|Royal Mail ref RN 482 917 365 GB, signed for at 10:14.
+gb|HMRC employer reference 120/AB45678 for the PAYE scheme.
+gb|Unique property reference 100023336956 for the council form.
+gb|Van policy number MV-7718-220-4491, renewal 4 April.
+gb|Electricity MPAN 1200038274615, please send a reading.
+gb|Payroll run PR-2026-M09-00117 locked.
+gb|Sort code 20-45-18 and our ref 5582-110-937 on the remittance.
+gb|Job ticket 000918273 assigned to field engineer.
+gb|Order 203-4481920-1182736 has been dispatched.
+gb|Extension 2207 is the practice manager's line.
+gb|Batch LOT 83A-1192-0047 expires 08/2028.
+gb|Gas meter MPRN 7418293605, supply start 01/02/2027.
+gb|{"claimRef":"HC-55-1029384","type":"fleet","excess":250}
+gb|Council tax account 60182736455, band D, £148.00 monthly.
+gb|Serial no 5CD9-2817-XKQ, warranty claim 44192837.
+gb|2026-12-18 09:55 WARN queue depth 120000 msg_id=8837162534410
+gb|Customer acct 00-918-2736-44 moved to the new tariff.
+ch|Rechnung 2026-55018 über CHF 4'820.50, zahlbar innert 30 Tagen.
+ch|UID CHE-318.772.645 MWST auf der Offerte.
+ch|QR-Referenz 21 00000 00003 13947 14300 09017
+ch|Paketnummer 99.34.118273.55019284 zugestellt.
+ch|Police Nr. 14.882.901-3, Motorfahrzeugversicherung Lieferwagen.
+ch|Lohnlauf Dezember, Stapel 2026-12-0441, 63 Positionen.
+ch|Steuerverwaltung, Geschäfts-Nr. 261.188.4072, Fristverlängerung bewilligt.
+ch|Client n° 88-102.937, commande du 12.12.2026.
+ch|Numero d'ordine 4500-918273, consegna a Lugano.
+ch|Zähler-Nr. 50219384, Ablesung 31.12.: 00871.4
+ch|Vertrag V-7718293-02 verlängert bis 2028.
+ch|Interne Durchwahl 5518, nach 17 Uhr Pikett.
+ch|Artikelnummer 6.0823.115-B, Bestand 40.
+ch|Ticket SR-20261227-008812 eskaliert an Level 2.
+ch|Facture électricité: point de mesure CH1012301234500000000000012345
+ch|BFS-Nummer der Gemeinde 0261, EGID 190238475.
+ch|{"bestellung":"B-00917263","betrag":"129.90","waehrung":"CHF"}
+ch|Seriennr. 7Q2-88190-44015 im Garantiefall angeben.
+ch|Betreibung Nr. 20264718 wurde zurückgezogen.
+ch|GLN 7601000123459 für die Praxisabrechnung.
+nl|Factuur 2026118273 van 14-12-2026, bedrag € 2.115,75.
+nl|KvK-nummer 68174529 staat op de website.
+nl|Btw-id NL861927354B01 voor de creditnota.
+nl|Track & trace 3SABCD918273645, verwacht morgen.
+nl|Klantnummer 100.482.917 vermelden bij betaling.
+nl|Polisnummer bestelbus: 55.118.2736, ingangsdatum 1 januari.
+nl|Aanslagnummer Belastingdienst 8123.45.678.H.60.0112
+nl|Loonrun 12-2026, batch 000481, 47 stroken.
+nl|EAN aansluiting elektriciteit 871687120058273641
+nl|Meterstand gas 04817, meternummer G0042918273.
+nl|Ordernr. 40-2281-99173 is geannuleerd.
+nl|Toestelnummer 3318 van de salarisadministratie.
+nl|Serienummer PF3K-91827-A, ticket INC2041877.
+nl|Betalingskenmerk 7020 1188 2736 4455
+nl|Zaaknummer gemeente Z/26/918273 over de vergunning.
+nl|AGB-code praktijk 01058273 op de declaratie.
+nl|{"orderId":"NL-55102938","regels":4,"totaal":310.2}
+nl|Contract 2019/118/0047 loopt af op 31-08-2027.
+nl|2026-12-22 17:01:09 INFO sync done records=10482917 in 88123ms
+nl|Artikel 8712345 900182, doos van 24.
+ie|Invoice 2026/00481 for €1,845.00, due 14 January.
+ie|CRO number 718293 for the new limited company.
+ie|VAT number IE 9182736KH appears on the quote.
+ie|An Post tracking CE918273645IE, delivered.
+ie|Eircode D08 XY47, account 00481-77291.
+ie|Motor policy FBD/VAN/55192837 renews in May.
+ie|MPRN 10029182736 for the shop unit.
+ie|GPRN 5518273 read at 02918 units.
+ie|Payroll submission ID 20261218-PSR-000847 accepted.
+ie|Revenue notice number 91827364-55 for the employer.
+ie|Order ref SO-1182736450 shipped from Cork.
+ie|Ext 214 for accounts, 216 for transport.
+ie|Property tax ref LPT-PROP-0918273 paid in full.
+ie|Serial R58N-9182-77QX logged on ticket #300918.
+ie|IBAN ref on statement: TXN 88192-7730-11
+ie|Herd number B1182736, movement cert 00918273.
+ie|{"quoteNo":"Q-7718293","premium":642.10,"cover":"public liability"}
+ie|Delivery docket 448192 signed 29/12/2026.
+ie|Gateway log: req 9f3a-118273645 took 412ms, status 200
+ie|Account 550-918-273 credited with €60.00.
+fr|Facture FA-2026-118273 du 08/12/2026, montant 3 450,00 €.
+fr|SIRET 81827364500019 à indiquer sur le devis.
+fr|TVA intracommunautaire FR 47 818273645
+fr|Colissimo 6A18273645509, livraison prévue lundi.
+fr|Référence client 009 182 736 55, merci de la rappeler.
+fr|Contrat d'assurance utilitaire n° 7718.2936.04
+fr|Avis de taxe foncière, référence de l'avis 26 75 1182736 45.
+fr|Lot de paie 2026-12-B004, 58 bulletins.
+fr|PDL Linky 19283746550192, relevé du 30/12.
+fr|Dossier SAV n° 20261215-00917 en attente de pièce.
+fr|Code article 3760-1182-7364, stock 18.
+fr|Poste 4102 pour la comptabilité.
+fr|Bon de commande BC 4500918273 validé.
+fr|Numéro de série VNB3K91827, garantie 2 ans.
+fr|FINESS de l'établissement 750918273.
+fr|Virement réf. 118273-645-509 reçu le 22/12.
+fr|{"commande":"CMD-00481729","total":129.9,"devise":"EUR"}
+fr|Version 5.12.0-rc3 build 918273.
+fr|2026-12-19 08:44:12 ERREUR session=5501928374 code=504
+fr|Immatriculation RCS Lyon 818 273 645.
+es|Factura A-2026/004817 por 1.982,30 €, vencimiento 20/01.
+es|CIF de la empresa B81827364 en el albarán.
+es|Envío Correos PQ4F8A0918273645501A en reparto.
+es|Número de cliente 5501 9283 74, indíquelo al llamar.
+es|Referencia catastral 9872023VH5797S0001WX
+es|Póliza de la furgoneta 055-1182736-00, vence en mayo.
+es|CUPS ES0021000012345678JN para el cambio de titular.
+es|Remesa de nóminas 202612-031, 27 transferencias.
+es|Expediente de Hacienda 2026/28/118273 en revisión.
+es|Pedido nº 402-9182736-5501928 confirmado.
+es|Extensión 318 de recursos humanos.
+es|Código de cuenta de cotización 28 118273645 de la empresa.
+es|Número de serie 5CG9182KQ7, incidencia 00481729.
+es|Albarán 118273 de 14 bultos, 320 kg.
+es|Mandato SEPA REF-000918273645
+es|{"ticket":"TK-55019283","prioridad":"alta","sla":48}
+es|Contador de agua I19KA482917, lectura 00231.
+es|Código de barras 8437009182736, caja de 12.
+es|2026-12-27 22:10:03 WARN reintento 3 lote=77182930 destino=sap
+es|Colegiado médico 282847365 según el sello de la receta del lote.
+it|Fattura n. 2026/1182 del 05/12/2026, totale € 760,40.
+it|Partita IVA 08182736450 del fornitore.
+it|Spedizione BRT 118273645509 in transito.
+it|Codice cliente 00918-2736, sconto applicato.
+it|Polizza furgone n. 118/55/0928374 in scadenza.
+it|POD IT001E81827364 per la luce del magazzino.
+it|Protocollo Agenzia delle Entrate 26121809182736455 ricevuto.
+it|Elaborazione cedolini, lotto 12/2026-0048.
+it|Numero REA MI-1827364.
+it|Ordine 405-1182736-9182734 spedito.
+it|Interno 227 per l'ufficio paghe.
+it|Matricola INPS azienda 4918273645 sul modello.
+it|Codice articolo AX-7718-0293, giacenza 55.
+it|Ricetta: confezione AIC 034208012, 2 scatole.
+it|CRO bonifico 18273645501 del 28/12.
+it|Numero di serie FCW2291L0AB, ticket n. 88172.
+it|{"pratica":"PR-2026-004817","stato":"aperta"}
+it|Contratto 30118273-004 rinnovato fino al 2029.
+it|Marca da bollo 01231182736450, importo 16,00.
+it|2026-12-30 14:02:18 INFO export righe=550192 file=rep_20261230.csv
+dk|Faktura 10482917 på 4.250,00 kr. forfalder 14/1.
+dk|CVR-nr. 38172645 fremgår af tilbuddet.
+dk|PostNord pakke 00057313491827364550 er afsendt.
+dk|Kundenummer 550 192 837, oplys venligst ved opkald.
+dk|Policenr. varebil 7718-293-004, fornyes 1. april.
+dk|Målernummer 571313174001182736, aflæsning 8.214 kWh.
+dk|Sagsnummer hos Skattestyrelsen 26-1182736.
+dk|Lønkørsel 2026-12, bundt 0417, 33 sedler.
+dk|Ordre 4500918273 er bekræftet.
+dk|Lokalnummer 4471 til lønkontoret.
+dk|Serienummer CN09X-81827-36A, sag INC0048172.
+dk|FIK-kode +71<000000918273645+88172645<
+dk|EAN-nummer 5798000918273 til kommunens faktura.
+dk|Reg. 5301 konto 0009182736, reference MDR12.
+dk|Varenr. 20-118-2736, 60 stk. på lager.
+dk|{"ordre":"DK-00918273","beløb":899,"status":"sendt"}
+dk|Ydernummer 118273 på afregningen.
+dk|BBR-sag 2026-55019, ejendomsnummer 101-482917.
+dk|2026-12-28 06:00:00 backup ok bytes=1182736455092
+dk|Kontrakt 2024/0881/17 udløber 30.09.2027.
+se|Faktura 2026-48172 på 12 480 kr, förfaller 2027-01-20.
+se|Organisationsnummer 559182-7364 på offerten.
+se|Momsreg.nr SE559182736401
+se|Kolli-id 00373500489182736455 skannat i Örebro.
+se|OCR 55019283746 anges vid betalning.
+se|Försäkringsnummer lastbil 118-273.645-5.
+se|Anläggnings-id 735999918273645501 för elnätet.
+se|Lönekörning 202612, batch 00917, 58 specar.
+se|Skatteverkets diarienummer 8-1182736-2026.
+se|Kundnr 4001 8273, order 91827364.
+se|Anknytning 512 till ekonomi.
+se|Serienr S4NRNX0W918273, ärende #2026-00481.
+se|Bankgiro 5182-7364, märk med fakturanummer.
+se|Artikel 7350 0918 2736, lagersaldo 14.
+se|Fastighetsbeteckning Björken 12, taxeringsnummer 1182736.
+se|{"arende":"AR-551029","typ":"garanti","belopp":2495}
+se|Arbetsgivarkod 0481 7293 i pensionssystemet.
+se|Avtal 2025-118273 förlängs automatiskt.
+se|2026-12-23 23:59:01 ERROR trans=1827364550192 retry=2
+se|Mätarställning 048172, mätare 9182-AB-7364.
+no|Faktura 104829 på kr 8 750,00 forfaller 15.01.
+no|Org.nr. 918 273 645 MVA
+no|Sporingsnummer 370724761182736455 hos Posten.
+no|KID 0048172918273645 må oppgis.
+no|Kundenummer 55-1029-3847, takk.
+no|Forsikringsnr varebil 7718293-004.
+no|Målepunkt-ID 707057500118273645, strøm for lageret.
+no|Lønnskjøring 12/2026, bunt 00481, 29 lønnsslipper.
+no|Skatteetatens saksnummer 2026/5501928.
+no|Bestilling 4500-1182736 er sendt fra lager.
+no|Internnummer 3307 til lønningskontoret.
+no|Serienummer MXL9182KQ, sak INC-0091827.
+no|Kontonummer 1503.48.29173 for innbetaling.
+no|Varenummer 4711-8273, 120 stk.
+no|HER-id 8127364 for legekontorets meldinger.
+no|Gårdsnummer 118, bruksnummer 27, seksjon 3.
+no|{"ordreId":"NO-77182936","sum":1299,"levert":false}
+no|Avtale 2023-0917-55 utløper 31.12.2027.
+no|2026-12-31 00:15:42 INFO synk ferdig id=5501928374655
+no|EHF-referanse 88172645501 mottatt i regnskapet.

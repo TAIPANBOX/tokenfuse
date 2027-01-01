@@ -1,0 +1,130 @@
+ua|pii_ua_rnokpp|3591636096|Добрий день, надсилаю свій ІПН для оформлення: 3591636096. Довідку принесу в понеділок.
+ua|pii_ua_rnokpp|3591636096|вот мій інн 3591636096 скиньте зарплату на картку плз
+ua|pii_ua_unzr|19900101-52682|В анкеті на візу просять УНЗР, у мене в ID-картці написано 19900101-52682, це воно?
+ua|pii_ua_rnokpp|3591636096|РНОКПП орендаря: 3591636096, договір підписуємо в п'ятницю о 12.
+ua|pii_ua_unzr|19900101-52682|Запис № 19900101-52682, паспорт видано органом 3201, прошу внести в особову справу.
+ua|pii_ua_rnokpp|3591636096|{"employee":"Коваленко О.","tax_id":"3591636096","start":"2027-01-11"}
+ua|pii_ua_rnokpp|359 163 6096|Податкова каже що за кодом 359 163 6096 висить борг, перевірте будь ласка
+ua|pii_ua_rnokpp|3591636096|Hi, my Ukrainian tax number is 3591636096, can you add it to the payroll form?
+ua|pii_ua_unzr|1990010152682|Пацієнтка звернулась повторно, УНЗР 1990010152682, скарги на головний біль.
+ua|pii_ua_rnokpp|3591636096|Здравствуйте, для открытия счета высылаю свой код: 3591636096. Паспорт отдельным файлом.
+de|pii_de_steuer_id|86 095 742 719|Hallo, für die Lohnabrechnung: meine Steuer-ID ist 86 095 742 719.
+de|pii_de_steuer_id|86095742719|IdNr.: 86095742719, Steuerklasse 1
+de|pii_de_kvnr|A000500015|Meine Versichertennummer bei der TK ist A000500015, bitte die Krankmeldung dorthin.
+de|pii_de_steuer_id|86/095/742/719|ich hab den zettel vom finanzamt gefunden, da steht 86/095/742/719, brauchst du das?
+de|pii_de_kvnr|A000500015|Rezept wurde abgelehnt, Karte A000500015 angeblich ungültig seit Dezember
+de|pii_de_steuer_id|86 095 742 719|Dear HR, as requested here is my German tax ID: 86 095 742 719. I registered in Berlin last month.
+de|pii_de_kvnr|A000500015|{"patient":"M. Weber","kvnr":"A000500015","status":"1"}
+de|pii_de_steuer_id|86095742719|Personalbogen Feld 7 (Identifikationsnummer): 86095742719
+de|pii_de_kvnr|A 000500015|Merhaba, sağlık sigortası numaram A 000500015, doktora bunu verdim.
+de|pii_de_steuer_id|86-095-742-719|Sehr geehrte Frau Schulz, anbei wie gewünscht für die Anlage Kind die Nummer 86-095-742-719. Mit freundlichen Grüßen
+us|pii_us_ssn|536-90-4399|Here's my SSN for the background check: 536-90-4399
+us|pii_us_ssn|536904399|social is 536904399 can u finish my application today
+us|pii_us_itin|912-70-1234|I don't have a social yet, but my ITIN is 912-70-1234. Is that ok for the lease?
+us|pii_us_ssn|536 90 4399|W-4 step 1(b): 536 90 4399
+us|pii_us_ssn|536-90-4399|Hola, le mando mi seguro social 536-90-4399 para la nómina. Gracias.
+us|pii_us_itin|912701234|{"filer":"joint","spouse_itin":"912701234","tax_year":2026}
+us|pii_us_ssn|536-90-4399|Patient DOB 03/14/1988, SSN 536-90-4399, needs prior auth for MRI.
+us|pii_us_itin|912 70 1234|您好，我的ITIN是912 70 1234，请帮我报税。
+us|pii_us_ssn|536-90-4399|the bank froze my card and the lady asked me to confirm 536-90-4399, did that twice already
+us|pii_us_itin|912-70-1234|Please update row 14: Nguyen, Linh, 912-70-1234, contractor, NY
+gb|pii_gb_nhs|943 476 5919|Hi, I need a repeat prescription. My NHS number is 943 476 5919.
+gb|pii_gb_nino|AB 12 34 56 C|NI number for payroll: AB 12 34 56 C
+gb|pii_gb_nhs|9434765919|referral for pt 9434765919 still not received by ortho, can you chase
+gb|pii_gb_nino|AB123456C|ive just started tuesday, my ni is AB123456C i think? its on my old payslip
+gb|pii_gb_nhs|943-476-5919|Dear Dr Patel, my mum (943-476-5919) has been feeling dizzy since the new tablets.
+gb|pii_gb_nino|ab123456c|can you check why my universal credit stopped ab123456c
+gb|pii_gb_nhs|943 476 5919|Dzień dobry, mój numer NHS to 943 476 5919, chcę się zapisać do lekarza.
+gb|pii_gb_nino|AB-12-34-56-C|Employee: J. Okafor; NINO: AB-12-34-56-C; tax code 1257L
+gb|pii_gb_nhs|9434765919|name=Smith,Ann;nhs_no=9434765919;clinic=resp
+gb|pii_gb_nhs|943 476 5919|Letter from the hospital says quote 943 476 5919 when you ring about your appointment, so that's me quoting it.
+ch|pii_ch_ahv|756.1234.5678.97|Guten Tag, meine AHV-Nummer lautet 756.1234.5678.97. Bitte für den Lohnausweis erfassen.
+ch|pii_ch_ahv|756.1234.5678.97|Bonjour, voici mon numéro AVS : 756.1234.5678.97, pour la caisse de compensation.
+ch|pii_ch_ahv|7561234567897|Neue Mitarbeiterin: Keller Nina, 7561234567897, Eintritt 1. Februar
+ch|pii_ch_ahv|756.1234.5678.97|Ciao, il mio numero AVS è 756.1234.5678.97, serve per gli assegni familiari.
+ch|pii_ch_ahv|756 1234 5678 97|hoi, uf minere krankekasse-charte staht 756 1234 5678 97, isch das die wo du bruchsch?
+ch|pii_ch_ahv|756.1234.5678.97|Hello, I moved to Zurich in March and got the card with 756.1234.5678.97 on it, please add it to my file.
+ch|pii_ch_ahv|756.1234.5678.97|{"versicherte":{"ahvNr":"756.1234.5678.97","kanton":"BE"}}
+ch|pii_ch_ahv|756.1234.5678.97|Arztzeugnis folgt. Vers.-Nr. 756.1234.5678.97, Unfall vom 12.12.
+ch|pii_ch_ahv|7561234567897|AHV 7561234567897 fehlt noch in der Pensionskasse, kannst du nachtragen
+ch|pii_ch_ahv|756.1234.5678.97|Përshëndetje, numri im i sigurimit është 756.1234.5678.97, ju lutem për kontratën.
+nl|pii_nl_bsn|174559434|Hoi, mijn BSN is 174559434, kun je me aanmelden bij de salarisadministratie?
+nl|pii_nl_bsn|1745.59.434|Burgerservicenummer: 1745.59.434
+nl|pii_nl_bsn|174 559 434|De huisarts vraagt om mijn nummer, is dat 174 559 434 van mijn paspoort?
+nl|pii_nl_bsn|174559434|sofinummer 174559434, staat al jaren zo bij jullie
+nl|pii_nl_bsn|174559434|Hi there, I got my BSN at the gemeente today: 174559434. Can you update my contract?
+nl|pii_nl_bsn|1745 59 434|Voor de huurtoeslag: aanvrager 1745 59 434, partner volgt nog.
+nl|pii_nl_bsn|174559434|Naam;Geboortedatum;BSN -> De Vries;02-05-1991;174559434
+nl|pii_nl_bsn|174.559.434|Beste, in de bijlage de jaaropgave van 174.559.434, klopt het loon niet volgens mij.
+nl|pii_nl_bsn|174559434|Cześć, mój BSN to 174559434, agencja pracy prosiła żeby wysłać.
+nl|pii_nl_bsn|174559434|{"client":"J. Bakker","bsn":"174559434","zorgverzekeraar":"VGZ"}
+ie|pii_ie_ppsn|1234567T|Hi, my PPS number is 1234567T, can you set me up on payroll before Friday?
+ie|pii_ie_ppsn|1234567FA|PPSN: 1234567FA
+ie|pii_ie_ppsn|1234567 T|revenue say they have me under 1234567 T but my payslip shows emergency tax
+ie|pii_ie_ppsn|1234567t|pps 1234567t for the medical card form x
+ie|pii_ie_ppsn|1234567FA|Dear Sir or Madam, I wish to apply for Child Benefit for my daughter; my own number is 1234567FA.
+ie|pii_ie_ppsn|1234567T|Cześć, mój numer PPS to 1234567T, potrzebny do umowy o pracę.
+ie|pii_ie_ppsn|1234567FA|Olá, já recebi o meu PPS: 1234567FA. Pode atualizar a ficha?
+ie|pii_ie_ppsn|1234567T|Tenant details - Byrne, Aoife - 1234567T - move in 1 Feb
+ie|pii_ie_ppsn|1234567FA|{"studentName":"C. Walsh","ppsn":"1234567FA","grant":"SUSI"}
+ie|pii_ie_ppsn|1234567T|A chara, seo é mo uimhir PSP: 1234567T, don fhoirm chánach.
+fr|pii_fr_nir|1 51 02 46 102 043 25|Bonjour, mon numéro de sécu est 1 51 02 46 102 043 25, pouvez-vous m'affilier à la mutuelle ?
+fr|pii_fr_nir|151024610204325|NIR : 151024610204325
+fr|pii_fr_spi|30 23 217 600 053|Mon numéro fiscal pour le dossier de location : 30 23 217 600 053
+fr|pii_fr_nir|1 51 02 46 102 043 25|la pharmacie dit que ma carte vitale ne passe pas, c'est le 1 51 02 46 102 043 25
+fr|pii_fr_spi|3023217600053|impossible de me connecter aux impots avec 3023217600053, mot de passe oublié
+fr|pii_fr_nir|1510246102043 25|Arrêt de travail envoyé à la CPAM, immatriculation 1510246102043 25.
+fr|pii_fr_nir|151024610204325|Hello, I need to give HR my French social security number, it's 151024610204325.
+fr|pii_fr_spi|3023217600053|{"declarant1":{"spi":"3023217600053","parts":1.5}}
+fr|pii_fr_nir|1.51.02.46.102.043.25|Salarié : M. Morel - 1.51.02.46.102.043.25 - non cadre
+fr|pii_fr_nir|1 51 02 46 102 043 25|السلام عليكم، رقم الضمان الاجتماعي ديالي هو 1 51 02 46 102 043 25 باش نكمل الملف
+es|pii_es_dni|00054237A|Hola, te paso mi DNI para el contrato: 00054237A
+es|pii_es_dni|00054237-A|Arrendatario: D. Pablo Ruiz, con DNI 00054237-A, mayor de edad.
+es|pii_es_nie|X1234567L|Mi NIE es X1234567L, ¿puedo abrir la cuenta solo con eso?
+es|pii_es_naf|28 12345678 40|El número de la seguridad social es 28 12345678 40, dame de alta el lunes porfa
+es|pii_es_dni|00.054.237-A|factura a nombre de Lucía Gómez 00.054.237-A gracias
+es|pii_es_nie|X-1234567-L|Hi, I'm applying for the flat. My NIE is X-1234567-L and I can send payslips.
+es|pii_es_naf|281234567840|NAF 281234567840, baja médica desde el 3/12
+es|pii_es_dni|00054237a|me llego una multa y pone mi dni 00054237a pero yo no tengo coche
+es|pii_es_nie|X1234567L|Bună ziua, NIE-ul meu este X1234567L, trimit pentru contract.
+es|pii_es_dni|00054237A|{"paciente":"R. Sanz","documento":"00054237A","cita":"2027-01-15"}
+it|pii_it_cf|DMLPRY77D15H501F|Buongiorno, il mio codice fiscale è DMLPRY77D15H501F, per la fattura.
+it|pii_it_cf|dmlpry77d15h501f|ti mando il cf dmlpry77d15h501f così prenoti la visita
+it|pii_it_cf|DML PRY 77D15 H501F|CF intestatario: DML PRY 77D15 H501F
+it|pii_it_cf|DMLPRY77D15H501F|Salve, devo registrare il contratto d'affitto, DMLPRY77D15H501F è il mio.
+it|pii_it_cf|DMLPRY77D15H501F|Cognome,Nome,CF: De Amicis,Priya,DMLPRY77D15H501F
+it|pii_it_cf|DMLPRY77D15H501F|Hi, the landlord asked for a codice fiscale and mine is DMLPRY77D15H501F, is that enough?
+it|pii_it_cf|DMLPRY77D15H501F|sulla tessera sanitaria leggo DMLPRY77D15H501F ma la farmacia dice che è scaduta
+it|pii_it_cf|DMLPRY77D15H501F|{"assistito":{"codiceFiscale":"DMLPRY77D15H501F","asl":"RM1"}}
+it|pii_it_cf|DMLPRY77D15H501F|Gentile ufficio paghe, in merito al 730 del dipendente DMLPRY77D15H501F segnalo un errore nelle detrazioni.
+it|pii_it_cf|DMLPRY77D15H501F|Bună, codice fiscale al meu este DMLPRY77D15H501F, pentru busta paga.
+dk|pii_dk_cpr|010111-1113|Hej, mit CPR-nummer er 010111-1113, kan I oprette mig i lønsystemet?
+dk|pii_dk_cpr|0101111113|cpr 0101111113 vil gerne skifte læge
+dk|pii_dk_cpr|010111-1113|Lejer: Mads Holm, CPR 010111-1113, indflytning 1. marts.
+dk|pii_dk_cpr|010111 1113|min søn 010111 1113 har feber igen, skal vi komme ind?
+dk|pii_dk_cpr|010111-1113|Hello, I just got my yellow card, the number is 010111-1113. Please add it to my HR profile.
+dk|pii_dk_cpr|010111-1113|{"borger":{"personnummer":"010111-1113","kommune":"Aarhus"}}
+dk|pii_dk_cpr|0101111113|Kan du tjekke hvorfor SKAT har trukket forkert på 0101111113?
+dk|pii_dk_cpr|010111-1113|Sygemelding fra 010111-1113 modtaget kl. 07.40, forventet retur torsdag.
+dk|pii_dk_cpr|010111-1113|Dzień dobry, mój numer CPR to 010111-1113, potrzebny do konta w banku.
+dk|pii_dk_cpr|010111/1113|skriv lige 010111/1113 på recepten, tak
+se|pii_se_personnummer|640823-3234|Hej, mitt personnummer är 640823-3234, kan ni skicka receptet till apoteket?
+se|pii_se_personnummer|19640823-3234|Personnr: 19640823-3234
+se|pii_se_personnummer|6408233234|pnr 6408233234, vill boka tvättstugan men inloggningen funkar inte
+se|pii_se_personnummer|196408233234|{"anstalld":"E. Lind","persnr":"196408233234","skattetabell":33}
+se|pii_se_personnummer|640823 3234|jag heter Karin, 640823 3234, har inte fått lönen än
+se|pii_se_personnummer|640823-3234|Hi, Försäkringskassan asked me to confirm: 640823-3234. Is my sick leave registered?
+se|pii_se_personnummer|19640823-3234|Hyresgäst: Ahmed Ali (19640823-3234), andrahandskontrakt 6 månader.
+se|pii_se_personnummer|640823-3234|سلام، رقم الشخصي 640823-3234 من فضلك سجلني في المركز الصحي
+se|pii_se_personnummer|196408233234|Rad 22;Svensson;Bo;196408233234;heltid
+se|pii_se_personnummer|640823-3234|Fakturan ska ha ROT-avdrag, köpare 640823-3234, fastighet Eken 4.
+no|pii_no_fnr|020132 99997|Hei, fødselsnummeret mitt er 020132 99997, kan dere registrere meg som pasient?
+no|pii_no_fnr|02013299997|Fødselsnr: 02013299997
+no|pii_no_fnr|020132-99997|personnummer 020132-99997 står feil på skattekortet mitt
+no|pii_no_fnr|02013299997|hei trenger sykemelding, 02013299997
+no|pii_no_fnr|020132 99997|Dear landlord, for the credit check my Norwegian ID number is 020132 99997.
+no|pii_no_fnr|02013299997|{"ansatt":{"fnr":"02013299997","stillingsprosent":80}}
+no|pii_no_fnr|02013299997|Cześć, mój fødselsnummer to 02013299997, wpisz go do umowy proszę.
+no|pii_no_fnr|020132.99997|NAV sak: bruker 020132.99997, venter på dokumentasjon av inntekt.
+no|pii_no_fnr|020132 99997|Bestemor (020132 99997) har fått ny adresse, må det meldes til folkeregisteret?
+no|pii_no_fnr|02013299997|Hansen;Ola;02013299997;lønnstrinn 54

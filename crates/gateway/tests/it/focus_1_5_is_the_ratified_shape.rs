@@ -4,7 +4,7 @@
 //! Every test writes a Parquet trace with the gateway's own sink and reads back
 //! the CSV the real `tokenfuse` binary made of it, so nothing here knows how
 //! the export is built. The rules are those of the specification repository's
-//! `v1.5` tag (commit 09d09ab), written out in `docs/focus-export.md`.
+//! `v1.5` tag (commit 381876a), written out in `docs/focus-export.md`.
 
 use crate::focus_carries_cache_and_reasoning::{col, export, fields, micro, scratch, sku, Row};
 use std::collections::BTreeMap;
