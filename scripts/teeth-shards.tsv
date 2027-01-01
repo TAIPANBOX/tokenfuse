@@ -1154,6 +1154,9 @@
 1	27	beside the body: the word base64 is looked for in one place
 4	27	beside the body: base64 that is not named is not looked at
 9	27	beside the body: a file that is no base64 passes as an address
+10	27	beside the body: the word base64 counts wherever it stands
+12	27	beside the body: letters that are none of base64 end it
+8	27	beside the body: a comma in quotation marks ends what an address says
 8	27	beside the body: a sound is not read
 11	27	beside the body: a film is not read
 5	27	beside the body: a tool is described in two spellings

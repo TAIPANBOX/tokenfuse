@@ -5762,7 +5762,7 @@ run_case "beside the body: letters in percent are read as they stand" fail \
 
 run_case "beside the body: a text that the body shows cannot be masked" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "if !says_base64 && *bytes != *data.as_bytes() {", "if !says_base64 && !bytes.is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", ".is_some_and(is_base64) && *bytes != *data.as_bytes() {", ".is_some_and(is_base64) && !bytes.is_empty() {")')" \
 	"a_percent_encoded_address_is_read ... FAILED"
 
 run_case "beside the body: an address in the place of its object is not read" fail \
@@ -5772,7 +5772,7 @@ run_case "beside the body: an address in the place of its object is not read" fa
 
 run_case "beside the body: the word base64 is looked for in one place" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "let mut parts = says.split('"';'"').skip(1);", "let mut parts = says.rsplit('"';'"').take(1);")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if base64 || parts().any(is_base64) {", "if base64 || parts().last().is_some_and(is_base64) {")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: base64 that is not named is not looked at" fail \
@@ -5782,7 +5782,22 @@ run_case "beside the body: base64 that is not named is not looked at" fail \
 
 run_case "beside the body: a file that is no base64 passes as an address" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "if says_base64 || base64 {", "if says_base64 || (base64 && data.is_empty()) {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if base64 || parts().any(is_base64) {", "if (base64 && data.is_empty()) || parts().any(is_base64) {")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: the word base64 counts wherever it stands" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if !parts().last().is_some_and(is_base64) &&", "if !parts().any(is_base64) &&")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: letters that are none of base64 end it" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", ".chars().filter(of_base64).collect();", ".chars().take_while(of_base64).collect();")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: a comma in quotation marks ends what an address says" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "count() % 2 == 1) {", "count() % 2 == 2) {")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a sound is not read" fail \

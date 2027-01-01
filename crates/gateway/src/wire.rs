@@ -377,8 +377,8 @@ fn read_base64(kind: &str, written: &str, out: &mut Beside) {
 ///
 /// An address that names no base64 is a text that stands in the body as it is, but for the
 /// characters that are written in percent: only with those does it say more than the body
-/// does. There are readers that take what follows its comma for base64 all the same, so
-/// what they would find is read too.
+/// does. Its readers differ in where they look for the word, and some take what follows
+/// the comma for base64 without it, so every such reading is one here.
 fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
     let Some((scheme, rest)) = url.trim_start().split_once(':') else {
         return false;
@@ -391,19 +391,30 @@ fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
     }
     let bytes = from_percent(data);
     let letters = String::from_utf8_lossy(&bytes);
-    let mut parts = says.split(';').skip(1);
-    let says_base64 = parts.any(|part| part.trim().eq_ignore_ascii_case("base64"));
-    if !says_base64 && *bytes != *data.as_bytes() {
+    let is_base64 = |part: &str| part.trim().eq_ignore_ascii_case("base64");
+    let parts = || says.split(';').skip(1);
+    if !parts().last().is_some_and(is_base64) && *bytes != *data.as_bytes() {
         read_bytes(says, &bytes, out);
     }
-    if says_base64 || base64 {
+    if base64 || parts().any(is_base64) {
         read_document(says, &letters, out);
-    } else {
-        let mut all_the_same = Beside::default();
-        let last = letters.rsplit(',').next().unwrap_or_default();
-        read_document(says, last, &mut all_the_same);
-        out.texts.append(&mut all_the_same.texts);
+        return true;
     }
+    // A comma in quotation marks does not end what an address says.
+    let word = letters.to_ascii_lowercase().find(";base64,");
+    let after_word = word.map(|at| &letters[at + ";base64,".len()..]);
+    if let Some(data) = after_word.filter(|_| says.matches('"').count() % 2 == 1) {
+        read_document(says, data, out);
+    }
+    let after_comma = letters.rsplit(',').next();
+    let mut all_the_same = Beside::default();
+    for data in [Some(&*letters), after_comma, after_word] {
+        let data = data.unwrap_or_default().split('=').next();
+        let of_base64 = |c: &char| c.is_ascii_alphanumeric() || "+/-_".contains(*c);
+        let data: String = data.unwrap_or_default().chars().filter(of_base64).collect();
+        read_document(says, &data, &mut all_the_same);
+    }
+    out.texts.append(&mut all_the_same.texts);
     true
 }
 

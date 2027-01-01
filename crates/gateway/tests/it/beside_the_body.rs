@@ -285,6 +285,38 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
             assert_refused(&body, &said);
         }
     }
+    // Some pass over letters that are none of base64, and stop where it ends.
+    let one_line = text.trim_end_matches('=');
+    let (begins, ends) = one_line.split_at(8);
+    for written in [
+        format!("data:,{text},"),
+        format!("data:,{text},AAAA"),
+        format!("data:,{begins}!{ends}"),
+        format!("data:,{begins},{ends}"),
+        format!("data:x;name=\"a,b\";Base64,{text},AAAA"),
+        // And for some the word counts only at the end of what an address says.
+        format!("data:text/plain;base64;charset=utf-8,{}", percent(CARD)),
+    ] {
+        for (wire, body) in at_every_address(&written) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert!(
+                said.note.contains("pii finding(s)"),
+                "{body}: {}",
+                said.note
+            );
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
+    }
+    let nobody_reads = "data:text/plain;name=\"a,b\";base64,not base64!";
+    for (wire, body) in at_every_address(nobody_reads) {
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
+    // A picture inside a page that is written in an address is no document of its own.
+    let page = "data:text/html,<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\">";
+    for (wire, body) in at_every_address(page) {
+        let said = scanned(wire, DlpMode::Block, &body).await;
+        assert_eq!(said.sent, std::slice::from_ref(&body), "{}", said.body);
+    }
     // In a member that is base64 by its contract, an address of anything else is a
     // document nobody can read, with a percent in it or without.
     let in_percent = format!("data:text/plain,{}", percent(&format!("a card {CARD}")));
