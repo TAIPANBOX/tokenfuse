@@ -499,6 +499,8 @@ pub struct Rules {
     /// The firewall stops calls, and the operator lets no unread document by: a film or a
     /// document of a tool's answer that the scan for injections cannot read is refused.
     pub unread_results_stop: bool,
+    /// A scanner is on. With none, nobody reads what the media and the documents hold.
+    pub scans: bool,
     /// The `maxTokens` written into a request that names none.
     pub default_max_tokens: u64,
 }
@@ -842,8 +844,10 @@ fn check_media(v: &Value, p: &str, picture: bool, ctx: &mut Ctx) -> Check {
     let bytes = need_member(s, "bytes", &sp)?;
     need_str(bytes, &child(&sp, "bytes"))?;
     let data = bytes.as_str().unwrap_or_default();
-    ctx.beside.at = p.to_string();
-    crate::wire::read_document("", picture, data, &mut ctx.beside);
+    if ctx.rules.scans {
+        ctx.beside.at = p.to_string();
+        crate::wire::read_document("", picture, data, &mut ctx.beside);
+    }
     Ok(())
 }
 
@@ -895,7 +899,7 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
             }
         } else if !is_binary_format(format) {
             return Err(bad(&child(p, "format"), "is required for document bytes"));
-        } else {
+        } else if ctx.rules.scans {
             ctx.beside.at = p.to_string();
             crate::wire::read_document("", false, b64, &mut ctx.beside);
         }
@@ -1933,10 +1937,12 @@ mod tests {
 
     const OFF: Rules = Rules {
         unread_results_stop: false,
+        scans: false,
         default_max_tokens: 4096,
     };
     const ON: Rules = Rules {
         unread_results_stop: true,
+        scans: true,
         default_max_tokens: 4096,
     };
 
@@ -2512,6 +2518,7 @@ mod tests {
             &req,
             &Rules {
                 unread_results_stop: false,
+                scans: true,
                 default_max_tokens: 900,
             },
         );
@@ -2529,6 +2536,7 @@ mod tests {
             &base(),
             &Rules {
                 unread_results_stop: false,
+                scans: true,
                 default_max_tokens: 0,
             },
         );
@@ -2748,9 +2756,12 @@ mod tests {
             let checked = accepted(&user_block(block.clone()), &ON);
             let said = checked.beside.unscanned.said();
             assert_eq!(said.as_deref(), Some("1 document(s)"), "{block}");
-            let result = json!({"toolResult": {"toolUseId": "t", "content": [block]}});
+            let result = json!({"toolResult": {"toolUseId": "t", "content": [&block]}});
             refused(&user_block(result.clone()), &ON, "the firewall cannot read");
             accepted(&user_block(result), &OFF);
+            // With no scanner on nobody takes the time to read it.
+            let beside = accepted(&user_block(block), &OFF).beside;
+            assert!(beside.texts.is_empty() && beside.unscanned.said().is_none());
         }
     }
 
@@ -3204,8 +3215,8 @@ mod tests {
 
     #[test]
     fn the_media_of_the_maximal_request_are_given_to_the_scanner() {
-        let beside = accepted(&maximal_request(), &ON).beside;
-        assert!(beside.unread.is_some() || beside.unscanned.said().is_some());
+        let reads = |rules| !accepted(&maximal_request(), rules).beside.texts.is_empty();
+        assert!(reads(&ON) && !reads(&OFF));
     }
 
     #[test]

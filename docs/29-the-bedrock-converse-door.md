@@ -356,8 +356,8 @@ To add to `CLAUDE.md` as invariant 166:
 > id that is priced, judged and called; an id that names no model is refused, and a
 > well-formed id with no price row is charged the fallback and says so.
 > Every request member is classified in `converse.rs`; an unclassified member,
-> an `s3Location`, and text the rules cannot read while a content rule is on,
-> are refused before anything is reserved. The body is re-serialised before it
+> and an `s3Location` are refused before anything is reserved, and so is content
+> that no scanner reads, as invariant 200 says. The body is re-serialised before it
 > is scanned, and that form is what is forwarded. A call with no `maxTokens`
 > is given the gateway's. A stream is relayed frame by frame after both CRCs
 > hold, usage is read from `metadata`, and a frame that fails ends the stream.

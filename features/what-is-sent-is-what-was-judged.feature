@@ -71,6 +71,11 @@ Feature: What is sent is what was judged
     When a clean text comes in any encoding, large or small
     Then it goes on as it came
 
+  # @test:a_tool_is_described_in_one_spelling
+  Scenario: A tool is described twice
+    When a tool has its description or its schema under a name in another letter case
+    Then the call is refused as a body with two readings
+
   # @test:a_percent_encoded_address_is_read
   # @test:an_address_is_read_as_every_reader_of_it_reads_it
   # @test:a_text_that_is_called_a_sound_or_a_film_is_read

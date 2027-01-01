@@ -695,6 +695,7 @@ fn converse_admit(
     let rules = crate::converse::Rules {
         unread_results_stop: st.firewall.mode == FirewallMode::Enforce
             && st.dlp_unread != crate::defaults::DlpUnread::Note,
+        scans: st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off,
         default_max_tokens: st.converse.default_max_tokens,
     };
     let guardrail = st.converse.guardrail.as_deref();

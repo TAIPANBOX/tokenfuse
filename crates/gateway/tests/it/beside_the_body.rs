@@ -354,7 +354,7 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
         assert_noted("a picture", &marked, &said, "not scanned: 1 picture(s)");
     }
     // The letters of the other alphabet, which some pass over.
-    let mixed = format!("{begins_of_text}-_-_{ends_of_text}");
+    let mixed = format!("{begins_of_text}-_-{ends_of_text}");
     let mut bodies = placed("text/plain", &mixed);
     bodies.extend(placed("", &mixed));
     let all = base64_or_an_address(&mixed).map(|content| (Wire::OpenAi, asks(content)));
@@ -364,8 +364,18 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
         assert!(said.note.contains("pii finding(s)"), "{body}");
         assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
     }
-    let nobody_reads = "data:text/plain;name=\"a,b\";base64,not base64!";
-    for (wire, body) in at_every_address(nobody_reads) {
+    for nobody_reads in [
+        "data:text/plain;name=\"a,b\";base64,not base64!",
+        "data:text/plain;base64;charset=utf-8,not base64!",
+    ] {
+        for (wire, body) in at_every_address(nobody_reads) {
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
+    }
+    // What is called a text and is a picture is a document that nobody read.
+    for (wire, body) in at_every_address(&format!("data:text/plain,{picture}")) {
+        let said = scanned(wire, DlpMode::Shadow, &body).await;
+        assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
         assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
     }
     // A picture inside a page that is written in an address is no document of its own.
@@ -644,7 +654,8 @@ fn pictured(kind: &str, data: &str) -> Vec<(Wire, String)> {
 
 /// Pictures by their first bytes.
 fn pictures() -> Vec<Vec<u8>> {
-    let end = b"\0\x01\xff\x02";
+    // The zeros are no letter in any encoding.
+    let end = b"\0\x01\xff\x02\0\0\0";
     let starts: [&[u8]; 11] = [
         PNG,
         b"\xff\xd8\xff\xe0\0\x10JFIF",
@@ -680,10 +691,22 @@ fn formats() -> Vec<Vec<u8>> {
         b"\x1a\x45\xdf\xa3\x01\0\xff\x02",
         b"FLV\x01\x05\0\0\0\x09\xff",
         b"\0\0\x01\xba\x44\0\xff\x02",
+        b"\0\0\x01\xb3\x14\0\xff\x02\0\0",
+        b"FORM\0\0\x01\x24AIFFCOMM\0\0\0\x12\xff",
+        b"#!AMR\n\x3c\0\xff\x02\0\0",
+        b"ADIF\0\x01\xff\x02\0\0\0",
+        b"\0\0\0\x08wide\0\0\x01\xff\x02\0\0",
+        b"\0\0\x01\x08moov\0\0\x01\xff\x02\0\0",
         b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa\0\x62\xce\x6c\x1e\x02\0\0\0\0\0\0",
     ]
     .map(<[u8]>::to_vec)
     .to_vec();
+    // A film in packets.
+    let mut packets = [&[0x47, 0x40, 0, 0x10][..], &[0xff; 184]]
+        .concat()
+        .repeat(3);
+    packets.push(0x47);
+    all.push(packets);
     // A PDF: its first line can be printed, and so can the mark after it in some.
     for mark in [
         &b"%\xe2\xe3\xcf\xd3\n"[..],
@@ -913,6 +936,16 @@ async fn a_document_by_address_is_refused_as_one_sent_whole() {
             Wire::OpenAi,
             false,
             json!({ "type": "audio_url", "audio_url": url }),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            json!({ "type": "document_url", "document_url": url }),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            json!({ "type": "file_url", "file_url": { "url": url } }),
         ),
     ] {
         let body = asks(json!([block]));

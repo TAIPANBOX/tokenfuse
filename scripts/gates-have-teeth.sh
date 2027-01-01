@@ -5812,7 +5812,7 @@ run_case "beside the body: a film is not read" fail \
 
 run_case "beside the body: a tool is described in two spellings" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_tool_is_described_in_one_spelling" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"file\",", "    \"file\",")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"document_url\",", "    \"document_url\",")')" \
 	"a_tool_is_described_in_one_spelling ... FAILED"
 
 run_case "beside the body: a document that no scanner reads goes on" fail \
@@ -5902,7 +5902,7 @@ run_case "beside the body: a picture in the place of a document is one" fail \
 
 run_case "beside the body: a picture inside a page is a document of its own" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "seen.pictures > 0 && !is_declared_text(says)", "seen.pictures > 0 && says.len() < 4096")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "!(is_declared_text(says) && holds_an_address(&letters))", "(!(is_declared_text(says) && holds_an_address(&letters)) || says.len() < 4096)")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a PDF without the word base64 is a text" fail \
@@ -5924,6 +5924,26 @@ run_case "beside the body: a refusal does not say where the file stands" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_file_in_a_conversation_is_named_at_every_turn" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "first.get_or_insert_with(|| format!(\"{at}: {what}\"));", "first.get_or_insert_with(|| format!(\"{}: {what}\", &at[..0]));")')" \
 	"a_file_in_a_conversation_is_named_at_every_turn ... FAILED"
+
+run_case "beside the body: a large address is read without an end" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact wire::tests::an_address_read_in_many_ways_is_held_within_a_bound" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if out.tolerant > MOST_TOLERANT {", "if out.tolerant > MOST_TOLERANT * 1000 {")')" \
+	"an_address_read_in_many_ways_is_held_within_a_bound ... FAILED"
+
+run_case "beside the body: a file of an address of its own name is not seen" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_by_address_is_refused_as_one_sent_whole" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"audio_url\",\n    \"document_url\",\n    \"file\",\n    \"file_url\",\n    \"image_url\",\n    \"input_audio\",\n    \"source\",", "    \"audio_url\",\n    \"file\",\n    \"file_url\",\n    \"image_url\",\n    \"input_audio\",\n    \"source\",")')" \
+	"a_document_by_address_is_refused_as_one_sent_whole ... FAILED"
+
+run_case "beside the body: media are read with no scanner on" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact converse::tests::media_and_binary_documents_are_counted_and_a_tools_are_refused" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "        } else if ctx.rules.scans {", "        } else if ctx.rules.scans || p.len() < 4096 {")')" \
+	"media_and_binary_documents_are_counted_and_a_tools_are_refused ... FAILED"
+
+run_case "beside the body: a picture that is called a text is not counted" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "(is_declared_text(says) && holds_an_address(&letters))", "(is_declared_text(says) && (holds_an_address(&letters) || says.len() < 4096))")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \
