@@ -430,7 +430,7 @@ const HEADER: [&str; 42] = [
 /// The `--spec 1.5` header: FOCUS 1.5 names, one row per token kind of a call.
 /// FOCUS columns first in alphabetical order, then this gateway's own, as the
 /// specification's FOCUS column handling asks (invariant 178, read at the `v1.5`
-/// tag, commit 09d09ab). The parties of a call are the columns FOCUS 1.3
+/// tag, commit 381876a). The parties of a call are the columns FOCUS 1.3
 /// introduced and 1.5 keeps: `ServiceProviderName`, `HostProviderName` and
 /// `InvoiceIssuerName`; `ProviderName` and `PublisherName` are not columns of
 /// 1.5 (invariant 164), and the model's maker stays in `x_model_publisher`. The
