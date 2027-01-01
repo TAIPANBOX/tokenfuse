@@ -288,6 +288,7 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
     // Some pass over letters that are none of base64, and stop where it ends.
     let one_line = text.trim_end_matches('=');
     let (begins, ends) = one_line.split_at(8);
+    let (begins_of_text, ends_of_text) = (begins, ends);
     for written in [
         format!("data:,{text},"),
         format!("data:,{text},AAAA"),
@@ -310,14 +311,33 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
             assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
         }
     }
-    // A PDF is one without the word too, where every letter may be of base64.
+    // A PDF is one without the word too.
     let pdf = encoded(b"%PDF-1.4\n\x9c\0\x01\xff");
-    for address in [format!("data:,{pdf}"), format!("data:,AAAA,{pdf}")] {
+    let (begins, ends) = pdf.split_at(8);
+    for address in [
+        format!("data:,{pdf}"),
+        format!("data:text/plain,{pdf}"),
+        format!("data:,AAAA,{pdf}"),
+        format!("data:,{pdf}!"),
+        format!("data:,{begins}!{ends}"),
+        format!("data:,!;base64,{pdf}"),
+    ] {
         for (wire, body) in at_every_address(&address) {
             let said = scanned(wire, DlpMode::Shadow, &body).await;
             assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
             assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
         }
+    }
+    // The letters of the other alphabet, which some pass over.
+    let mixed = format!("{begins_of_text}-_-_{ends_of_text}");
+    let mut bodies = placed("text/plain", &mixed);
+    bodies.extend(placed("", &mixed));
+    let all = base64_or_an_address(&mixed).map(|content| (Wire::OpenAi, asks(content)));
+    bodies.extend(all);
+    for (wire, body) in bodies {
+        let said = scanned(wire, DlpMode::Shadow, &body).await;
+        assert!(said.note.contains("pii finding(s)"), "{body}");
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
     }
     let nobody_reads = "data:text/plain;name=\"a,b\";base64,not base64!";
     for (wire, body) in at_every_address(nobody_reads) {

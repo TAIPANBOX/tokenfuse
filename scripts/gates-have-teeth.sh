@@ -5902,12 +5902,17 @@ run_case "beside the body: a picture in the place of a document is one" fail \
 
 run_case "beside the body: a picture inside a page is a document of its own" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "if !letters.chars().all(may_be_base64) {", "if !letters.chars().any(may_be_base64) {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "letters.chars().all(may_be_base64)", "letters.chars().any(may_be_base64)")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a PDF without the word base64 is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    if pictures + documents > 0 {", "    if pictures + documents > 9 {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    if documents > 0 || (pictures", "    if documents > 9 || (pictures")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: the letters of the other alphabet are not passed over" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        out.texts.append(&mut other.texts);", "        other.texts.clear();")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
