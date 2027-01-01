@@ -504,6 +504,9 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
     for data in [Some(&*letters), after_comma, after_word] {
         let data = only_letters(data.unwrap_or_default(), "+/-_");
         read_document("", true, &data, &mut all_the_same);
+        if is_declared_text(says) {
+            read_document(says, true, &data, &mut all_the_same);
+        }
     }
     out.texts.append(&mut all_the_same.texts);
     // Of one document there may be several readings, and it is one.
@@ -513,8 +516,10 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
         ..
     } = all_the_same.unscanned;
     // A page may hold a picture in an address of its own, and is a text that was read.
+    let whole = decoded(&only_letters(&letters, "+/-_"), 24).unwrap_or_default();
     let may_be_base64 = |c: char| c.is_ascii_alphanumeric() || "+/-_=,;:\r\n\t ".contains(c);
-    if documents > 0 || (pictures > 0 && letters.chars().all(may_be_base64)) {
+    let is_one = is_picture(&whole) || letters.chars().all(may_be_base64);
+    if documents > 0 || (pictures > 0 && is_one) {
         out.unscanned
             .sent(documents == 0 && picture && may_be_picture(says));
     }
@@ -548,6 +553,7 @@ fn from_percent(text: &str) -> std::borrow::Cow<'_, [u8]> {
 /// Read a document written in base64, which its sender calls `kind`. `picture` is whether it
 /// stands in a place for a picture.
 pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Beside) {
+    let before = out.unscanned;
     read_letters(kind, picture, data, out);
     // The two alphabets differ in two letters, and a reader of the older one may pass over
     // those of the other.
@@ -555,6 +561,13 @@ pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Bes
         let mut other = Beside::default();
         read_letters(kind, picture, &only_letters(data, "+/"), &mut other);
         out.texts.append(&mut other.texts);
+        // One document in two readings is one, and the stricter of the two kinds.
+        if other.unscanned.documents > 0 && out.unscanned.documents == before.documents {
+            out.unscanned = before;
+            out.unscanned.sent(false);
+        } else if other.unscanned.pictures > 0 && out.unscanned == before {
+            out.unscanned.sent(true);
+        }
     }
 }
 

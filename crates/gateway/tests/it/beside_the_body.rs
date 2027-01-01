@@ -321,6 +321,7 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
         format!("data:,{pdf}!"),
         format!("data:,{begins}!{ends}"),
         format!("data:,!;base64,{pdf}"),
+        format!("data:,{}-{}", &pdf[..4], &pdf[4..]),
     ] {
         for (wire, body) in at_every_address(&address) {
             let said = scanned(wire, DlpMode::Shadow, &body).await;
@@ -328,6 +329,23 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
             assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
         }
     }
+    for (wire, body) in placed("", &format!("{}-{}", &pdf[..4], &pdf[4..])) {
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
+    // A text with the mark of a picture is one where its sender calls it a text, and a
+    // picture is one whatever stands among its letters.
+    let marked = encoded([b"GIF89a\0\x01\x02 the card is ", CARD.as_bytes()].concat());
+    for (wire, body) in at_every_address(&format!("data:text/plain,{marked}!")) {
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
+    let marked = json!([{ "type": "image_url", "image_url": format!("data:,{}!", encoded(PNG)) }]);
+    let said = scanned(Wire::OpenAi, DlpMode::Block, &asks(marked.clone())).await;
+    assert_noted(
+        "a picture",
+        &asks(marked),
+        &said,
+        "not scanned: 1 picture(s)",
+    );
     // The letters of the other alphabet, which some pass over.
     let mixed = format!("{begins_of_text}-_-_{ends_of_text}");
     let mut bodies = placed("text/plain", &mixed);
