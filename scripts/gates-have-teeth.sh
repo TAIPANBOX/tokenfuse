@@ -5687,7 +5687,7 @@ run_case "beside the body: a picture after white space is not known" fail \
 
 run_case "beside the body: a declared text nobody can read passes by its mark" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "        if !is_declared_text(kind) && is_known", "        if is_known")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        if !is_declared_text(kind) && is_known", "        if kind.len() < 4096 && is_known")')" \
 	"a_document_nobody_can_read_is_let_through_in_shadow_only ... FAILED"
 
 run_case "what is sent: a question over the cap is asked as it is" fail \
@@ -5737,7 +5737,7 @@ run_case "beside the body: only the first of two addresses is read" fail \
 
 run_case "beside the body: a document with two spellings goes on" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_is_named_in_one_spelling" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    \"file_data\",\n    \"format\",", "    \"format\",")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    \"file_data\",\n    \"file_id\",", "    \"file_id\",")')" \
 	"a_document_is_named_in_one_spelling ... FAILED"
 
 run_case "beside the body: a document is scanned as it stands" fail \
@@ -5792,7 +5792,7 @@ run_case "beside the body: the word base64 counts wherever it stands" fail \
 
 run_case "beside the body: letters that are none of base64 end it" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", ".chars().filter(of_base64).collect();", ".chars().take_while(of_base64).collect();")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "data.filter(of_base64).collect();", "data.take_while(of_base64).collect();")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a comma in quotation marks ends what an address says" fail \
