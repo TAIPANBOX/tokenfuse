@@ -260,6 +260,51 @@ async fn a_percent_encoded_address_is_read() {
     }
 }
 
+/// Readers of an address differ: one looks for the word base64 anywhere, and one takes
+/// what follows the comma for base64 whatever stands before it. Whatever one of them can
+/// read is read here.
+#[tokio::test]
+async fn an_address_is_read_as_every_reader_of_it_reads_it() {
+    let text = encoded(format!("the card is {CARD}"));
+    for begins in [
+        "data:text/plain;base64;charset=utf-8,",
+        "data:text/plain; BASE64 ;charset=utf-8,",
+        "data:text/plain;name=\"a,b\";base64,",
+        "data:base64,",
+        "data:text/plain,",
+        "data:image/png,",
+        "data:,",
+    ] {
+        let address = format!("{begins}{text}");
+        for (wire, body) in at_every_address(&address) {
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
+        for content in base64_or_an_address(&address) {
+            let body = asks(content);
+            let said = scanned(Wire::OpenAi, DlpMode::Block, &body).await;
+            assert_refused(&body, &said);
+        }
+    }
+    // In a member that is base64 by its contract, an address of anything else is a
+    // document nobody can read, with a percent in it or without.
+    let in_percent = format!("data:text/plain,{}", percent(&format!("a card {CARD}")));
+    for address in ["data:text/plain,a note!", "data:,a%20note!", &in_percent] {
+        for content in base64_or_an_address(address) {
+            let body = asks(content);
+            let said = scanned(Wire::OpenAi, DlpMode::Block, &body).await;
+            assert_refused(&body, &said);
+        }
+    }
+}
+
+/// The members that hold base64, or an address of it.
+fn base64_or_an_address(written: &str) -> [Value; 2] {
+    [
+        json!([{ "type": "file", "file": { "file_data": written } }]),
+        json!([{ "type": "input_audio", "input_audio": { "data": written, "format": "wav" } }]),
+    ]
+}
+
 /// One address in every place a door has for it.
 fn at_every_address(url: &str) -> Vec<(Wire, String)> {
     let by_address = json!({ "type": "image", "source": { "type": "url", "url": url } });

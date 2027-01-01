@@ -1151,6 +1151,9 @@
 9	27	beside the body: letters in percent are read as they stand
 10	27	beside the body: a text that the body shows cannot be masked
 12	27	beside the body: an address in the place of its object is not read
+1	27	beside the body: the word base64 is looked for in one place
+4	27	beside the body: base64 that is not named is not looked at
+9	27	beside the body: a file that is no base64 passes as an address
 8	27	beside the body: a sound is not read
 11	27	beside the body: a film is not read
 5	27	beside the body: a tool is described in two spellings

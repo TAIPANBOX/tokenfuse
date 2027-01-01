@@ -5762,13 +5762,28 @@ run_case "beside the body: letters in percent are read as they stand" fail \
 
 run_case "beside the body: a text that the body shows cannot be masked" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "_ if *bytes != *data.as_bytes() =>", "_ if !bytes.is_empty() =>")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if !says_base64 && *bytes != *data.as_bytes() {", "if !says_base64 && !bytes.is_empty() {")')" \
 	"a_percent_encoded_address_is_read ... FAILED"
 
 run_case "beside the body: an address in the place of its object is not read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "name.ends_with(\"_url\")", "name.ends_with(\"_url/\")")')" \
 	"a_percent_encoded_address_is_read ... FAILED"
+
+run_case "beside the body: the word base64 is looked for in one place" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "let mut parts = says.split('"';'"').skip(1);", "let mut parts = says.rsplit('"';'"').take(1);")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: base64 that is not named is not looked at" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "out.texts.append(&mut all_the_same.texts);", "all_the_same.texts.clear();")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: a file that is no base64 passes as an address" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if says_base64 || base64 {", "if says_base64 || (base64 && data.is_empty()) {")')" \
+	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a sound is not read" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_text_that_is_called_a_sound_or_a_film_is_read" \

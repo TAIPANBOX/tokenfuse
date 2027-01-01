@@ -342,9 +342,9 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
         let Some(address) = of.get(name).and_then(|v| v.as_str()) else {
             continue;
         };
-        // A file may be given as its base64 alone.
-        if !read_address(address, out) && *name == "file_data" {
-            read_document("", address, out);
+        match *name {
+            "file_data" => read_base64("", address, out),
+            _ => _ = read_address(address, false, out),
         }
     }
     for name in DOCUMENT_HOLDERS {
@@ -353,29 +353,33 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
         };
         // Some servers take an address in the place of the object that holds it.
         if let Some(address) = inner.as_str().filter(|_| name.ends_with("_url")) {
-            read_address(address, out);
+            read_address(address, false, out);
         }
         if *name == "input_audio" {
-            read_sound(inner, out);
+            let member = |name: &str| inner.get(name).and_then(|v| v.as_str());
+            if let Some(data) = member("data") {
+                read_base64(member("format").unwrap_or_default(), data, out);
+            }
         }
         read_documents(inner, out);
     }
 }
 
-/// A sound is its base64 and the name of its format.
-fn read_sound(sound: &serde_json::Value, out: &mut Beside) {
-    let member = |name: &str| sound.get(name).and_then(|v| v.as_str());
-    let (data, format) = (member("data"), member("format"));
-    if let Some(data) = data.filter(|data| !read_address(data, out)) {
-        read_document(format.unwrap_or_default(), data, out);
+/// Read a member that is the base64 of a document, which some callers write as an address.
+fn read_base64(kind: &str, written: &str, out: &mut Beside) {
+    if !read_address(written, true, out) {
+        read_document(kind, written, out);
     }
 }
 
 /// Read the document that is written in an address, and say whether it is one of data.
+/// `base64` is whether it can be nothing else where it stands.
 ///
-/// Without base64 it is a text that stands in the body as it is, but for the characters
-/// that are written in percent. Only with those does it say more than the body does.
-fn read_address(url: &str, out: &mut Beside) -> bool {
+/// An address that names no base64 is a text that stands in the body as it is, but for the
+/// characters that are written in percent: only with those does it say more than the body
+/// does. There are readers that take what follows its comma for base64 all the same, so
+/// what they would find is read too.
+fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
     let Some((scheme, rest)) = url.trim_start().split_once(':') else {
         return false;
     };
@@ -386,12 +390,19 @@ fn read_address(url: &str, out: &mut Beside) -> bool {
         return false;
     }
     let bytes = from_percent(data);
-    match says.rsplit_once(';') {
-        Some((kind, how)) if how.trim().eq_ignore_ascii_case("base64") => {
-            read_document(kind, &String::from_utf8_lossy(&bytes), out);
-        }
-        _ if *bytes != *data.as_bytes() => read_bytes(says, &bytes, out),
-        _ => {}
+    let letters = String::from_utf8_lossy(&bytes);
+    let mut parts = says.split(';').skip(1);
+    let says_base64 = parts.any(|part| part.trim().eq_ignore_ascii_case("base64"));
+    if !says_base64 && *bytes != *data.as_bytes() {
+        read_bytes(says, &bytes, out);
+    }
+    if says_base64 || base64 {
+        read_document(says, &letters, out);
+    } else {
+        let mut all_the_same = Beside::default();
+        let last = letters.rsplit(',').next().unwrap_or_default();
+        read_document(says, last, &mut all_the_same);
+        out.texts.append(&mut all_the_same.texts);
     }
     true
 }
