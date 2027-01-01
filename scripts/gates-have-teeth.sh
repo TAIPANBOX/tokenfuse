@@ -4668,7 +4668,7 @@ run_case "converse: the caller's bytes are forwarded, not the canonical body" fa
 
 run_case "converse: the text of a document is not scanned by DLP" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_secret_in_any_text_member_is_found_whatever_its_json_spelling" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "std::mem::take(&mut call.extra_scan_text)", "call.extra_scan_text.drain(..0).collect()")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "Some(call) => std::mem::take(&mut call.beside),", "Some(call) => crate::wire::Beside {\n                texts: Vec::new(),\n                ..std::mem::take(&mut call.beside)\n            },")')" \
 	"a_secret_in_any_text_member_is_found_whatever_its_json_spelling ... FAILED"
 
 run_case "converse: a streamed tool call is released before the policy decides" fail \
@@ -5640,15 +5640,15 @@ run_case "beside the body: a text passes as the picture it begins as" fail \
 	"$(py 'edit("crates/gateway/src/wire.rs", "if known && (!may_be_text(&begins) ||", "if known && (true || !may_be_text(&begins) ||")')" \
 	"a_text_is_read_whatever_it_is_called ... FAILED"
 
-run_case "beside the body: an archive is refused" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "first.iter().any(", "first.iter().take(1).any(")')" \
-	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+run_case "beside the body: an archive is bytes that nobody can read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "is_picture(bytes)\n        || first.iter().any(", "is_picture(bytes)\n        || first.iter().take(1).any(")')" \
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
 
-run_case "beside the body: a PDF is refused for its printed beginning" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+run_case "beside the body: a PDF is not known by its printed beginning" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "        if !is_declared_text(kind) && is_known", "        if bytes.is_empty() && !is_declared_text(kind) && is_known")')" \
-	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
 
 run_case "masking: a backslash that is no escape takes room" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_large_text_with_backslashes_in_it_is_read_to_its_end" \
@@ -5675,15 +5675,15 @@ run_case "beside the body: a large PDF is decoded to its end" fail \
 	"$(py 'edit("crates/gateway/src/wire.rs", "|| a_part_is_no_text(data)) {", "|| (a_part_is_no_text(data) && data.is_empty())) {")')" \
 	"a_large_known_document_is_not_decoded_to_its_end ... FAILED"
 
-run_case "beside the body: a PDF with bytes before its mark is refused" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+run_case "beside the body: a PDF with bytes before its mark is not known" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "return &bytes[at..];", "return &bytes[at.min(0)..];")')" \
-	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
 
-run_case "beside the body: a picture after white space is refused" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+run_case "beside the body: a picture after white space is not known" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_picture_goes_on_and_says_so" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "&rest[blank.count()..]", "&rest[blank.count().min(0)..]")')" \
-	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+	"a_picture_goes_on_and_says_so ... FAILED"
 
 run_case "beside the body: a declared text nobody can read passes by its mark" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_nobody_can_read_is_let_through_in_shadow_only" \
@@ -5777,7 +5777,7 @@ run_case "beside the body: the word base64 is looked for in one place" fail \
 
 run_case "beside the body: base64 that is not named is not looked at" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "out.texts.append(&mut all_the_same.texts);", "all_the_same.texts.clear();")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    out.texts.append(&mut all_the_same.texts);", "    all_the_same.texts.clear();")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a file that is no base64 passes as an address" fail \
@@ -5814,6 +5814,81 @@ run_case "beside the body: a tool is described in two spellings" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_tool_is_described_in_one_spelling" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"file\",", "    \"file\",")')" \
 	"a_tool_is_described_in_one_spelling ... FAILED"
+
+run_case "beside the body: a document that no scanner reads goes on" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "refused = beside.unscanned.refused(st.dlp_unread);", "refused = beside.unscanned.refused(crate::defaults::DlpUnread::Note);")')" \
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
+
+run_case "beside the body: only one of the two scanners stops what nobody reads" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "(stops(st.dlp) || stops(st.dlp_pii))", "(stops(st.dlp) || (stops(st.dlp_pii) && stops(st.dlp)))")')" \
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
+
+run_case "beside the body: shadow refuses what nobody reads" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "let stops = |mode| matches!(mode, DlpMode::Mask | DlpMode::Block);\n        if refused.is_none()", "let stops = |mode| matches!(mode, DlpMode::Mask | DlpMode::Block | DlpMode::Shadow);\n        if refused.is_none()")')" \
+	"a_document_no_scanner_reads_is_refused_where_a_scanner_stops ... FAILED"
+
+run_case "beside the body: nobody says that a picture was not read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_picture_goes_on_and_says_so" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "beside.unscanned.said().filter(|_| refused.is_none())", "beside.unscanned.said().filter(|_| refused.is_some())")')" \
+	"a_picture_goes_on_and_says_so ... FAILED"
+
+run_case "beside the body: a document that is only named is not seen" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_by_address_is_refused_as_one_sent_whole" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    if let Some(picture) = held {\n        out.unscanned.named(picture);", "    if let Some(picture) = held.filter(|_| address.is_empty()) {\n        out.unscanned.named(picture);")')" \
+	"a_document_by_address_is_refused_as_one_sent_whole ... FAILED"
+
+run_case "beside the body: a document that is only named is a picture" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_by_address_is_refused_as_one_sent_whole" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "(*name == \"source\" && kind == Some(\"image\"))", "(*name == \"source\" && kind.is_some())")')" \
+	"a_document_by_address_is_refused_as_one_sent_whole ... FAILED"
+
+run_case "beside the body: a document of an id is not seen" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_by_address_is_refused_as_one_sent_whole" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "        if by_id {", "        if by_id && kind.is_none() && !picture {")')" \
+	"a_document_by_address_is_refused_as_one_sent_whole ... FAILED"
+
+run_case "beside the body: a page that a search found is a document" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_with_nothing_to_find_goes_on_as_it_came" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "ONE_DOCUMENT.contains(name).then_some(picture)", "(*name == \"content\" || ONE_DOCUMENT.contains(name)).then_some(picture)")')" \
+	"a_document_with_nothing_to_find_goes_on_as_it_came ... FAILED"
+
+run_case "beside the body: the switch opens pictures where it is to refuse them" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::the_switch_opens_known_formats_only" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "DlpUnread::Refuse => *self,", "DlpUnread::Refuse => Unscanned {\n                pictures: 0,\n                ..*self\n            },")')" \
+	"the_switch_opens_known_formats_only ... FAILED"
+
+run_case "beside the body: the switch opens bytes of no format" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::the_switch_opens_known_formats_only" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "        if let Some(why) = stopped {", "        if let Some(why) = stopped.filter(|_| st.dlp_unread != crate::defaults::DlpUnread::Note) {")')" \
+	"the_switch_opens_known_formats_only ... FAILED"
+
+run_case "beside the body: a switch nobody can read opens everything" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact defaults::tests::a_misspelt_switch_stops_the_start" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "switch_word(\"TOKENFUSE_DLP_UNREAD\", value, &words)? {", "switch_word(\"TOKENFUSE_DLP_UNREAD\", value, &words).unwrap_or(Some(\"note\")) {")')" \
+	"a_misspelt_switch_stops_the_start ... FAILED"
+
+run_case "beside the body: the Converse door does not look at a picture" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_text_under_image_is_scanned_at_the_converse_door" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", bytes.as_str().unwrap_or_default(), &mut ctx.beside);", "crate::wire::read_document(\"\", bytes.as_str().unwrap_or_default(), &mut Default::default());\n    let _ = &ctx.beside;")')" \
+	"a_text_under_image_is_scanned_at_the_converse_door ... FAILED"
+
+run_case "beside the body: the Converse door does not look at a PDF" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", b64, &mut ctx.beside);", "crate::wire::read_document(\"\", b64, &mut Default::default());")')" \
+	"a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on ... FAILED"
+
+run_case "beside the body: the firewall lets by an answer that nobody read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_tool_result_nobody_read_stops_the_firewall" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "ctx.rules.unread_results_stop && binary", "ctx.rules.unread_results_stop && !binary")')" \
+	"a_tool_result_nobody_read_stops_the_firewall ... FAILED"
+
+run_case "beside the body: the operator cannot open an answer that nobody read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_tool_result_nobody_read_stops_the_firewall" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "&& st.dlp_unread != crate::defaults::DlpUnread::Note,", "|| st.dlp_unread == crate::defaults::DlpUnread::Note,")')" \
+	"a_tool_result_nobody_read_stops_the_firewall ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \

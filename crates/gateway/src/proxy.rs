@@ -553,7 +553,7 @@ pub async fn converse_door(
         route,
         path: uri.path().to_string(),
         max_tokens_added: None,
-        extra_scan_text: Vec::new(),
+        beside: Default::default(),
         relay: Vec::new(),
         upstream_status: None,
         guardrail: None,
@@ -600,8 +600,8 @@ pub(crate) struct ConverseCall {
     path: String,
     /// Set by the admit step when the gateway wrote `maxTokens`.
     max_tokens_added: Option<u64>,
-    /// Text the canonical body does not show a scanner (decoded documents).
-    extra_scan_text: Vec<String>,
+    /// What the canonical body does not show a scanner (decoded documents).
+    beside: crate::wire::Beside,
     /// Headers Bedrock sent that the caller's SDK reads.
     relay: Vec<(String, String)>,
     /// The status Bedrock answered with, when it was reached.
@@ -693,9 +693,8 @@ fn converse_admit(
         st.converse.upstream_region.as_deref(),
     )?;
     let rules = crate::converse::Rules {
-        content_rules_on: st.dlp != DlpMode::Off
-            || st.dlp_pii != DlpMode::Off
-            || st.firewall.mode != FirewallMode::Off,
+        unread_results_stop: st.firewall.mode == FirewallMode::Enforce
+            && st.dlp_unread != crate::defaults::DlpUnread::Note,
         default_max_tokens: st.converse.default_max_tokens,
     };
     let guardrail = st.converse.guardrail.as_deref();
@@ -718,7 +717,7 @@ fn converse_admit(
             "the call named no maxTokens: the gateway wrote one and reserves for it"
         );
     }
-    call.extra_scan_text = checked.extra_scan_text;
+    call.beside = checked.beside;
     let view = crate::converse::reading_view(&canonical, &checked.request);
     let parsed = crate::wire::ParsedRequest {
         model: canonical,
@@ -1725,10 +1724,7 @@ async fn handle_call(
         // and the headers that go on with it, is scanned beside it (invariant 200).
         // What is found there is never masked: there is nowhere in the body to mask it.
         let mut beside = match conv.as_mut() {
-            Some(call) => crate::wire::Beside {
-                texts: std::mem::take(&mut call.extra_scan_text),
-                unread: None,
-            },
+            Some(call) => std::mem::take(&mut call.beside),
             None => crate::wire::documents_of(&request),
         };
         beside
@@ -1786,6 +1782,12 @@ async fn handle_call(
         if let Some(why) = stopped {
             refused.get_or_insert_with(|| why.to_string());
         }
+        // A document of a known kind that no scanner here reads is refused for that where a
+        // scanner stops calls, but for the kinds the operator lets by.
+        let stops = |mode| matches!(mode, DlpMode::Mask | DlpMode::Block);
+        if refused.is_none() && (stops(st.dlp) || stops(st.dlp_pii)) {
+            refused = beside.unscanned.refused(st.dlp_unread);
+        }
         if !pii.found.is_empty() {
             let mode = pii.mode(st.dlp_pii);
             // What is only recorded is no reason of a refusal and is not masked.
@@ -1818,6 +1820,15 @@ async fn handle_call(
         if let Some(why) = unscanned {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
+            dlp_note = Some(match dlp_note.take() {
+                Some(existing) => format!("{existing}; {note}"),
+                None => note,
+            });
+        }
+
+        if let Some(what) = beside.unscanned.said().filter(|_| refused.is_none()) {
+            tracing::info!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on with {what} that no scanner here reads");
+            let note = format!("not scanned: {what}");
             dlp_note = Some(match dlp_note.take() {
                 Some(existing) => format!("{existing}; {note}"),
                 None => note,
@@ -13560,7 +13571,7 @@ mod converse_finish_tests {
             route,
             path: String::new(),
             max_tokens_added: None,
-            extra_scan_text: Vec::new(),
+            beside: Default::default(),
             relay: Vec::new(),
             upstream_status: None,
             guardrail: None,

@@ -1134,8 +1134,8 @@
 3	27	unread event: a frame nobody can read goes on
 1	27	beside the body: a declared text passes by its first bytes
 4	27	beside the body: a text passes as the picture it begins as
-9	27	beside the body: an archive is refused
-10	27	beside the body: a PDF is refused for its printed beginning
+11	27	beside the body: an archive is bytes that nobody can read
+5	27	beside the body: a PDF is not known by its printed beginning
 12	27	beside the body: one bad byte hides the letters of UTF-8
 8	27	beside the body: UTF-16 is not read
 11	27	beside the body: one bad unit hides a text in UTF-16
@@ -1160,6 +1160,21 @@
 8	27	beside the body: a sound is not read
 11	27	beside the body: a film is not read
 5	27	beside the body: a tool is described in two spellings
+2	27	beside the body: a document that no scanner reads goes on
+3	27	beside the body: only one of the two scanners stops what nobody reads
+1	27	beside the body: shadow refuses what nobody reads
+4	27	beside the body: nobody says that a picture was not read
+9	27	beside the body: a document that is only named is not seen
+10	27	beside the body: a document that is only named is a picture
+12	27	beside the body: a document of an id is not seen
+8	27	beside the body: a page that a search found is a document
+11	27	beside the body: the switch opens pictures where it is to refuse them
+5	27	beside the body: the switch opens bytes of no format
+6	27	beside the body: a switch nobody can read opens everything
+7	27	beside the body: the Converse door does not look at a picture
+2	27	beside the body: the Converse door does not look at a PDF
+3	27	beside the body: the firewall lets by an answer that nobody read
+1	27	beside the body: the operator cannot open an answer that nobody read
 12	27	card by value: an exponent is not read
 8	27	card by value: a fraction of zeros is a decimal
 11	27	card by value: a round magnitude is one
@@ -1174,8 +1189,8 @@
 10	27	beside the body: a picture mark before an older encoding passes
 12	27	beside the body: a picture mark before UTF-16 passes
 8	27	beside the body: a large PDF is decoded to its end
-11	27	beside the body: a PDF with bytes before its mark is refused
-5	27	beside the body: a picture after white space is refused
+6	27	beside the body: a PDF with bytes before its mark is not known
+7	27	beside the body: a picture after white space is not known
 6	27	beside the body: a declared text nobody can read passes by its mark
 7	27	what is sent: a question over the cap is asked as it is
 4	27	pii scanner: a medium finding acts

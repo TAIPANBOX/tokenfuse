@@ -100,8 +100,12 @@ pub enum DlpUnread {
 
 /// `TOKENFUSE_DLP_UNREAD`: `refuse | pictures | note`, and `pictures` when it is unset.
 pub fn dlp_unread_from(value: Option<&str>) -> Result<DlpUnread, String> {
-    let _ = value;
-    Ok(DlpUnread::Pictures)
+    let words = ["refuse", "pictures", "note"];
+    Ok(match switch_word("TOKENFUSE_DLP_UNREAD", value, &words)? {
+        Some("refuse") => DlpUnread::Refuse,
+        Some("note") => DlpUnread::Note,
+        _ => DlpUnread::Pictures,
+    })
 }
 
 /// The same four words for the MCP broker's PII masks (`TOKENFUSE_MCP_DLP_PII`).

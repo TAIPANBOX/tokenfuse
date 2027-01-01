@@ -214,6 +214,7 @@ const READ_MEMBERS: &[&str] = &[
     "description",
     "file",
     "file_data",
+    "file_id",
     "format",
     "function",
     "function_call",
@@ -288,12 +289,70 @@ pub(crate) fn other_spelling(of: &serde_json::Value) -> Option<&'static str> {
 }
 
 /// What a call carries beside the text of its body (invariant 200).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Beside {
     /// The texts a scan of the body does not show: decoded documents and headers.
     pub texts: Vec<String>,
     /// Why one of them could not be read.
     pub unread: Option<&'static str>,
+    pub unscanned: Unscanned,
+}
+
+/// How many documents of a call are of a known kind that no scanner here reads. A remote
+/// one is named by its address or its id, and only the provider sees it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unscanned {
+    pictures: usize,
+    remote_pictures: usize,
+    documents: usize,
+    remote_documents: usize,
+}
+
+impl Unscanned {
+    fn sent(&mut self, picture: bool) {
+        *(if picture {
+            &mut self.pictures
+        } else {
+            &mut self.documents
+        }) += 1;
+    }
+
+    fn named(&mut self, picture: bool) {
+        *(if picture {
+            &mut self.remote_pictures
+        } else {
+            &mut self.remote_documents
+        }) += 1;
+    }
+
+    /// What there is of them, in words. `None` when there is nothing.
+    pub fn said(&self) -> Option<String> {
+        let kinds = [
+            (self.pictures, "picture(s)"),
+            (self.remote_pictures, "remote picture(s)"),
+            (self.documents, "document(s)"),
+            (self.remote_documents, "remote document(s)"),
+        ];
+        let said = kinds.iter().filter(|(many, _)| *many > 0);
+        let said: Vec<_> = said.map(|(many, what)| format!("{many} {what}")).collect();
+        (!said.is_empty()).then(|| said.join(", "))
+    }
+
+    /// Why a scanner that stops calls stops this one, as the operator chose.
+    pub fn refused(&self, by: crate::defaults::DlpUnread) -> Option<String> {
+        use crate::defaults::DlpUnread;
+        let of = match by {
+            DlpUnread::Refuse => *self,
+            DlpUnread::Pictures => Unscanned {
+                pictures: 0,
+                remote_pictures: 0,
+                ..*self
+            },
+            DlpUnread::Note => Unscanned::default(),
+        };
+        of.said()
+            .map(|said| format!("{said} that no scanner here reads"))
+    }
 }
 
 const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
@@ -301,12 +360,12 @@ const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 /// The documents of a request that are written as data, as the texts they hold.
 ///
 /// What its sender calls a text is always read. Anything else is told by its first bytes: a
-/// picture, a PDF, an archive and the like pass, unless they are a text for all that, and
-/// what is in them is not read. The rest is read in every encoding it may be in. Bytes that
+/// picture, a PDF, an archive and the like are counted, unless they are a text for all that,
+/// and what is in them is not read. The rest is read in every encoding it may be in. Bytes that
 /// are a text in none of them, and letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
-    read_documents(request, &mut out);
+    read_documents(request, None, &mut out);
     out
 }
 
@@ -324,13 +383,35 @@ const DOCUMENT_HOLDERS: &[&str] = &[
     "video_url",
 ];
 
+/// Those of them that hold one document, and not a list of anything.
+const ONE_DOCUMENT: &[&str] = &[
+    "audio_url",
+    "file",
+    "image_url",
+    "input_audio",
+    "source",
+    "video_url",
+];
+
 /// The members that hold a document as an address, each read where it stands.
 const ADDRESSES: &[&str] = &["file_data", "url"];
 
-fn read_documents(of: &serde_json::Value, out: &mut Beside) {
+/// `held` is whether the holder around `of` holds one document, and says that it is a
+/// picture. Nothing outside of one names a document by an address or an id: the page that a
+/// search found has an address too.
+fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) {
     if let Some(items) = of.as_array() {
-        items.iter().for_each(|item| read_documents(item, out));
+        items
+            .iter()
+            .for_each(|item| read_documents(item, held, out));
         return;
+    }
+    let kind = of.get("type").and_then(|v| v.as_str());
+    let by_id = of.get("file_id").is_some_and(|id| id.is_string());
+    if let Some(picture) = held.or((kind == Some("container_upload")).then_some(false)) {
+        if by_id {
+            out.unscanned.named(picture);
+        }
     }
     if of.get("type").and_then(|v| v.as_str()) == Some("base64") {
         if let Some(data) = of.get("data").and_then(|v| v.as_str()) {
@@ -344,7 +425,7 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
         };
         match *name {
             "file_data" => read_base64("", address, out),
-            _ => _ = read_address(address, false, out),
+            _ => read_link(address, held, out),
         }
     }
     for name in DOCUMENT_HOLDERS {
@@ -352,8 +433,10 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
             continue;
         };
         // Some servers take an address in the place of the object that holds it.
+        let picture = *name == "image_url" || (*name == "source" && kind == Some("image"));
+        let held = ONE_DOCUMENT.contains(name).then_some(picture);
         if let Some(address) = inner.as_str().filter(|_| name.ends_with("_url")) {
-            read_address(address, false, out);
+            read_link(address, held, out);
         }
         if *name == "input_audio" {
             let member = |name: &str| inner.get(name).and_then(|v| v.as_str());
@@ -361,7 +444,17 @@ fn read_documents(of: &serde_json::Value, out: &mut Beside) {
                 read_base64(member("format").unwrap_or_default(), data, out);
             }
         }
-        read_documents(inner, out);
+        read_documents(inner, held, out);
+    }
+}
+
+/// Read a document that is written in an address, or count the one it leads to.
+fn read_link(address: &str, held: Option<bool>, out: &mut Beside) {
+    if read_address(address, false, out) {
+        return;
+    }
+    if let Some(picture) = held {
+        out.unscanned.named(picture);
     }
 }
 
@@ -409,12 +502,24 @@ fn read_address(url: &str, base64: bool, out: &mut Beside) -> bool {
     let after_comma = letters.rsplit(',').next();
     let mut all_the_same = Beside::default();
     for data in [Some(&*letters), after_comma, after_word] {
-        let data = data.unwrap_or_default().split('=').next();
         let of_base64 = |c: &char| c.is_ascii_alphanumeric() || "+/-_".contains(*c);
-        let data: String = data.unwrap_or_default().chars().filter(of_base64).collect();
+        let data = data.unwrap_or_default().chars();
+        let mut data: String = data.filter(of_base64).collect();
+        // One letter more than whole bytes take says nothing.
+        data.truncate(data.len() - usize::from(data.len() % 4 == 1));
         read_document(says, &data, &mut all_the_same);
     }
     out.texts.append(&mut all_the_same.texts);
+    // Of one document there may be three readings, and it is one.
+    for picture in [true, false] {
+        let any = match picture {
+            true => all_the_same.unscanned.pictures,
+            false => all_the_same.unscanned.documents,
+        };
+        if any > 0 {
+            out.unscanned.sent(picture);
+        }
+    }
     true
 }
 
@@ -443,12 +548,13 @@ fn from_percent(text: &str) -> std::borrow::Cow<'_, [u8]> {
 }
 
 /// Read a document written in base64, which its sender calls `kind`.
-fn read_document(kind: &str, data: &str, out: &mut Beside) {
+pub(crate) fn read_document(kind: &str, data: &str, out: &mut Beside) {
     // A large picture is told by its beginning, before the rest is decoded, and a large
     // PDF by its first streams.
     let begins = decoded(data, 24).unwrap_or_default();
     let known = !is_declared_text(kind) && is_known_format(&begins);
     if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
+        out.unscanned.sent(is_picture(&begins));
         return;
     }
     let Some(bytes) = decoded(data, usize::MAX) else {
@@ -466,6 +572,7 @@ fn read_bytes(kind: &str, bytes: &[u8], out: &mut Beside) {
     if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
         // The first line of a PDF can be printed, and what follows it cannot.
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
+            out.unscanned.sent(is_picture(after_a_few_bytes(bytes)));
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
@@ -550,23 +657,15 @@ fn is_declared_text(kind: &str) -> bool {
 /// Whether a document is of a known format that is no text, by its first bytes: a
 /// picture, a PDF, a sound, a film, an archive, or an office document in either form.
 fn is_known_format(bytes: &[u8]) -> bool {
-    let at = |from: usize, mark: &[u8]| {
-        let rest = bytes.get(from..);
-        rest.is_some_and(|rest| rest.starts_with(mark))
-    };
-    let first: [&[u8]; 29] = [
-        b"\x89PNG\r\n\x1a\n",
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
+    let first: [&[u8]; 25] = [
         b"%PDF-",
         b"PK\x03\x04",
         b"PK\x05\x06",
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
-        b"II*\0",
-        b"MM\0*",
-        b"\0\0\x01\0",
         b"\x1a\x45\xdf\xa3",
+        b"FLV\x01",
+        b"\0\0\x01\xba",
+        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11",
         b"OggS",
         b"fLaC",
         b"ID3\x02",
@@ -585,13 +684,36 @@ fn is_known_format(bytes: &[u8]) -> bool {
         b"Rar!\x1a\x07",
         b"BZh91AY&SY",
     ];
-    let riff = [&b"WEBP"[..], b"WAVE", b"AVI "]
-        .iter()
-        .any(|kind| at(8, kind));
-    first.iter().any(|mark| at(0, mark))
-        || (at(0, b"RIFF") && riff)
-        || (at(0, b"BM") && at(6, &[0; 4]))
-        || (at(0, b"\0") && at(4, b"ftyp"))
+    let riff = [&b"WAVE"[..], b"AVI "];
+    is_picture(bytes)
+        || first.iter().any(|mark| bytes.starts_with(mark))
+        || (bytes.starts_with(b"RIFF") && riff.iter().any(|kind| has_at(bytes, 8, kind)))
+        || (bytes.starts_with(b"\0") && has_at(bytes, 4, b"ftyp"))
+}
+
+/// Whether a document is a picture, by its first bytes.
+fn is_picture(bytes: &[u8]) -> bool {
+    let first: [&[u8]; 7] = [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff",
+        b"GIF87a",
+        b"GIF89a",
+        b"II*\0",
+        b"MM\0*",
+        b"\0\0\x01\0",
+    ];
+    // The brands of HEIC and AVIF. A film has the same beginning and another brand.
+    let brands = [&b"heic"[..], b"heix", b"hevc", b"mif1", b"msf1", b"avif"];
+    first.iter().any(|mark| bytes.starts_with(mark))
+        || (bytes.starts_with(b"RIFF") && has_at(bytes, 8, b"WEBP"))
+        || (bytes.starts_with(b"BM") && has_at(bytes, 6, &[0; 4]))
+        || (bytes.starts_with(b"\0")
+            && has_at(bytes, 4, b"ftyp")
+            && brands.iter().any(|brand| has_at(bytes, 8, brand)))
+}
+
+fn has_at(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
+    bytes.get(at..).is_some_and(|rest| rest.starts_with(mark))
 }
 
 /// Whether every byte is one of a text: printable, a tab, the end of a line, or a letter
@@ -665,6 +787,7 @@ mod tests {
         let stream = [0x9c, 0, 1, 0xff, 0, 0x03].repeat(2_000);
         let told = read(&[&head[..], &stream].concat());
         assert_eq!((told.texts.len(), told.unread), (0, None));
+        assert_eq!(told.unscanned.said().as_deref(), Some("1 document(s)"));
         // As far as it goes this one is a text, so all of it is looked at.
         let words = b"BT (a note) Tj ET\n".repeat(700);
         let told = read(&[&head[..], &words].concat());
