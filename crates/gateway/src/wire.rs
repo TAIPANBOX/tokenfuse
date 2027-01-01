@@ -580,7 +580,14 @@ mod tests {
     /// names are taken from the sources, so a new one cannot be forgotten.
     #[test]
     fn every_name_that_is_read_has_one_spelling() {
+        // Of the scan of tools, the part that reads a request: the rest of it reads what
+        // a tool server answers.
+        let scan = include_str!("../../core/src/mcp.rs");
+        let scan = scan.split("pub fn declared_tools(").nth(1).unwrap();
+        let scan = scan.split("\n}\n").next().unwrap();
+        assert!(scan.contains("get(\"parameters\")"));
         let sources = [
+            scan,
             include_str!("wire.rs"),
             include_str!("pricemode.rs"),
             include_str!("declaredscan.rs"),

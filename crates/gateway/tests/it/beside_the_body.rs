@@ -195,6 +195,183 @@ async fn a_text_is_read_whatever_it_is_called() {
     }
 }
 
+/// Text with every letter and digit written as its bytes in percent.
+fn percent(text: &str) -> String {
+    text.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+/// An address of data without base64 is a text whose letters may be written in percent,
+/// and base64 may be written in percent too.
+#[tokio::test]
+async fn a_percent_encoded_address_is_read() {
+    let text = format!("the card is {CARD}");
+    let all = percent(&text);
+    let escaped = percent(r#"{"card":"\u0034111111111111111"}"#);
+    let digits = CARD.replace('4', "%34");
+    let base64 = encoded(&text).replace('a', "%61").replace('=', "%3d");
+    for (what, address) in [
+        ("every letter", format!("data:text/plain,{all}")),
+        ("no kind", format!("data:,{all}")),
+        ("another case", format!(" DATA:Text/Plain,{all}")),
+        ("a charset", format!("data:text/html;charset=utf-8,{all}")),
+        ("one digit", format!("data:text/plain,a card {digits}")),
+        ("the space before it", format!("data:,card%20{CARD}")),
+        ("JSON", format!("data:application/json,{escaped}")),
+        ("called a picture", format!("data:image/png,{all}")),
+        (
+            "a percent that is none",
+            format!("data:,100% %zz %4 {digits} %"),
+        ),
+        ("base64", format!("data:text/plain;base64,{base64}")),
+    ] {
+        for (wire, body) in at_every_address(&address) {
+            let what = format!("{what}, {wire:?}, {body}");
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_eq!(said.sent, std::slice::from_ref(&body), "{what}");
+            let note = &said.note;
+            assert!(note.contains("pii finding(s)"), "{what}: {note}");
+            for mode in [DlpMode::Mask, DlpMode::Block] {
+                assert_refused(&what, &scanned(wire, mode, &body).await);
+            }
+        }
+    }
+    let nobody_reads = "data:application/x-acme,%01%FF%FE%41%9D";
+    for (wire, body) in at_every_address(nobody_reads) {
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
+    for clean in [
+        "data:image/svg+xml,%3Csvg%3E%3C/svg%3E",
+        "data:text/plain,100%",
+        "data:,a%20note",
+        "https://a.example/b%20c,d.png",
+    ] {
+        for (wire, body) in at_every_address(clean) {
+            let said = scanned(wire, DlpMode::Block, &body).await;
+            assert_eq!(said.sent, std::slice::from_ref(&body), "{clean}");
+            assert_eq!(said.note, "", "{clean}");
+        }
+    }
+    // What is written as it is, is a text of the body, and is masked there.
+    let plain = format!("data:text/plain,the card is {CARD}");
+    for (wire, body) in at_every_address(&plain) {
+        let said = scanned(wire, DlpMode::Mask, &body).await;
+        assert_eq!(said.status, StatusCode::OK, "{}", said.body);
+        assert!(!said.sent[0].contains(CARD), "{}", said.sent[0]);
+    }
+}
+
+/// One address in every place a door has for it.
+fn at_every_address(url: &str) -> Vec<(Wire, String)> {
+    let by_address = json!({ "type": "image", "source": { "type": "url", "url": url } });
+    let in_a_result = json!({ "type": "tool_result", "tool_use_id": "t", "content": [by_address] });
+    let mut all = vec![
+        (Wire::Anthropic, asks(json!([by_address]))),
+        (Wire::Anthropic, asks(json!([in_a_result]))),
+    ];
+    for kind in ["image_url", "video_url", "audio_url"] {
+        for holds in [json!({ "url": url }), json!(url)] {
+            all.push((Wire::OpenAi, asks(json!([{ "type": kind, kind: holds }]))));
+        }
+    }
+    all
+}
+
+/// A sound and a film are documents too: a text that is called one is read.
+#[tokio::test]
+async fn a_text_that_is_called_a_sound_or_a_film_is_read() {
+    let text = encoded(format!("the card is {CARD}"));
+    let whole = format!("data:audio/wav;base64,{text}");
+    let sound = |data: &str| json!([{ "type": "input_audio", "input_audio": { "data": data, "format": "wav" } }]);
+    let film = |url: &str| json!([{ "type": "video_url", "video_url": { "url": url } }]);
+    for content in [
+        sound(&text),
+        sound(&whole),
+        film(&format!("data:video/mp4;base64,{text}")),
+        json!([{ "type": "video_url", "video_url": whole }]),
+        json!([{ "type": "input_audio", "input_audio": { "data": text } }]),
+    ] {
+        let body = asks(content);
+        let said = scanned(Wire::OpenAi, DlpMode::Shadow, &body).await;
+        assert_eq!(said.note, "found 1 pii finding(s): pii_card", "{body}");
+        assert_refused(&body, &scanned(Wire::OpenAi, DlpMode::Block, &body).await);
+    }
+    let clean = asks(sound(&encoded(b"RIFF\x24\0\0\0WAVEfmt \0\x01\xff\x02")));
+    let said = scanned(Wire::OpenAi, DlpMode::Shadow, &clean).await;
+    assert_eq!(said.sent, std::slice::from_ref(&clean));
+}
+
+/// What the scan of declared tools reads of a tool has one spelling too, and so has a
+/// sound or a film.
+#[tokio::test]
+async fn a_tool_is_described_in_one_spelling() {
+    let schema = json!({ "type": "object", "properties": { "Description": { "type": "string" } } });
+    let anthropic =
+        |name: &str, schema_name: &str| json!([{ "name": "a", name: "b", schema_name: schema }]);
+    let openai = |name: &str, schema_name: &str| {
+        let function = json!({ "name": "a", name: "b", schema_name: schema });
+        json!([{ "type": "function", "function": function }])
+    };
+    let with = |tools: Value| {
+        json!({ "model": "gpt-4o", "max_tokens": 10, "tools": tools, "messages": [{ "role": "user", "content": "hi" }] }).to_string()
+    };
+    for (wire, goes_on, body) in [
+        (
+            Wire::Anthropic,
+            true,
+            with(anthropic("description", "input_schema")),
+        ),
+        (
+            Wire::Anthropic,
+            false,
+            with(anthropic("Description", "input_schema")),
+        ),
+        (
+            Wire::Anthropic,
+            false,
+            with(anthropic("description", "Input_Schema")),
+        ),
+        (
+            Wire::OpenAi,
+            true,
+            with(openai("description", "parameters")),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            with(openai("DESCRIPTION", "parameters")),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            with(openai("description", "Parameters")),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            asks(json!([{ "type": "input_audio", "Input_Audio": { "data": "AA==" } }])),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            asks(json!([{ "type": "video_url", "Video_Url": { "url": "https://a.example/a" } }])),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            asks(json!([{ "type": "input_audio", "input_audio": { "Data": "AA==" } }])),
+        ),
+    ] {
+        let said = scanned(wire, DlpMode::Block, &body).await;
+        let status = if goes_on {
+            StatusCode::OK
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        assert_eq!(said.status, status, "{body}: {}", said.body);
+        assert_eq!(said.sent.len(), usize::from(goes_on), "{body}");
+    }
+}
+
 /// The names of a document have one spelling, as every name that is read has.
 #[tokio::test]
 async fn a_document_is_named_in_one_spelling() {
