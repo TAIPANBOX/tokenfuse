@@ -730,6 +730,7 @@ fn without_zeros(text: &str) -> String {
 /// Whether its sender says of a document nothing but that it is a picture. The bytes of a
 /// picture may hold a PDF too, which a reader of documents finds.
 fn may_be_picture(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or_default();
     let kind = kind.trim().to_ascii_lowercase();
     kind.is_empty() || kind.starts_with("image/")
 }

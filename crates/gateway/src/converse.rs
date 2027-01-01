@@ -3203,8 +3203,9 @@ mod tests {
     }
 
     #[test]
-    fn the_maximal_request_is_refused_when_the_rules_cannot_read_its_media() {
-        refused(&maximal_request(), &ON, "content rules");
+    fn the_media_of_the_maximal_request_are_given_to_the_scanner() {
+        let beside = accepted(&maximal_request(), &ON).beside;
+        assert!(beside.unread.is_some() || beside.unscanned.said().is_some());
     }
 
     #[test]

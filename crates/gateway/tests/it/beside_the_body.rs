@@ -236,9 +236,13 @@ async fn a_percent_encoded_address_is_read() {
             }
         }
     }
-    let nobody_reads = "data:application/x-acme,%01%FF%FE%41%9D";
-    for (wire, body) in at_every_address(nobody_reads) {
-        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    for nobody_reads in [
+        "data:text/plain;name=\"a,b\";base64,not base64!",
+        "data:text/plain;base64;charset=utf-8,not base64!",
+    ] {
+        for (wire, body) in at_every_address(nobody_reads) {
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
     }
     for clean in [
         "data:image/svg+xml,%3Csvg%3E%3C/svg%3E",
@@ -369,6 +373,7 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
     for (wire, body) in at_every_address(page) {
         let said = scanned(wire, DlpMode::Block, &body).await;
         assert_eq!(said.sent, std::slice::from_ref(&body), "{}", said.body);
+        assert_eq!(said.note, "", "{body}");
     }
     // In a member that is base64 by its contract, an address of anything else is a
     // document nobody can read, with a percent in it or without.
@@ -675,7 +680,7 @@ fn formats() -> Vec<Vec<u8>> {
         b"\x1a\x45\xdf\xa3\x01\0\xff\x02",
         b"FLV\x01\x05\0\0\0\x09\xff",
         b"\0\0\x01\xba\x44\0\xff\x02",
-        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa",
+        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa\0\x62\xce\x6c\x1e\x02\0\0\0\0\0\0",
     ]
     .map(<[u8]>::to_vec)
     .to_vec();
