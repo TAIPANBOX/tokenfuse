@@ -1181,6 +1181,7 @@
 5	27	beside the body: a PDF without the word base64 is a text
 4	27	beside the body: the letters of the other alphabet are not passed over
 9	27	beside the body: a document in the other alphabet is not counted
+10	27	beside the body: a refusal does not say where the file stands
 12	27	card by value: an exponent is not read
 8	27	card by value: a fraction of zeros is a decimal
 11	27	card by value: a round magnitude is one

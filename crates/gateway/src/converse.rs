@@ -842,6 +842,7 @@ fn check_media(v: &Value, p: &str, picture: bool, ctx: &mut Ctx) -> Check {
     let bytes = need_member(s, "bytes", &sp)?;
     need_str(bytes, &child(&sp, "bytes"))?;
     let data = bytes.as_str().unwrap_or_default();
+    ctx.beside.at = p.to_string();
     crate::wire::read_document("", picture, data, &mut ctx.beside);
     Ok(())
 }
@@ -895,6 +896,7 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         } else if !is_binary_format(format) {
             return Err(bad(&child(p, "format"), "is required for document bytes"));
         } else {
+            ctx.beside.at = p.to_string();
             crate::wire::read_document("", false, b64, &mut ctx.beside);
         }
     }
@@ -943,7 +945,8 @@ fn check_tool_result(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         let has_bytes = x.pointer("/source/bytes").is_some();
         let binary = k == "video" || (k == "document" && format.is_some_and(is_binary_format));
         if ctx.rules.unread_results_stop && binary && has_bytes {
-            return Err(bad(&kp, "is an answer of a tool the firewall cannot read"));
+            return Err(bad(&kp, "is an answer of a tool the firewall cannot read; TOKENFUSE_DLP_UNREAD=note on the \
+                 gateway lets it go on unread"));
         }
     }
     Ok(())

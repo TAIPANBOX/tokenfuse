@@ -220,7 +220,12 @@ an address never comes through the gateway. Where a scanner masks or blocks, a p
 goes on and the answer says so (`x-fuse-dlp: not scanned: 1 picture(s)`), and everything
 else of these is refused. `TOKENFUSE_DLP_UNREAD=refuse` stops pictures too, and `note`
 lets all of them go on with a note. Send the text of a document instead of the file where
-you can: then it is read. Since invariant 200.
+you can: then it is read.
+
+A refused file stays in the history of a conversation, so every later turn is refused
+too, until the file is taken out. The refusal says where it stands, what it is, and which
+setting lets it go on. This stops a leak by accident and not one on purpose: a page of a
+PDF sent as a picture goes on with a note. Since invariant 200.
 
 **What shadow and mask record (invariant 106, 2026-10-14).** A call the
 gateway forwards with PII in its prompt, as written (`shadow`) or redacted

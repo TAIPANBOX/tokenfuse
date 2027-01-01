@@ -5837,7 +5837,7 @@ run_case "beside the body: nobody says that a picture was not read" fail \
 
 run_case "beside the body: a document that is only named is not seen" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_by_address_is_refused_as_one_sent_whole" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    if let Some(picture) = held {\n        out.unscanned.named(picture);", "    if let Some(picture) = held.filter(|_| address.is_empty()) {\n        out.unscanned.named(picture);")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    if let Some(picture) = held {\n        out.unscanned.named(picture, &out.at);", "    if let Some(picture) = held.filter(|_| address.is_empty()) {\n        out.unscanned.named(picture, &out.at);")')" \
 	"a_document_by_address_is_refused_as_one_sent_whole ... FAILED"
 
 run_case "beside the body: a document that is only named is a picture" fail \
@@ -5857,7 +5857,7 @@ run_case "beside the body: a page that a search found is a document" fail \
 
 run_case "beside the body: the switch opens pictures where it is to refuse them" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::the_switch_opens_known_formats_only" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "DlpUnread::Refuse => *self,", "DlpUnread::Refuse => Unscanned {\n                pictures: 0,\n                ..*self\n            },")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "(DlpUnread::Refuse, None, Some(picture)) =>", "(DlpUnread::Refuse, None, Some(picture)) if picture.is_empty() =>")')" \
 	"the_switch_opens_known_formats_only ... FAILED"
 
 run_case "beside the body: the switch opens bytes of no format" fail \
@@ -5902,12 +5902,12 @@ run_case "beside the body: a picture in the place of a document is one" fail \
 
 run_case "beside the body: a picture inside a page is a document of its own" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "|| letters.chars().all(may_be_base64)", "|| letters.chars().any(may_be_base64)")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "seen.pictures > 0 && !is_declared_text(says)", "seen.pictures > 0 && says.len() < 4096")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: a PDF without the word base64 is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "    if documents > 0 || (pictures", "    if documents > 9 || (pictures")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if let Some(what) = seen.first_document {", "if let Some(what) = seen.first_document.filter(|_| says.len() > 4096) {")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: the letters of the other alphabet are not passed over" fail \
@@ -5917,8 +5917,13 @@ run_case "beside the body: the letters of the other alphabet are not passed over
 
 run_case "beside the body: a document in the other alphabet is not counted" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "if other.unscanned.documents > 0 &&", "if other.unscanned.documents > 9 &&")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "out.unscanned.documents == documents)", "out.unscanned.documents != documents)")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
+
+run_case "beside the body: a refusal does not say where the file stands" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_file_in_a_conversation_is_named_at_every_turn" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "first.get_or_insert_with(|| format!(\"{at}: {what}\"));", "first.get_or_insert_with(|| format!(\"{}: {what}\", &at[..0]));")')" \
+	"a_file_in_a_conversation_is_named_at_every_turn ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
 	"cargo test -p tokenfuse-core --lib -- --exact dlp::json::tests::a_card_is_a_card_however_the_number_is_written" \

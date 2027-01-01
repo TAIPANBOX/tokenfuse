@@ -338,14 +338,17 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
     for (wire, body) in at_every_address(&format!("data:text/plain,{marked}!")) {
         assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
     }
-    let marked = json!([{ "type": "image_url", "image_url": format!("data:,{}!", encoded(PNG)) }]);
-    let said = scanned(Wire::OpenAi, DlpMode::Block, &asks(marked.clone())).await;
-    assert_noted(
-        "a picture",
-        &asks(marked),
-        &said,
-        "not scanned: 1 picture(s)",
-    );
+    let picture = encoded(PNG);
+    let (begins, ends) = picture.split_at(4);
+    for address in [
+        format!("data:,{picture}!"),
+        format!("data:,!;base64,{picture}"),
+        format!("data:,{begins}-{ends}"),
+    ] {
+        let marked = asks(json!([{ "type": "image_url", "image_url": address }]));
+        let said = scanned(Wire::OpenAi, DlpMode::Block, &marked).await;
+        assert_noted("a picture", &marked, &said, "not scanned: 1 picture(s)");
+    }
     // The letters of the other alphabet, which some pass over.
     let mixed = format!("{begins_of_text}-_-_{ends_of_text}");
     let mut bodies = placed("text/plain", &mixed);
@@ -807,6 +810,57 @@ async fn a_document_no_scanner_reads_is_refused_where_a_scanner_stops() {
             "{secrets:?}, {pii:?}"
         );
     }
+}
+
+/// A file stays in a conversation, so every later turn stops at it too. What it is, where
+/// it stands and what to set are in the answer, and the setting lets the conversation go on.
+#[tokio::test]
+async fn a_file_in_a_conversation_is_named_at_every_turn() {
+    let pdf = encoded(b"%PDF-1.4\n\x9c\0\x01\xff");
+    let ask = |file: Value| json!([{ "type": "text", "text": "what is in it?" }, file]);
+    let url = format!("data:application/pdf;base64,{pdf}");
+    let upload = json!({ "type": "document", "source": { "type": "file", "file_id": "f" } });
+    let sent = json!({ "type": "file", "file": { "filename": "a.pdf", "file_data": url } });
+    for (wire, file, what, at) in [
+        (
+            Wire::Anthropic,
+            document("application/pdf", &pdf),
+            "a PDF",
+            "source",
+        ),
+        (
+            Wire::Anthropic,
+            upload,
+            "only named by its address or id",
+            "source",
+        ),
+        (Wire::OpenAi, sent, "a PDF", "file"),
+    ] {
+        let mut messages = vec![json!({ "role": "user", "content": ask(file) })];
+        for turn in 0..3 {
+            let body = json!({ "model": "gpt-4o", "max_tokens": 10, "messages": messages });
+            let body = body.to_string();
+            let said = scanned(wire, DlpMode::Block, &body).await;
+            assert_refused(&format!("turn {turn}"), &said);
+            let why = said.body["error"]["reason"].as_str().unwrap();
+            for part in [&format!("messages[0].content[1].{at}: "), what] {
+                assert!(why.contains(part), "turn {turn}: {why}");
+            }
+            assert!(why.contains("TOKENFUSE_DLP_UNREAD=note"), "{why}");
+            let said = treated(wire, DlpMode::Block, DlpUnread::Note, &body).await;
+            assert_eq!(said.sent, [body], "turn {turn}");
+            messages.push(json!({ "role": "assistant", "content": "a letter" }));
+            messages.push(json!({ "role": "user", "content": "and then?" }));
+        }
+    }
+    let picture = asks(json!([image("image/png", &encoded(PNG))]));
+    let said = treated(Wire::Anthropic, DlpMode::Block, DlpUnread::Refuse, &picture).await;
+    let why = said.body["error"]["reason"].as_str().unwrap();
+    assert!(
+        why.contains("messages[0].content[0].source: a picture"),
+        "{why}"
+    );
+    assert!(why.contains("TOKENFUSE_DLP_UNREAD=pictures"), "{why}");
 }
 
 /// A document that is named and not sent is read by the provider alone.

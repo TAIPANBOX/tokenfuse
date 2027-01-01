@@ -87,6 +87,12 @@ Feature: What is sent is what was judged
     When a PDF, an office document, a sound, a film or an archive comes, whole or as an address
     Then the call is refused and says why, and in shadow it goes on with a note
 
+  # @test:a_file_in_a_conversation_is_named_at_every_turn
+  Scenario: A conversation goes on after a file was sent
+    Given a gateway that masks or blocks personal data
+    When every later turn carries the same file in its history
+    Then each refusal says where the file stands, what it is and which setting lets it go on
+
   # @test:a_picture_goes_on_and_says_so
   # @test:the_switch_opens_known_formats_only
   Scenario: A picture comes
@@ -96,6 +102,7 @@ Feature: What is sent is what was judged
 
   # @test:a_text_under_image_is_scanned_at_the_converse_door
   # @test:a_tool_result_nobody_read_stops_the_firewall
+  # @test:the_firewall_reads_only_what_a_tool_answered
   Scenario: The Converse door is sent media
     When the bytes of a picture or a film are a text with a secret in it
     Then the call is refused, and a film in the result of a tool stops at the firewall
