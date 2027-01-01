@@ -1186,6 +1186,7 @@
 8	27	beside the body: a file of an address of its own name is not seen
 11	27	beside the body: media are read with no scanner on
 5	27	beside the body: a picture that is called a text is not counted
+6	27	beside the body: an address after a picture makes it a page
 12	27	card by value: an exponent is not read
 8	27	card by value: a fraction of zeros is a decimal
 11	27	card by value: a round magnitude is one

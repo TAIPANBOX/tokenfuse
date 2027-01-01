@@ -561,6 +561,7 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
     let after_comma = letters.rsplit(',').next();
     let mut all_the_same = Beside::default();
     let mut read: Vec<String> = Vec::new();
+    let mut whole = None;
     for data in [Some(&*letters), after_comma, after_word] {
         let data = only_letters(data.unwrap_or_default(), "+/-_");
         if data.is_empty() || read.contains(&data) {
@@ -568,6 +569,7 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
         }
         let (texts, seen) = (all_the_same.texts.len(), all_the_same.unscanned.said());
         read_document("", true, &data, &mut all_the_same);
+        whole.get_or_insert(all_the_same.unscanned.pictures > 0);
         // What is called a text is read as one whatever its first bytes are.
         if is_declared_text(says) && all_the_same.unscanned.said() != seen {
             read_document(says, true, &data, &mut all_the_same);
@@ -587,7 +589,9 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
     if let Some(what) = seen.first_document {
         out.unscanned
             .sent(false, &out.at, what.trim_start_matches(": "));
-    } else if seen.pictures > 0 && !(is_declared_text(says) && holds_an_address(&letters)) {
+    } else if seen.pictures > 0
+        && !(is_declared_text(says) && whole == Some(false) && holds_an_address(&letters))
+    {
         out.saw(picture && may_be_picture(says), A_PICTURE);
     }
     true
@@ -624,9 +628,7 @@ pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Bes
     read_letters(kind, picture, data, out);
     // The two alphabets differ in two letters, and a reader of the older one may pass over
     // those of the other.
-    let told = out.unscanned.documents > documents || out.unscanned.pictures > pictures;
-    let begins_alike = !data.bytes().take(32).any(|b| b"-_".contains(&b));
-    if !(told && begins_alike) && data.contains(['-', '_']) {
+    if data.contains(['-', '_']) {
         let mut other = Beside::default();
         read_letters(kind, picture, &only_letters(data, "+/"), &mut other);
         out.texts.append(&mut other.texts);
@@ -648,7 +650,8 @@ pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Bes
 /// What a tolerant reader of base64 takes of `data`: letters, digits and `more`. One letter
 /// more than whole bytes take says nothing.
 fn holds_an_address(text: &str) -> bool {
-    text.to_ascii_lowercase().contains("data:")
+    let before = text.rsplit_once(',').map(|(before, _)| before);
+    before.is_some_and(|before| before.to_ascii_lowercase().contains("data:"))
 }
 
 fn only_letters(data: &str, more: &str) -> String {

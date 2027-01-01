@@ -373,10 +373,17 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
         }
     }
     // What is called a text and is a picture is a document that nobody read.
-    for (wire, body) in at_every_address(&format!("data:text/plain,{picture}")) {
-        let said = scanned(wire, DlpMode::Shadow, &body).await;
-        assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
-        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    for address in [
+        format!("data:text/plain,{picture}"),
+        format!("data:text/plain,{picture}!data:"),
+        format!("data:text/plain,{picture}!data:,"),
+        format!("data:text/plain,!;base64,{picture}!data:"),
+    ] {
+        for (wire, body) in at_every_address(&address) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_noted(&body, &body, &said, "not scanned: 1 document(s)");
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
     }
     // A picture inside a page that is written in an address is no document of its own.
     let page = "data:text/html,<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\">";
