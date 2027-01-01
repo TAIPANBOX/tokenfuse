@@ -4668,7 +4668,7 @@ run_case "converse: the caller's bytes are forwarded, not the canonical body" fa
 
 run_case "converse: the text of a document is not scanned by DLP" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_secret_in_any_text_member_is_found_whatever_its_json_spelling" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "Some(call) => std::mem::take(&mut call.beside),", "Some(call) => crate::wire::Beside {\n                texts: Vec::new(),\n                ..std::mem::take(&mut call.beside)\n            },")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "Some(call) => std::mem::take(&mut call.beside),", "Some(call) => {\n                call.beside.texts.clear();\n                std::mem::take(&mut call.beside)\n            }")')" \
 	"a_secret_in_any_text_member_is_found_whatever_its_json_spelling ... FAILED"
 
 run_case "converse: a streamed tool call is released before the policy decides" fail \
