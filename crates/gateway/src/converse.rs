@@ -894,7 +894,8 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
         let b64 = b.as_str().ok_or_else(|| bad(&bp, "must be a string"))?;
         if is_text_format(format) {
             match decode_text(b64) {
-                Some(t) => ctx.beside.texts.push(t),
+                Some(t) if ctx.rules.scans => ctx.beside.texts.push(t),
+                Some(_) => {}
                 None => return Err(bad(&bp, "is not base64 of UTF-8 text")),
             }
         } else if !is_binary_format(format) {
