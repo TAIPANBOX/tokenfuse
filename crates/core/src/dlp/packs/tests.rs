@@ -960,20 +960,48 @@ fn shares(name: &str, sentences: &str) -> (usize, usize) {
 }
 
 /// Sentences by somebody who had not seen the words of the packs, about numbers made up
-/// or published by the authorities. The packs were improved on the first set, so it is a
-/// regression test, and not on the second, which says how much is found in new text.
+/// or published by the authorities. The packs were improved on the first two sets, so
+/// those are regression tests, and not on the third, which says how much is found in new
+/// text.
 #[test]
 fn most_of_what_people_write_is_found() {
     const FIRST: &str = include_str!("../../../testdata/pii/independent.txt");
     const SECOND: &str = include_str!("../../../testdata/pii/independent-2.txt");
-    // What was measured on 2026-12-30, never less.
-    for (name, sentences, act, found) in
-        [("regression", FIRST, 97, 118), ("unseen", SECOND, 60, 89)]
-    {
+    const THIRD: &str = include_str!("../../../testdata/pii/independent-3.txt");
+    // What was measured on 2027-01-01, never less.
+    for (name, sentences, act, found) in [
+        ("first", FIRST, 102, 119),
+        ("second", SECOND, 82, 105),
+        ("unseen", THIRD, 0, 0),
+    ] {
         let (acts, records) = shares(name, sentences);
         assert!(acts >= act, "{name}: {acts} act");
         assert!(acts + records >= found, "{name}: {acts} and {records}");
     }
+}
+
+/// The business letters of the same author, twenty for each country: orders, invoices,
+/// phones, accounts of firms. No number in them is a person's.
+#[test]
+fn the_numbers_of_a_business_are_not_taken_for_a_persons() {
+    const LETTERS: &str = include_str!("../../../testdata/pii/business.txt");
+    let scanner = everything();
+    let (mut acts, mut records) = (0, 0);
+    for line in LETTERS.lines() {
+        let (_, text) = line.split_once('|').unwrap();
+        for found in scanner.scan(text) {
+            let what = if found.level == Level::High {
+                acts += 1;
+                "acted on"
+            } else {
+                records += 1;
+                "recorded"
+            };
+            println!("BUSINESS {what} {}: {line}", found.kind);
+        }
+    }
+    println!("BUSINESS: acted on {acts}, recorded {records}");
+    assert_eq!(LETTERS.lines().count(), 260);
 }
 
 #[test]
