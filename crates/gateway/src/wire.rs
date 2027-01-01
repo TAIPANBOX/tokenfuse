@@ -561,7 +561,6 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
     let after_comma = letters.rsplit(',').next();
     let mut all_the_same = Beside::default();
     let mut read: Vec<String> = Vec::new();
-    let mut whole = None;
     for data in [Some(&*letters), after_comma, after_word] {
         let data = only_letters(data.unwrap_or_default(), "+/-_");
         if data.is_empty() || read.contains(&data) {
@@ -569,7 +568,6 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
         }
         let (texts, seen) = (all_the_same.texts.len(), all_the_same.unscanned.said());
         read_document("", true, &data, &mut all_the_same);
-        whole.get_or_insert(all_the_same.unscanned.pictures > 0);
         // What is called a text is read as one whatever its first bytes are.
         if is_declared_text(says) && all_the_same.unscanned.said() != seen {
             read_document(says, true, &data, &mut all_the_same);
@@ -583,15 +581,13 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
         read.push(data);
     }
     out.texts.append(&mut all_the_same.texts);
-    // Of one document there may be several readings, and it is one. A page may hold a picture in an address of its
-    // own, and is a text that was read.
+    // Of one document there may be several readings, and it is one. A picture is none that
+    // its sender calls a text, even where it stands inside a page.
     let seen = all_the_same.unscanned;
     if let Some(what) = seen.first_document {
         out.unscanned
             .sent(false, &out.at, what.trim_start_matches(": "));
-    } else if seen.pictures > 0
-        && !(is_declared_text(says) && whole == Some(false) && holds_an_address(&letters))
-    {
+    } else if seen.pictures > 0 {
         out.saw(picture && may_be_picture(says), A_PICTURE);
     }
     true
@@ -649,11 +645,6 @@ pub(crate) fn read_document(kind: &str, picture: bool, data: &str, out: &mut Bes
 
 /// What a tolerant reader of base64 takes of `data`: letters, digits and `more`. One letter
 /// more than whole bytes take says nothing.
-fn holds_an_address(text: &str) -> bool {
-    let before = text.rsplit_once(',').map(|(before, _)| before);
-    before.is_some_and(|before| before.to_ascii_lowercase().contains("data:"))
-}
-
 fn only_letters(data: &str, more: &str) -> String {
     let of_base64 = |c: &char| c.is_ascii_alphanumeric() || more.contains(*c);
     let mut data: String = data.chars().filter(of_base64).collect();

@@ -5900,11 +5900,6 @@ run_case "beside the body: a picture in the place of a document is one" fail \
 	"$(py 'edit("crates/gateway/src/wire.rs", "read_document(kind.unwrap_or_default(), held == Some(true), data, out);", "read_document(kind.unwrap_or_default(), held.is_some(), data, out);")')" \
 	"a_picture_sent_as_a_document_is_one ... FAILED"
 
-run_case "beside the body: a picture inside a page is a document of its own" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "!(is_declared_text(says) && whole == Some(false) && holds_an_address(&letters))", "(!(is_declared_text(says) && whole == Some(false) && holds_an_address(&letters)) || says.len() < 4096)")')" \
-	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
-
 run_case "beside the body: a PDF without the word base64 is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "if let Some(what) = seen.first_document {", "if let Some(what) = seen.first_document.filter(|_| says.len() > 4096) {")')" \
@@ -5942,12 +5937,7 @@ run_case "beside the body: media are read with no scanner on" fail \
 
 run_case "beside the body: a picture that is called a text is not counted" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "(is_declared_text(says) && whole == Some(false) && holds_an_address(&letters))", "(is_declared_text(says) && (whole == Some(false) && holds_an_address(&letters) || says.len() < 4096))")')" \
-	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
-
-run_case "beside the body: an address after a picture makes it a page" fail \
-	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "whole == Some(false)", "whole.is_some()")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "} else if seen.pictures > 0 {", "} else if seen.pictures > 0 && !is_declared_text(says) {")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "card by value: an exponent is not read" fail \
