@@ -2,9 +2,11 @@
 
 The current release and what came before it, newest first.
 
-The newest tag, [v1.42.0](v1.42.0.md), is a minor release about personal data: the scanner knows listed national numbers of thirteen countries, passwords and one-time codes beside a word for them and your own rules, each turned on in a file. Nothing changes until you turn it on.
+The newest tag, [v1.43.0](v1.43.0.md), is a minor release about files that no scanner reads: with a scanner in `mask` or `block`, the Anthropic and OpenAI doors refuse a PDF, an office document, a sound, a film or an archive unless you let it go on (`TOKENFUSE_DLP_UNREAD`), a picture goes on with a note, and the country packs find more of the national numbers people write. Read "Read this before you upgrade" in its notes first.
 
-Before it, [v1.41.2](v1.41.2.md), is a patch release: the scans and the gates cover everything a call or a message carries, documents and headers included, and what they judged is what is sent. Read "Before you upgrade" in its notes first.
+Before it, [v1.42.0](v1.42.0.md), is a minor release about personal data: the scanner knows listed national numbers of thirteen countries, passwords and one-time codes beside a word for them and your own rules, each turned on in a file. Nothing changes until you turn it on.
+
+Before that, [v1.41.2](v1.41.2.md), is a patch release: the scans and the gates cover everything a call or a message carries, documents and headers included, and what they judged is what is sent. Read "Before you upgrade" in its notes first.
 
 Before that, [v1.41.1](v1.41.1.md), is a patch release: masking works on the values of a call, a door that knows its caller from the headers no longer reads a stranger's body, a refusal says whether waiting is enough, and a failed report has a failing exit code. Read "Before you upgrade" in its notes first.
 

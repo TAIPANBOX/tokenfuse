@@ -10,7 +10,7 @@
 
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
-![release](https://img.shields.io/badge/release-v1.42.0-brightgreen)
+![release](https://img.shields.io/badge/release-v1.43.0-brightgreen)
 ![tests](https://img.shields.io/badge/tests-3928-brightgreen)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
@@ -26,7 +26,7 @@ TokenFuse is a **drop-in proxy** between your AI agents and their LLM providers.
 
 > **⚡ Try it in one command**, no signup, no account:
 > ```bash
-> docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.42.0
+> docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.43.0
 > ```
 > `TOKENFUSE_ALLOW_STUB=1` is what makes this offline: with no provider behind
 > it, the gateway answers from a built-in stub and meters a fixed 1000/500
@@ -234,7 +234,7 @@ TokenFuse is a **proxy**: start it, then point your agent at it instead of the p
 Published to GitHub Container Registry, so it runs anywhere with Docker, nothing to compile:
 
 ```bash
-docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.42.0
+docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.43.0
 ```
 
 A working gateway on **http://localhost:4100**, answering from a built-in fake
@@ -273,7 +273,7 @@ Tell TokenFuse where the provider is with `TOKENFUSE_UPSTREAM`, then change **on
 docker run -p 4100:4100 \
   -e TOKENFUSE_PROFILE=observe \
   -e TOKENFUSE_UPSTREAM=https://api.anthropic.com/v1/messages \
-  ghcr.io/taipanbox/tokenfuse:v1.42.0
+  ghcr.io/taipanbox/tokenfuse:v1.43.0
 
 export ANTHROPIC_BASE_URL=http://localhost:4100   # Anthropic SDK
 ```
@@ -369,16 +369,16 @@ Design decisions and the data model: [docs/02-architecture.md](docs/02-architect
 
 ## 📋 Project status
 
-**v1.42.0: the current release, functional and shipped.**
+**v1.43.0: the current release, functional and shipped.**
 
 The full request path (budget enforcement, SSE passthrough, loop detection, hierarchical budgets), the intelligence/ops layer (semantic cache, WASM policies, backtesting, Parquet + `tokenfuse sql`, OTel, `tokenfuse top`, Python SDK), the security packs (agent firewall/taint, DLP, MCP scanner + credential-broker, CI Action), eBPF Radar, the raft **HA cluster** (durable storage, membership, auth, TLS), and the **hosted Cloud** (control plane + dashboard, telemetry, fleet-wide kill-switch, central budgets) are all implemented, tested in CI, and published as container images.
 
-The newest tag, [v1.42.0](docs/releases/v1.42.0.md), is a minor release about personal data: the scanner knows listed national numbers of thirteen countries, passwords and one-time codes beside a word for them and your own rules, each turned on in a file. Nothing changes until you turn it on. Earlier releases, newest first: [docs/releases](docs/releases/README.md). Every release has its notes in `docs/releases/`.
+The newest tag, [v1.43.0](docs/releases/v1.43.0.md), is a minor release about files that no scanner reads: with a scanner in `mask` or `block`, the Anthropic and OpenAI doors refuse a PDF, an office document, a sound, a film or an archive unless you let it go on (`TOKENFUSE_DLP_UNREAD`), a picture goes on with a note, and the country packs find more of the national numbers people write. Read "Read this before you upgrade" in its notes first. Earlier releases, newest first: [docs/releases](docs/releases/README.md). Every release has its notes in `docs/releases/`.
 
 It has **not** yet had a production hardening pass or a security audit; treat it as an early, capable release you can evaluate today, not a turnkey enterprise product. Run it in **shadow mode** first.
 
 ```bash
-docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.42.0   # gateway, offline
+docker run -p 4100:4100 -e TOKENFUSE_ALLOW_STUB=1 -e TOKENFUSE_PROFILE=observe ghcr.io/taipanbox/tokenfuse:v1.43.0   # gateway, offline
 cd cloud && docker compose up                                                    # + Cloud dashboard (:3000)
 ```
 
