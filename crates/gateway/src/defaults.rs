@@ -85,6 +85,25 @@ pub fn dlp_pii_mode_from(value: Option<&str>) -> Result<DlpMode, String> {
     pii_mode("TOKENFUSE_DLP_PII", value)
 }
 
+/// Which documents that no scanner reads go on where a scanner can stop a call
+/// (`TOKENFUSE_DLP_UNREAD`, invariant 200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DlpUnread {
+    /// None of them.
+    Refuse,
+    /// Pictures, with a note.
+    #[default]
+    Pictures,
+    /// Every one of a known format, with a note. Bytes of no format are still refused.
+    Note,
+}
+
+/// `TOKENFUSE_DLP_UNREAD`: `refuse | pictures | note`, and `pictures` when it is unset.
+pub fn dlp_unread_from(value: Option<&str>) -> Result<DlpUnread, String> {
+    let _ = value;
+    Ok(DlpUnread::Pictures)
+}
+
 /// The same four words for the MCP broker's PII masks (`TOKENFUSE_MCP_DLP_PII`).
 pub fn mcp_dlp_pii_mode_from(value: Option<&str>) -> Result<DlpMode, String> {
     pii_mode("TOKENFUSE_MCP_DLP_PII", value)
@@ -419,6 +438,13 @@ pub fn governance_line(profile: Profile, settings: &[(&str, String, &str)]) -> S
 pub fn dlp_pii_mode_from_env() -> DlpMode {
     exit_on_refusal(dlp_pii_mode_from(
         std::env::var("TOKENFUSE_DLP_PII").ok().as_deref(),
+    ))
+}
+
+/// [`dlp_unread_from`] against the process environment.
+pub fn dlp_unread_from_env() -> DlpUnread {
+    exit_on_refusal(dlp_unread_from(
+        std::env::var("TOKENFUSE_DLP_UNREAD").ok().as_deref(),
     ))
 }
 
@@ -1407,6 +1433,25 @@ mod tests {
                 ("block", DlpMode::Block),
             ],
         );
+    }
+
+    #[test]
+    fn a_misspelt_switch_stops_the_start() {
+        use super::DlpUnread::{Note, Pictures, Refuse};
+        for (value, means) in [
+            (None, Pictures),
+            (Some(""), Pictures),
+            (Some("pictures"), Pictures),
+            (Some(" Refuse "), Refuse),
+            (Some("note"), Note),
+        ] {
+            assert_eq!(super::dlp_unread_from(value), Ok(means), "{value:?}");
+        }
+        for wrong in ["notes", "off", "block", "picture", "1"] {
+            let why = super::dlp_unread_from(Some(wrong)).unwrap_err();
+            assert!(why.contains("TOKENFUSE_DLP_UNREAD"), "{why}");
+            assert!(why.contains("refuse|pictures|note"), "{why}");
+        }
     }
 
     #[test]

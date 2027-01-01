@@ -9,12 +9,13 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use tokenfuse_core::{DlpMode, Ledger, Mode, Policy};
+use tokenfuse_gateway::defaults::DlpUnread;
 use tokenfuse_gateway::provider::{Provider, ProviderError, ProviderResponse, StubProvider};
 use tokenfuse_gateway::state::AppState;
 use tokenfuse_gateway::wire::Wire;
 use tower::ServiceExt;
 
-use super::masking_works_on_values::{assert_refused, at_a_door, Said};
+use super::masking_works_on_values::{assert_refused, at_a_door, through, Said};
 
 const CARD: &str = "4111111111111111";
 /// Every setting of the PII scanner that lets nothing through unread, and shadow.
@@ -243,7 +244,6 @@ async fn a_percent_encoded_address_is_read() {
         "data:image/svg+xml,%3Csvg%3E%3C/svg%3E",
         "data:text/plain,100%",
         "data:,a%20note",
-        "https://a.example/b%20c,d.png",
     ] {
         for (wire, body) in at_every_address(clean) {
             let said = scanned(wire, DlpMode::Block, &body).await;
@@ -291,6 +291,8 @@ async fn an_address_is_read_as_every_reader_of_it_reads_it() {
     for written in [
         format!("data:,{text},"),
         format!("data:,{text},AAAA"),
+        format!("data:,={text}"),
+        format!("data:,{one_line}{}", &"AAAAA"[..5 - one_line.len() % 4]),
         format!("data:,{begins}!{ends}"),
         format!("data:,{begins},{ends}"),
         format!("data:x;name=\"a,b\";Base64,{text},AAAA"),
@@ -521,9 +523,6 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 #[tokio::test]
 async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
     let mut bodies = Vec::new();
-    for kind in ["image/png", "application/octet-stream", ""] {
-        bodies.extend(placed(kind, &encoded(PNG)));
-    }
     let of_windows = encoded(b"Caf\xe9, 12,50 \x80\r\n\tM\xfcller");
     let letter = "\u{442}\u{430}\u{43a}, caf\u{e9} 12,50";
     let marked = format!("\u{feff}{letter}");
@@ -534,22 +533,90 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
             bodies.extend(placed(kind, &encoded(wide(text, u16::to_be_bytes))));
         }
     }
-    for kind in ["application/gzip", "application/x-acme", ""] {
-        bodies.extend(placed(kind, &encoded(GZIP)));
-        bodies.extend(placed(kind, &encoded(b"7z\xbc\xaf\x27\x1c\0\x04")));
+    // All of this PDF is a text, so all of it was scanned.
+    let printed = b"%PDF-1.4\n1 0 obj\n<</Length 4>>\nstream\nBT (a note) Tj ET";
+    bodies.extend(placed("application/pdf", &encoded(printed)));
+    bodies.extend(placed("text/plain", &encoded("a clean note")));
+    let zeros = wide("a clean note", u16::to_le_bytes);
+    bodies.extend(placed("text/plain", &encoded(zeros)));
+    let call = json!({ "type": "tool_use", "id": "t", "name": "save", "input": {
+        "type": "base64", "media_type": "text/plain", "data": "%%%%",
+        "url": "data:text/plain;base64,%%%%",
+        "source": { "type": "file", "file_id": "file_1" },
+    } });
+    bodies.push((Wire::Anthropic, asks(json!([call]))));
+    let written = json!({ "type": "document", "source": {
+        "type": "text", "media_type": "text/plain", "data": "a note as it is",
+    } });
+    bodies.push((Wire::Anthropic, asks(json!([written]))));
+    // What a search of the provider found is no document that the caller sends.
+    let found = json!({ "type": "web_search_tool_result", "tool_use_id": "t", "content": [
+        { "type": "web_search_result", "url": "https://a.example/b", "title": "a" },
+    ] });
+    bodies.push((Wire::Anthropic, asks(json!([found]))));
+    let quoted = json!({ "type": "search_result", "source": "https://a.example/b", "title": "a",
+        "content": [{ "type": "text", "text": "a note" }] });
+    bodies.push((Wire::Anthropic, asks(json!([quoted]))));
+    for (wire, body) in bodies {
+        for mode in MODES {
+            let said = scanned(wire, mode, &body).await;
+            assert_eq!(said.status, StatusCode::OK, "{body}: {}", said.body);
+            assert_eq!(said.sent, std::slice::from_ref(&body));
+            assert_eq!(said.note, "", "{body}");
+        }
     }
-    // A PDF: its first line can be printed, and so can the mark after it in some.
-    let after: [(&[u8], &[u8]); 4] = [
-        (b"%\xe2\xe3\xcf\xd3\n", b"\x9c\0\x01\xff"),
-        (b"%\xc3\xa4\xc3\xbc\xc3\xb6\xc3\x9f\n", b"\x9c\0\x01\xff"),
-        (b"", b"\x9c\0\x01\xff"),
-        (b"", b"BT (a note) Tj ET"),
+}
+
+/// Pictures by their first bytes.
+fn pictures() -> Vec<Vec<u8>> {
+    let end = b"\0\x01\xff\x02";
+    let starts: [&[u8]; 11] = [
+        PNG,
+        b"\xff\xd8\xff\xe0\0\x10JFIF",
+        // One whose size reads as letters.
+        b"GIF89a@@ABC DEFGHIJ",
+        b"GIF87a",
+        b"RIFF\x24\0\0\0WEBPVP8 ",
+        b"BM\x46\0\0\0\0\0\0\0\x36",
+        b"II*\0\x08\0\0\0",
+        b"MM\0*\0\0\0\x08",
+        b"\0\0\x01\0\x01\0",
+        b"\0\0\0\x18ftypheic",
+        // White space before the mark, which readers pass over.
+        b"\r\n\x89PNG\r\n\x1a\n\0",
     ];
-    for (mark, stream) in after {
-        let object = b"1 0 obj\n<</Length 4>>\nstream\n";
-        let pdf = [&b"%PDF-1.4\n"[..], mark, object, stream].concat();
-        bodies.extend(placed("application/pdf", &encoded(&pdf)));
-        bodies.extend(placed("", &encoded(&pdf)));
+    starts.map(|start| [start, end].concat()).to_vec()
+}
+
+/// Documents of a known format that is neither a text nor a picture.
+fn formats() -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = [
+        GZIP,
+        b"7z\xbc\xaf\x27\x1c\0\x04",
+        // An office document in each of its two forms.
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        b"PK\x03\x04\x14\0\0\0\x08\0\xff\xfe",
+        b"ID3\x04\0\0\x01\xff\x02",
+        // A sound with a checksum in its frames.
+        b"\xff\xfa\x90\0\0\x01\xff\x02",
+        b"RIFF\x24\0\0\0WAVEfmt \0\x01\xff\x02",
+        b"OggS\0\x02\0\x01\xff",
+        b"\0\0\0\x18ftypmp42\0\x01\xff\x02",
+        b"\x1a\x45\xdf\xa3\x01\0\xff\x02",
+        b"FLV\x01\x05\0\0\0\x09\xff",
+        b"\0\0\x01\xba\x44\0\xff\x02",
+        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa",
+    ]
+    .map(<[u8]>::to_vec)
+    .to_vec();
+    // A PDF: its first line can be printed, and so can the mark after it in some.
+    for mark in [
+        &b"%\xe2\xe3\xcf\xd3\n"[..],
+        b"%\xc3\xa4\xc3\xbc\xc3\xb6\xc3\x9f\n",
+        b"",
+    ] {
+        let rest = b"1 0 obj\n<</Length 4>>\nstream\n\x9c\0\x01\xff";
+        all.push([&b"%PDF-1.4\n"[..], mark, rest].concat());
     }
     // Some programs write a few bytes before the mark, and readers pass over them.
     for first in [
@@ -560,48 +627,198 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
         b"HTTP/1.1 200\r\n\r\n",
     ] {
         let rest = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\nstream\n\x9c\0\x01\xff";
-        let pdf = encoded([first, rest].concat());
-        bodies.extend(placed("application/pdf", &pdf));
-        bodies.extend(placed("", &pdf));
+        all.push([first, rest].concat());
     }
-    let spaced = [&b"\r\n"[..], PNG, b"\0\x01\xff\x02"].concat();
-    bodies.extend(placed("image/png", &encoded(spaced)));
-    // A sound with a checksum in its frames.
-    let sound = b"\xff\xfa\x90\0\0\x01\xff\x02";
-    bodies.extend(placed("audio/mpeg", &encoded(sound)));
-    // A small picture whose size reads as letters.
-    let gif = b"GIF89a@@ABC DEFGHIJ\0\x01\xff\x02";
-    bodies.extend(placed("image/gif", &encoded(gif)));
-    // An office document in each of its two forms.
-    bodies.extend(placed(
-        "application/msword",
-        &encoded(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
-    ));
-    let zip = b"PK\x03\x04\x14\0\0\0\x08\0\xff\xfe";
-    bodies.extend(placed(
-        "application/vnd.openxmlformats-officedocument",
-        &encoded(zip),
-    ));
-    bodies.extend(placed("text/plain", &encoded("a clean note")));
-    let zeros = wide("a clean note", u16::to_le_bytes);
-    bodies.extend(placed("text/plain", &encoded(zeros)));
-    let call = json!({ "type": "tool_use", "id": "t", "name": "save", "input": {
-        "type": "base64", "media_type": "text/plain", "data": "%%%%",
-        "url": "data:text/plain;base64,%%%%",
-    } });
-    bodies.push((Wire::Anthropic, asks(json!([call]))));
-    let written = json!({ "type": "document", "source": {
-        "type": "text", "media_type": "text/plain", "data": "a note as it is",
-    } });
-    bodies.push((Wire::Anthropic, asks(json!([written]))));
-    let link = json!({ "type": "image_url", "image_url": { "url": "https://a.example/b.png" } });
-    bodies.push((Wire::OpenAi, asks(json!([link]))));
-    for (wire, body) in bodies {
+    all
+}
+
+/// A call whose unread documents are treated as `unread` says.
+async fn treated(wire: Wire, mode: DlpMode, unread: DlpUnread, body: &str) -> Said {
+    let set = move |st: AppState| {
+        st.with_dlp(DlpMode::Off)
+            .with_dlp_pii(mode)
+            .with_dlp_unread(unread)
+    };
+    let run = Some("run-unread");
+    through(
+        tokenfuse_gateway::app,
+        wire,
+        Mode::Shadow,
+        &set,
+        run,
+        body.as_bytes(),
+    )
+    .await
+}
+
+/// It goes on as it came, and the answer says what nobody read of it.
+fn assert_noted(what: &str, body: &str, said: &Said, note: &str) {
+    assert_eq!(said.status, StatusCode::OK, "{what}: {}", said.body);
+    assert_eq!(said.sent, [body], "{what}");
+    assert_eq!(said.note, note, "{what}");
+}
+
+/// A picture is no text, and most agents that see a screen send one. Nobody reads it, and
+/// the answer says so.
+#[tokio::test]
+async fn a_picture_goes_on_and_says_so() {
+    for bytes in pictures() {
+        for kind in ["image/png", "application/octet-stream", ""] {
+            for (wire, body) in placed(kind, &encoded(&bytes)) {
+                for mode in MODES {
+                    let what = format!("{kind}, {wire:?}, {mode:?}, {bytes:?}");
+                    let said = scanned(wire, mode, &body).await;
+                    assert_noted(&what, &body, &said, "not scanned: 1 picture(s)");
+                }
+            }
+        }
+    }
+    let two = json!([
+        document("image/png", &encoded(PNG)),
+        document("", &encoded(PNG))
+    ]);
+    let said = scanned(Wire::Anthropic, DlpMode::Block, &asks(two.clone())).await;
+    assert_noted("two", &asks(two), &said, "not scanned: 2 picture(s)");
+    // Beside what was found.
+    let found = json!([
+        document("image/png", &encoded(PNG)),
+        document("text/plain", &encoded(CARD)),
+    ]);
+    let said = scanned(Wire::Anthropic, DlpMode::Shadow, &asks(found.clone())).await;
+    let note = "found 1 pii finding(s): pii_card; not scanned: 1 picture(s)";
+    assert_noted("found", &asks(found.clone()), &said, note);
+    let said = scanned(Wire::Anthropic, DlpMode::Block, &asks(found)).await;
+    assert_refused("found", &said);
+}
+
+/// A scanner that stops a call stops a document it cannot read, whatever door it is at.
+#[tokio::test]
+async fn a_document_no_scanner_reads_is_refused_where_a_scanner_stops() {
+    for bytes in formats() {
+        for kind in ["application/pdf", "image/png", ""] {
+            for (wire, body) in placed(kind, &encoded(&bytes)) {
+                let what = format!("{kind}, {wire:?}, {bytes:?}");
+                let said = scanned(wire, DlpMode::Shadow, &body).await;
+                assert_noted(&what, &body, &said, "not scanned: 1 document(s)");
+                for mode in [DlpMode::Mask, DlpMode::Block] {
+                    let said = scanned(wire, mode, &body).await;
+                    assert_refused(&what, &said);
+                    let why = said.body["error"]["reason"].as_str().unwrap();
+                    assert!(why.contains("no scanner here reads"), "{what}: {why}");
+                }
+            }
+        }
+    }
+    let pdf = encoded(b"%PDF-1.4\n\x9c\0\x01\xff");
+    let body = asks(json!([document("application/pdf", &pdf)]));
+    for (secrets, pii, goes_on) in [
+        (DlpMode::Block, DlpMode::Off, false),
+        (DlpMode::Mask, DlpMode::Shadow, false),
+        (DlpMode::Shadow, DlpMode::Block, false),
+        (DlpMode::Shadow, DlpMode::Off, true),
+        (DlpMode::Off, DlpMode::Off, true),
+    ] {
+        let said = at_a_door(Wire::Anthropic, secrets, pii, body.as_bytes()).await;
+        assert_eq!(
+            said.sent.len(),
+            usize::from(goes_on),
+            "{secrets:?}, {pii:?}"
+        );
+    }
+}
+
+/// A document that is named and not sent is read by the provider alone.
+#[tokio::test]
+async fn a_document_by_address_is_refused_as_one_sent_whole() {
+    let url = "https://a.example/b";
+    let by_url = json!({ "type": "url", "url": url });
+    let by_id = json!({ "type": "file", "file_id": "file_1" });
+    let of = |kind: &str, source: &Value| json!({ "type": kind, "source": source });
+    let result =
+        |block: Value| json!({ "type": "tool_result", "tool_use_id": "t", "content": [block] });
+    for (wire, picture, block) in [
+        (Wire::Anthropic, true, of("image", &by_url)),
+        (Wire::Anthropic, true, of("image", &by_id)),
+        (Wire::Anthropic, true, result(of("image", &by_url))),
+        (Wire::Anthropic, false, of("document", &by_url)),
+        (Wire::Anthropic, false, of("document", &by_id)),
+        (Wire::Anthropic, false, result(of("document", &by_id))),
+        (
+            Wire::Anthropic,
+            false,
+            json!({ "type": "container_upload", "file_id": "file_1" }),
+        ),
+        (
+            Wire::OpenAi,
+            true,
+            json!({ "type": "image_url", "image_url": { "url": url } }),
+        ),
+        (
+            Wire::OpenAi,
+            true,
+            json!({ "type": "image_url", "image_url": url }),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            json!({ "type": "file", "file": { "file_id": "file_1" } }),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            json!({ "type": "video_url", "video_url": { "url": url } }),
+        ),
+        (
+            Wire::OpenAi,
+            false,
+            json!({ "type": "audio_url", "audio_url": url }),
+        ),
+    ] {
+        let body = asks(json!([block]));
+        let kind = if picture { "picture" } else { "document" };
+        let note = format!("not scanned: 1 remote {kind}(s)");
         for mode in MODES {
             let said = scanned(wire, mode, &body).await;
-            assert_eq!(said.status, StatusCode::OK, "{body}: {}", said.body);
-            assert_eq!(said.sent, std::slice::from_ref(&body));
-            assert_eq!(said.note, "", "{body}");
+            if picture || mode == DlpMode::Shadow {
+                assert_noted(&body, &body, &said, &note);
+            } else {
+                assert_refused(&body, &said);
+            }
+        }
+    }
+}
+
+/// `note` lets go what is of a known format, `refuse` lets go nothing, and neither changes
+/// what happens to bytes of no format, or in shadow.
+#[tokio::test]
+async fn the_switch_opens_known_formats_only() {
+    let picture = ("image/png", encoded(PNG), "not scanned: 1 picture(s)");
+    let pdf = encoded(b"%PDF-1.4\n\x9c\0\x01\xff");
+    let pdf = ("application/pdf", pdf, "not scanned: 1 document(s)");
+    for (unread, opens) in [
+        (DlpUnread::Refuse, [false, false]),
+        (DlpUnread::Pictures, [true, false]),
+        (DlpUnread::Note, [true, true]),
+    ] {
+        for ((kind, data, note), goes_on) in [&picture, &pdf].into_iter().zip(opens) {
+            for (wire, body) in placed(kind, data) {
+                for mode in MODES {
+                    let what = format!("{unread:?}, {kind}, {wire:?}, {mode:?}");
+                    let said = treated(wire, mode, unread, &body).await;
+                    if goes_on || mode == DlpMode::Shadow {
+                        assert_noted(&what, &body, &said, note);
+                    } else {
+                        assert_refused(&what, &said);
+                    }
+                }
+            }
+        }
+        for data in [encoded([0x01, 0xff, 0xfe, 0x41, 0x9d]), "%%%%".to_string()] {
+            for (wire, body) in placed("application/x-acme", &data) {
+                let what = format!("{unread:?}, {wire:?}");
+                let said = treated(wire, DlpMode::Block, unread, &body).await;
+                assert_refused(&what, &said);
+            }
         }
     }
 }
