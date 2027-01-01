@@ -972,7 +972,7 @@ fn most_of_what_people_write_is_found() {
     for (name, sentences, act, found) in [
         ("first", FIRST, 102, 119),
         ("second", SECOND, 82, 105),
-        ("unseen", THIRD, 0, 0),
+        ("unseen", THIRD, 76, 94),
     ] {
         let (acts, records) = shares(name, sentences);
         assert!(acts >= act, "{name}: {acts} act");
@@ -981,7 +981,7 @@ fn most_of_what_people_write_is_found() {
 }
 
 /// The business letters of the same author, twenty for each country: orders, invoices,
-/// phones, accounts of firms. No number in them is a person's.
+/// accounts and registrations of firms. No number in them is a person's.
 #[test]
 fn the_numbers_of_a_business_are_not_taken_for_a_persons() {
     const LETTERS: &str = include_str!("../../../testdata/pii/business.txt");
@@ -1002,6 +1002,9 @@ fn the_numbers_of_a_business_are_not_taken_for_a_persons() {
     }
     println!("BUSINESS: acted on {acts}, recorded {records}");
     assert_eq!(LETTERS.lines().count(), 260);
+    // What was measured on 2027-01-01, before the packs learnt more names and after it:
+    // never more. The one acted on is a phone to the scanner, in a Danish payment code.
+    assert!(acts <= 1 && records <= 10, "{acts} and {records}");
 }
 
 #[test]
