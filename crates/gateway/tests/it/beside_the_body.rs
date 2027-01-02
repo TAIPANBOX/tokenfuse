@@ -849,8 +849,14 @@ async fn a_pdf_of_printable_bytes_is_a_pdf() {
                     endstream\nendobj\n";
     let noted = "not scanned: 1 document(s)";
     let after = format!("\n{armoured}");
+    let late = format!("{}\n{armoured}", "a line before it. ".repeat(50));
     let older = [armoured.as_bytes(), b"%\x93\x8c\x8b\x9e\n"].concat();
-    for bytes in [armoured.as_bytes(), after.as_bytes(), &older] {
+    for bytes in [
+        armoured.as_bytes(),
+        after.as_bytes(),
+        late.as_bytes(),
+        &older,
+    ] {
         for kind in ["application/pdf", "image/png", ""] {
             for (wire, body) in placed(kind, &encoded(bytes)) {
                 let what = format!("{kind}, {wire:?}");
@@ -866,10 +872,16 @@ async fn a_pdf_of_printable_bytes_is_a_pdf() {
         }
     }
     // As it stands in an address, with nothing in percent.
-    for (wire, body) in at_every_address(&format!("data:application/pdf,{armoured}")) {
-        let said = scanned(wire, DlpMode::Shadow, &body).await;
-        assert_noted(&body, &body, &said, noted);
-        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    for says in [
+        "application/pdf",
+        "",
+        "application/pdf;name=\"a, a long name of a file, b\"",
+    ] {
+        for (wire, body) in at_every_address(&format!("data:{says},{armoured}")) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_noted(&body, &body, &said, noted);
+            assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+        }
     }
     let shown = encoded(format!("{armoured}% {CARD}\n"));
     for (wire, body) in placed("application/pdf", &shown) {

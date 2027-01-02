@@ -710,8 +710,10 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
 
 /// Whether a document that is a text byte by byte is a PDF for all that. Its streams may be
 /// compressed and then written in letters, and no scan of those letters finds what they hold.
+/// Readers look for the mark of a PDF in the first 1024 bytes.
 fn is_printed_pdf(kind: &str, bytes: &[u8]) -> bool {
-    !is_declared_text(kind) && after_a_few_bytes(bytes).starts_with(PDF)
+    let begins = &bytes[..bytes.len().min(1024)];
+    !is_declared_text(kind) && begins.windows(PDF.len()).any(|few| few == PDF)
 }
 
 /// Whether the beginning of a document is one of a text in any encoding, as far as it goes.

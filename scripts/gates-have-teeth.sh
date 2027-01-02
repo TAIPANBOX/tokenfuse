@@ -5817,7 +5817,12 @@ run_case "beside the body: a tool is described in two spellings" fail \
 
 run_case "beside the body: a PDF of printed bytes is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "!is_declared_text(kind) && after_a_few_bytes(bytes).starts_with(PDF)", "!is_declared_text(kind) && bytes.is_empty()")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "!is_declared_text(kind) && begins.windows(", "!is_declared_text(kind) && bytes.is_empty() && begins.windows(")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: the mark of a printed PDF counts at its start only" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "bytes.len().min(1024)", "bytes.len().min(32)")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a printed PDF in an address is a text" fail \
