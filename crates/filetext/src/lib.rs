@@ -59,7 +59,7 @@ impl Default for Left {
             parts: 64 << 20,
             texts: 32 << 20,
             names: 1 << 29,
-            work: 1 << 28,
+            work: 1 << 27,
         }
     }
 }

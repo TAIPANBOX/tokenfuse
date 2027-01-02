@@ -15,6 +15,10 @@ use std::rc::Rc;
 /// How deep forms may be drawn in forms, and states kept over each other.
 const DEEP: usize = 16;
 const MOST_KEPT: usize = 4096;
+/// How many runs one page may have.
+const MOST_RUNS: usize = 1 << 19;
+/// What it costs to begin with a stream, however short it is.
+const TO_BEGIN: usize = 512;
 
 /// Six numbers that say where a place is when it is moved, turned and stretched.
 #[derive(Clone, Copy)]
@@ -117,7 +121,7 @@ impl<'f, 'a> Reader<'f, 'a> {
             file,
             limits,
             left,
-            entries: 1_000_000,
+            entries: 2_000_000,
             unpacked: HashMap::new(),
             fonts: HashMap::new(),
             read: BTreeSet::new(),
@@ -209,13 +213,17 @@ impl<'f, 'a> Reader<'f, 'a> {
             line: AS_IT_IS,
             goes_on: false,
             marks: Vec::new(),
+            said: 0,
             deep,
         };
         let mut operands = Vec::new();
         for part in parts {
             let bytes = pen.reader.unpacked(*part)?;
             pen.reader.read.insert(*part);
-            take(&mut pen.reader.left.work, bytes.len())?;
+            take(
+                &mut pen.reader.left.work,
+                bytes.len().saturating_add(TO_BEGIN),
+            )?;
             let most = usize::try_from(pen.reader.limits.nodes).unwrap_or(usize::MAX);
             let mut words = Words::new(&bytes, false, most, Why::Content);
             loop {
@@ -256,6 +264,8 @@ struct Pen<'p, 'f, 'a> {
     line: Matrix,
     goes_on: bool,
     marks: Vec<Mark>,
+    /// How many of them are said to be another text.
+    said: usize,
     deep: usize,
 }
 
@@ -370,6 +380,12 @@ impl Pen<'_, '_, '_> {
             },
             None => None,
         };
+        if let Some(text) = &text {
+            // One text may be said of every letter.
+            take(&mut self.reader.left.work, text.len())?;
+            take(&mut self.reader.left.texts, text.len())?;
+            self.said = self.said.saturating_add(1);
+        }
         let mark = text.map(|text| (self.drawing.runs.len(), text));
         self.marks.push(mark);
         Ok(())
@@ -380,7 +396,8 @@ impl Pen<'_, '_, '_> {
             return;
         };
         // The outermost of several stands for all that is in it.
-        if self.marks.iter().all(Option::is_none) {
+        self.said = self.said.saturating_sub(1);
+        if self.said == 0 {
             self.drawing
                 .said
                 .push((from..self.drawing.runs.len(), text));
@@ -503,10 +520,9 @@ impl Pen<'_, '_, '_> {
             width += letter.width * self.state.size + self.state.letter + space;
         }
         let most = self.reader.limits.text;
-        let runs = usize::try_from(self.reader.limits.nodes).unwrap_or(usize::MAX);
         if self.drawing.by_table.len() > most
             || self.drawing.by_name.len() > most
-            || self.drawing.runs.len() >= runs
+            || self.drawing.runs.len() >= MOST_RUNS
         {
             return Err(Why::TooLarge);
         }

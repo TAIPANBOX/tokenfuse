@@ -499,7 +499,8 @@ impl<'a> File<'a> {
         let places = firsts
             .filter(|says| says.get("Linearized").is_some())
             .filter_map(|says| says.get("H").and_then(Object::array))
-            .flat_map(|places| places.iter().step_by(2).filter_map(Object::size));
+            .flat_map(|places| places.iter().step_by(2).filter_map(Object::size))
+            .take(2);
         let places: Vec<usize> = places.collect();
         let begins = |placed: &Placed<'_>| placed.at.is_some_and(|at| places.contains(&at));
         let streams = self.objects.iter().filter(|(_, placed)| {
