@@ -1728,9 +1728,17 @@ async fn handle_call(
             Some(call) => std::mem::take(&mut call.beside),
             None => crate::wire::documents_of(&request),
         };
+        if st.dlp_files {
+            crate::files::read_all(&mut beside).await;
+        }
         beside
             .texts
             .extend(crate::provider::forwarded_texts(&headers));
+        // A file stays in a conversation, so what is found in one is said with its place.
+        let in_a_file = |scanned: &Scanned| {
+            let at = scanned.beside_at.and_then(|text| beside.file_of(text));
+            at.map_or_else(String::new, |at| format!(", in the file at {at}"))
+        };
         // Why the prompt goes no further, when a scanner refuses it.
         let mut refused: Option<String> = None;
 
@@ -1742,7 +1750,7 @@ async fn handle_call(
         if !secrets.found.is_empty() {
             let summary = dlp::summary(&secrets.found);
             match secrets.mode(st.dlp) {
-                DlpMode::Block => refused = Some(summary),
+                DlpMode::Block => refused = Some(format!("{summary}{}", in_a_file(&secrets))),
                 DlpMode::Mask => {
                     dlp_note = Some(format!("masked {summary}"));
                     dlp_shadow.push(dlp_shadow_data(
@@ -1794,7 +1802,8 @@ async fn handle_call(
             // What is only recorded is no reason of a refusal and is not masked.
             let (acted, recorded) = dlp::by_action(&pii.found, st.dlp_pii);
             if mode == DlpMode::Block {
-                refused = Some(dlp::pii_summary(&acted));
+                let summary = dlp::pii_summary(&acted);
+                refused = Some(format!("{summary}{}", in_a_file(&pii)));
             } else {
                 let word = if mode == DlpMode::Mask {
                     "mask"
@@ -1821,6 +1830,14 @@ async fn handle_call(
         if let Some(why) = unscanned {
             tracing::warn!(run_id = %crate::wardryx::quoted(&run_id), "dlp: a prompt went on that could not be scanned to its end: {why}");
             let note = format!("not scanned to its end: {why}");
+            dlp_note = Some(match dlp_note.take() {
+                Some(existing) => format!("{existing}; {note}"),
+                None => note,
+            });
+        }
+
+        if beside.files > 0 && refused.is_none() {
+            let note = format!("read {} file(s)", beside.files);
             dlp_note = Some(match dlp_note.take() {
                 Some(existing) => format!("{existing}; {note}"),
                 None => note,
@@ -4792,6 +4809,8 @@ struct Scanned {
     found: Vec<dlp::Finding>,
     /// How many are in the body. The others stand where nothing can mask them.
     in_body: usize,
+    /// Which text beside the body has the first of the others.
+    beside_at: Option<usize>,
     /// Why the call could not be read to its end, when it could not.
     unread: Option<&'static str>,
 }
@@ -4875,7 +4894,8 @@ impl Scanned {
         let mut unread = in_body.as_ref().err().copied().map(why_unread);
         let mut found = in_body.unwrap_or_else(|_| scan(&String::from_utf8_lossy(body)));
         let in_body = found.len();
-        for text in &beside.texts {
+        let mut beside_at = None;
+        for (at, text) in beside.texts.iter().enumerate() {
             match read(text) {
                 Ok(there) => found.extend(there),
                 Err(why) => {
@@ -4883,11 +4903,15 @@ impl Scanned {
                     found.extend(scan(text));
                 }
             }
+            if beside_at.is_none() && found.len() > in_body {
+                beside_at = Some(at);
+            }
         }
         unread = unread.or(beside.unread);
         Scanned {
             found,
             in_body,
+            beside_at,
             unread,
         }
     }

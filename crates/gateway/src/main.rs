@@ -1733,6 +1733,14 @@ async fn serve() {
     tracing::info!(?dlp_unread, "documents that no scanner reads");
     state = state.with_dlp_unread(dlp_unread);
 
+    // Whether the text of a file is read: TOKENFUSE_DLP_FILES = read | off (default read,
+    // invariant 203).
+    //
+    // process-local: as the setting above, only the gateway's doors read a document.
+    let dlp_files = tokenfuse_gateway::defaults::dlp_files_from_env();
+    tracing::info!(dlp_files, "the text of files is read");
+    state = state.with_dlp_files(dlp_files);
+
     // Model router: TOKENFUSE_ROUTER = off | shadow | on (default off), rules
     // from TOKENFUSE_ROUTER_RULES (optional JSON path; built-in default
     // table otherwise). Picks the cheapest model that still meets a task's

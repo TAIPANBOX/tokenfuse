@@ -103,6 +103,8 @@ pub struct AppState {
     pub dlp_pii: DlpMode,
     /// Which documents that no scanner reads go on (`TOKENFUSE_DLP_UNREAD`).
     pub dlp_unread: crate::defaults::DlpUnread,
+    /// Whether the text of a file is read (`TOKENFUSE_DLP_FILES`).
+    pub dlp_files: bool,
     /// What looks for personal data when the operator has given a file
     /// (`TOKENFUSE_PII_CONFIG`, `crate::piiconfig`). `None` scans as before packs
     /// existed.
@@ -759,6 +761,7 @@ impl AppState {
             profile: crate::defaults::Profile::Observe,
             dlp_pii: DlpMode::Off,
             dlp_unread: Default::default(),
+            dlp_files: true,
             pii: None,
             router: Arc::new(Router::disabled()),
             wasm: None,
@@ -1131,6 +1134,12 @@ impl AppState {
     /// Set which documents that no scanner reads go on. Chainable.
     pub fn with_dlp_unread(mut self, dlp_unread: crate::defaults::DlpUnread) -> Self {
         self.dlp_unread = dlp_unread;
+        self
+    }
+
+    /// Set whether the text of a file is read. Chainable.
+    pub fn with_dlp_files(mut self, reads: bool) -> Self {
+        self.dlp_files = reads;
         self
     }
 
