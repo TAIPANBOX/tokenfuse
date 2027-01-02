@@ -5762,7 +5762,7 @@ run_case "beside the body: letters in percent are read as they stand" fail \
 
 run_case "beside the body: a text that the body shows cannot be masked" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
-	"$(py 'edit("crates/gateway/src/wire.rs", ".is_some_and(is_base64) && *bytes != *data.as_bytes() {", ".is_some_and(is_base64) && !bytes.is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "more_than_the_body = *bytes != *data.as_bytes() ||", "more_than_the_body = !bytes.is_empty() ||")')" \
 	"a_percent_encoded_address_is_read ... FAILED"
 
 run_case "beside the body: an address in the place of its object is not read" fail \
@@ -5814,6 +5814,51 @@ run_case "beside the body: a tool is described in two spellings" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_tool_is_described_in_one_spelling" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"document_url\",", "    \"document_url\",")')" \
 	"a_tool_is_described_in_one_spelling ... FAILED"
+
+run_case "beside the body: a PDF of printed bytes is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "else if is_printed_pdf(kind, bytes) {", "else if is_printed_pdf(kind, bytes) && bytes.is_empty() {")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: the mark of a printed PDF counts at its start only" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "usize::MAX } else { 1024 }", "usize::MAX } else { 32 }")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: what is called a PDF and has no mark is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "first.contains(\"pdf\")", "first.contains(\"pdf \")")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: one PDF in two readings is two" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "out.unscanned.documents.min(one_more)", "out.unscanned.documents.max(one_more - 1)")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a text that begins as a PDF is one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    !is_declared_text(kind)\n        && (is_called_pdf", "    (!is_declared_text(kind) || !bytes.is_empty())\n        && (is_called_pdf")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: the Converse door does not say what is called a PDF" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_text_under_image_is_scanned_at_the_converse_door" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(format, false, b64, &mut ctx.beside);", "crate::wire::read_document(\"\", false, b64, &mut ctx.beside);")')" \
+	"a_text_under_image_is_scanned_at_the_converse_door ... FAILED"
+
+run_case "beside the body: the name of a file says nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if is_pdf && out.unscanned.documents == documents {", "if is_pdf && out.unscanned.documents < documents {")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a long name of a file hides a printed PDF" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "{ usize::MAX } else { 1024 }", "{ 1000 } else { 1024 }")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a printed PDF in an address is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", " || is_printed_pdf(says, &bytes);", ";")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a document that no scanner reads goes on" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
@@ -5877,7 +5922,7 @@ run_case "beside the body: the Converse door does not look at a picture" fail \
 
 run_case "beside the body: the Converse door does not look at a PDF" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on" \
-	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", false, b64, &mut ctx.beside);", "crate::wire::read_document(\"\", false, b64, &mut Default::default());")')" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(format, false, b64, &mut ctx.beside);", "crate::wire::read_document(format, false, b64, &mut Default::default());")')" \
 	"a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on ... FAILED"
 
 run_case "beside the body: the firewall lets by an answer that nobody read" fail \

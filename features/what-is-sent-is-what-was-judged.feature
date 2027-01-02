@@ -92,6 +92,12 @@ Feature: What is sent is what was judged
     When a PDF, an office document, a sound, a film or an archive comes, whole or as an address
     Then the call is refused and says why, and in shadow it goes on with a note
 
+  # @test:a_pdf_of_printable_bytes_is_a_pdf
+  Scenario: A PDF is written in letters only
+    Given a gateway that masks or blocks personal data
+    When a PDF comes whose text is compressed and then written in letters that can be printed
+    Then it is a PDF that no scanner reads, and not a clean text
+
   # @test:a_file_in_a_conversation_is_named_at_every_turn
   Scenario: A conversation goes on after a file was sent
     Given a gateway that masks or blocks personal data

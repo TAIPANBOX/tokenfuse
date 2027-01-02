@@ -1023,6 +1023,8 @@ async fn a_text_under_image_is_scanned_at_the_converse_door() {
         media("video", "mp4", secret.as_bytes()),
         media("audio", "mp3", secret.as_bytes()),
         media("document", "pdf", secret.as_bytes()),
+        // What is called a PDF is one without the mark of it too.
+        media("document", "pdf", b"4 0 obj\nstream\nGhR3G;\nendstream\n"),
         // And bytes that nobody can read are refused for that.
         media("image", "png", &[0x01, 0xff, 0xfe, 0x41, 0x9d]),
     ] {

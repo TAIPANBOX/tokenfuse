@@ -217,6 +217,7 @@ const READ_MEMBERS: &[&str] = &[
     "file_data",
     "file_id",
     "file_url",
+    "filename",
     "format",
     "function",
     "function_call",
@@ -413,8 +414,9 @@ const UNREAD_DOCUMENT: &str = "a document that cannot be read as a text";
 ///
 /// What its sender calls a text is always read. Anything else is told by its first bytes: a
 /// picture, a PDF, an archive and the like are counted, unless they are a text for all that,
-/// and what is in them is not read. The rest is read in every encoding it may be in. Bytes that
-/// are a text in none of them, and letters that are no base64, can be read by nobody.
+/// and what is in them is not read. A PDF that is a text too is counted and read as one. The
+/// rest is read in every encoding it may be in. Bytes that are a text in none of them, and
+/// letters that are no base64, can be read by nobody.
 pub(crate) fn documents_of(request: &serde_json::Value) -> Beside {
     let mut out = Beside::default();
     read_documents(request, None, &mut out);
@@ -480,7 +482,16 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
             continue;
         };
         match *name {
-            "file_data" => read_base64("", held == Some(true), address, out),
+            "file_data" => {
+                let documents = out.unscanned.documents;
+                read_base64("", held == Some(true), address, out);
+                // A provider may go by the name of a file and by nothing else.
+                let named = of.get("filename").and_then(|v| v.as_str());
+                let is_pdf = named.is_some_and(is_name_of_pdf);
+                if is_pdf && out.unscanned.documents == documents {
+                    out.saw(false, PDF);
+                }
+            }
             _ => read_link(address, held, out),
         }
     }
@@ -525,13 +536,20 @@ fn read_base64(kind: &str, picture: bool, written: &str, out: &mut Beside) {
 }
 
 /// Read the document that is written in an address, and say whether it is one of data.
-/// `base64` is whether it can be nothing else where it stands.
-///
+/// `base64` is whether it can be nothing else where it stands. However many readings of it
+/// saw a document, it is one.
+fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
+    let one_more = out.unscanned.documents + 1;
+    let is_data = read_every_way(url, base64, picture, out);
+    out.unscanned.documents = out.unscanned.documents.min(one_more);
+    is_data
+}
+
 /// An address that names no base64 is a text that stands in the body as it is, but for the
 /// characters that are written in percent: only with those does it say more than the body
-/// does. Its readers differ in where they look for the word, and some take what follows
-/// the comma for base64 without it, so every such reading is one here.
-fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
+/// does, unless it is a PDF. Its readers differ in where they look for the word, and some
+/// take what follows the comma for base64 without it, so every such reading is one here.
+fn read_every_way(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
     let Some((scheme, rest)) = url.trim_start().split_once(':') else {
         return false;
     };
@@ -545,7 +563,8 @@ fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> boo
     let letters = String::from_utf8_lossy(&bytes);
     let is_base64 = |part: &str| part.trim().eq_ignore_ascii_case("base64");
     let parts = || says.split(';').skip(1);
-    if !parts().last().is_some_and(is_base64) && *bytes != *data.as_bytes() {
+    let more_than_the_body = *bytes != *data.as_bytes() || is_printed_pdf(says, &bytes);
+    if !parts().last().is_some_and(is_base64) && more_than_the_body {
         read_bytes(says, picture, &bytes, out);
     }
     if base64 || parts().any(is_base64) {
@@ -687,6 +706,9 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
             return;
         }
         out.unread = Some(UNREAD_DOCUMENT);
+    } else if is_printed_pdf(kind, bytes) {
+        // What can be seen in it is scanned below, and its text may be compressed.
+        out.saw(false, PDF);
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
@@ -702,6 +724,34 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         _ => char::REPLACEMENT_CHARACTER,
     });
     out.texts.push(letters.filter(|c| *c != '\0').collect());
+}
+
+/// Whether a name ends as one of a PDF, in quotation marks or out of them.
+fn is_name_of_pdf(name: &str) -> bool {
+    let name = String::from_utf8_lossy(&from_percent(name)).to_ascii_lowercase();
+    name.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+        .ends_with("pdf")
+}
+
+/// Whether the kind of a document, or the name of a file beside it, is the one of a PDF.
+fn is_called_pdf(kind: &str) -> bool {
+    let kind = String::from_utf8_lossy(&from_percent(kind)).to_ascii_lowercase();
+    let mut parts = kind.split(';');
+    let first = parts.next().unwrap_or_default();
+    first.contains("pdf") || parts.any(is_name_of_pdf)
+}
+
+/// Whether a document that is a text byte by byte is a PDF for all that. Its streams may be
+/// compressed and then written in letters, and no scan of those letters finds what they hold.
+/// Readers look for the mark of a PDF in the first 1024 bytes, and some repair one that has
+/// none, so what is called a PDF is one without it.
+fn is_printed_pdf(kind: &str, bytes: &[u8]) -> bool {
+    // A comma in the quoted name of a file does not end what an address says, so what comes
+    // before the document may be as long as that name.
+    let most = if kind.contains('"') { usize::MAX } else { 1024 };
+    let begins = &bytes[..bytes.len().min(most)];
+    !is_declared_text(kind)
+        && (is_called_pdf(kind) || begins.windows(PDF.len()).any(|few| few == PDF))
 }
 
 /// Whether the beginning of a document is one of a text in any encoding, as far as it goes.
@@ -742,7 +792,7 @@ fn a_part_is_no_text(data: &str) -> bool {
 fn after_a_few_bytes(bytes: &[u8]) -> &[u8] {
     const FEW: usize = 32;
     let few = &bytes[..bytes.len().min(FEW)];
-    if let Some(at) = few.windows(5).position(|five| five == b"%PDF-") {
+    if let Some(at) = few.windows(PDF.len()).position(|few| few == PDF) {
         return &bytes[at..];
     }
     let rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
@@ -777,7 +827,7 @@ fn is_declared_text(kind: &str) -> bool {
 /// picture, a PDF, a sound, a film, an archive, or an office document in either form.
 fn is_known_format(bytes: &[u8]) -> bool {
     let first: [&[u8]; 28] = [
-        b"%PDF-",
+        PDF,
         b"PK\x03\x04",
         b"PK\x05\x06",
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
@@ -824,7 +874,7 @@ fn name_of(bytes: &[u8]) -> &'static str {
     if is_picture(bytes) {
         return "a picture that is not sent as one";
     }
-    if any(&[b"%PDF-"]) {
+    if any(&[PDF]) {
         return "a PDF";
     }
     if any(&[b"PK", b"\xd0\xcf\x11\xe0"]) {
@@ -841,6 +891,9 @@ fn name_of(bytes: &[u8]) -> &'static str {
     }
     "a film or a sound"
 }
+
+/// The mark of a PDF.
+const PDF: &[u8] = b"%PDF-";
 
 /// The mark of a picture, for one that was told by another reading.
 const A_PICTURE: &[u8] = b"GIF89a";

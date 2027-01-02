@@ -902,7 +902,7 @@ fn check_document(v: &Value, p: &str, ctx: &mut Ctx) -> Check {
             return Err(bad(&child(p, "format"), "is required for document bytes"));
         } else if ctx.rules.scans {
             ctx.beside.at = p.to_string();
-            crate::wire::read_document("", false, b64, &mut ctx.beside);
+            crate::wire::read_document(format, false, b64, &mut ctx.beside);
         }
     }
     Ok(())
