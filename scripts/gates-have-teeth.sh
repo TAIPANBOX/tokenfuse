@@ -5842,7 +5842,7 @@ run_case "office: a name is not read" fail \
 
 run_case "office: a part of an unknown kind is passed over" fail \
 	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_part_of_an_unknown_kind_is_not_read" \
-	"$(py 'edit("crates/filetext/src/package.rs", "types.of(name).and_then(role).ok_or(Why::Part)?", "types.of(name).and_then(role).unwrap_or(Role::Xml(false))")')" \
+	"$(py 'edit("crates/filetext/src/package.rs", "types.of(name).and_then(role).ok_or(Why::Part)?", "types.of(name).and_then(role).unwrap_or(Role::Xml(Holds::Other))")')" \
 	"a_part_of_an_unknown_kind_is_not_read ... FAILED"
 
 run_case "office: a picture is what it is called" fail \

@@ -255,6 +255,8 @@ for row in rows:
         continue
     # Our texts with each end of a line in one spelling, as XML has it.
     texts = [re.sub("\r\n?", "\n", text) for text in row["texts"]]
+    # Most of them are a line or a cell of ours, and looking for one in every text is slow.
+    known = {piece for text in texts for piece in re.split("[\n\t]", text)}
     for reader in OTHERS[kind]:
         try:
             found = list(reader(row["name"]))
@@ -266,7 +268,7 @@ for row in rows:
             for line in re.split("[\r\n\v]+", text):
                 if line.strip():
                     compared[kind] += 1
-                    if not any(line in text for text in texts):
+                    if line not in known and not any(line in text for text in texts):
                         lost.append(f"{name} {reader.__name__} {where}: {line[:100]!r}")
 for kind, counts in came.items():
     print(kind, dict(counts), f"{compared[kind]} compared")
