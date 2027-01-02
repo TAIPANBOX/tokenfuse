@@ -28,18 +28,42 @@ pub struct Limits {
     pub file: usize,
     /// What one part of it may be once inflated.
     pub part: usize,
-    /// What all parts that are read may be together.
-    pub parts: usize,
-    /// The text of one reading of one part, and of all of them together.
+    /// The text of one reading of one part.
     pub text: usize,
-    pub texts: usize,
     /// The parts of a package.
     pub entries: usize,
     /// How deep elements nest. The reader of XML keeps them on the stack.
     pub depth: usize,
-    /// The attributes of one element: each is compared with every other.
-    pub attributes: usize,
+    /// The elements and texts of one part.
     pub nodes: u32,
+}
+
+/// What is left for all files of one call together. A call may hold many small files that
+/// each unpack to a large one, so each takes from what the last one left.
+#[derive(Debug, Clone)]
+pub struct Left {
+    /// Bytes of parts that are unpacked and read.
+    pub parts: usize,
+    /// Bytes of text that is given back.
+    pub texts: usize,
+    /// Comparisons of one name in an element with the others that it is kept with.
+    pub names: usize,
+}
+
+impl Default for Left {
+    fn default() -> Self {
+        Left {
+            parts: 64 << 20,
+            texts: 32 << 20,
+            names: 1 << 28,
+        }
+    }
+}
+
+/// Take `many` of what is left.
+fn take(left: &mut usize, many: usize) -> Result<(), Why> {
+    *left = left.checked_sub(many).ok_or(Why::TooLarge)?;
+    Ok(())
 }
 
 impl Default for Limits {
@@ -47,12 +71,9 @@ impl Default for Limits {
         Limits {
             file: 32 << 20,
             part: 8 << 20,
-            parts: 64 << 20,
             text: 8 << 20,
-            texts: 32 << 20,
             entries: 4096,
             depth: 256,
-            attributes: 512,
             nodes: 2_000_000,
         }
     }
@@ -121,13 +142,13 @@ pub fn is_candidate(begins: &[u8]) -> bool {
     begins.starts_with(zip::LOCAL)
 }
 
-/// Read a file.
-pub fn read(bytes: &[u8], limits: &Limits) -> Outcome {
+/// Read a file, and take what it costs from what is left.
+pub fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
     if !is_candidate(bytes) {
         return Outcome::Unread(Why::Kind);
     }
     if bytes.len() > limits.file {
         return Outcome::Unread(Why::TooLarge);
     }
-    package::read(bytes, limits).unwrap_or_else(Outcome::Unread)
+    package::read(bytes, limits, left).unwrap_or_else(Outcome::Unread)
 }

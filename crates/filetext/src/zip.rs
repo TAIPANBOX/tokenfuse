@@ -228,19 +228,32 @@ fn name(bytes: &[u8], flags: u16) -> Result<&str, Why> {
     Ok(name)
 }
 
-/// What more is said of an entry: when it was written, who owns it, and room to grow. Any
-/// other kind may give it another name or other sizes.
+/// What more is said of an entry: when it was written, who owns it, and room to grow, each
+/// as long as it is and no place for a text. Any other kind may give it another name or
+/// other sizes.
 fn extra(bytes: &[u8]) -> Result<(), Why> {
     let mut rest = Bytes(bytes);
     while !rest.0.is_empty() {
         let kind = rest.two()?;
         let takes = rest.two()?;
-        rest.take(usize::from(takes))?;
-        match kind {
+        let says = rest.take(usize::from(takes))?;
+        let longest = match kind {
             0x9901 | 0x0017 => return Err(Why::Encrypted),
-            0x000a | 0x5455 | 0x5855 | 0x7855 | 0x7875 | 0xa220 | 0xcafe => {}
+            // The times of Windows and of Unix, and the numbers of an owner.
+            0x000a => 32,
+            0x5455 => 13,
+            0x5855 | 0x7855 => 12,
+            0x7875 => 19,
+            // The mark of Java.
+            0xcafe => 0,
+            // Room to grow, which Office fills with zeros after a mark and a size.
+            0xa220 => {
+                must(says.iter().skip(4).all(|byte| *byte == 0))?;
+                usize::MAX
+            }
             _ => return Err(Why::Archive),
-        }
+        };
+        must(says.len() <= longest)?;
     }
     Ok(())
 }

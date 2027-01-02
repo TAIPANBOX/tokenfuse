@@ -1,6 +1,6 @@
 //! XML that can be read in one way: UTF-8, well formed, with no document type and so with no
 //! entities of its own.
-use crate::{Limits, Why};
+use crate::{take, Left, Limits, Why};
 
 /// The text of a part, when it is UTF-8 and says nothing else.
 pub(crate) fn text(bytes: &[u8]) -> Result<&str, Why> {
@@ -25,8 +25,9 @@ pub(crate) fn text(bytes: &[u8]) -> Result<&str, Why> {
 pub(crate) fn parsed<'a>(
     text: &'a str,
     limits: &Limits,
+    left: &mut Left,
 ) -> Result<roxmltree::Document<'a>, Why> {
-    is_within(text, limits)?;
+    is_within(text, limits, left)?;
     let options = roxmltree::ParsingOptions {
         allow_dtd: false,
         nodes_limit: limits.nodes,
@@ -38,11 +39,13 @@ pub(crate) fn parsed<'a>(
     })
 }
 
-/// Whether elements nest no deeper and have no more attributes than is allowed. This is asked
-/// before the parser sees the text, and it asks nothing else: what is no XML is for the
-/// parser to refuse.
-fn is_within(text: &str, limits: &Limits) -> Result<(), Why> {
-    let mut depth = 0_usize;
+/// Whether elements nest no deeper than is allowed, and what their names cost. The parser
+/// compares each attribute of an element with every other, and each element that binds a
+/// prefix is given a list of all that are bound around it. This is asked before it sees the
+/// text, and nothing else is: what is no XML is for the parser to refuse.
+fn is_within(text: &str, limits: &Limits, left: &mut Left) -> Result<(), Why> {
+    // How many prefixes are bound within each element that is open.
+    let mut open: Vec<usize> = Vec::new();
     let mut rest = text;
     while let Some((_, from)) = rest.split_once('<') {
         let skipped = [("!--", "-->"), ("![CDATA[", "]]>"), ("?", "?>")]
@@ -71,18 +74,24 @@ fn is_within(text: &str, limits: &Limits) -> Result<(), Why> {
             }
             before = c;
         }
-        if attributes > limits.attributes {
-            return Err(Why::TooLarge);
-        }
-        if from.starts_with('/') {
-            depth = depth.saturating_sub(1);
-        } else if before != '/' {
-            depth = depth.saturating_add(1);
-        }
-        if depth > limits.depth {
-            return Err(Why::TooLarge);
-        }
         let ends = ends.ok_or(Why::Xml)?;
+        take(&mut left.names, attributes.saturating_mul(attributes))?;
+        if from.starts_with('/') {
+            open.pop();
+        } else {
+            let tag = from.get(..ends).ok_or(Why::Xml)?;
+            let binds = tag.matches("xmlns").count();
+            let bound = open.last().copied().unwrap_or(0).saturating_add(binds);
+            if binds > 0 {
+                take(&mut left.names, bound.saturating_mul(bound))?;
+            }
+            if before != '/' {
+                open.push(bound);
+            }
+            if open.len() > limits.depth {
+                return Err(Why::TooLarge);
+            }
+        }
         rest = from.get(ends..).ok_or(Why::Xml)?;
     }
     Ok(())

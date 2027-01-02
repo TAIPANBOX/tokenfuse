@@ -14,14 +14,18 @@ const DRAWING: [&str; 2] = [
     "http://schemas.openxmlformats.org/drawingml/2006/main",
     "http://purl.oclc.org/ooxml/drawingml/main",
 ];
+/// What an element says twice, for a reader that knows the newer way and for one that does
+/// not.
+const TWICE: [&str; 1] = ["http://schemas.openxmlformats.org/markup-compatibility/2006"];
 const MATH: [&str; 2] = [
     "http://schemas.openxmlformats.org/officeDocument/2006/math",
     "http://purl.oclc.org/ooxml/officeDocument/math",
 ];
 
-/// Which side of the tracked changes is read.
+/// Which side of the tracked changes is read. On one side there is only what is shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
+    /// All there is, and hidden text and the codes of fields too.
     Both,
     /// As it is once they are accepted.
     After,
@@ -35,6 +39,13 @@ enum Is {
     Paragraph,
     Words,
     DeletedWords,
+    /// The code of a field, which shows something else in its place.
+    Code,
+    /// A run that is not shown.
+    Hidden,
+    /// Said for a newer reader, and for an older one.
+    Newer,
+    Older,
     Put(char),
     Symbol,
     Deleted,
@@ -49,8 +60,10 @@ fn is(node: Node<'_, '_>) -> Is {
     if of(&WORD) {
         return match tag.name() {
             "p" => Is::Paragraph,
-            "t" | "instrText" => Is::Words,
-            "delText" | "delInstrText" => Is::DeletedWords,
+            "t" => Is::Words,
+            "delText" => Is::DeletedWords,
+            "instrText" | "delInstrText" => Is::Code,
+            "r" if is_hidden(node) => Is::Hidden,
             "tab" | "ptab" => Is::Put('\t'),
             "br" | "cr" => Is::Put('\n'),
             "noBreakHyphen" => Is::Put('-'),
@@ -74,7 +87,27 @@ fn is(node: Node<'_, '_>) -> Is {
     if of(&MATH) && tag.name() == "t" {
         return Is::Words;
     }
+    if of(&TWICE) {
+        return match tag.name() {
+            "Choice" => Is::Newer,
+            "Fallback" => Is::Older,
+            _ => Is::Other,
+        };
+    }
     Is::Other
+}
+
+/// Whether a run says of itself that it is not shown.
+fn is_hidden(run: Node<'_, '_>) -> bool {
+    let named = |node: &Node<'_, '_>, names: &[&str]| names.contains(&node.tag_name().name());
+    let says = run.children().find(|child| named(child, &["rPr"]));
+    says.is_some_and(|says| {
+        says.children().any(|says| {
+            let value = says.attributes().find(|a| a.name() == "val");
+            let no = value.is_some_and(|a| ["0", "false", "off"].contains(&a.value()));
+            named(&says, &["vanish", "webHidden", "specVanish"]) && !no
+        })
+    })
 }
 
 pub(crate) struct Words {
@@ -88,11 +121,17 @@ pub(crate) struct Words {
 /// a document, which must then be in a vocabulary that is known.
 pub(crate) fn of(part: &Document<'_>, of_words: bool, limits: &Limits) -> Result<Words, Why> {
     let root = part.root_element();
-    if of_words && !root.tag_name().namespace().is_some_and(|n| WORD.contains(&n)) {
+    if of_words
+        && !root
+            .tag_name()
+            .namespace()
+            .is_some_and(|n| WORD.contains(&n))
+    {
         return Err(Why::Xml);
     }
     let kinds = || part.descendants().filter(Node::is_element).map(is);
-    let known = kinds().any(|kind| !matches!(kind, Is::Other | Is::Drawing));
+    let known =
+        kinds().any(|kind| !matches!(kind, Is::Other | Is::Drawing | Is::Newer | Is::Older));
     let has_drawings = kinds().any(|kind| kind == Is::Drawing);
 
     let mut texts = vec![apart(part, limits)?];
@@ -170,11 +209,20 @@ fn written(root: Node<'_, '_>, side: Side, limits: &Limits) -> Result<String, Wh
     let mut open: Vec<Paragraph> = Vec::new();
     let mut node = root;
     loop {
-        let kind = if node.is_element() { is(node) } else { Is::Other };
+        let kind = if node.is_element() {
+            is(node)
+        } else {
+            Is::Other
+        };
         let hidden = match side {
             Side::Both => false,
-            Side::After => matches!(kind, Is::Deleted | Is::DeletedWords),
-            Side::Before => kind == Is::Inserted,
+            Side::After => matches!(
+                kind,
+                Is::Deleted | Is::DeletedWords | Is::Code | Is::Hidden | Is::Older
+            ),
+            Side::Before => {
+                matches!(kind, Is::Inserted | Is::Code | Is::Hidden | Is::Newer)
+            }
         };
         if hidden && is_mark_of_paragraph(node) {
             if let Some(paragraph) = open.last_mut() {
@@ -188,7 +236,7 @@ fn written(root: Node<'_, '_>, side: Side, limits: &Limits) -> Result<String, Wh
             match kind {
                 Is::Put(c) => put(to, c.encode_utf8(&mut [0; 4]), limits)?,
                 Is::Symbol => put(to, symbol(node).encode_utf8(&mut [0; 4]), limits)?,
-                Is::Words | Is::DeletedWords => {
+                Is::Words | Is::DeletedWords | Is::Code => {
                     for text in node.children().filter(Node::is_text) {
                         put(to, text.text().unwrap_or_default(), limits)?;
                     }
@@ -231,13 +279,16 @@ fn is_mark_of_paragraph(change: Node<'_, '_>) -> bool {
     named(mark, "rPr") && named(mark.and_then(|m| m.parent()), "pPr")
 }
 
-/// The letter of a symbol, where its font keeps the letters of ASCII above `F000`.
+/// The letter of a symbol. Its font keeps the letters of ASCII above `F000`.
 fn symbol(node: Node<'_, '_>) -> char {
     let code = node.attributes().find(|a| a.name() == "char");
     let code = code.and_then(|a| u32::from_str_radix(a.value(), 16).ok());
-    let letter = code.and_then(|code| code.checked_sub(0xf000));
+    let letter = match code.unwrap_or_default() {
+        code @ 0xf020..=0xf07e => code.checked_sub(0xf000),
+        0xf000..=0xf0ff | 0..=0x1f => None,
+        code => Some(code),
+    };
     letter
-        .filter(|code| (0x20..0x7f).contains(code))
         .and_then(char::from_u32)
         .unwrap_or(char::REPLACEMENT_CHARACTER)
 }

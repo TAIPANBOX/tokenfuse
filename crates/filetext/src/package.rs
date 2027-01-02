@@ -1,5 +1,6 @@
 //! An office file: an archive whose parts each say what they are.
-use crate::{words, xml, zip, Kind, Limits, Outcome, Pictures, Why};
+use crate::{take, words, xml, zip, Kind, Left, Limits, Outcome, Pictures, Why};
+use std::collections::HashMap;
 
 const TYPES: &str = "[Content_Types].xml";
 const TYPES_NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
@@ -77,17 +78,24 @@ fn is_picture(begins: &[u8]) -> bool {
         || (has_at(0, b"RIFF") && has_at(8, b"WEBP"))
 }
 
+/// Whether a part that is to be letters to draw with or the settings of a printer begins as
+/// one: with bytes of no text. An obfuscated font has no mark that a reader can see.
+fn has_no_text(begins: &[u8]) -> bool {
+    let first = begins.get(..32).unwrap_or(begins);
+    first.contains(&0) || std::str::from_utf8(first).is_err_and(|why| why.error_len().is_some())
+}
+
 /// What the parts of a package are, by their names and by the ends of their names, all in
 /// small letters.
 #[derive(Default)]
 struct Types {
-    by_name: Vec<(String, String)>,
-    by_end: Vec<(String, String)>,
+    by_name: HashMap<String, String>,
+    by_end: HashMap<String, String>,
 }
 
 impl Types {
-    fn read(text: &str, limits: &Limits) -> Result<Types, Why> {
-        let parsed = xml::parsed(text, limits)?;
+    fn read(text: &str, limits: &Limits, left: &mut Left) -> Result<Types, Why> {
+        let parsed = xml::parsed(text, limits, left)?;
         let root = parsed.root_element();
         if root.tag_name().namespace() != Some(TYPES_NAMESPACE) || root.tag_name().name() != "Types"
         {
@@ -95,44 +103,38 @@ impl Types {
         }
         let mut types = Types::default();
         for of in root.children().filter(roxmltree::Node::is_element) {
-            let (list, named) = match of.tag_name().name() {
+            let (kinds, named) = match of.tag_name().name() {
                 "Default" => (&mut types.by_end, of.attribute("Extension")),
                 "Override" => (&mut types.by_name, of.attribute("PartName")),
                 _ => return Err(Why::Part),
             };
             let named = named.ok_or(Why::Part)?;
-            let named = named.strip_prefix('/').unwrap_or(named).to_ascii_lowercase();
+            let named = named
+                .strip_prefix('/')
+                .unwrap_or(named)
+                .to_ascii_lowercase();
             let kind = of.attribute("ContentType").ok_or(Why::Part)?;
             // Two answers for one name are one for each of two readers.
-            if list.iter().any(|(name, _)| *name == named) {
+            if kinds.insert(named, kind.to_string()).is_some() {
                 return Err(Why::Part);
             }
-            if list.len() >= limits.entries {
-                return Err(Why::TooLarge);
-            }
-            list.push((named, kind.to_string()));
         }
         Ok(types)
     }
 
     fn of(&self, name: &str) -> Option<&str> {
         let name = name.to_ascii_lowercase();
-        let find = |list: &'_ [(String, String)], name: &str| {
-            list.iter().position(|(named, _)| named == name)
+        let by_end = || {
+            let (_, end) = name.rsplit('/').next()?.rsplit_once('.')?;
+            self.by_end.get(end)
         };
-        if let Some(at) = find(&self.by_name, &name) {
-            return self.by_name.get(at).map(|(_, kind)| kind.as_str());
-        }
-        let file = name.rsplit('/').next()?;
-        let (_, end) = file.rsplit_once('.')?;
-        let at = find(&self.by_end, end)?;
-        self.by_end.get(at).map(|(_, kind)| kind.as_str())
+        self.by_name.get(&name).or_else(by_end).map(String::as_str)
     }
 }
 
 /// The name of the part that is the document.
-fn main_part(text: &str, limits: &Limits) -> Result<String, Why> {
-    let parsed = xml::parsed(text, limits)?;
+fn main_part(text: &str, limits: &Limits, left: &mut Left) -> Result<String, Why> {
+    let parsed = xml::parsed(text, limits, left)?;
     let mut found = None;
     for of in parsed.root_element().children().filter(|n| n.is_element()) {
         let kind = of.attribute("Type").unwrap_or_default();
@@ -149,19 +151,21 @@ fn main_part(text: &str, limits: &Limits) -> Result<String, Why> {
     found.ok_or(Why::Kind)
 }
 
-pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Outcome, Why> {
+pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Outcome, Why> {
     let entries = zip::entries(bytes, limits)?;
-    let whole = |name: &str| {
+    let whole = |name: &str, left: &mut Left| {
         let entry = entries.iter().find(|e| e.name == name);
         let entry = entry.ok_or(Why::Kind)?;
         if entry.size > limits.part {
             return Err(Why::TooLarge);
         }
+        take(&mut left.parts, entry.size)?;
         entry.unpacked()
     };
-    let types = whole(TYPES)?;
-    let types = Types::read(xml::text(&types)?, limits)?;
-    let main = main_part(xml::text(&whole("_rels/.rels")?)?, limits)?;
+    let types = whole(TYPES, left)?;
+    let types = Types::read(xml::text(&types)?, limits, left)?;
+    let main = whole("_rels/.rels", left)?;
+    let main = main_part(xml::text(&main)?, limits, left)?;
     let kind = types.of(&main).unwrap_or_default().to_ascii_lowercase();
     let is_word = kind
         .strip_prefix(WORD)
@@ -173,9 +177,9 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Outcome, Why> {
     // The roles and the sizes first: nothing is unpacked of a file that is not read.
     let mut of_text = Vec::new();
     let mut pictures = false;
-    let mut takes = 0_usize;
     for entry in &entries {
         if entry.name.ends_with('/') && entry.size == 0 {
+            entry.unpacked()?;
             continue;
         }
         let role = match entry.name {
@@ -184,34 +188,33 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Outcome, Why> {
         };
         match role {
             Role::Xml(has_words) => {
-                takes = takes.saturating_add(entry.size);
-                if entry.size > limits.part || takes > limits.parts {
+                if entry.size > limits.part {
                     return Err(Why::TooLarge);
                 }
-                let svg = types.of(entry.name).is_some_and(|k| k.starts_with("image/"));
+                take(&mut left.parts, entry.size)?;
+                let svg = types
+                    .of(entry.name)
+                    .is_some_and(|k| k.starts_with("image/"));
                 pictures |= svg;
                 of_text.push((entry, has_words));
             }
             Role::Picture if is_picture(&entry.begins()) => pictures = true,
             Role::Picture => return Err(Why::Part),
-            Role::NoText => {}
+            Role::NoText if has_no_text(&entry.begins()) => {}
+            Role::NoText => return Err(Why::Part),
         }
     }
 
     let mut texts = Vec::new();
     let mut has_words = false;
-    let mut takes = 0_usize;
     for (entry, of_words) in of_text {
         let unpacked = entry.unpacked()?;
-        let parsed = xml::parsed(xml::text(&unpacked)?, limits)?;
+        let parsed = xml::parsed(xml::text(&unpacked)?, limits, left)?;
         let of_part = words::of(&parsed, of_words, limits)?;
         has_words |= of_part.has_words;
         pictures |= of_part.has_drawings;
         for text in of_part.texts {
-            takes = takes.saturating_add(text.len());
-            if takes > limits.texts {
-                return Err(Why::TooLarge);
-            }
+            take(&mut left.texts, text.len())?;
             texts.push(text);
         }
     }
