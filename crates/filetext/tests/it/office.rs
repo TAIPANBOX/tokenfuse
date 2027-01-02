@@ -334,6 +334,8 @@ fn a_number_in_a_name_is_found() {
         format!("<?c-{CARD} a?>"),
         format!("<w:a xmlns:c=\"urn:{CARD}\"/>"),
         format!("<w:a xmlns:c-{CARD}='urn:a'/>"),
+        format!("<w:a w:b='>' xmlns:c='urn:\"{CARD}'><w:d/></w:a>"),
+        "<w:a xmlns:c='urn:&#52;111111111111111'>a</w:a>".to_string(),
     ] {
         let found = texts(&Doc::of(&inside).bytes());
         assert!(
