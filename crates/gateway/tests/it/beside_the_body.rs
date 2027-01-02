@@ -880,6 +880,17 @@ async fn a_pdf_of_printable_bytes_is_a_pdf() {
             assert_refused(kind, &scanned(wire, DlpMode::Block, &body).await);
         }
     }
+    // So is what only the name of its file calls one, whatever else is said of it.
+    let data = encoded(unmarked);
+    let octets = format!("data:application/octet-stream;base64,{data}");
+    let text = format!("data:text/plain;base64,{data}");
+    for written in [&data, &octets, &text] {
+        let file = json!({ "filename": "A bill.PDF", "file_data": written });
+        let body = asks(json!([{ "type": "file", "file": file }]));
+        let said = scanned(Wire::OpenAi, DlpMode::Shadow, &body).await;
+        assert_noted(&body, &body, &said, noted);
+        assert_refused(&body, &scanned(Wire::OpenAi, DlpMode::Block, &body).await);
+    }
     // As it stands in an address, with nothing in percent.
     let long = format!(";name=\"a,{}\"", "b".repeat(1100));
     for says in ["application/pdf", "", &long] {

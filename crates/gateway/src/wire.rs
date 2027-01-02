@@ -217,6 +217,7 @@ const READ_MEMBERS: &[&str] = &[
     "file_data",
     "file_id",
     "file_url",
+    "filename",
     "format",
     "function",
     "function_call",
@@ -480,7 +481,16 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
             continue;
         };
         match *name {
-            "file_data" => read_base64("", held == Some(true), address, out),
+            "file_data" => {
+                let documents = out.unscanned.documents;
+                read_base64("", held == Some(true), address, out);
+                // A provider may go by the name of a file and by nothing else.
+                let named = of.get("filename").and_then(|v| v.as_str());
+                let is_pdf = named.is_some_and(|n| n.to_ascii_lowercase().contains(".pdf"));
+                if is_pdf && out.unscanned.documents == documents {
+                    out.saw(false, PDF);
+                }
+            }
             _ => read_link(address, held, out),
         }
     }
@@ -713,13 +723,12 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
 /// Readers look for the mark of a PDF in the first 1024 bytes, and some repair one that has
 /// none, so what is called a PDF is one without it.
 fn is_printed_pdf(kind: &str, bytes: &[u8]) -> bool {
-    let called = kind.split(';').next().unwrap_or_default();
     // A comma in the quoted name of a file does not end what an address says, so what comes
     // before the document may be as long as that name.
     let most = if kind.contains('"') { usize::MAX } else { 1024 };
     let begins = &bytes[..bytes.len().min(most)];
     !is_declared_text(kind)
-        && (called.to_ascii_lowercase().contains("pdf")
+        && (kind.to_ascii_lowercase().contains("pdf")
             || begins.windows(PDF.len()).any(|few| few == PDF))
 }
 

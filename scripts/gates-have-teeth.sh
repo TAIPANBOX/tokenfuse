@@ -5827,7 +5827,12 @@ run_case "beside the body: the mark of a printed PDF counts at its start only" f
 
 run_case "beside the body: what is called a PDF and has no mark is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "(called.to_ascii_lowercase().contains(\"pdf\")", "(called.to_ascii_lowercase().contains(\"pdf \")")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "(kind.to_ascii_lowercase().contains(\"pdf\")", "(kind.to_ascii_lowercase().contains(\"pdf \")")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: the name of a file says nothing" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if is_pdf && out.unscanned.documents == documents {", "if is_pdf && out.unscanned.documents < documents {")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a long name of a file hides a printed PDF" fail \
@@ -5902,7 +5907,7 @@ run_case "beside the body: the Converse door does not look at a picture" fail \
 
 run_case "beside the body: the Converse door does not look at a PDF" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on" \
-	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(\"\", false, b64, &mut ctx.beside);", "crate::wire::read_document(\"\", false, b64, &mut Default::default());")')" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(format, false, b64, &mut ctx.beside);", "crate::wire::read_document(format, false, b64, &mut Default::default());")')" \
 	"a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on ... FAILED"
 
 run_case "beside the body: the firewall lets by an answer that nobody read" fail \
