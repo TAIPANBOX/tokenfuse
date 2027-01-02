@@ -5762,7 +5762,7 @@ run_case "beside the body: letters in percent are read as they stand" fail \
 
 run_case "beside the body: a text that the body shows cannot be masked" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_percent_encoded_address_is_read" \
-	"$(py 'edit("crates/gateway/src/wire.rs", ".is_some_and(is_base64) && *bytes != *data.as_bytes() {", ".is_some_and(is_base64) && !bytes.is_empty() {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "more_than_the_body = *bytes != *data.as_bytes() ||", "more_than_the_body = !bytes.is_empty() ||")')" \
 	"a_percent_encoded_address_is_read ... FAILED"
 
 run_case "beside the body: an address in the place of its object is not read" fail \
@@ -5814,6 +5814,16 @@ run_case "beside the body: a tool is described in two spellings" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_tool_is_described_in_one_spelling" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"document_url\",", "    \"document_url\",")')" \
 	"a_tool_is_described_in_one_spelling ... FAILED"
+
+run_case "beside the body: a PDF of printed bytes is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "!is_declared_text(kind) && after_a_few_bytes(bytes).starts_with(PDF)", "!is_declared_text(kind) && bytes.is_empty()")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a printed PDF in an address is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", " || is_printed_pdf(says, &bytes);", ";")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a document that no scanner reads goes on" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_document_no_scanner_reads_is_refused_where_a_scanner_stops" \
