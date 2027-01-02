@@ -19,6 +19,12 @@ pub(crate) const SLIDES: [&str; 2] = [
     "http://schemas.openxmlformats.org/presentationml/2006/main",
     "http://purl.oclc.org/ooxml/presentationml/main",
 ];
+/// What a chart keeps of its numbers and its names, a point each.
+const CHART: [&str; 3] = [
+    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    "http://purl.oclc.org/ooxml/drawingml/chart",
+    "http://schemas.microsoft.com/office/drawing/2014/chartex",
+];
 /// Comments that are answered, in a workbook.
 const THREADS: [&str; 1] =
     ["http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"];
@@ -148,11 +154,14 @@ fn is(node: Node<'_, '_>) -> Is {
             // The last is how a text is read aloud, which stands within the text.
             "si" | "is" | "text" | "rPh" => Is::Paragraph,
             "t" => Is::Words,
-            "v" | "f" | "val" => Is::Line,
+            "v" | "f" | "val" | "definedName" => Is::Line,
             "oddHeader" | "evenHeader" | "firstHeader" | "oddFooter" | "evenFooter"
             | "firstFooter" => Is::Edge,
             _ => Is::Other,
         };
+    }
+    if of(&CHART) && ["v", "f", "pt"].contains(&tag.name()) {
+        return Is::Line;
     }
     if (of(&SLIDES) || of(&THREADS)) && tag.name() == "text" {
         return Is::Line;

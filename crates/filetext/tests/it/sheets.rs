@@ -143,6 +143,14 @@ fn two_cells_do_not_become_one_number() {
         let sixteen = format!("{half}{half}");
         assert!(!holds(&all, &sixteen), "{rows}: {all:?}");
     }
+    // Nor do two points of a chart, or two names.
+    let chart = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    let chart = format!("<c:n xmlns:c=\"{chart}\"><c:pt><c:v>{half}</c:v></c:pt><c:pt><c:v>{half}</c:v></c:pt></c:n>");
+    let kind = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+    let mut doc = plain().with("xl/charts/a.xml", kind, chart);
+    let name = format!("<definedName name=\"a\">{half}</definedName>");
+    doc.document = format!("<workbook xmlns=\"{S}\">{name}{name}</workbook>");
+    assert!(!holds(&texts(&doc.bytes()), &format!("{half}{half}")));
     // A number over four cells is four numbers.
     let quarters: Vec<String> = ["4111", "1111", "1111", "1111"].map(cell).into();
     assert!(!holds(
