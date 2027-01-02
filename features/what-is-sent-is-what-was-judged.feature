@@ -89,7 +89,7 @@ Feature: What is sent is what was judged
   # @test:a_picture_sent_as_a_document_is_one
   Scenario: A document that no scanner reads comes
     Given a gateway that masks or blocks personal data
-    When a PDF, an office document, a sound, a film or an archive comes, whole or as an address
+    When a PDF, a sound, a film, an archive or an office document that is not read whole comes, or one of them by its address
     Then the call is refused and says why, and in shadow it goes on with a note
 
   # @test:a_pdf_of_printable_bytes_is_a_pdf

@@ -214,8 +214,17 @@ Now `174559434` alone is masked. The price is more false finds: about one in ele
 numbers of nine digits passes the check of a BSN, so some order and invoice numbers
 are masked too. Try it in `shadow` on your own texts first. Since invariant 201.
 
-**What no scanner reads.** A picture, a PDF, an office document, a sound, a film or an
-archive holds no text that a scanner here can read, and a document that is only named by
+**Files that are read.** The text of a Word file (`.docx`, `.dotx`) is read, with its hidden
+and deleted text, comments, notes and properties. A clean one goes on and the answer says
+`x-fuse-dlp: read 1 file(s)`. A finding in one refuses the call in `mask` too, because
+nothing in a file can be masked, and the refusal names where the file stands. A file that
+cannot be read whole (a macro, an embedded file, an encrypted one, one that two readers may
+read differently) is refused, and the refusal says why. A picture beside its text goes on
+with a note, and a file that is only a picture is refused: it may be a scan.
+`TOKENFUSE_DLP_FILES=off` reads none. Since invariant 203.
+
+**What no scanner reads.** A picture, a PDF, any other office document, a sound, a film or
+an archive holds no text that a scanner here can read, and a document that is only named by
 an address never comes through the gateway. Where a scanner masks or blocks, a picture
 goes on and the answer says so (`x-fuse-dlp: not scanned: 1 picture(s)`), and everything
 else of these is refused. `TOKENFUSE_DLP_UNREAD=refuse` stops pictures too, and `note`

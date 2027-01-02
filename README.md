@@ -305,7 +305,7 @@ Every release from v0.5.0 on is signed keyless with Sigstore and carries a build
 ## 🔒 Safe by default
 
 - `TOKENFUSE_PROFILE` is **`governed`**: budgets and the firewall enforce, and a listener beyond loopback refuses to start until `TOKENFUSE_CLIENT_KEYS` or `TOKENFUSE_AGENT_TOKENS` authenticates its callers. `TOKENFUSE_PROFILE=observe` is the old behaviour.
-- `TOKENFUSE_DLP` is **`block`**: a call carrying a recognised secret is refused with `403 dlp_blocked`. A pattern scanner cannot stop somebody who intends to leak a secret, only somebody who did not mean to. A file that no scanner here reads (a PDF, an office document, a sound, a film, an archive) is refused too; `TOKENFUSE_DLP_UNREAD=note` lets it go on with a note.
+- `TOKENFUSE_DLP` is **`block`**: a call carrying a recognised secret is refused with `403 dlp_blocked`. A pattern scanner cannot stop somebody who intends to leak a secret, only somebody who did not mean to. The text of a Word file is read too, and a file that no scanner here reads (a PDF, another office document, a sound, a film, an archive) is refused; `TOKENFUSE_DLP_UNREAD=note` lets it go on with a note.
 - `TOKENFUSE_REQUIRE_RUN_ID` is **on**: a call with no `x-fuse-run-id` is refused with `400 metering_required`.
 - `GET /v1/policy-plane` reports what the policy PDP has actually answered.
 

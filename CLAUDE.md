@@ -324,6 +324,7 @@ The open list is `docs/invariants/without-a-gate.md`.
 - 199 Every message the MCP broker sends to a tool server was judged whole, whatever its method.
 - 200 What an LLM door sends beside the text of a body is scanned as the text it holds.
 - 201 A number is personal data for a stated reason, and a door acts on it only when the scanner is sure.
+- 203 A file is read whole or it is not read.
 
 ### Provider doors, TLS and defaults
 
