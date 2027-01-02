@@ -41,8 +41,9 @@ pub(crate) fn parsed<'a>(
 
 /// Whether elements nest no deeper than is allowed, and what their names cost. The parser
 /// compares each attribute of an element with every other, looks each name up among the
-/// prefixes that are bound, and gives an element that binds one a list of all around it. This is asked before it sees the
-/// text, and nothing else is: what is no XML is for the parser to refuse.
+/// prefixes that are bound, and gives an element that binds one a list of all around it.
+/// This is asked before it sees the text, and nothing else is: what is no XML is for the
+/// parser to refuse.
 fn is_within(text: &str, limits: &Limits, left: &mut Left) -> Result<(), Why> {
     // How many prefixes are bound within each element that is open.
     let mut open: Vec<usize> = Vec::new();
