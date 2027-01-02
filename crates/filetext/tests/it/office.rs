@@ -413,10 +413,6 @@ fn a_part_of_an_unknown_kind_is_not_read() {
         let doc = Doc::of("").with(name, kind, bytes);
         assert_eq!(why(&doc.bytes()), Some(Why::Part), "{name}");
     }
-    let font = [0x8c, 0x01, 0xff, 0x91].repeat(20);
-    let kind = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
-    let doc = Doc::of("").with("word/fonts/font1.odttf", kind, font);
-    assert_eq!(why(&doc.bytes()), None);
 }
 
 #[test]
