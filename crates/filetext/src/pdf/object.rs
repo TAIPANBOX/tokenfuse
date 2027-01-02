@@ -79,7 +79,11 @@ impl Object {
 
     pub fn number(&self) -> Option<f64> {
         match self {
-            Object::Int(number) => Some(*number as f64),
+            // One that is too large for it is written out and read again.
+            Object::Int(number) => match i32::try_from(*number) {
+                Ok(number) => Some(f64::from(number)),
+                Err(_) => number.to_string().parse().ok(),
+            },
             Object::Real(number) => Some(*number),
             _ => None,
         }

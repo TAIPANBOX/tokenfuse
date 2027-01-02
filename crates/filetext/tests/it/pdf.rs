@@ -456,14 +456,12 @@ fn an_object_the_table_does_not_name_is_not_read() {
 fn bytes_that_belong_to_nothing_are_not_read() {
     let whole = a_card().bytes();
     assert_eq!(why(&whole), None);
-    let zip = archive(&[Entry::stored("a.txt", CARD)]);
     for (what, bytes) in [
         (
             "between",
             instead(&whole, "endobj\n2 0", "endobj\nxyz\n2 0"),
         ),
         ("after", [&whole[..], CARD.as_bytes()].concat()),
-        ("an archive after", [&whole[..], &zip].concat()),
         ("no end", whole[..whole.len() - 6].to_vec()),
         (
             "in an object",
@@ -499,8 +497,7 @@ fn a_file_that_is_an_archive_too_is_not_read() {
         finish(&mut out, &at, "/Root 1 0 R");
         assert_eq!(why(&out), Some(Why::Archive));
     }
-    // Two letters of a name are no archive.
-    assert_eq!(why(&instead(&whole, "endobj\n2 0", "endobj\n2 0")), None);
+    assert_eq!(why(&[&whole[..], &zip].concat()), Some(Why::Archive));
 }
 
 #[test]
@@ -799,7 +796,7 @@ fn a_font_of_drawings_is_read_when_its_letters_are_named() {
     assert_found("named", &font("/Encoding<</Differences[49/one 52/four]>>"));
     assert_unread(
         "not named",
-        &font("/Encoding<</Differences[49/a 52/b]>>"),
+        &font("/Encoding<</Differences[49/g1 52/g2]>>"),
         Why::Font,
     );
     // And a drawing may hold a text of its own.

@@ -7,7 +7,7 @@ use super::file::File;
 use super::filter;
 use super::letters::{self, Table};
 use super::object::{Dict, Object};
-use crate::{Limits, Why};
+use crate::{take, Limits, Why};
 use std::collections::HashMap;
 
 pub(super) struct Font {
@@ -67,6 +67,8 @@ impl Font {
             b"Type1" | b"MMType1" | b"TrueType" | b"Type3" => false,
             _ => return Err(Why::Font),
         };
+        // A list may be that of many fonts, and is kept for each.
+        take(left.entries, 256)?;
         let takes = if wide { 2 } else { 1 };
         let table = says.get("ToUnicode").and_then(|to| file.number(to));
         let table = match table.and_then(|number| file.objects.get(&number)) {
@@ -91,7 +93,7 @@ impl Font {
                 down,
                 table,
                 names: Vec::new(),
-                widths: wide_widths(file, says),
+                widths: wide_widths(file, says, left)?,
             });
         }
         let names = names(file, says, kind, left)?;
@@ -160,12 +162,11 @@ fn names(
     .unwrap_or_default();
     names.resize(256, None);
     let changes = encoding.and_then(|encoding| encoding.get("Differences"));
+    let changes = changes.map(|c| file.at(c)).and_then(Object::array);
+    let changes = changes.unwrap_or_default();
+    take(left.entries, changes.len())?;
     let mut code = 0_usize;
-    for change in changes
-        .map(|c| file.at(c))
-        .and_then(Object::array)
-        .unwrap_or_default()
-    {
+    for change in changes {
         match file.at(change) {
             Object::Name(name) => {
                 *names.get_mut(code).ok_or(Why::Font)? = letters::of_name(name);
@@ -241,18 +242,21 @@ fn widths(file: &File<'_>, says: &Dict, kind: &[u8]) -> Widths {
 }
 
 /// The widths of a font of two bytes a code: of each of a few, or one for many.
-fn wide_widths(file: &File<'_>, says: &Dict) -> Widths {
+fn wide_widths(file: &File<'_>, says: &Dict, left: &mut Left<'_>) -> Result<Widths, Why> {
     let inner = says.get("DescendantFonts").map(|inner| file.at(inner));
     let inner = inner.and_then(Object::array).and_then(|all| all.first());
     let inner = inner.and_then(|inner| file.at(inner).dict());
     let usual = inner.and_then(|inner| file.at(inner.get("DW")?).number());
     let usual = usual.unwrap_or(1000.0) / 1000.0;
     let all = inner.and_then(|inner| file.at(inner.get("W")?).array());
-    let mut all = all.unwrap_or_default().iter().map(|one| file.at(one));
+    let all = all.unwrap_or_default();
+    take(left.entries, all.len())?;
+    let mut all = all.iter().map(|one| file.at(one));
     let mut ranges = Vec::new();
     let code = |object: &Object| object.size().and_then(|code| u32::try_from(code).ok());
     while let (Some(first), Some(next)) = (all.next().and_then(code), all.next()) {
         if let Some(each) = next.array() {
+            take(left.entries, each.len())?;
             for (code, width) in (first..).zip(each) {
                 let width = file.at(width).number().unwrap_or(0.0);
                 ranges.push((code, code, width / 1000.0));
@@ -263,7 +267,7 @@ fn wide_widths(file: &File<'_>, says: &Dict) -> Widths {
         }
     }
     ranges.sort_by_key(|(first, _, _)| *first);
-    Widths::Ranges(ranges, usual)
+    Ok(Widths::Ranges(ranges, usual))
 }
 
 const COURIER: [u16; 95] = [600; 95];

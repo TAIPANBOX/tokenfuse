@@ -194,14 +194,16 @@ fn in_pieces(pieces: &[Piece<'_>]) -> String {
 /// Line by line from the top, and each from its beginning to its end.
 fn as_it_lies(pieces: &[Piece<'_>]) -> String {
     /// Texts that go in one direction lie together.
-    fn direction(run: &Run) -> (i64, i64) {
-        let parts = |of: f64| (of * 100.0).round() as i64;
+    fn direction(run: &Run) -> (f64, f64) {
+        let parts = |of: f64| (of * 100.0).round() + 0.0;
         (parts(run.along.0), parts(run.along.1))
     }
     let mut all: Vec<&Piece<'_>> = pieces.iter().collect();
     let down = |a: &Run, b: &Run| place(b, b.along).1.total_cmp(&place(a, a.along).1);
     all.sort_by(|a, b| {
-        let turned = direction(&a.run).cmp(&direction(&b.run));
+        let (one, other) = (direction(&a.run), direction(&b.run));
+        let turned = one.0.total_cmp(&other.0);
+        let turned = turned.then(one.1.total_cmp(&other.1));
         turned.then_with(|| down(&a.run, &b.run))
     });
     let mut text = String::new();

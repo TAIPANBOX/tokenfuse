@@ -35,7 +35,7 @@ pub(super) struct Roles {
 }
 
 /// What a stream is used for where it is referred to.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Use {
     Page,
     /// The drawing of a letter.
@@ -49,6 +49,24 @@ enum Use {
     AsItSays,
 }
 
+/// What the keys say under which something stands.
+#[derive(Clone, Default)]
+struct Under {
+    /// That it is a list of the drawings of letters.
+    drawings: bool,
+    /// That it is a list of what a page may draw, by names that say nothing.
+    resources: bool,
+    uses: BTreeSet<Use>,
+}
+
+impl Under {
+    fn add(&mut self, key: &[u8]) {
+        self.drawings |= key == b"CharProcs";
+        self.resources |= matches!(key, b"XObject" | b"Pattern" | b"Shading");
+        self.uses.insert(by_key(key));
+    }
+}
+
 pub(super) fn of(file: &File<'_>) -> Result<Roles, Why> {
     let mut all: Vec<Refers<'_>> = Vec::new();
     for (number, placed) in &file.objects {
@@ -59,35 +77,32 @@ pub(super) fn of(file: &File<'_>) -> Result<Roles, Why> {
             walk(file, value, Key::Named(key), Key::Nothing, &mut all)?;
         }
     }
-    let mut keys: HashMap<u32, BTreeSet<&[u8]>> = HashMap::new();
+    // What an object is referred to as, which is what its own references are then under.
+    let mut named: HashMap<u32, Under> = HashMap::new();
     for (to, key, _) in &all {
         if let Key::Named(key) = key {
-            keys.entry(*to).or_default().insert(*key);
+            named.entry(*to).or_default().add(key);
         }
     }
-    let under = |key: &Key<'_>, is: &dyn Fn(&[u8]) -> bool| match key {
-        Key::Named(key) => is(key),
-        Key::Of(number) => keys
-            .get(number)
-            .is_some_and(|keys| keys.iter().any(|key| is(key))),
-        Key::Nothing => false,
+    let under = |key: &Key<'_>| match key {
+        Key::Named(key) => {
+            let mut under = Under::default();
+            under.add(key);
+            under
+        }
+        Key::Of(number) => named.get(number).cloned().unwrap_or_default(),
+        Key::Nothing => Under::default(),
     };
-    let mut uses: HashMap<u32, Vec<Use>> = HashMap::new();
+    let mut uses: HashMap<u32, BTreeSet<Use>> = HashMap::new();
     for (to, key, outer) in &all {
         let this = uses.entry(*to).or_default();
-        if under(outer, &|key| key == b"CharProcs") {
-            this.push(Use::Drawing);
-        } else if under(outer, &|key| {
-            matches!(key, b"XObject" | b"Pattern" | b"Shading")
-        }) {
-            this.push(Use::AsItSays);
+        let outer = under(outer);
+        if outer.drawings {
+            this.insert(Use::Drawing);
+        } else if outer.resources {
+            this.insert(Use::AsItSays);
         } else {
-            let named: Vec<&[u8]> = match key {
-                Key::Named(key) => vec![*key],
-                Key::Of(number) => keys.get(number).into_iter().flatten().copied().collect(),
-                Key::Nothing => Vec::new(),
-            };
-            this.extend(named.into_iter().map(by_key));
+            this.extend(under(key).uses);
         }
     }
 
@@ -118,7 +133,7 @@ fn role(
     file: &File<'_>,
     number: u32,
     placed: &Placed<'_>,
-    uses: &[Use],
+    uses: &BTreeSet<Use>,
     roles: &mut Roles,
 ) -> Result<(), Why> {
     let says = placed.what.dict().ok_or(Why::Layout)?;

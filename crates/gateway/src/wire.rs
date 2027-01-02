@@ -353,14 +353,24 @@ impl Beside {
         }
     }
 
-    /// It saw a document that may be a file to read. `None` is one that cannot be decoded.
-    /// What is called a PDF goes to a reader of those, whatever is in it.
-    fn saw_file(&mut self, kind: &str, bytes: Option<Vec<u8>>) {
-        if is_called_pdf(kind) {
-            return self.saw(false, PDF);
-        }
-        self.saw(false, tokenfuse_filetext::WORD);
-        if let Some(seen) = self.seen.last_mut() {
+    /// It saw a document that may be a file to read: a Word file by its first bytes, or else
+    /// a PDF. `None` is one that cannot be decoded. What is called one of them goes to a
+    /// reader of those, whatever is in it, so the other is not read.
+    fn saw_file(&mut self, kind: &str, begins: &[u8], bytes: Option<Vec<u8>>) {
+        let is_word = begins.starts_with(tokenfuse_filetext::WORD);
+        let called_pdf = is_called_pdf(kind);
+        let what = if is_word && !called_pdf {
+            tokenfuse_filetext::WORD
+        } else {
+            PDF
+        };
+        self.saw(false, what);
+        let called_another = if is_word {
+            called_pdf
+        } else {
+            is_called_office(kind)
+        };
+        if let Some(seen) = self.seen.last_mut().filter(|_| !called_another) {
             seen.bytes = bytes;
         }
     }
@@ -608,8 +618,13 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
                 // A provider may go by the name of a file and by nothing else.
                 let named = of.get("filename").and_then(|v| v.as_str());
                 let is_pdf = named.is_some_and(is_name_of_pdf);
-                if is_pdf {
-                    out.seen[seen..].iter_mut().for_each(|s| s.bytes = None);
+                let is_office = named.is_some_and(is_name_of_office);
+                for file in &mut out.seen[seen..] {
+                    let another = |bytes: &Vec<u8>| {
+                        let is_word = bytes.starts_with(tokenfuse_filetext::WORD);
+                        (is_pdf && is_word) || (is_office && !is_word)
+                    };
+                    file.bytes = file.bytes.take().filter(|bytes| !another(bytes));
                 }
                 if is_pdf && out.unscanned.documents == documents {
                     out.saw(false, PDF);
@@ -805,7 +820,8 @@ fn read_letters(kind: &str, picture: bool, data: &str, out: &mut Beside) {
     let known = !is_declared_text(kind) && is_known_format(&begins);
     if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
         if tokenfuse_filetext::is_candidate(&begins) {
-            out.saw_file(kind, decoded(data, MOST_OF_A_FILE.div_ceil(3) * 4));
+            let bytes = decoded(data, MOST_OF_A_FILE.div_ceil(3) * 4);
+            out.saw_file(kind, &begins, bytes);
             return;
         }
         out.saw(
@@ -824,6 +840,7 @@ fn read_letters(kind: &str, picture: bool, data: &str, out: &mut Beside) {
 /// Read the bytes of a document, which its sender calls `kind`.
 fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
     let utf8 = std::str::from_utf8(bytes).is_ok();
+    let file = || Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec());
     let (little, little_reads) = utf16(bytes, u16::from_le_bytes);
     let (big, big_reads) = utf16(bytes, u16::from_be_bytes);
     if !(utf8 || little_reads || big_reads || is_text_in_bytes(bytes)) {
@@ -831,10 +848,7 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
             let begins = after_a_few_bytes(bytes);
             if tokenfuse_filetext::is_candidate(bytes) {
-                out.saw_file(
-                    kind,
-                    Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()),
-                );
+                out.saw_file(kind, bytes, file());
                 return;
             }
             out.saw(
@@ -846,13 +860,10 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         out.unread = Some(UNREAD_DOCUMENT);
     } else if is_printed_pdf(kind, bytes) {
         // What can be seen in it is scanned below, and its text may be compressed.
-        out.saw(false, PDF);
+        out.saw_file(kind, bytes, file());
     } else if !is_declared_text(kind) && tokenfuse_filetext::is_candidate(bytes) {
         // So may be what is in an archive whose every byte is a letter.
-        out.saw_file(
-            kind,
-            Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()),
-        );
+        out.saw_file(kind, bytes, file());
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
@@ -875,6 +886,29 @@ fn is_name_of_pdf(name: &str) -> bool {
     let name = String::from_utf8_lossy(&from_percent(name)).to_ascii_lowercase();
     name.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
         .ends_with("pdf")
+}
+
+/// Whether a name ends as one of an office file or of an archive.
+fn is_name_of_office(name: &str) -> bool {
+    const ENDS: [&str; 10] = [
+        "doc", "docx", "dotx", "docm", "xls", "xlsx", "ppt", "pptx", "odt", "zip",
+    ];
+    let name = String::from_utf8_lossy(&from_percent(name)).to_ascii_lowercase();
+    let name = name.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+    let end = name.rsplit('.').next().unwrap_or_default();
+    ENDS.contains(&end.trim())
+}
+
+/// Whether the kind of a document, or the name of a file beside it, is the one of an office
+/// file or of an archive.
+fn is_called_office(kind: &str) -> bool {
+    let kind = String::from_utf8_lossy(&from_percent(kind)).to_ascii_lowercase();
+    let mut parts = kind.split(';');
+    let first = parts.next().unwrap_or_default();
+    let of_office = ["officedocument", "opendocument", "msword", "ms-", "zip"];
+    of_office.iter().any(|of| first.contains(of))
+        || is_name_of_office(first)
+        || parts.any(is_name_of_office)
 }
 
 /// Whether the kind of a document, or the name of a file beside it, is the one of a PDF.
