@@ -601,9 +601,6 @@ async fn a_document_with_nothing_to_find_goes_on_as_it_came() {
             bodies.extend(placed(kind, &encoded(wide(text, u16::to_be_bytes))));
         }
     }
-    // All of this PDF is a text, so all of it was scanned.
-    let printed = b"%PDF-1.4\n1 0 obj\n<</Length 4>>\nstream\nBT (a note) Tj ET";
-    bodies.extend(placed("application/pdf", &encoded(printed)));
     bodies.extend(placed("text/plain", &encoded("a clean note")));
     let zeros = wide("a clean note", u16::to_le_bytes);
     bodies.extend(placed("text/plain", &encoded(zeros)));
@@ -839,6 +836,51 @@ async fn a_document_no_scanner_reads_is_refused_where_a_scanner_stops() {
             usize::from(goes_on),
             "{secrets:?}, {pii:?}"
         );
+    }
+}
+
+/// A PDF may be written with no byte that cannot be printed, and its text compressed inside
+/// all the same: the card stands in this one and in none of its letters. So it is a PDF, and
+/// what can be seen in it is scanned as well.
+#[tokio::test]
+async fn a_pdf_of_printable_bytes_is_a_pdf() {
+    let armoured = "%PDF-1.4\n4 0 obj\n<</Filter [/ASCII85Decode /FlateDecode] /Length 60>>\n\
+                    stream\nGhR3G;:'MC<%p.,#Y@rK2c;=g0Mi$H;:%j//4rbn0gl26$6`OZXs!d#iX;X~>\n\
+                    endstream\nendobj\n";
+    let noted = "not scanned: 1 document(s)";
+    let after = format!("\n{armoured}");
+    let older = [armoured.as_bytes(), b"%\x93\x8c\x8b\x9e\n"].concat();
+    for bytes in [armoured.as_bytes(), after.as_bytes(), &older] {
+        for kind in ["application/pdf", "image/png", ""] {
+            for (wire, body) in placed(kind, &encoded(bytes)) {
+                let what = format!("{kind}, {wire:?}");
+                let said = scanned(wire, DlpMode::Shadow, &body).await;
+                assert_noted(&what, &body, &said, noted);
+                for mode in [DlpMode::Mask, DlpMode::Block] {
+                    let said = scanned(wire, mode, &body).await;
+                    assert_refused(&what, &said);
+                    let why = said.body["error"]["reason"].as_str().unwrap();
+                    assert!(why.contains("a PDF, that no scanner here"), "{what}: {why}");
+                }
+            }
+        }
+    }
+    // As it stands in an address, with nothing in percent.
+    for (wire, body) in at_every_address(&format!("data:application/pdf,{armoured}")) {
+        let said = scanned(wire, DlpMode::Shadow, &body).await;
+        assert_noted(&body, &body, &said, noted);
+        assert_refused(&body, &scanned(wire, DlpMode::Block, &body).await);
+    }
+    let shown = encoded(format!("{armoured}% {CARD}\n"));
+    for (wire, body) in placed("application/pdf", &shown) {
+        let said = scanned(wire, DlpMode::Shadow, &body).await;
+        let note = format!("found 1 pii finding(s): pii_card; {noted}");
+        assert_noted("shown", &body, &said, &note);
+    }
+    // What its sender calls a text is one.
+    for (wire, body) in placed("text/plain", &encoded(armoured)) {
+        let said = scanned(wire, DlpMode::Block, &body).await;
+        assert_noted("a text", &body, &said, "");
     }
 }
 
