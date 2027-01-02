@@ -5852,7 +5852,7 @@ run_case "office: a picture is what it is called" fail \
 
 run_case "office: a font is what it is called" fail \
 	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_font_and_a_printer_are_what_they_are_called" \
-	"$(py 'edit("crates/filetext/src/package.rs", "if !fonts.iter().all(|begins| is_font(begins, &keys)) {", "if !fonts.iter().all(|begins| is_font(begins, &keys)) && keys.len() > MOST_KEYS {")')" \
+	"$(py 'edit("crates/filetext/src/package.rs", "if !parts.fonts.iter().all(|begins| is_font(begins, &keys)) {", "if !parts.fonts.iter().all(|begins| is_font(begins, &keys)) && keys.len() > MOST_KEYS {")')" \
 	"a_font_and_a_printer_are_what_they_are_called ... FAILED"
 
 run_case "office: a file that is a PDF too is read" fail \
