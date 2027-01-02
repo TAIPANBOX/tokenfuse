@@ -173,10 +173,10 @@ else
 fi
 
 breakdown=$(printf '%s' "$progress_text" |
-	grep -oE 'core [0-9]+, dpop [0-9]+, delegation [0-9]+, inbound [0-9]+, gateway [0-9]+, cloud [0-9]+, umbrella [0-9]+' | head -1)
+	grep -oE 'core [0-9]+, dpop [0-9]+, delegation [0-9]+, inbound [0-9]+, filetext [0-9]+, gateway [0-9]+, cloud [0-9]+, umbrella [0-9]+' | head -1)
 
 if [ -z "$breakdown" ]; then
-	note "PROGRESS.md carries no per-crate breakdown: expected \`core <N>, dpop <N>, delegation <N>, inbound <N>, gateway <N>, cloud <N>, umbrella <N>\`"
+	note "PROGRESS.md carries no per-crate breakdown: expected \`core <N>, dpop <N>, delegation <N>, inbound <N>, filetext <N>, gateway <N>, cloud <N>, umbrella <N>\`"
 	note "  same rule as above: reword it and update this script together, or drop both"
 else
 	sum=$(printf '%s' "$breakdown" | grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}')

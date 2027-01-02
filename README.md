@@ -10,8 +10,11 @@
 
 > The kill-switch isn't a dashboard button you press after the fact - it's an HTTP 402 the gateway returns mid-run, before the provider bills you.
 
+<<<<<<< HEAD
 ![release](https://img.shields.io/badge/release-v1.43.1-brightgreen)
-![tests](https://img.shields.io/badge/tests-3950-brightgreen)
+=======
+![tests](https://img.shields.io/badge/tests-3990-brightgreen)
+>>>>>>> 5c3c0772 (wip10)
 ![image](https://img.shields.io/badge/ghcr.io-tokenfuse-blue?logo=docker)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![core](https://img.shields.io/badge/core-Rust-orange)
