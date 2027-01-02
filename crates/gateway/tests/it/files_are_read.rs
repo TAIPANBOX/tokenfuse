@@ -114,7 +114,6 @@ fn asks(content: &Value) -> String {
 fn placed(bytes: &[u8]) -> Vec<(Wire, String)> {
     let kind = format!("{WORD}document");
     let data = encoded(bytes);
-    let older = data.replace('+', "-").replace('/', "_");
     let source = |kind: &str, data: &str| json!({ "type": "document", "source": { "type": "base64", "media_type": kind, "data": data } });
     let one = source(&kind, &data);
     let in_a_result = json!({ "type": "tool_result", "tool_use_id": "t", "content": [one] });
@@ -128,7 +127,7 @@ fn placed(bytes: &[u8]) -> Vec<(Wire, String)> {
         (Wire::Anthropic, asks(&json!([source("", &data)]))),
         (
             Wire::Anthropic,
-            asks(&json!([source("application/zip", &older)])),
+            asks(&json!([source("application/zip", &data)])),
         ),
         (Wire::Anthropic, asks(&json!([in_a_result]))),
         (Wire::Anthropic, asks(&json!([at]))),
@@ -331,4 +330,16 @@ async fn a_file_in_several_readings_is_one() {
         let note = "read 1 file(s); not scanned: 1 document(s)";
         assert_goes_on(&two, &two, &said, note);
     }
+    // The two alphabets of base64 give two readers two files, and one of them is none.
+    let bytes = word(&["A letter."], None);
+    let other = encoded(&bytes).replace('+', "-").replace('/', "_");
+    assert!(other.contains(['-', '_']));
+    let body =
+        asks(&json!([{ "type": "document", "source": { "type": "base64", "data": other } }]));
+    assert_refused(
+        &body,
+        &by_default(Wire::Anthropic, DlpMode::Block, &body).await,
+    );
+    let said = by_default(Wire::Anthropic, DlpMode::Shadow, &body).await;
+    assert_goes_on(&body, &body, &said, "not scanned: 1 document(s)");
 }

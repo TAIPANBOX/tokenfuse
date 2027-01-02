@@ -977,7 +977,12 @@ async fn a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on() {
         let a = send(&on.st, asked).await;
         typed(&a, 403, "AccessDeniedException");
         let why = a.json()["message"].to_string();
-        assert!(why.contains("no scanner here reads"), "{block}: {why}");
+        let says = if block["document"]["format"] == "docx" {
+            "not read whole here"
+        } else {
+            "no scanner here reads"
+        };
+        assert!(why.contains(says), "{block}: {why}");
     }
     assert!(on.up.untouched());
 
