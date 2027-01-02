@@ -3,13 +3,25 @@
 //! A number is often cut: an editor writes a new run wherever a letter was corrected. Two
 //! numbers often stand side by side: the cells of a table. So letters are joined within a
 //! paragraph and parted between two, for every vocabulary that says what a paragraph is.
+use crate::spelled::without_codes;
 use crate::{Limits, Why};
 use roxmltree::{Document, Node};
 
-const WORD: [&str; 2] = [
+pub(crate) const WORD: [&str; 2] = [
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "http://purl.oclc.org/ooxml/wordprocessingml/main",
 ];
+pub(crate) const SHEET: [&str; 2] = [
+    "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+    "http://purl.oclc.org/ooxml/spreadsheetml/main",
+];
+pub(crate) const SLIDES: [&str; 2] = [
+    "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "http://purl.oclc.org/ooxml/presentationml/main",
+];
+/// Comments that are answered, in a workbook.
+const THREADS: [&str; 1] =
+    ["http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"];
 const DRAWING: [&str; 2] = [
     "http://schemas.openxmlformats.org/drawingml/2006/main",
     "http://purl.oclc.org/ooxml/drawingml/main",
@@ -91,6 +103,10 @@ impl Reading {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Is {
     Paragraph,
+    /// A paragraph that holds its words itself, as the value of a cell does.
+    Line,
+    /// The same at the head or the foot of a page, with codes between the words.
+    Edge,
     Words,
     DeletedWords,
     /// The code of a field, which shows something else in its place.
@@ -127,6 +143,20 @@ fn is(node: Node<'_, '_>) -> Is {
             _ => Is::Other,
         };
     }
+    if of(&SHEET) {
+        return match tag.name() {
+            // The last is how a text is read aloud, which stands within the text.
+            "si" | "is" | "text" | "rPh" => Is::Paragraph,
+            "t" => Is::Words,
+            "v" | "f" | "val" => Is::Line,
+            "oddHeader" | "evenHeader" | "firstHeader" | "oddFooter" | "evenFooter"
+            | "firstFooter" => Is::Edge,
+            _ => Is::Other,
+        };
+    }
+    if (of(&SLIDES) || of(&THREADS)) && tag.name() == "text" {
+        return Is::Line;
+    }
     if of(&DRAWING) {
         return match tag.name() {
             "p" => Is::Paragraph,
@@ -149,6 +179,31 @@ fn is(node: Node<'_, '_>) -> Is {
         };
     }
     Is::Other
+}
+
+/// Whether an element stands on a line of its own.
+fn is_a_line(kind: Is) -> bool {
+    matches!(kind, Is::Paragraph | Is::Line | Is::Edge)
+}
+
+/// Whether an element holds a letter or a digit that somebody wrote. The number of a slide
+/// and the date on it are put there by the program.
+fn has_a_word(node: Node<'_, '_>) -> bool {
+    let is_put_in = |node: Node<'_, '_>| {
+        let of = node.parent().map(|n| n.tag_name());
+        of.is_some_and(|t| t.name() == "fld" && t.namespace().is_some_and(|n| DRAWING.contains(&n)))
+    };
+    match is(node) {
+        Is::Symbol => symbol(node).is_alphanumeric(),
+        Is::Words | Is::DeletedWords | Is::Code | Is::Line | Is::Edge => {
+            let mut texts = node
+                .children()
+                .filter(Node::is_text)
+                .filter_map(|n| n.text());
+            texts.any(|text| text.contains(char::is_alphanumeric)) && !is_put_in(node)
+        }
+        _ => false,
+    }
 }
 
 /// Whether a run says of itself that it is not shown.
@@ -174,18 +229,9 @@ pub(crate) struct Words {
     pub has_drawings: bool,
 }
 
-/// The readings of a part. `of_words` is whether it is one of those that hold the words of
-/// a document, which must then be in a vocabulary that is known.
-pub(crate) fn of(part: &Document<'_>, of_words: bool, limits: &Limits) -> Result<Words, Why> {
+/// The readings of a part.
+pub(crate) fn of(part: &Document<'_>, limits: &Limits) -> Result<Words, Why> {
     let root = part.root_element();
-    if of_words
-        && !root
-            .tag_name()
-            .namespace()
-            .is_some_and(|n| WORD.contains(&n))
-    {
-        return Err(Why::Xml);
-    }
     let mut kinds: Vec<Is> = Vec::new();
     for kind in part.descendants().filter(Node::is_element).map(is) {
         if !kinds.contains(&kind) {
@@ -193,16 +239,21 @@ pub(crate) fn of(part: &Document<'_>, of_words: bool, limits: &Limits) -> Result
         }
     }
     let has = |any: &[Is]| any.iter().any(|kind| kinds.contains(kind));
-    let words = [Is::Paragraph, Is::Words, Is::DeletedWords, Is::Code];
+    let words = [
+        Is::Paragraph,
+        Is::Line,
+        Is::Edge,
+        Is::Words,
+        Is::DeletedWords,
+        Is::Code,
+    ];
     let known = has(&words);
     let has_drawings = has(&[Is::Drawing]);
 
     let mut texts = vec![apart(part, limits)?];
-    let mut has_words = false;
     if known {
         for reading in Reading::all(has) {
             let text = written(root, reading, limits)?;
-            has_words |= text.contains(char::is_alphanumeric);
             if !texts.contains(&text) {
                 texts.push(text);
             }
@@ -219,12 +270,12 @@ pub(crate) fn of(part: &Document<'_>, of_words: bool, limits: &Limits) -> Result
     texts.retain(|text| !text.trim().is_empty());
     Ok(Words {
         texts,
-        has_words,
+        has_words: part.descendants().any(has_a_word),
         has_drawings,
     })
 }
 
-fn put(to: &mut String, text: &str, limits: &Limits) -> Result<(), Why> {
+pub(crate) fn put(to: &mut String, text: &str, limits: &Limits) -> Result<(), Why> {
     if to.len().saturating_add(text.len()) > limits.text {
         return Err(Why::TooLarge);
     }
@@ -300,14 +351,24 @@ fn written(root: Node<'_, '_>, reading: Reading, limits: &Limits) -> Result<Stri
                 paragraph.goes_on = true;
             }
         }
-        if kind == Is::Paragraph {
+        if is_a_line(kind) {
             open.push(Paragraph::default());
-        } else if !hidden {
+        }
+        if !hidden {
             let to = open.last_mut().map_or(&mut done, |p| &mut p.words);
             match kind {
                 Is::Put(c) => put(to, c.encode_utf8(&mut [0; 4]), limits)?,
                 Is::Symbol => put(to, symbol(node).encode_utf8(&mut [0; 4]), limits)?,
-                Is::Words | Is::DeletedWords | Is::Code => {
+                Is::Edge => {
+                    for text in node
+                        .children()
+                        .filter(Node::is_text)
+                        .filter_map(|n| n.text())
+                    {
+                        put(to, &without_codes(text), limits)?;
+                    }
+                }
+                Is::Words | Is::DeletedWords | Is::Code | Is::Line => {
                     for text in node.children().filter(Node::is_text) {
                         put(to, text.text().unwrap_or_default(), limits)?;
                     }
@@ -321,7 +382,7 @@ fn written(root: Node<'_, '_>, reading: Reading, limits: &Limits) -> Result<Stri
         }
         // Up to the next one, closing what ends on the way.
         loop {
-            if node.is_element() && is(node) == Is::Paragraph {
+            if node.is_element() && is_a_line(is(node)) {
                 let paragraph = open.pop().unwrap_or_default();
                 put(&mut done, &paragraph.words, limits)?;
                 if !paragraph.goes_on {

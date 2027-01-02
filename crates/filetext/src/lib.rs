@@ -16,7 +16,9 @@
     clippy::unwrap_used
 )]
 
+mod cells;
 mod package;
+mod spelled;
 mod words;
 mod xml;
 mod zip;
@@ -83,6 +85,8 @@ impl Default for Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Word,
+    Sheet,
+    Slides,
 }
 
 /// Why a file was not read.

@@ -484,8 +484,11 @@ fn a_picture_in_a_document_is_a_picture() {
 fn a_package_that_is_no_document_is_not_read() {
     let office = "application/vnd.openxmlformats-officedocument.";
     for kind in [
-        format!("{office}spreadsheetml.sheet.main+xml"),
-        format!("{office}presentationml.presentation.main+xml"),
+        format!("{office}spreadsheetml.worksheet+xml"),
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml".to_string(),
+        "application/vnd.ms-excel.sheet.binary.macroEnabled.main".to_string(),
+        "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml".to_string(),
+        "application/vnd.ms-visio.drawing.main+xml".to_string(),
         "application/vnd.ms-word.document.macroEnabled.main+xml".to_string(),
     ] {
         let mut doc = Doc::of("");

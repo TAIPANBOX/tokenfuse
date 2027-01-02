@@ -24,12 +24,26 @@ fn a_file() -> Vec<u8> {
         .bytes()
 }
 
+/// A presentation with a chart that has its workbook.
+fn slides() -> Vec<u8> {
+    let rows = format!(
+        "{}<row><c t=\"s\"><v>0</v></c></row>",
+        row(&[cell("4.111111111111111E15")])
+    );
+    let book = Doc::book(&rows, "<si><t>a text</t></si>").bytes();
+    let kind = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    Doc::slides(&shape(&["a title"]))
+        .with("ppt/embeddings/a.xlsx", kind, book)
+        .bytes()
+}
+
 #[test]
 fn no_part_of_a_file_is_read_as_the_file() {
-    let whole = a_file();
-    for cut in 0..whole.len() {
-        let out = outcome(&whole[..cut]);
-        assert!(matches!(out, Outcome::Unread(_)), "{cut}");
+    for whole in [a_file(), slides()] {
+        for cut in 0..whole.len() {
+            let out = outcome(&whole[..cut]);
+            assert!(matches!(out, Outcome::Unread(_)), "{cut}");
+        }
     }
 }
 
@@ -37,12 +51,17 @@ fn no_part_of_a_file_is_read_as_the_file() {
 /// still says all that it said.
 #[test]
 fn a_spoilt_file_never_loses_a_word_in_silence() {
-    let whole = a_file();
-    let said = texts(&whole);
+    for whole in [a_file(), slides()] {
+        spoil(&whole);
+    }
+}
+
+fn spoil(whole: &[u8]) {
+    let said = texts(whole);
     let mut read = 0;
     for seed in 1..=4000_u64 {
         let mut chance = Chance(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut bytes = whole.clone();
+        let mut bytes = whole.to_vec();
         let at = chance.below(bytes.len());
         let to = (at + 1 + chance.below(40)).min(bytes.len());
         match chance.below(4) {
