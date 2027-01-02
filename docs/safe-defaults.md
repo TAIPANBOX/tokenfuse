@@ -12,7 +12,7 @@ explicit variable away in each case.
 | Setting | Default | The old behaviour |
 |---|---|---|
 | `TOKENFUSE_DLP` | **`block`**: prompts are scanned and a call carrying a recognised secret is refused with `403 dlp_blocked` | `TOKENFUSE_DLP=off` |
-| `TOKENFUSE_DLP_FILES` | **`read`**: the text of a Word file is scanned as a text is, and one that cannot be read whole is refused as below | `TOKENFUSE_DLP_FILES=off` |
+| `TOKENFUSE_DLP_FILES` | **`read`**: the text of a Word file, a workbook and a presentation is scanned as a text is, and one that cannot be read whole is refused as below | `TOKENFUSE_DLP_FILES=off` |
 | `TOKENFUSE_DLP_UNREAD` | **`pictures`**: where a scanner masks or blocks, a file that none of them reads (a PDF, an office document that is not read, a sound, a film, an archive, or one named by an address or an id) is refused with `403 dlp_blocked`. A picture goes on and the answer says so | `TOKENFUSE_DLP_UNREAD=note` |
 | `TOKENFUSE_REQUIRE_RUN_ID` | **on**: a call with no `x-fuse-run-id` is refused with `400 metering_required` rather than reaching the provider unmetered | `TOKENFUSE_REQUIRE_RUN_ID=0` |
 | `GET /v1/policy-plane` | new read-only report: what the policy PDP has actually answered | n/a, there was no such fact |

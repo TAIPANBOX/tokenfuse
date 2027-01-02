@@ -214,11 +214,13 @@ Now `174559434` alone is masked. The price is more false finds: about one in ele
 numbers of nine digits passes the check of a BSN, so some order and invoice numbers
 are masked too. Try it in `shadow` on your own texts first. Since invariant 201.
 
-**Files that are read.** The text of a Word file (`.docx`, `.dotx`) is read, with its hidden
-and deleted text, comments, notes and properties. A clean one goes on and the answer says
+**Files that are read.** The text of a Word file (`.docx`, `.dotx`), a workbook (`.xlsx`,
+`.xltx`) and a presentation (`.pptx`, `.potx`, `.ppsx`) is read, with its hidden and deleted
+text, hidden sheets and slides, formulas, comments, notes and properties. Two cells of a
+workbook are never joined, so a number over several cells is not found. A clean one goes on and the answer says
 `x-fuse-dlp: read 1 file(s)`. A finding in one refuses the call in `mask` too, because
 nothing in a file can be masked, and the refusal names where the file stands. A file that
-cannot be read whole (a macro, an embedded file, an encrypted one, one that two readers may
+cannot be read whole (a macro, an embedded file other than the workbook of a chart, an encrypted one, one that two readers may
 read differently) is refused, and the refusal says why. A picture beside its text goes on
 with a note, and a file that is only a picture is refused: it may be a scan.
 `TOKENFUSE_DLP_FILES=off` reads none. Since invariant 203.

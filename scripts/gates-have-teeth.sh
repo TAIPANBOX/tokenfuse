@@ -5860,6 +5860,81 @@ run_case "office: a file that is a PDF too is read" fail \
 	"$(py 'edit("crates/filetext/src/lib.rs", ".any(|few| few == PDF) {", ".any(|few| few == PDF) && bytes.is_empty() {")')" \
 	"a_file_that_is_a_pdf_too_is_not_read ... FAILED"
 
+run_case "office: two cells are one" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::two_cells_do_not_become_one_number" \
+	"$(py 'edit("crates/filetext/src/cells.rs", "put(to, text, limits)?;\n            put(to, \"\\t\", limits)?;", "put(to, text, limits)?;\n            put(to, \" \", limits)?;")')" \
+	"two_cells_do_not_become_one_number ... FAILED"
+
+run_case "office: the look of a cell is not read" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_number_is_read_as_its_cell_shows_it" \
+	"$(py 'edit("crates/filetext/src/cells.rs", "all.retain(says);", "all.retain(|look| says(look) && look.is_empty());")')" \
+	"a_number_is_read_as_its_cell_shows_it ... FAILED"
+
+run_case "office: how a text is read aloud cuts it" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_number_in_a_workbook_is_found_wherever_it_stands" \
+	"$(py 'edit("crates/filetext/src/cells.rs", "filter(|n| !aloud(n))", "filter(|n| !aloud(n) || n.is_element())")')" \
+	"a_number_in_a_workbook_is_found_wherever_it_stands ... FAILED"
+
+run_case "office: a number keeps its exponent" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_number_with_an_exponent_is_written_out" \
+	"$(py 'edit("crates/filetext/src/spelled.rs", "(done > 0).then_some(all)", "(done > text.len()).then_some(all)")')" \
+	"a_number_with_an_exponent_is_written_out ... FAILED"
+
+run_case "office: a letter stays the code it is written as" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_letter_that_is_written_as_its_code_is_read" \
+	"$(py 'edit("crates/filetext/src/spelled.rs", "(all != text).then_some(all)", "(all != text && all.is_empty()).then_some(all)")')" \
+	"a_letter_that_is_written_as_its_code_is_read ... FAILED"
+
+run_case "office: the codes of a header cut its number" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_number_in_a_workbook_is_found_wherever_it_stands" \
+	"$(py 'edit("crates/filetext/src/words.rs", "put(to, &without_codes(text), limits)?;", "put(to, &format!(\"{}{text}\", without_codes(\"\")), limits)?;")')" \
+	"a_number_in_a_workbook_is_found_wherever_it_stands ... FAILED"
+
+run_case "office: of two tables of texts one is read" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_workbook_that_two_readers_read_differently_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "== table).count() > 1 {", "== table).count() > 2 {")')" \
+	"a_workbook_that_two_readers_read_differently_is_not_read ... FAILED"
+
+run_case "office: the queries of a workbook are letters" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_part_of_a_workbook_that_is_no_text_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "if root.name() == \"DataMashup\" {", "if root.name() == \"DataMashup\" && limits.depth == 0 {")')" \
+	"a_part_of_a_workbook_that_is_no_text_is_not_read ... FAILED"
+
+run_case "office: what is called sealed may be a text" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::a_part_of_a_workbook_that_is_no_text_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "&& read.is_err_and(|why| why.error_len().is_some())", "&& read.map_or_else(|why| why.error_len().is_some(), |_| true)")')" \
+	"a_part_of_a_workbook_that_is_no_text_is_not_read ... FAILED"
+
+run_case "office: the settings of the printer of a Mac are passed over" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact sheets::the_settings_of_a_printer_are_no_hiding_place" \
+	"$(py 'edit("crates/filetext/src/package.rs", "parts.letters.push(entry);", "parts.letters.clear();")')" \
+	"the_settings_of_a_printer_are_no_hiding_place ... FAILED"
+
+run_case "office: a workbook that is not read whole is passed over" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact embedded::a_file_in_a_file_that_is_not_read_whole_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "            _ => return Err(Why::Part),\n        };", "            _ => return Ok(()),\n        };")')" \
+	"a_file_in_a_file_that_is_not_read_whole_is_not_read ... FAILED"
+
+run_case "office: a file in a file may have one in it" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact embedded::a_file_in_a_file_that_is_not_read_whole_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "if !may_hold && !parts.workbooks.is_empty() {", "if !may_hold && !parts.workbooks.is_empty() && limits.depth == 0 {")')" \
+	"a_file_in_a_file_that_is_not_read_whole_is_not_read ... FAILED"
+
+run_case "office: a workbook in a file may be a PDF too" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact embedded::a_file_in_a_file_that_is_not_read_whole_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "Ok((Kind::Sheet, came)) if !is_two => came,", "Ok((Kind::Sheet, came)) if !is_two || came.has_words => came,")')" \
+	"a_file_in_a_file_that_is_not_read_whole_is_not_read ... FAILED"
+
+run_case "office: the words of a layout are those of a slide" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact slides::a_presentation_of_pictures_has_no_words_of_its_own" \
+	"$(py 'edit("crates/filetext/src/package.rs", "of_part.has_words && holds != Holds::Patterns", "of_part.has_words")')" \
+	"a_presentation_of_pictures_has_no_words_of_its_own ... FAILED"
+
+run_case "office: the number of a slide is a word of it" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact slides::a_presentation_of_pictures_has_no_words_of_its_own" \
+	"$(py 'edit("crates/filetext/src/words.rs", "&& !is_put_in(node)", "&& (!is_put_in(node) || node.is_element())")')" \
+	"a_presentation_of_pictures_has_no_words_of_its_own ... FAILED"
+
 run_case "office: bytes after an entry are passed over" fail \
 	"cargo test -p tokenfuse-filetext --test it -- --exact archive::bytes_that_belong_to_no_entry_are_not_read" \
 	"$(py 'edit("crates/filetext/src/zip.rs", "    must(whole.0.is_empty())\n}", "    must(whole.0.len() < usize::MAX)\n}")')" \
