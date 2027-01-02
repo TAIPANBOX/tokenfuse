@@ -12,7 +12,8 @@ explicit variable away in each case.
 | Setting | Default | The old behaviour |
 |---|---|---|
 | `TOKENFUSE_DLP` | **`block`**: prompts are scanned and a call carrying a recognised secret is refused with `403 dlp_blocked` | `TOKENFUSE_DLP=off` |
-| `TOKENFUSE_DLP_UNREAD` | **`pictures`**: where a scanner masks or blocks, a file that none of them reads (a PDF, an office document, a sound, a film, an archive, or one named by an address or an id) is refused with `403 dlp_blocked`. A picture goes on and the answer says so | `TOKENFUSE_DLP_UNREAD=note` |
+| `TOKENFUSE_DLP_FILES` | **`read`**: the text of a Word file is scanned as a text is, and one that cannot be read whole is refused as below | `TOKENFUSE_DLP_FILES=off` |
+| `TOKENFUSE_DLP_UNREAD` | **`pictures`**: where a scanner masks or blocks, a file that none of them reads (a PDF, an office document that is not read, a sound, a film, an archive, or one named by an address or an id) is refused with `403 dlp_blocked`. A picture goes on and the answer says so | `TOKENFUSE_DLP_UNREAD=note` |
 | `TOKENFUSE_REQUIRE_RUN_ID` | **on**: a call with no `x-fuse-run-id` is refused with `400 metering_required` rather than reaching the provider unmetered | `TOKENFUSE_REQUIRE_RUN_ID=0` |
 | `GET /v1/policy-plane` | new read-only report: what the policy PDP has actually answered | n/a, there was no such fact |
 | `TOKENFUSE_PROFILE` | **`governed`**: budgets and the firewall enforce, the policy hook enforces with a closed failmode once `TOKENFUSE_WARDRYX_URL` is set, declassification needs its key, the admin routes need `TOKENFUSE_ADMIN_KEYS` even on loopback, and a listener beyond loopback refuses to start until `TOKENFUSE_CLIENT_KEYS` or `TOKENFUSE_AGENT_TOKENS` authenticates its callers; the MCP broker refuses to start with a secret held to no agent and no tool | `TOKENFUSE_PROFILE=observe`, which reproduces v1.18.0's defaults and prints one startup line saying it enforces nothing that is not set explicitly |

@@ -223,6 +223,9 @@
           "TOKENFUSE_DLP": {
             "required": false
           },
+          "TOKENFUSE_DLP_FILES": {
+            "required": false
+          },
           "TOKENFUSE_DLP_PII": {
             "required": false
           },
