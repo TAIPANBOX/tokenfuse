@@ -891,6 +891,43 @@ async fn a_pdf_of_printable_bytes_is_a_pdf() {
         assert_noted(&body, &body, &said, noted);
         assert_refused(&body, &scanned(Wire::OpenAi, DlpMode::Block, &body).await);
     }
+    // However that name is written.
+    for says in [
+        "application/%70df",
+        ";name='a.pdf.'",
+        ";name=\"a;b.PDF\"",
+        ";name=a%2Epd%66",
+    ] {
+        for (wire, body) in at_every_address(&format!("data:{says};base64,{data}")) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_noted(&body, &body, &said, noted);
+        }
+    }
+    // One document is one, by whatever it was told and in however many readings.
+    let whole = encoded(armoured);
+    let file = |name: &str, data: &str| {
+        let file = json!({ "filename": name, "file_data": data });
+        asks(json!([{ "type": "file", "file": file }]))
+    };
+    for data in [
+        whole.clone(),
+        format!("data:application/pdf,{whole}"),
+        format!("data:application/pdf;base64;charset=x,{whole}"),
+        format!("data:;name=a.pdf,{whole}"),
+    ] {
+        let body = file("a.pdf", &data);
+        let said = scanned(Wire::OpenAi, DlpMode::Shadow, &body).await;
+        assert_noted(&body, &body, &said, noted);
+    }
+    // And a name that only speaks of one calls nothing a PDF.
+    for (name, says) in [
+        ("a.pdf.txt", ""),
+        ("a", "application/x-acme;name=about-pdf.txt"),
+    ] {
+        let body = file(name, &format!("data:{says};base64,{data}"));
+        let said = scanned(Wire::OpenAi, DlpMode::Block, &body).await;
+        assert_noted(&body, &body, &said, "");
+    }
     // As it stands in an address, with nothing in percent.
     let long = format!(";name=\"a,{}\"", "b".repeat(1100));
     for says in ["application/pdf", "", &long] {

@@ -5827,8 +5827,23 @@ run_case "beside the body: the mark of a printed PDF counts at its start only" f
 
 run_case "beside the body: what is called a PDF and has no mark is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "(kind.to_ascii_lowercase().contains(\"pdf\")", "(kind.to_ascii_lowercase().contains(\"pdf \")")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "first.contains(\"pdf\")", "first.contains(\"pdf \")")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: one PDF in two readings is two" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "out.unscanned.documents.min(one_more)", "out.unscanned.documents.max(one_more - 1)")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a text that begins as a PDF is one" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "    !is_declared_text(kind)\n        && (is_called_pdf", "    (!is_declared_text(kind) || !bytes.is_empty())\n        && (is_called_pdf")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: the Converse door does not say what is called a PDF" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact the_bedrock_converse_door::a_text_under_image_is_scanned_at_the_converse_door" \
+	"$(py 'edit("crates/gateway/src/converse.rs", "crate::wire::read_document(format, false, b64, &mut ctx.beside);", "crate::wire::read_document(\"\", false, b64, &mut ctx.beside);")')" \
+	"a_text_under_image_is_scanned_at_the_converse_door ... FAILED"
 
 run_case "beside the body: the name of a file says nothing" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
