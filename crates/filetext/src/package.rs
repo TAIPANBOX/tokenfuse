@@ -110,10 +110,9 @@ fn is_font(begins: &[u8], keys: &[[u8; 16]]) -> bool {
 
 /// The key under which a font is written: the number in braces, which its table gives.
 fn font_key(written: &str) -> Option<[u8; 16]> {
-    let digits = written.chars().filter_map(|c| c.to_digit(16));
-    let digits: Vec<u8> = digits.filter_map(|d| u8::try_from(d).ok()).collect();
-    let bytes: Vec<u8> = digits.chunks_exact(2).map(|d| d[0] * 16 + d[1]).collect();
-    (digits.len() == 32).then(|| bytes.try_into().ok())?
+    let digits: String = written.chars().filter(char::is_ascii_hexdigit).collect();
+    let key = (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16))?;
+    key.ok().map(u128::to_be_bytes)
 }
 
 /// Whether a part begins as the settings of a printer do: its name, and then the version
@@ -264,7 +263,7 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
             let all = parsed.descendants().flat_map(|n| n.attributes());
             let of_fonts = all.filter(|a| a.name() == "fontKey");
             let of_fonts = of_fonts.filter_map(|a| font_key(a.value()));
-            keys.extend(of_fonts.take(MOST_KEYS - keys.len()));
+            keys.extend(of_fonts.take(MOST_KEYS.saturating_sub(keys.len())));
         }
         let of_part = words::of(&parsed, of_words, limits)?;
         has_words |= of_part.has_words;
