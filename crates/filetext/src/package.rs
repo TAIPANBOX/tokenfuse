@@ -87,7 +87,10 @@ fn is_picture(begins: &[u8]) -> bool {
 /// Whether a part begins as a text, a picture or a file of its own.
 fn is_other(begins: &[u8]) -> bool {
     let files: [&[u8]; 3] = [b"PK", b"\xd0\xcf\x11\xe0", b"%PDF-"];
-    let is_text = || !begins.contains(&0) && std::str::from_utf8(begins).is_ok();
+    let is_text = || {
+        let read = std::str::from_utf8(begins);
+        !begins.contains(&0) && read.map_or_else(|why| why.error_len().is_none(), |_| true)
+    };
     files.iter().any(|mark| begins.starts_with(mark)) || is_picture(begins) || is_text()
 }
 

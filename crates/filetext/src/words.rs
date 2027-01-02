@@ -258,9 +258,17 @@ fn apart(part: &Document<'_>, limits: &Limits) -> Result<String, Why> {
             line(says.value.unwrap_or_default())?;
         }
     }
-    for bound in part.input_text().split("xmlns").skip(1) {
-        let mut parts = bound.splitn(3, ['"', '\'']);
-        names.extend([parts.next(), parts.next()].into_iter().flatten());
+    for node in part.descendants().filter(Node::is_element) {
+        // An element gives all that is bound around it, so only one that binds is asked.
+        let all = node.range();
+        let inside = node.first_child().map_or(all.end, |c| c.range().start);
+        let tag = part.input_text().get(all.start..inside);
+        if tag.is_none_or(|tag| tag.contains("xmlns")) {
+            for bound in node.namespaces() {
+                names.extend(bound.name());
+                names.insert(bound.uri());
+            }
+        }
     }
     names.into_iter().try_for_each(line)?;
     Ok(all)
