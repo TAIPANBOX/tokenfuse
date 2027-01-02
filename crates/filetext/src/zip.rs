@@ -6,8 +6,8 @@
 use crate::{Limits, Why};
 
 pub(crate) const LOCAL: &[u8] = b"PK\x03\x04";
-const DIRECTORY: &[u8] = b"PK\x01\x02";
-const END: &[u8] = b"PK\x05\x06";
+pub(crate) const DIRECTORY: &[u8] = b"PK\x01\x02";
+pub(crate) const END: &[u8] = b"PK\x05\x06";
 const DESCRIPTOR: &[u8] = b"PK\x07\x08";
 
 /// How many bytes the end of an archive takes, which has no comment here.

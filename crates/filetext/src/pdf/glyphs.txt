@@ -1,0 +1,190 @@
+space 20, spacehackarabic 20, exclam 21, quotedbl 22, numbersign 23, dollar 24, dollaroldstyle 24
+percent 25, ampersand 26, quotesingle 27, parenleft 28, parenleftBig 28, parenleftBigg 28
+parenleftbig 28, parenleftbigg 28, parenright 29, parenrightBig 29, parenrightBigg 29
+parenrightbig 29, parenrightbigg 29, asterisk 2A, plus 2B, comma 2C, hyphen 2D, hyphenchar 2D
+period 2E, slash 2F, slashBig 2F, slashBigg 2F, slashbig 2F, slashbigg 2F, zero 30
+zerooldstyle 30, one 31, oneoldstyle 31, two 32, twooldstyle 32, three 33, threeoldstyle 33
+four 34, fouroldstyle 34, five 35, fiveoldstyle 35, six 36, sixoldstyle 36, seven 37
+sevenoldstyle 37, eight 38, eightoldstyle 38, nine 39, nineoldstyle 39, colon 3A, semicolon 3B
+less 3C, equal 3D, greater 3E, question 3F, at 40, A 41, B 42, C 43, D 44, E 45, F 46, G 47, H 48
+I 49, J 4A, K 4B, L 4C, M 4D, N 4E, O 4F, P 50, Q 51, R 52, S 53, SS 53+53, T 54, U 55, V 56, W 57
+X 58, Y 59, Z 5A, bracketleft 5B, bracketleftBig 5B, bracketleftBigg 5B, bracketleftbig 5B
+bracketleftbigg 5B, backslash 5C, backslashBig 5C, backslashBigg 5C, backslashbig 5C
+backslashbigg 5C, bracketright 5D, bracketrightBig 5D, bracketrightBigg 5D, bracketrightbig 5D
+bracketrightbigg 5D, asciicircum 5E, underscore 5F, grave 60, a 61, b 62, c 63, d 64, e 65, f 66
+ff 66+66, ffi 66+66+69, ffl 66+66+6C, fi 66+69, fl 66+6C, g 67, h 68, i 69, j 6A, k 6B, l 6C, m 6D
+n 6E, o 6F, p 70, q 71, r 72, s 73, t 74, u 75, v 76, w 77, x 78, y 79, z 7A, braceleft 7B
+braceleftBig 7B, braceleftBigg 7B, braceleftbig 7B, braceleftbigg 7B, bar 7C, verticalbar 7C
+braceright 7D, bracerightBig 7D, bracerightBigg 7D, bracerightbig 7D, bracerightbigg 7D
+asciitilde 7E, nbspace A0, exclamdown A1, cent A2, centoldstyle A2, sterling A3, currency A4
+Yen A5, yen A5, brokenbar A6, section A7, dieresis A8, copyright A9, ordfeminine AA
+guillemotleft AB, logicalnot AC, sfthyphen AD, softhyphen AD, circleR AE, registered AE, macron AF
+overscore AF, degree B0, plusminus B1, twosuperior B2, threesuperior B3, acute B4, mu B5
+paragraph B6, middot B7, periodcentered B7, cedilla B8, onesuperior B9, ordmasculine BA
+guillemotright BB, onequarter BC, onehalf BD, threequarters BE, questiondown BF, Agrave C0
+Aacute C1, Acircumflex C2, Atilde C3, Adieresis C4, Aring C5, AE C6, Ccedilla C7, Egrave C8
+Eacute C9, Ecircumflex CA, Edieresis CB, Igrave CC, Iacute CD, Icircumflex CE, Idieresis CF
+Eth D0, Ntilde D1, Ograve D2, Oacute D3, Ocircumflex D4, Otilde D5, Odieresis D6, multiply D7
+Oslash D8, Ugrave D9, Uacute DA, Ucircumflex DB, Udieresis DC, Yacute DD, Thorn DE, germandbls DF
+agrave E0, aacute E1, acircumflex E2, atilde E3, adieresis E4, aring E5, ae E6, ccedilla E7
+egrave E8, eacute E9, ecircumflex EA, edieresis EB, igrave EC, iacute ED, icircumflex EE
+idieresis EF, eth F0, ntilde F1, ograve F2, oacute F3, ocircumflex F4, otilde F5, odieresis F6
+divide F7, oslash F8, ugrave F9, uacute FA, ucircumflex FB, udieresis FC, yacute FD, thorn FE
+ydieresis FF, Amacron 100, amacron 101, Abreve 102, abreve 103, Aogonek 104, aogonek 105
+Cacute 106, cacute 107, Ccircumflex 108, ccircumflex 109, Cdotaccent 10A, cdotaccent 10B
+Ccaron 10C, ccaron 10D, Dcaron 10E, dcaron 10F, Dcroat 110, dbar 111, dcroat 111, Emacron 112
+emacron 113, Ebreve 114, ebreve 115, Edotaccent 116, edotaccent 117, Eogonek 118, eogonek 119
+Ecaron 11A, ecaron 11B, Gcircumflex 11C, gcircumflex 11D, Gbreve 11E, gbreve 11F, Gdotaccent 120
+gdotaccent 121, Hcircumflex 124, hcircumflex 125, Hbar 126, hbar 127, Itilde 128, itilde 129
+Imacron 12A, imacron 12B, Ibreve 12C, ibreve 12D, Iogonek 12E, iogonek 12F, Idot 130
+Idotaccent 130, dotlessi 131, IJ 132, ij 133, Jcircumflex 134, jcircumflex 135, kgreenlandic 138
+Lacute 139, lacute 13A, Lcaron 13D, lcaron 13E, Ldot 13F, ldot 140, Lslash 141, lslash 142
+Nacute 143, nacute 144, Ncaron 147, ncaron 148, napostrophe 149, Eng 14A, Ng 14A, eng 14B, ng 14B
+Omacron 14C, omacron 14D, Obreve 14E, obreve 14F, Ohungarumlaut 150, ohungarumlaut 151, OE 152
+oe 153, Racute 154, racute 155, Rcaron 158, rcaron 159, Sacute 15A, sacute 15B, Scircumflex 15C
+scircumflex 15D, Scedilla 15E, scedilla 15F, Scaron 160, scaron 161, Tcedilla 162
+Tcommaaccent 162, tcedilla 163, tcommaaccent 163, Tcaron 164, tcaron 165, Tbar 166, tbar 167
+Utilde 168, utilde 169, Umacron 16A, umacron 16B, Ubreve 16C, ubreve 16D, Uring 16E, uring 16F
+Uhungarumlaut 170, uhungarumlaut 171, Uogonek 172, uogonek 173, Wcircumflex 174, wcircumflex 175
+Ycircumflex 176, ycircumflex 177, Ydieresis 178, Zacute 179, zacute 17A, Zdotaccent 17B
+zdotaccent 17C, Zcaron 17D, zcaron 17E, longs 17F, florin 192, Ohorn 1A0, ohorn 1A1, Uhorn 1AF
+uhorn 1B0, Lj 1C8, lj 1C9, Nj 1CB, nj 1CC, Gcaron 1E6, gcaron 1E7, Aringacute 1FA, aringacute 1FB
+AEacute 1FC, aeacute 1FD, Oslashacute 1FE, oslashacute 1FF, Scommaaccent 218, scommaaccent 219
+dotlessj 237, circumflex 2C6, hatwide 2C6, hatwider 2C6, hatwidest 2C6, caron 2C7, breve 2D8
+dotaccent 2D9, ring 2DA, ogonek 2DB, tilde 2DC, tildewide 2DC, tildewider 2DC, tildewidest 2DC
+hungarumlaut 2DD, gravecomb 300, acutecomb 301, tildecomb 303, hookabovecomb 309, dotbelowcomb 323
+negationslash 338, tonos 384, dieresistonos 385, Alphatonos 386, anoteleia 387, Epsilontonos 388
+Etatonos 389, Iotatonos 38A, Omicrontonos 38C, Upsilontonos 38E, Omegatonos 38F
+iotadieresistonos 390, Alpha 391, Beta 392, Gamma 393, Epsilon 395, Zeta 396, Eta 397, Theta 398
+Iota 399, Kappa 39A, Lambda 39B, Mu 39C, Nu 39D, Xi 39E, Omicron 39F, Pi 3A0, Rho 3A1, Sigma 3A3
+Tau 3A4, Upsilon 3A5, Phi 3A6, Chi 3A7, Psi 3A8, Iotadieresis 3AA, Upsilondieresis 3AB
+alphatonos 3AC, epsilontonos 3AD, etatonos 3AE, iotatonos 3AF, upsilondieresistonos 3B0, alpha 3B1
+beta 3B2, gamma 3B3, delta 3B4, epsilon 3B5, zeta 3B6, eta 3B7, theta 3B8, iota 3B9, kappa 3BA
+lambda 3BB, nu 3BD, xi 3BE, omicron 3BF, pi 3C0, rho 3C1, sigma1 3C2, sigma 3C3, tau 3C4
+upsilon 3C5, phi 3C6, chi 3C7, psi 3C8, omega 3C9, iotadieresis 3CA, upsilondieresis 3CB
+omicrontonos 3CC, upsilontonos 3CD, omegatonos 3CE, theta1 3D1, Upsilon1 3D2, phi1 3D5, omega1 3D6
+pi1 3D6, rho1 3F1, epsilon1 3F5, epsiloninv 3F6, afii10023 401, afii10051 402, afii10052 403
+afii10053 404, afii10054 405, afii10055 406, afii10056 407, afii10057 408, afii10058 409
+afii10059 40A, afii10060 40B, afii10061 40C, afii10062 40E, afii10145 40F, afii10017 410
+afii10018 411, afii10019 412, afii10020 413, afii10021 414, afii10022 415, afii10024 416
+afii10025 417, afii10026 418, afii10027 419, afii10028 41A, afii10029 41B, afii10030 41C
+afii10031 41D, afii10032 41E, afii10033 41F, afii10034 420, afii10035 421, afii10036 422
+afii10037 423, afii10038 424, afii10039 425, afii10040 426, afii10041 427, afii10042 428
+afii10043 429, afii10044 42A, afii10045 42B, afii10046 42C, afii10047 42D, afii10048 42E
+afii10049 42F, afii10065 430, afii10066 431, afii10067 432, afii10068 433, afii10069 434
+afii10070 435, afii10072 436, afii10073 437, afii10074 438, afii10075 439, afii10076 43A
+afii10077 43B, afii10078 43C, afii10079 43D, afii10080 43E, afii10081 43F, afii10082 440
+afii10083 441, afii10084 442, afii10085 443, afii10086 444, afii10087 445, afii10088 446
+afii10089 447, afii10090 448, afii10091 449, afii10092 44A, afii10093 44B, afii10094 44C
+afii10095 44D, afii10096 44E, afii10097 44F, afii10071 451, afii10099 452, afii10100 453
+afii10101 454, afii10102 455, afii10103 456, afii10104 457, afii10105 458, afii10106 459
+afii10107 45A, afii10108 45B, afii10109 45C, afii10110 45E, afii10193 45F, afii10050 490
+afii10098 491, gimel 5D2, Wgrave 1E80, wgrave 1E81, Wacute 1E82, wacute 1E83, Wdieresis 1E84
+wdieresis 1E85, Ygrave 1EF2, ygrave 1EF3, nbhyphen 2011, figuredash 2012, endash 2013
+rangedash 2013, emdash 2014, punctdash 2014, threequartersemdash 2014, afii00208 2015
+underscoredbl 2017, quoteleft 2018, quoteright 2019, quotesinglbase 201A, quotereversed 201B
+quotedblleft 201C, quotedblright 201D, quotedblbase 201E, dagger 2020, daggerdbl 2021, bullet 2022
+onedotenleader 2024, twodotenleader 2025, ellipsis 2026, perthousand 2030, pertenthousand 2031
+minute 2032, prime 2032, second 2033, primereverse 2035, guilsinglleft 2039, guilsinglright 203A
+referencemark 203B, exclamdbl 203C, interrobang 203D, tie 2040, fraction 2044, colonmonetary 20A1
+franc 20A3, lira 20A4, peseta 20A7, won 20A9, dong 20AB, Euro 20AC, euro 20AC, radicalvertex 20D3
+vextendsingle 20D3, vector 20D7, circlecopyrt 20DD, arrowvertexdbl 20E6, vextenddouble 20E6
+centigrade 2103, planckover2pi 210F, planckover2pi1 210F, Ifractur 2111, Ifraktur 2111
+lscript 2113, afii61352 2116, numero 2116, weierstrass 2118, Rfractur 211C, Rfraktur 211C
+prescription 211E, servicemark 2120, trademark 2122, Omega 2126, Omegainv 2127, estimated 212E
+Finv 2132, aleph 2135, beth 2136, daleth 2138, Gmir 2141, onethird 2153, twothirds 2154
+oneeighth 215B, threeeighths 215C, fiveeighths 215D, seveneighths 215E, arrowleft 2190
+arrowtp 2191, arrowup 2191, arrowright 2192, arrowbt 2193, arrowdown 2193, arrowboth 2194
+arrowbothv 2195, arrowupdn 2195, arrownorthwest 2196, arrownortheast 2197, arrowsoutheast 2198
+arrowsouthwest 2199, notarrowleft 219A, notarrowright 219B, dblarrowheadleft 219E
+dblarrowheadright 21A0, arrowtailleft 21A2, arrowtailright 21A3, mapsto 21A6, arrowupdnbse 21A8
+arrowhookright 21A9, arrowhookleft 21AA, curlyleft 21AB, curlyright 21AC, squiggleleftright 21AD
+notarrowboth 21AE, shiftleft 21B0, shiftright 21B1, carriagereturn 21B5, archleftdown 21B6
+archrightdown 21B7, arrowlefttophalf 21BC, arrowleftbothalf 21BD, harpoonupright 21BE
+harpoonupleft 21BF, arrowrighttophalf 21C0, arrowrightbothalf 21C1, harpoondownright 21C2
+harpoondownleft 21C3, arrowparrrightleft 21C4, arrowparrleftright 21C6, dblarrowup 21C8
+dblarrowdwn 21CA, harpoonrightleft 21CB, harpoonleftright 21CC, notdblarrowleft 21CD
+notdblarrowboth 21CE, notdblarrowright 21CF, arrowdblleft 21D0, arrowdbltp 21D1, arrowdblup 21D1
+arrowdblright 21D2, dblarrowright 21D2, arrowdblbt 21D3, arrowdbldown 21D3, arrowdblboth 21D4
+dblarrowleft 21D4, arrowdblbothv 21D5, arrowtripleleft 21DA, arrowtripleright 21DB
+squiggleright 21DD, universal 2200, complement 2201, partialdiff 2202, existential 2203
+notexistential 2204, emptyset 2205, Delta 2206, increment 2206, gradient 2207, nabla 2207
+element 2208, notelement 2209, owner 220B, suchthat 220B, product 220F, productdisplay 220F
+producttext 220F, coproductdisplay 2210, coproducttext 2210, summation 2211, summationdisplay 2211
+summationtext 2211, minus 2212, minusplus 2213, dotplus 2214, integerdivide 2216
+asteriskcentered 2217, asteriskmath 2217, radical 221A, radicalBig 221A, radicalBigg 221A
+radicalbig 221A, radicalbigg 221A, proportional 221D, infinity 221E, orthogonal 221F, angle 2220
+anglearc 2221, measuredangle 2221, sphericalangle 2222, notbar 2224, bardbl 2225, parallel 2225
+notparallel 2226, logicaland 2227, logicalor 2228, intersection 2229, union 222A, integral 222B
+integraldisplay 222B, integraltext 222B, contintegraldisplay 222E, contintegraltext 222E
+therefore 2234, because 2235, similar 223C, revsimilar 223D, wreathproduct 2240, notsimilar 2241
+equalorsimilar 2242, similarequal 2243, congruent 2245, notapproxequal 2247, approxequal 2248
+approxorequal 224A, equivasymptotic 224D, geomequivalent 224E, difference 224F, equalsdots 2251
+equaldotleftright 2252, equaldotrightleft 2253, ringinequal 2256, defines 225C, notequal 2260
+equivalence 2261, lessequal 2264, greaterequal 2265, lessdblequal 2266, notlessdblequal 2266+338
+greaterdblequal 2267, notgreaterdblequal 2267+338, lessornotdbleql 2268, lessornotequal 2268
+greaterornotdbleql 2269, greaterornotequal 2269, lessmuch 226A, muchless 226A, greatermuch 226B
+muchgreater 226B, between 226C, notless 226E, notgreater 226F, notlessequal 2270
+notgreaterequal 2271, lessorsimilar 2272, greaterorsimilar 2273, lessorgreater 2276
+greaterorless 2277, precedes 227A, follows 227B, precedesorcurly 227C, followsorcurly 227D
+precedesorequal 227E, followsorequal 227F, notprecedes 2280, notfollows 2281, propersubset 2282
+propersuperset 2283, notsubset 2284, reflexsubset 2286, reflexsuperset 2287, notsubseteql 2288
+notsuperseteql 2289, notsubsetoreql 228A, subsetnoteql 228A, notsupersetoreql 228B
+supersetnoteql 228B, unionmulti 228E, squareimage 228F, squareoriginal 2290, subsetsqequal 2291
+supersetsqequal 2292, intersectionsq 2293, unionsq 2294, circleplus 2295, circleminus 2296
+circlemultiply 2297, circledivide 2298, circledot 2299, circlering 229A, circleasterisk 229B
+circleequal 229C, squareplus 229E, squareminus 229F, squaremultiply 22A0, squaredot 22A1
+turnstileleft 22A2, turnstileright 22A3, latticetop 22A4, perpendicular 22A5, satisfies 22A8
+forces 22A9, forcesbar 22AA, notturnstile 22AC, notsatisfies 22AD, notforces 22AE
+notforcesextra 22AF, triangleleftequal 22B4, trianglerightequal 22B5, multimap 22B8, intercal 22BA
+orunderscore 22BB, nand 22BC, logicalanddisplay 22C0, logicalandtext 22C0, logicalordisplay 22C1
+logicalortext 22C1, intersectiondisplay 22C2, intersectiontext 22C2, uniondisplay 22C3
+uniontext 22C3, diamondmath 22C4, dotmath 22C5, star 22C6, dividemultiply 22C7
+multicloseleft 22C9, multicloseright 22CA, multiopenleft 22CB, multiopenright 22CC
+revasymptequal 22CD, downfall 22CE, uprise 22CF, subsetdbl 22D0, supersetdbl 22D1
+intersectiondbl 22D2, uniondbl 22D3, fork 22D4, lessdot 22D6, greaterdot 22D7
+lessequalgreater 22DA, greaterlessequal 22DB, equalorprecedes 22DE, equalorfollows 22DF
+precedeornoteqvlnt 22E8, followornoteqvlnt 22E9, nottriangleleft 22EA, nottriangleright 22EB
+nottriangeqlleft 22EC, nottriangeqlright 22ED, diameter 2300, house 2302, ceilingleft 2308
+ceilingleftBig 2308, ceilingleftBigg 2308, ceilingleftbig 2308, ceilingleftbigg 2308
+ceilingright 2309, ceilingrightBig 2309, ceilingrightBigg 2309, ceilingrightbig 2309
+ceilingrightbigg 2309, floorleft 230A, floorleftBig 230A, floorleftBigg 230A, floorleftbig 230A
+floorleftbigg 230A, floorright 230B, floorrightBig 230B, floorrightBigg 230B, floorrightbig 230B
+floorrightbigg 230B, revlogicalnot 2310, radicaltp 231C, rightanglenw 231C, rightanglene 231D
+rightanglesw 231E, rightanglese 231F, integraltp 2320, integralbt 2321, frown 2322, slurabove 2322
+slurbelow 2323, smile 2323, angleleft 2329, angleright 232A, parenlefttp 239B, parenleftex 239C
+parenleftbt 239D, parenrighttp 239E, parenrightex 239F, parenrightbt 23A0, bracketlefttp 23A1
+bracketleftex 23A2, bracketleftbt 23A3, bracketrighttp 23A4, bracketrightex 23A5
+bracketrightbt 23A6, bracelefttp 23A7, braceleftmid 23A8, braceleftbt 23A9, braceex 23AA
+bracerighttp 23AB, bracerightmid 23AC, bracerightbt 23AD, radicalbt 23B7, arrowvertex 23D0
+bracehtipupleft 23DE, bracehtipupright 23DE, bracehtipdownleft 23DF, bracehtipdownright 23DF
+blank 2423, visiblespace 2423, circleS 24C8, SF100000 2500, SF110000 2502, SF010000 250C
+SF030000 2510, SF020000 2514, SF040000 2518, SF080000 251C, SF090000 2524, SF060000 252C
+SF070000 2534, SF050000 253C, SF430000 2550, SF240000 2551, SF510000 2552, SF520000 2553
+SF390000 2554, SF220000 2555, SF210000 2556, SF250000 2557, SF500000 2558, SF490000 2559
+SF380000 255A, SF280000 255B, SF270000 255C, SF260000 255D, SF360000 255E, SF370000 255F
+SF420000 2560, SF190000 2561, SF200000 2562, SF230000 2563, SF470000 2564, SF480000 2565
+SF410000 2566, SF450000 2567, SF460000 2568, SF400000 2569, SF540000 256A, SF530000 256B
+SF440000 256C, upblock 2580, dnblock 2584, block 2588, lfblock 258C, rtblock 2590, ltshade 2591
+shade 2592, dkshade 2593, filledbox 25A0, squaresolid 25A0, H22073 25A1, square 25A1, H18543 25AA
+H18551 25AB, filledrect 25AC, triagup 25B2, trianglesolid 25B2, triangle 25B3
+trianglerightsld 25B6, triangleright 25B7, triagrt 25BA, triagdn 25BC, triangledownsld 25BC
+triangleinv 25BD, triangleleftsld 25C0, triangleleft 25C1, triaglf 25C4, lozenge 25CA, circle 25CB
+H18533 25CF, invbullet 25D8, invcircle 25D9, openbullet 25E6, smileface 263A, invsmileface 263B
+sun 263C, female 2640, male 2642, spade 2660, club 2663, heart 2665, diamond 2666
+diamondsolid 2666, musicalnote 266A, musicalnotedbl 266B, flat 266D, natural 266E, sharp 266F
+check 2713, maltesecross 2720, dblbracketleft 27E6, dblbracketright 27E7, angbracketleft 27E8
+angbracketleftBig 27E8, angbracketleftBigg 27E8, angbracketleftbig 27E8, angbracketleftbigg 27E8
+angbracketright 27E9, angbracketrightBig 27E9, angbracketrightBigg 27E9, angbracketrightbig 27E9
+angbracketrightbigg 27E9, anticlockwise 27F2, clockwise 27F3, upslope 29F8, downslope 29F9
+circledotdisplay 2A00, circledottext 2A00, circleplusdisplay 2A01, circleplustext 2A01
+circlemultiplydisplay 2A02, circlemultiplytext 2A02, unionmultidisplay 2A04, unionmultitext 2A04
+unionsqdisplay 2A06, unionsqtext 2A06, coproduct 2A3F, perpcorrespond 2A5E, lessorequalslant 2A7D
+notlessorslnteql 2A7D+338, greaterorequalslant 2A7E, notgreaterorslnteql 2A7E+338
+lessorapproxeql 2A85, greaterorapproxeql 2A86, lessnotequal 2A87, greaternotequal 2A88
+lessnotdblequal 2A89, greaternotdblequal 2A8A, lessdbleqlgreater 2A8B, greaterdbleqlless 2A8C
+equalorless 2A95, equalorgreater 2A96, precedesequal 2AAF, notprecedesoreql 2AAF+338
+followsequal 2AB0, notfollowsoreql 2AB0+338, precedenotslnteql 2AB5, follownotslnteql 2AB6
+precedenotdbleqv 2AB9, follownotdbleqv 2ABA, subsetdblequal 2AC5, notsubsetordbleql 2AC5+338
+supersetdblequal 2AC6, notsupersetordbleql 2AC6+338, subsetornotdbleql 2ACB
+supersetornotdbleql 2ACC, interrobangdown 2E18, Digamma D875+DFCB
