@@ -14,7 +14,7 @@ use super::masking_works_on_values::{assert_refused, through, Said};
 /// Half a card number in each of two runs, as an editor leaves it. No letter of the file
 /// has it whole.
 const HALVES: [&str; 2] = ["41111111", "11111111"];
-const WORD: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
+const OFFICE: &str = "application/vnd.openxmlformats-officedocument.";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -57,18 +57,35 @@ fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// A file of Word with these runs in one paragraph, and one part more.
-pub fn word(runs: &[&str], more: Option<(&str, &str, &[u8])>) -> Vec<u8> {
-    let of_more = more
-        .map(|(name, kind, _)| format!("<Override PartName=\"/{name}\" ContentType=\"{kind}\"/>"));
+/// An office file of these parts, each with its name, its kind and its bytes. The first is
+/// the document.
+fn office(parts: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let kinds: String = parts
+        .iter()
+        .map(|(name, kind, _)| {
+            let kind = kind.replace("OFFICE.", OFFICE);
+            format!("<Override PartName=\"/{name}\" ContentType=\"{kind}\"/>")
+        })
+        .collect();
     let types = format!(
         "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
-         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-         <Override PartName=\"/word/document.xml\" ContentType=\"{WORD}document.main+xml\"/>{}</Types>",
-        of_more.unwrap_or_default()
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>{kinds}</Types>"
     );
-    let leads = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-         <Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let leads = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"{}\"/></Relationships>",
+        parts[0].0
+    );
+    let mut entries = vec![
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", leads.as_bytes()),
+    ];
+    entries.extend(parts.iter().map(|(name, _, bytes)| (*name, *bytes)));
+    archive(&entries)
+}
+
+/// A file of Word with these runs in one paragraph, and one part more.
+pub fn word(runs: &[&str], more: Option<(&str, &str, &[u8])>) -> Vec<u8> {
     let runs: String = runs
         .iter()
         .map(|text| format!("<w:r><w:t>{text}</w:t></w:r>"))
@@ -77,13 +94,60 @@ pub fn word(runs: &[&str], more: Option<(&str, &str, &[u8])>) -> Vec<u8> {
         "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
          <w:body><w:p>{runs}</w:p></w:body></w:document>"
     );
-    let mut entries = vec![
-        ("[Content_Types].xml", types.as_bytes()),
-        ("_rels/.rels", leads.as_bytes()),
-        ("word/document.xml", document.as_bytes()),
+    let kind = "OFFICE.wordprocessingml.document.main+xml";
+    let mut parts = vec![("word/document.xml", kind, document.as_bytes())];
+    parts.extend(more);
+    office(&parts)
+}
+
+/// A workbook with this number in its one cell, and one part more.
+pub fn workbook(number: &str, more: Option<(&str, &str, &[u8])>) -> Vec<u8> {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let book = format!("<workbook xmlns=\"{main}\"/>");
+    let sheet = format!(
+        "<worksheet xmlns=\"{main}\"><sheetData><row><c><v>{number}</v></c></row></sheetData></worksheet>"
+    );
+    let mut parts = vec![
+        (
+            "xl/workbook.xml",
+            "OFFICE.spreadsheetml.sheet.main+xml",
+            book.as_bytes(),
+        ),
+        (
+            "xl/worksheets/a.xml",
+            "OFFICE.spreadsheetml.worksheet+xml",
+            sheet.as_bytes(),
+        ),
     ];
-    entries.extend(more.map(|(name, _, bytes)| (name, bytes)));
-    archive(&entries)
+    parts.extend(more);
+    office(&parts)
+}
+
+/// A presentation with these runs in one shape of its slide, and a workbook behind a chart.
+fn slides(runs: &[&str], book: &[u8]) -> Vec<u8> {
+    let main = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    let show = format!("<p:presentation xmlns:p=\"{main}\"/>");
+    let runs: String = runs
+        .iter()
+        .map(|text| format!("<a:r><a:t>{text}</a:t></a:r>"))
+        .collect();
+    let slide = format!(
+        "<p:sld xmlns:p=\"{main}\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+         <p:txBody><a:p>{runs}</a:p></p:txBody></p:sld>"
+    );
+    office(&[
+        (
+            "ppt/presentation.xml",
+            "OFFICE.presentationml.presentation.main+xml",
+            show.as_bytes(),
+        ),
+        (
+            "ppt/slides/a.xml",
+            "OFFICE.presentationml.slide+xml",
+            slide.as_bytes(),
+        ),
+        ("ppt/embeddings/a.xlsx", "OFFICE.spreadsheetml.sheet", book),
+    ])
 }
 
 fn with_picture(runs: &[&str]) -> Vec<u8> {
@@ -112,15 +176,22 @@ fn asks(content: &Value) -> String {
 
 /// A file in every place a door has for it, and how that place is named.
 fn placed(bytes: &[u8]) -> Vec<(Wire, String)> {
-    let kind = format!("{WORD}document");
+    placed_as(
+        &format!("{OFFICE}wordprocessingml.document"),
+        "a.docx",
+        bytes,
+    )
+}
+
+fn placed_as(kind: &str, name: &str, bytes: &[u8]) -> Vec<(Wire, String)> {
     let data = encoded(bytes);
     let source = |kind: &str, data: &str| json!({ "type": "document", "source": { "type": "base64", "media_type": kind, "data": data } });
-    let one = source(&kind, &data);
+    let one = source(kind, &data);
     let in_a_result = json!({ "type": "tool_result", "tool_use_id": "t", "content": [one] });
     let by_address = format!("data:{kind};base64,{data}");
     let at = json!({ "type": "document", "source": { "type": "url", "url": by_address } });
     let file =
-        |data: &str| json!({ "type": "file", "file": { "filename": "a.docx", "file_data": data } });
+        |data: &str| json!({ "type": "file", "file": { "filename": name, "file_data": data } });
     let picture = json!({ "type": "image_url", "image_url": { "url": by_address } });
     vec![
         (Wire::Anthropic, asks(&json!([one]))),
@@ -275,6 +346,51 @@ async fn a_picture_in_a_file_follows_the_switch() {
     }
 }
 
+/// Each in its own way: a cell that keeps the number with an exponent, a shape that has it
+/// in two runs, and a chart whose workbook has it.
+#[tokio::test]
+async fn a_workbook_and_a_presentation_are_read() {
+    let (number, clean) = ("4.111111111111111E15", workbook("1250", None));
+    let of_book = (format!("{OFFICE}spreadsheetml.sheet"), "a.xlsx");
+    let of_slides = (format!("{OFFICE}presentationml.presentation"), "a.pptx");
+    let macros = Some((
+        "xl/vbaProject.bin",
+        "application/vnd.ms-office.vbaProject",
+        b"\xd0\xcf\x11\xe0" as &[u8],
+    ));
+    for ((kind, name), bytes, finds) in [
+        (&of_book, clean.clone(), Ok(false)),
+        (&of_book, workbook(number, None), Ok(true)),
+        (&of_book, workbook("1250", macros), Err("holds a macro")),
+        (&of_slides, slides(&["A ", "title."], &clean), Ok(false)),
+        (&of_slides, slides(&HALVES, &clean), Ok(true)),
+        (
+            &of_slides,
+            slides(&["A title."], &workbook(number, None)),
+            Ok(true),
+        ),
+        (
+            &of_slides,
+            slides(&["A title."], &workbook("1", macros)),
+            Err("an embedded file"),
+        ),
+    ] {
+        for (wire, body) in placed_as(kind, name, &bytes) {
+            let said = by_default(wire, DlpMode::Mask, &body).await;
+            let says = match finds {
+                Ok(false) => {
+                    assert_goes_on(name, &body, &said, "read 1 file(s)");
+                    continue;
+                }
+                Ok(true) => "pii_card",
+                Err(why) => why,
+            };
+            assert_refused(&body, &said);
+            assert!(reason(&said).contains(says), "{name}: {}", reason(&said));
+        }
+    }
+}
+
 #[tokio::test]
 async fn with_files_off_no_file_is_read() {
     for (wire, body) in placed(&word(&HALVES, None)) {
@@ -315,7 +431,7 @@ async fn a_file_that_may_be_a_pdf_is_not_read() {
 /// and one beside it that nobody read is still counted.
 #[tokio::test]
 async fn a_file_in_several_readings_is_one() {
-    let kind = format!("{WORD}document");
+    let kind = format!("{OFFICE}wordprocessingml.document");
     let data = encoded(&word(&["A letter."], None));
     let at = |url: String| json!({ "type": "image_url", "image_url": { "url": url } });
     let plain = at(format!("data:{kind},{data}"));

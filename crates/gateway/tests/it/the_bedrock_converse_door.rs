@@ -1055,13 +1055,14 @@ async fn a_text_under_image_is_scanned_at_the_converse_door() {
     }
 }
 
-/// A file of Word is read here as at the other doors.
+/// A file of Word and a workbook are read here as at the other doors.
 #[tokio::test]
 async fn a_word_file_is_read_at_the_converse_door() {
-    use super::files_are_read::word;
+    use super::files_are_read::{word, workbook};
     let d = door("word-file").await;
     let clean = media("document", "docx", &word(&["A letter."], None));
-    for block in [clean.clone(), in_a_result(&clean)] {
+    let sheet = media("document", "xlsx", &workbook("1250", None));
+    for block in [clean.clone(), in_a_result(&clean), sheet] {
         d.up.push(recorded("text", 0));
         let asked = call(&converse_path(), &with_block(&block)).run("run-word");
         let a = send(&d.st, asked).await;
@@ -1075,6 +1076,11 @@ async fn a_word_file_is_read_at_the_converse_door() {
         media("document", "docx", &halves),
         media("document", "pdf", &word(&["A letter."], None)),
         media("document", "docx", &halves[1..]),
+        media(
+            "document",
+            "xlsx",
+            &workbook(&format!("AKIA{}", "IOSFODNN7EXAMPLE"), None),
+        ),
     ] {
         let asked = call(&converse_path(), &with_block(&block)).run("run-word");
         typed(&send(&d.st, asked).await, 403, "AccessDeniedException");

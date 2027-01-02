@@ -1,7 +1,8 @@
 Feature: A file is read whole or not at all
 
-  A gateway that stops leaks reads the text of a Word file. One it cannot read whole is
-  refused as a document that no scanner reads. Invariants 200 and 203.
+  A gateway that stops leaks reads the text of a Word file, a workbook and a presentation.
+  One it cannot read whole is refused as a document that no scanner reads. Invariants 200
+  and 203.
 
   # @test:a_clean_file_goes_on_and_says_it_was_read
   # @test:a_word_file_is_read_at_the_converse_door
@@ -57,3 +58,40 @@ Feature: A file is read whole or not at all
     Given TOKENFUSE_DLP_FILES is "off"
     When a Word file comes
     Then it is treated as a document that no scanner reads
+
+  # @test:a_workbook_and_a_presentation_are_read
+  # @test:a_workbook_is_read
+  # @test:a_presentation_is_read
+  Scenario: A workbook or a presentation comes
+    Given a gateway that masks or blocks personal data
+    When a clean workbook or a clean presentation comes
+    Then it goes on as it came, and the answer says that one file was read
+    And one that holds a card number is refused for the number
+
+  # @test:a_number_in_a_workbook_is_found_wherever_it_stands
+  # @test:a_number_in_a_presentation_is_found_wherever_it_stands
+  Scenario: A number stands outside the cells and the slides
+    When it stands in a comment, a header, a chart, a hidden sheet, a speaker's note or a layout
+    Then it is found
+
+  # @test:a_number_with_an_exponent_is_written_out
+  # @test:a_number_is_read_as_its_cell_shows_it
+  Scenario: A workbook keeps a number in another way than it shows it
+    When a cell keeps 4.111111111111111E15, or the format of a cell adds the first digits
+    Then the number is found with the digits that a person sees
+
+  # @test:two_cells_do_not_become_one_number
+  Scenario: Two cells stand side by side
+    When each of two cells of a row holds half of a long number
+    Then they are not read as one number
+
+  # @test:the_workbook_behind_a_chart_is_read
+  # @test:a_file_in_a_file_that_is_not_read_whole_is_not_read
+  Scenario: A chart has its workbook in the file
+    When a document, a workbook or a presentation holds a chart with the workbook behind it
+    Then that workbook is read by the same rules, and if it is not read whole the file is not
+
+  # @test:a_presentation_of_pictures_has_no_words_of_its_own
+  Scenario: Each slide is a picture
+    When the only words of a presentation are those of its layouts and the numbers of its slides
+    Then it is refused as a scan that nobody read
