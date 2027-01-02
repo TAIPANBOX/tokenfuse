@@ -17,6 +17,7 @@ tokenfuse-core.workspace = true
 tokenfuse-dpop.workspace = true
 tokenfuse-delegation.workspace = true
 tokenfuse-inbound.workspace = true
+tokenfuse-filetext.workspace = true
 thiserror.workspace = true
 # Constant-time bearer-key comparison for the observability/kill routes' admin
 # gate (crate::adminkeys). Already resolved at 2.6.1 in Cargo.lock as a

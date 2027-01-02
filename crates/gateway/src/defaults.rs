@@ -108,6 +108,12 @@ pub fn dlp_unread_from(value: Option<&str>) -> Result<DlpUnread, String> {
     })
 }
 
+/// `TOKENFUSE_DLP_FILES`: `read | off`, and `read` when it is unset. Whether the text of a
+/// file is read where a scanner looks at a prompt (invariant 203).
+pub fn dlp_files_from(value: Option<&str>) -> Result<bool, String> {
+    Ok(switch_word("TOKENFUSE_DLP_FILES", value, &["read", "off"])? != Some("off"))
+}
+
 /// The same four words for the MCP broker's PII masks (`TOKENFUSE_MCP_DLP_PII`).
 pub fn mcp_dlp_pii_mode_from(value: Option<&str>) -> Result<DlpMode, String> {
     pii_mode("TOKENFUSE_MCP_DLP_PII", value)
@@ -449,6 +455,13 @@ pub fn dlp_pii_mode_from_env() -> DlpMode {
 pub fn dlp_unread_from_env() -> DlpUnread {
     exit_on_refusal(dlp_unread_from(
         std::env::var("TOKENFUSE_DLP_UNREAD").ok().as_deref(),
+    ))
+}
+
+/// [`dlp_files_from`] against the process environment.
+pub fn dlp_files_from_env() -> bool {
+    exit_on_refusal(dlp_files_from(
+        std::env::var("TOKENFUSE_DLP_FILES").ok().as_deref(),
     ))
 }
 
@@ -1437,6 +1450,23 @@ mod tests {
                 ("block", DlpMode::Block),
             ],
         );
+    }
+
+    #[test]
+    fn a_misspelt_files_switch_stops_the_start() {
+        for (value, reads) in [
+            (None, true),
+            (Some(""), true),
+            (Some("read"), true),
+            (Some(" OFF "), false),
+        ] {
+            assert_eq!(super::dlp_files_from(value), Ok(reads), "{value:?}");
+        }
+        for wrong in ["on", "of", "0", "note"] {
+            let why = super::dlp_files_from(Some(wrong)).unwrap_err();
+            assert!(why.contains("TOKENFUSE_DLP_FILES"), "{why}");
+            assert!(why.contains("read|off"), "{why}");
+        }
     }
 
     #[test]

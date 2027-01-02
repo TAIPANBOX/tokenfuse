@@ -31,6 +31,14 @@ Feature: A mistyped security switch refuses to start instead of falling to a wea
     Then the read is refused naming the variable, the value and "refuse|pictures|note"
     And an unset value still means pictures
 
+  # @test:a_misspelt_files_switch_stops_the_start
+  # @test:a_mistyped_dlp_files_stops_the_gateway_before_it_serves
+  Scenario: A mistyped TOKENFUSE_DLP_FILES is refused, not read as off
+    Given TOKENFUSE_DLP_FILES is "on"
+    When the gateway reads whether files are read
+    Then the read is refused naming the variable, the value and "read|off"
+    And an unset value still means read
+
   # @test:mcp_dlp_refuses_a_mistyped_word
   Scenario: A mistyped TOKENFUSE_MCP_DLP is refused, not read as shadow
     Given TOKENFUSE_MCP_DLP is "blcok"

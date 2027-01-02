@@ -28,6 +28,7 @@ pub mod embedder;
 pub mod estimate;
 pub mod events;
 pub mod eventstream;
+mod files;
 pub mod firewall;
 pub mod firewallcli;
 pub mod focusexport;

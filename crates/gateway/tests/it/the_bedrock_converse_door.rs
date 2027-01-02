@@ -977,7 +977,12 @@ async fn a_member_the_rules_cannot_read_is_refused_while_a_rule_is_on() {
         let a = send(&on.st, asked).await;
         typed(&a, 403, "AccessDeniedException");
         let why = a.json()["message"].to_string();
-        assert!(why.contains("no scanner here reads"), "{block}: {why}");
+        let says = if block["document"]["format"] == "docx" {
+            "not read whole here"
+        } else {
+            "no scanner here reads"
+        };
+        assert!(why.contains(says), "{block}: {why}");
     }
     assert!(on.up.untouched());
 
@@ -1023,6 +1028,8 @@ async fn a_text_under_image_is_scanned_at_the_converse_door() {
         media("video", "mp4", secret.as_bytes()),
         media("audio", "mp3", secret.as_bytes()),
         media("document", "pdf", secret.as_bytes()),
+        // What is called a PDF is one without the mark of it too.
+        media("document", "pdf", b"4 0 obj\nstream\nGhR3G;\nendstream\n"),
         // And bytes that nobody can read are refused for that.
         media("image", "png", &[0x01, 0xff, 0xfe, 0x41, 0x9d]),
     ] {
@@ -1046,6 +1053,33 @@ async fn a_text_under_image_is_scanned_at_the_converse_door() {
             Some("not scanned: 1 picture(s)")
         );
     }
+}
+
+/// A file of Word is read here as at the other doors.
+#[tokio::test]
+async fn a_word_file_is_read_at_the_converse_door() {
+    use super::files_are_read::word;
+    let d = door("word-file").await;
+    let clean = media("document", "docx", &word(&["A letter."], None));
+    for block in [clean.clone(), in_a_result(&clean)] {
+        d.up.push(recorded("text", 0));
+        let asked = call(&converse_path(), &with_block(&block)).run("run-word");
+        let a = send(&d.st, asked).await;
+        assert_eq!(a.status, StatusCode::OK, "{block}: {}", a.text());
+        let note = a.header("x-fuse-dlp");
+        assert_eq!(note.as_deref(), Some("read 1 file(s)"), "{block}");
+    }
+    let sent = d.up.calls().len();
+    let halves = word(&["the key is AKIAIOSF", "ODNN7EXAMPLE"], None);
+    for block in [
+        media("document", "docx", &halves),
+        media("document", "pdf", &word(&["A letter."], None)),
+        media("document", "docx", &halves[1..]),
+    ] {
+        let asked = call(&converse_path(), &with_block(&block)).run("run-word");
+        typed(&send(&d.st, asked).await, 403, "AccessDeniedException");
+    }
+    assert_eq!(d.up.calls().len(), sent);
 }
 
 /// The firewall reads the texts of a prompt only where a tool answered: what a person
