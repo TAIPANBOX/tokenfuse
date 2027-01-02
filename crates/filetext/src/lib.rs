@@ -1,0 +1,133 @@
+//! The text of a file, when all of the file is understood (CLAUDE.md invariant 203).
+//!
+//! A scanner that reads a part of a file and calls the file clean is worse than one that
+//! reads none of it. So every byte of a file has a place in the grammar of its format and
+//! every part of it has a role from a closed list, or the file is not read. Nothing is
+//! repaired or guessed, and at a limit there is no text at all. What is read is more than a
+//! person sees: hidden text, deleted text, properties. Where readers differ in how they join
+//! letters, each joining is given, and a finding in any of them counts.
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
+
+mod package;
+mod words;
+mod xml;
+mod zip;
+
+/// What a file may take. At any of these it is not read.
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// The bytes of the file.
+    pub file: usize,
+    /// What one part of it may be once inflated.
+    pub part: usize,
+    /// What all parts that are read may be together.
+    pub parts: usize,
+    /// The text of one reading of one part, and of all of them together.
+    pub text: usize,
+    pub texts: usize,
+    /// The parts of a package.
+    pub entries: usize,
+    /// How deep elements nest. The reader of XML keeps them on the stack.
+    pub depth: usize,
+    /// The attributes of one element: each is compared with every other.
+    pub attributes: usize,
+    pub nodes: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            file: 32 << 20,
+            part: 8 << 20,
+            parts: 64 << 20,
+            text: 8 << 20,
+            texts: 32 << 20,
+            entries: 4096,
+            depth: 256,
+            attributes: 512,
+            nodes: 2_000_000,
+        }
+    }
+}
+
+/// What a file is, as far as it was told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Word,
+}
+
+/// Why a file was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// It is no file of a kind that is read here.
+    Kind,
+    Encrypted,
+    /// The archive is not one that every reader reads alike.
+    Archive,
+    /// A part is not plain XML.
+    Xml,
+    /// A part that holds something else: a macro, an embedded file, an unknown kind.
+    Part,
+    TooLarge,
+    /// The reader failed. Said by who called it: it is not the fault of the file.
+    Failed,
+}
+
+impl Why {
+    /// For the one who sent the file, after "it". It quotes nothing of the file.
+    pub fn said(self) -> &'static str {
+        match self {
+            Why::Kind => "is of no kind that is read",
+            Why::Encrypted => "is encrypted",
+            Why::Archive => "is packed in a way that two readers may read differently",
+            Why::Xml => "has a part that is not plain XML",
+            Why::Part => "holds a macro, an embedded file or a part of an unknown kind",
+            Why::TooLarge => "is too large to be read",
+            Why::Failed => "could not be read because the reader failed",
+        }
+    }
+}
+
+/// Whether a file has pictures, which nobody reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pictures {
+    None,
+    /// Beside its text.
+    Some,
+    /// It has no text beside them: a scan, as far as anybody can tell.
+    Only,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Read {
+        kind: Kind,
+        texts: Vec<String>,
+        pictures: Pictures,
+    },
+    Unread(Why),
+}
+
+/// Whether a file begins as one that may be read here.
+pub fn is_candidate(begins: &[u8]) -> bool {
+    begins.starts_with(zip::LOCAL)
+}
+
+/// Read a file.
+pub fn read(bytes: &[u8], limits: &Limits) -> Outcome {
+    if !is_candidate(bytes) {
+        return Outcome::Unread(Why::Kind);
+    }
+    if bytes.len() > limits.file {
+        return Outcome::Unread(Why::TooLarge);
+    }
+    package::read(bytes, limits).unwrap_or_else(Outcome::Unread)
+}
