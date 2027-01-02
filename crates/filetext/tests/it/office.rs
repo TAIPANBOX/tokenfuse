@@ -505,7 +505,7 @@ fn a_package_that_is_no_document_is_not_read() {
         why(&archive(&[Entry::packed("a.txt", CARD)])),
         Some(Why::Kind)
     );
-    assert_eq!(why(b"%PDF-1.7\n"), Some(Why::Kind));
+    assert_eq!(why(b"%PDF-1.7\n"), Some(Why::Layout));
     assert_eq!(why(b""), Some(Why::Kind));
 }
 

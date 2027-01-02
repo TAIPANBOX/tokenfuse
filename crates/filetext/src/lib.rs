@@ -17,6 +17,7 @@
 )]
 
 mod package;
+mod pdf;
 mod words;
 mod xml;
 mod zip;
@@ -34,7 +35,7 @@ pub struct Limits {
     pub entries: usize,
     /// How deep elements nest. The reader of XML keeps them on the stack.
     pub depth: usize,
-    /// The elements and texts of one part.
+    /// The elements and texts of one part, and the objects of one PDF.
     pub nodes: u32,
 }
 
@@ -48,6 +49,8 @@ pub struct Left {
     pub texts: usize,
     /// Comparisons of names in the elements with those they are kept with and looked up in.
     pub names: usize,
+    /// Bytes of pages that are drawn. What a page draws again is counted again.
+    pub work: usize,
 }
 
 impl Default for Left {
@@ -56,6 +59,7 @@ impl Default for Left {
             parts: 64 << 20,
             texts: 32 << 20,
             names: 1 << 29,
+            work: 1 << 28,
         }
     }
 }
@@ -83,6 +87,7 @@ impl Default for Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Word,
+    Pdf,
 }
 
 /// Why a file was not read.
@@ -97,6 +102,17 @@ pub enum Why {
     Xml,
     /// A part that holds something else: a macro, an embedded file, an unknown kind.
     Part,
+    /// A PDF with a byte that belongs to nothing in it, or a table that does not agree with
+    /// its bytes.
+    Layout,
+    /// A PDF that was saved over an older one, which is still in it.
+    Revised,
+    /// A stream that is packed in a way that is not known here, or is not what it says.
+    Filter,
+    /// A font that does not say which letters it shows.
+    Font,
+    /// A page that is drawn in a way that is not known here.
+    Content,
     TooLarge,
     /// The reader failed. Said by who called it: it is not the fault of the file.
     Failed,
@@ -111,6 +127,11 @@ impl Why {
             Why::Archive => "is packed in a way that two readers may read differently",
             Why::Xml => "has a part that is not plain XML",
             Why::Part => "holds a macro, an embedded file or a part of an unknown kind",
+            Why::Layout => "is written in a way that two readers may read differently",
+            Why::Revised => "was saved over an older version of itself",
+            Why::Filter => "has a part that is packed in a way that is not read here",
+            Why::Font => "has a font that does not say which letters it shows",
+            Why::Content => "has a page that is drawn in a way that is not read here",
             Why::TooLarge => "is too large to be read",
             Why::Failed => "could not be read because the reader failed",
         }
@@ -143,9 +164,12 @@ pub const MOST: usize = 32 << 20;
 /// The first bytes of a file of Word, and of every other archive of its kind.
 pub const WORD: &[u8] = zip::LOCAL;
 
+/// The first bytes of a PDF.
+pub const PDF: &[u8] = b"%PDF-";
+
 /// Whether a file begins as one that may be read here.
 pub fn is_candidate(begins: &[u8]) -> bool {
-    begins.starts_with(WORD)
+    begins.starts_with(WORD) || begins.starts_with(PDF)
 }
 
 /// Read a file, and take what it costs from what is left.
@@ -156,8 +180,10 @@ pub fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
     if bytes.len() > limits.file {
         return Outcome::Unread(Why::TooLarge);
     }
+    if bytes.starts_with(PDF) {
+        return pdf::read(bytes, limits, left).unwrap_or_else(Outcome::Unread);
+    }
     // Readers of PDF look for its mark behind other bytes, and would read another file here.
-    const PDF: &[u8] = b"%PDF-";
     if bytes.windows(PDF.len()).any(|few| few == PDF) {
         return Outcome::Unread(Why::Archive);
     }
