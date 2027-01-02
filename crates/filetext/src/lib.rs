@@ -69,7 +69,7 @@ fn take(left: &mut usize, many: usize) -> Result<(), Why> {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            file: 32 << 20,
+            file: MOST,
             part: 8 << 20,
             text: 8 << 20,
             entries: 4096,
@@ -137,6 +137,9 @@ pub enum Outcome {
     Unread(Why),
 }
 
+/// The largest file that is read.
+pub const MOST: usize = 32 << 20;
+
 /// The first bytes of a file of Word, and of every other archive of its kind.
 pub const WORD: &[u8] = zip::LOCAL;
 
@@ -152,6 +155,11 @@ pub fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
     }
     if bytes.len() > limits.file {
         return Outcome::Unread(Why::TooLarge);
+    }
+    // Readers of PDF look for its mark behind other bytes, and would read another file here.
+    const PDF: &[u8] = b"%PDF-";
+    if bytes.windows(PDF.len()).any(|few| few == PDF) {
+        return Outcome::Unread(Why::Archive);
     }
     package::read(bytes, limits, left).unwrap_or_else(Outcome::Unread)
 }

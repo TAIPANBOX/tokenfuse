@@ -6,14 +6,18 @@ const TYPES: &str = "[Content_Types].xml";
 const TYPES_NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const WORD: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
 
+/// How many keys of fonts are tried. A document has one for each font in it.
+const MOST_KEYS: usize = 256;
+
 /// What a part is for a reader of text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     /// `true` when it is one of those that hold the words of a document.
     Xml(bool),
     Picture,
-    /// Letters to draw with and the settings of a printer.
-    NoText,
+    /// Letters to draw with.
+    Font,
+    Printer,
 }
 
 /// The role of a part by what it says it is. A kind that is not here may hold a text
@@ -48,9 +52,11 @@ fn role(kind: &str) -> Option<Role> {
             Some(Role::Picture)
         }
         "application/vnd.openxmlformats-officedocument.obfuscatedfont"
-        | "application/vnd.openxmlformats-officedocument.wordprocessingml.printersettings"
         | "application/x-fontdata"
-        | "application/x-font-ttf" => Some(Role::NoText),
+        | "application/x-font-ttf" => Some(Role::Font),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.printersettings" => {
+            Some(Role::Printer)
+        }
         _ => None,
     }
 }
@@ -78,15 +84,37 @@ fn is_picture(begins: &[u8]) -> bool {
         || (has_at(0, b"RIFF") && has_at(8, b"WEBP"))
 }
 
-/// Whether a part that is to be letters to draw with or the settings of a printer begins as
-/// one: with bytes of no text and not as an archive. An obfuscated font has no mark that a
-/// reader can see.
-fn has_no_text(begins: &[u8]) -> bool {
-    if begins.starts_with(b"PK") || begins.starts_with(b"\xd0\xcf\x11\xe0") {
-        return false;
-    }
-    let first = begins.get(..32).unwrap_or(begins);
-    first.contains(&0) || std::str::from_utf8(first).is_err_and(|why| why.error_len().is_some())
+/// Whether a part begins as a font does, as it stands or under one of these keys.
+fn is_font(begins: &[u8], keys: &[[u8; 16]]) -> bool {
+    let has_mark = |begins: &[u8]| {
+        let first: [&[u8]; 6] = [b"\0\x01\0\0", b"OTTO", b"true", b"ttcf", b"wOFF", b"wOF2"];
+        first.iter().any(|mark| begins.starts_with(mark))
+            || begins.get(34..).is_some_and(|from| from.starts_with(b"LP"))
+    };
+    let opened = |key: &[u8; 16]| {
+        let pairs = begins.iter().zip(key.iter().rev());
+        pairs.map(|(byte, key)| byte ^ key).collect::<Vec<u8>>()
+    };
+    has_mark(begins) || keys.iter().any(|key| has_mark(&opened(key)))
+}
+
+/// The key under which a font is written: the number in braces, which its table gives.
+fn font_key(written: &str) -> Option<[u8; 16]> {
+    let digits = written.chars().filter_map(|c| c.to_digit(16));
+    let digits: Vec<u8> = digits.filter_map(|d| u8::try_from(d).ok()).collect();
+    let bytes: Vec<u8> = digits.chunks_exact(2).map(|d| d[0] * 16 + d[1]).collect();
+    (digits.len() == 32).then(|| bytes.try_into().ok())?
+}
+
+/// Whether a part begins as the settings of a printer do: its name, and then the version
+/// and the size of what follows.
+fn is_printer(begins: &[u8]) -> bool {
+    let number = |at: usize| {
+        let bytes = begins.get(at..)?.first_chunk::<2>()?;
+        Some(u16::from_le_bytes(*bytes))
+    };
+    number(64).is_some_and(|version| (0x0400..=0x0406).contains(&version))
+        && number(68).is_some_and(|size| (100..=300).contains(&size))
 }
 
 /// What the parts of a package are, by their names and by the ends of their names, all in
@@ -180,6 +208,7 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
 
     // The roles and the sizes first: nothing is unpacked of a file that is not read.
     let mut of_text = Vec::new();
+    let mut fonts = Vec::new();
     let mut pictures = false;
     for entry in &entries {
         if entry.name.ends_with('/') && entry.size == 0 {
@@ -204,16 +233,25 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
             }
             Role::Picture if is_picture(&entry.begins()) => pictures = true,
             Role::Picture => return Err(Why::Part),
-            Role::NoText if has_no_text(&entry.begins()) => {}
-            Role::NoText => return Err(Why::Part),
+            // The keys of the fonts are in a part that is not read yet.
+            Role::Font => fonts.push(entry.begins()),
+            Role::Printer if is_printer(&entry.begins()) => {}
+            Role::Printer => return Err(Why::Part),
         }
     }
 
     let mut texts = Vec::new();
     let mut has_words = false;
+    let mut keys = Vec::new();
     for (entry, of_words) in of_text {
         let unpacked = entry.unpacked()?;
         let parsed = xml::parsed(xml::text(&unpacked)?, limits, left)?;
+        if !fonts.is_empty() {
+            let all = parsed.descendants().flat_map(|n| n.attributes());
+            let of_fonts = all.filter(|a| a.name() == "fontKey");
+            let of_fonts = of_fonts.filter_map(|a| font_key(a.value()));
+            keys.extend(of_fonts.take(MOST_KEYS - keys.len()));
+        }
         let of_part = words::of(&parsed, of_words, limits)?;
         has_words |= of_part.has_words;
         pictures |= of_part.has_drawings;
@@ -221,6 +259,9 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
             take(&mut left.texts, text.len())?;
             texts.push(text);
         }
+    }
+    if !fonts.iter().all(|begins| is_font(begins, &keys)) {
+        return Err(Why::Part);
     }
     Ok(Outcome::Read {
         kind: Kind::Word,

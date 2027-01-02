@@ -313,6 +313,65 @@ fn xml_that_says_more_than_it_shows_is_not_read() {
     assert_eq!(why(&doc.bytes()), Some(Why::Xml));
 }
 
+/// A file that is one of Word and has a PDF in it is a PDF to a reader of those.
+#[test]
+fn a_file_that_is_a_pdf_too_is_not_read() {
+    let picture = [b"\x89PNG\r\n\x1a\n" as &[u8], b"%PDF-1.4\n1 0 obj"].concat();
+    let doc = Doc::of(&paragraph(&run("a"))).with("word/media/a.png", "image/png", &picture);
+    let mut entries = doc.entries();
+    assert_eq!(why(&archive(&entries)), None);
+    let last = entries.len() - 1;
+    entries[last] = Entry::stored("word/media/a.png", &picture);
+    assert_eq!(why(&archive(&entries)), Some(Why::Archive));
+}
+
+/// What is no text to read is what it is called, as far as its beginning says.
+#[test]
+fn a_font_and_a_printer_are_what_they_are_called() {
+    const FONT: &str = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
+    let font = b"\0\x01\0\0\0\x11\x01\0\0\x04\0\x10DSIG\xff\0\0\0a font of its own";
+    let key: Vec<u8> = (1..=16).map(|i| i * 7).collect();
+    let under = |(i, byte): (usize, &u8)| if i < 32 { byte ^ key[15 - i % 16] } else { *byte };
+    let hidden: Vec<u8> = font.iter().enumerate().map(under).collect();
+    let hex: String = key.iter().map(|b| format!("{b:02X}")).collect();
+    let (a, b) = hex.split_at(8);
+    let table = |key: &str| {
+        let font = format!("<w:font w:name=\"a\"><w:embedRegular w:fontKey=\"{key}\"/></w:font>");
+        part("fonts", &font)
+    };
+    let with = |key: &str, bytes: &[u8]| {
+        let doc = Doc::of(&paragraph(&run("a")));
+        let doc = doc.with("word/fonts/font1.odttf", FONT, bytes);
+        why(&doc.with("word/fontTable.xml", "WORD.fontTable+xml", table(key)).bytes())
+    };
+    let written = format!("{{{a}-{b}}}");
+    assert_eq!(with(&written, &hidden), None);
+    assert_eq!(with("", font), None);
+    for (key, bytes) in [
+        ("", &*hidden),
+        ("{00}", &hidden),
+        (&written, b"\x89PNG\r\n\x1a\n\0\0\0"),
+        (&written, b"%!PS\0\0\0\0\0\0\0\0\0\0"),
+        (&written, b""),
+    ] {
+        assert_eq!(with(key, bytes), Some(Why::Part), "{key}, {bytes:?}");
+    }
+    let settings = |version: u16, size: u16| {
+        let mut bytes = vec![0; 64];
+        bytes[..8].copy_from_slice(b"P\0r\0i\0n\0");
+        for number in [version, 1, size, 0] {
+            bytes.extend(number.to_le_bytes());
+        }
+        let kind = "WORD.printerSettings";
+        let doc = Doc::of(&paragraph(&run("a"))).with("word/printerSettings1.bin", kind, bytes);
+        why(&doc.bytes())
+    };
+    assert_eq!(settings(0x0401, 220), None);
+    for (version, size) in [(0, 220), (0x0401, 0), (0x0401, 9000)] {
+        assert_eq!(settings(version, size), Some(Why::Part), "{version}, {size}");
+    }
+}
+
 #[test]
 fn a_part_of_an_unknown_kind_is_not_read() {
     let ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
