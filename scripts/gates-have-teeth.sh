@@ -5817,12 +5817,22 @@ run_case "beside the body: a tool is described in two spellings" fail \
 
 run_case "beside the body: a PDF of printed bytes is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "!is_declared_text(kind) && begins.windows(", "!is_declared_text(kind) && bytes.is_empty() && begins.windows(")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "else if is_printed_pdf(kind, bytes) {", "else if is_printed_pdf(kind, bytes) && bytes.is_empty() {")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: the mark of a printed PDF counts at its start only" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "bytes.len().min(1024)", "bytes.len().min(32)")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "usize::MAX } else { 1024 }", "usize::MAX } else { 32 }")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: what is called a PDF and has no mark is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "(called.to_ascii_lowercase().contains(\"pdf\")", "(called.to_ascii_lowercase().contains(\"pdf \")")')" \
+	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
+
+run_case "beside the body: a long name of a file hides a printed PDF" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "{ usize::MAX } else { 1024 }", "{ 1000 } else { 1024 }")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a printed PDF in an address is a text" fail \

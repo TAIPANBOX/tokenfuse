@@ -871,12 +871,18 @@ async fn a_pdf_of_printable_bytes_is_a_pdf() {
             }
         }
     }
+    // What is called a PDF is one with no mark of it: some readers repair such a file.
+    let (_, unmarked) = armoured.split_once('\n').unwrap();
+    for kind in ["application/pdf", "Application/X-PDF; a=b"] {
+        for (wire, body) in placed(kind, &encoded(unmarked)) {
+            let said = scanned(wire, DlpMode::Shadow, &body).await;
+            assert_noted(kind, &body, &said, noted);
+            assert_refused(kind, &scanned(wire, DlpMode::Block, &body).await);
+        }
+    }
     // As it stands in an address, with nothing in percent.
-    for says in [
-        "application/pdf",
-        "",
-        "application/pdf;name=\"a, a long name of a file, b\"",
-    ] {
+    let long = format!(";name=\"a,{}\"", "b".repeat(1100));
+    for says in ["application/pdf", "", &long] {
         for (wire, body) in at_every_address(&format!("data:{says},{armoured}")) {
             let said = scanned(wire, DlpMode::Shadow, &body).await;
             assert_noted(&body, &body, &said, noted);

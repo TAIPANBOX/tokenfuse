@@ -710,10 +710,17 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
 
 /// Whether a document that is a text byte by byte is a PDF for all that. Its streams may be
 /// compressed and then written in letters, and no scan of those letters finds what they hold.
-/// Readers look for the mark of a PDF in the first 1024 bytes.
+/// Readers look for the mark of a PDF in the first 1024 bytes, and some repair one that has
+/// none, so what is called a PDF is one without it.
 fn is_printed_pdf(kind: &str, bytes: &[u8]) -> bool {
-    let begins = &bytes[..bytes.len().min(1024)];
-    !is_declared_text(kind) && begins.windows(PDF.len()).any(|few| few == PDF)
+    let called = kind.split(';').next().unwrap_or_default();
+    // A comma in the quoted name of a file does not end what an address says, so what comes
+    // before the document may be as long as that name.
+    let most = if kind.contains('"') { usize::MAX } else { 1024 };
+    let begins = &bytes[..bytes.len().min(most)];
+    !is_declared_text(kind)
+        && (called.to_ascii_lowercase().contains("pdf")
+            || begins.windows(PDF.len()).any(|few| few == PDF))
 }
 
 /// Whether the beginning of a document is one of a text in any encoding, as far as it goes.
