@@ -1050,6 +1050,33 @@ async fn a_text_under_image_is_scanned_at_the_converse_door() {
     }
 }
 
+/// A file of Word is read here as at the other doors.
+#[tokio::test]
+async fn a_word_file_is_read_at_the_converse_door() {
+    use super::files_are_read::word;
+    let d = door("word-file").await;
+    let clean = media("document", "docx", &word(&["A letter."], None));
+    for block in [clean.clone(), in_a_result(&clean)] {
+        d.up.push(recorded("text", 0));
+        let asked = call(&converse_path(), &with_block(&block)).run("run-word");
+        let a = send(&d.st, asked).await;
+        assert_eq!(a.status, StatusCode::OK, "{block}: {}", a.text());
+        let note = a.header("x-fuse-dlp");
+        assert_eq!(note.as_deref(), Some("read 1 file(s)"), "{block}");
+    }
+    let sent = d.up.calls().len();
+    let halves = word(&["the key is AKIAIOSF", "ODNN7EXAMPLE"], None);
+    for block in [
+        media("document", "docx", &halves),
+        media("document", "pdf", &word(&["A letter."], None)),
+        media("document", "docx", &halves[1..]),
+    ] {
+        let asked = call(&converse_path(), &with_block(&block)).run("run-word");
+        typed(&send(&d.st, asked).await, 403, "AccessDeniedException");
+    }
+    assert_eq!(d.up.calls().len(), sent);
+}
+
 /// The firewall reads the texts of a prompt only where a tool answered: what a person
 /// sends in the same words raises no label. So a file of a person is none of its business.
 #[tokio::test]

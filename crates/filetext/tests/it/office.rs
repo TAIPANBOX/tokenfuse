@@ -325,13 +325,40 @@ fn a_file_that_is_a_pdf_too_is_not_read() {
     assert_eq!(why(&archive(&entries)), Some(Why::Archive));
 }
 
+/// A name is not shown, and it is in the file for all that.
+#[test]
+fn a_number_in_a_name_is_found() {
+    for inside in [
+        format!("<w:c{CARD}/>"),
+        format!("<w:a w:c-{CARD}=\"\"/>"),
+        format!("<?c-{CARD} a?>"),
+        format!("<w:a xmlns:c=\"urn:{CARD}\"/>"),
+        format!("<w:a xmlns:c-{CARD}='urn:a'/>"),
+    ] {
+        let found = texts(&Doc::of(&inside).bytes());
+        assert!(
+            found.iter().any(|t| t.contains(CARD)),
+            "{inside}: {found:?}"
+        );
+    }
+    let name = format!("word/media/{CARD}.png");
+    let doc = Doc::of("").with(&name, "image/png", b"\x89PNG\r\n\x1a\n");
+    assert!(holds(&texts(&doc.bytes()), CARD));
+}
+
 /// What is no text to read is what it is called, as far as its beginning says.
 #[test]
 fn a_font_and_a_printer_are_what_they_are_called() {
     const FONT: &str = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
     let font = b"\0\x01\0\0\0\x11\x01\0\0\x04\0\x10DSIG\xff\0\0\0a font of its own";
     let key: Vec<u8> = (1..=16).map(|i| i * 7).collect();
-    let under = |(i, byte): (usize, &u8)| if i < 32 { byte ^ key[15 - i % 16] } else { *byte };
+    let under = |(i, byte): (usize, &u8)| {
+        if i < 32 {
+            byte ^ key[15 - i % 16]
+        } else {
+            *byte
+        }
+    };
     let hidden: Vec<u8> = font.iter().enumerate().map(under).collect();
     let hex: String = key.iter().map(|b| format!("{b:02X}")).collect();
     let (a, b) = hex.split_at(8);
@@ -342,7 +369,9 @@ fn a_font_and_a_printer_are_what_they_are_called() {
     let with = |key: &str, bytes: &[u8]| {
         let doc = Doc::of(&paragraph(&run("a")));
         let doc = doc.with("word/fonts/font1.odttf", FONT, bytes);
-        why(&doc.with("word/fontTable.xml", "WORD.fontTable+xml", table(key)).bytes())
+        why(&doc
+            .with("word/fontTable.xml", "WORD.fontTable+xml", table(key))
+            .bytes())
     };
     let written = format!("{{{a}-{b}}}");
     assert_eq!(with(&written, &hidden), None);
@@ -368,7 +397,11 @@ fn a_font_and_a_printer_are_what_they_are_called() {
     };
     assert_eq!(settings(0x0401, 220), None);
     for (version, size) in [(0, 220), (0x0401, 0), (0x0401, 9000)] {
-        assert_eq!(settings(version, size), Some(Why::Part), "{version}, {size}");
+        assert_eq!(
+            settings(version, size),
+            Some(Why::Part),
+            "{version}, {size}"
+        );
     }
 }
 
