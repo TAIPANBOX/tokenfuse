@@ -137,6 +137,9 @@ pub struct Doc {
     /// The name, the kind and the bytes.
     pub parts: Vec<(String, String, Vec<u8>)>,
     pub main_kind: String,
+    /// What its parts are, and which of them is the document.
+    pub types: fn(String) -> String,
+    pub leads: fn(String) -> String,
 }
 
 /// An element that holds `inside` in the vocabulary of Word.
@@ -162,6 +165,8 @@ impl Doc {
             document: part("document", &format!("<w:body>{body}</w:body>")),
             parts: Vec::new(),
             main_kind: format!("{WORD}document.main+xml"),
+            types: |types| types,
+            leads: |leads| leads,
         }
     }
 
@@ -188,8 +193,8 @@ impl Doc {
              <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
              </Relationships>";
         let mut entries = vec![
-            Entry::packed("[Content_Types].xml", types),
-            Entry::packed("_rels/.rels", leads),
+            Entry::packed("[Content_Types].xml", (self.types)(types)),
+            Entry::packed("_rels/.rels", (self.leads)(leads.to_string())),
             Entry::packed("word/document.xml", &self.document),
         ];
         let more = self.parts.iter();

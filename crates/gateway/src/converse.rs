@@ -499,6 +499,8 @@ pub struct Rules {
     /// The firewall stops calls, and the operator lets no unread document by: a film or a
     /// document of a tool's answer that the scan for injections cannot read is refused.
     pub unread_results_stop: bool,
+    /// Whether the files of a call are read, as far as they can be.
+    pub reads_files: bool,
     /// A scanner is on. With none, nobody reads what the media and the documents hold.
     pub scans: bool,
     /// The `maxTokens` written into a request that names none.
@@ -651,7 +653,11 @@ pub fn check_request_guarded(
     };
     let mut ctx = Ctx {
         rules,
-        beside: Default::default(),
+        // An answer of a tool that is a file is refused at this door, or let go on unread.
+        beside: crate::wire::Beside::with(crate::wire::Files {
+            off: !rules.reads_files,
+            of_tools_stay: false,
+        }),
     };
     let mut caller_max: Option<u64> = None;
     for (k, v) in obj.iter() {
@@ -1938,11 +1944,13 @@ mod tests {
 
     const OFF: Rules = Rules {
         unread_results_stop: false,
+        reads_files: true,
         scans: false,
         default_max_tokens: 4096,
     };
     const ON: Rules = Rules {
         unread_results_stop: true,
+        reads_files: true,
         scans: true,
         default_max_tokens: 4096,
     };
@@ -2519,6 +2527,7 @@ mod tests {
             &req,
             &Rules {
                 unread_results_stop: false,
+                reads_files: true,
                 scans: true,
                 default_max_tokens: 900,
             },
@@ -2537,6 +2546,7 @@ mod tests {
             &base(),
             &Rules {
                 unread_results_stop: false,
+                reads_files: true,
                 scans: true,
                 default_max_tokens: 0,
             },

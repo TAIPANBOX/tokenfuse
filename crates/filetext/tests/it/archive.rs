@@ -172,9 +172,17 @@ fn a_name_that_leads_elsewhere_is_not_read() {
         "a/./b.xml",
         "a\nb.xml",
         "caf\u{e9}.xml",
+        "a//b.xml",
+        "word/footer1.xml/[0].piece",
+        "word/footer1.xml/[1].LAST.piece",
     ] {
         let mut entries = plain();
-        entries.push(Entry::packed(name, "<a/>"));
+        let mut entry = Entry::packed(name, "<a/>");
+        // A name that is not ASCII, and says so.
+        if !name.is_ascii() {
+            (entry.here.flags, entry.there.flags) = (1 << 11, 1 << 11);
+        }
+        entries.push(entry);
         assert_eq!(why(&archive(&entries)), Some(Why::Archive), "{name}");
     }
 }
@@ -216,8 +224,9 @@ fn a_file_at_a_limit_is_not_read_in_part() {
         all.parts - left.parts,
         all.texts - left.texts,
         all.names - left.names,
+        all.steps - left.steps,
     );
-    assert!(took.0 > 0 && took.1 > 0 && took.2 > 0);
+    assert!(took.0 > 0 && took.1 > 0 && took.2 > 0 && took.3 > 0);
     let longest = texts.iter().map(String::len).max().unwrap();
     let largest = Doc::of(&paragraph(&run(&words))).document.len();
     let most = |change: &dyn Fn(&mut Limits, &mut Left)| {
@@ -239,6 +248,7 @@ fn a_file_at_a_limit_is_not_read_in_part() {
         ("entries", document, Box::new(|l, _, n| l.entries = n)),
         ("depth", 5, Box::new(|l, _, n| l.depth = n)),
         ("parts", took.0, Box::new(|_, l, n| l.parts = n)),
+        ("steps", took.3, Box::new(|_, l, n| l.steps = n)),
         ("texts", took.1, Box::new(|_, l, n| l.texts = n)),
         ("names", took.2, Box::new(|_, l, n| l.names = n)),
     ];
@@ -248,4 +258,64 @@ fn a_file_at_a_limit_is_not_read_in_part() {
         assert_eq!(short, Some(Why::TooLarge), "{what}");
     }
     assert_eq!(most(&|l, _| l.nodes = 5), Some(Why::TooLarge));
+}
+
+/// Where the bytes of a picture end is asked of the picture too. Behind its end a reader
+/// that goes by the headers finds another entry.
+#[test]
+fn a_picture_is_unpacked_to_its_end() {
+    let png = [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7; 400]].concat();
+    let with = |change: &dyn Fn(&mut Entry)| {
+        let doc = Doc::of(&paragraph(&run("a clean text")));
+        let mut entries = doc
+            .with("word/media/image1.png", "image/png", &png)
+            .entries();
+        change(entries.last_mut().unwrap());
+        why(&archive(&entries))
+    };
+    assert_eq!(with(&|_| ()), None);
+    let hidden = |e: &mut Entry| {
+        let end = (crc32fast::hash(&png), e.data.len() as u32, png.len() as u32);
+        e.data.extend(b"PK\x07\x08");
+        for number in [end.0, end.1, end.2] {
+            e.data.extend(number.to_le_bytes());
+        }
+        let document = part("document", &paragraph(&run(CARD)));
+        let whole = archive(&[Entry::packed("word/document.xml", document)]);
+        let directory = whole
+            .windows(4)
+            .position(|few| few == b"PK\x01\x02")
+            .unwrap();
+        e.data.extend(&whole[..directory]);
+        e.there.packed = e.data.len() as u32;
+        *e = e.clone().with_descriptor(true);
+    };
+    assert_eq!(with(&hidden), Some(Why::Archive));
+    let early = |e: &mut Entry| {
+        e.data.push(0);
+        (e.there.packed, e.here.packed) = (e.there.packed + 1, e.here.packed + 1);
+    };
+    assert_eq!(with(&early), Some(Why::Archive));
+    let other_sum = |e: &mut Entry| (e.there.crc, e.here.crc) = (1, 1);
+    assert_eq!(with(&other_sum), Some(Why::Archive));
+    let stored = |e: &mut Entry| {
+        *e = Entry::stored("word/media/image1.png", &png);
+        other_sum(e);
+    };
+    assert_eq!(with(&stored), Some(Why::Archive));
+    let longer = |e: &mut Entry| (e.there.size, e.here.size) = (401, 401);
+    assert_eq!(with(&longer), Some(Why::Archive));
+    // And what all of them unpack to is bounded.
+    let bytes = Doc::of(&paragraph(&run("a"))).with("word/media/image1.png", "image/png", &png);
+    for (passed, comes) in [(408, None), (407, Some(Why::TooLarge))] {
+        let mut left = Left {
+            passed,
+            ..Left::default()
+        };
+        let out = read(&bytes.bytes(), &Limits::default(), &mut left);
+        assert_eq!(
+            matches!(out, Outcome::Unread(Why::TooLarge)),
+            comes.is_some()
+        );
+    }
 }

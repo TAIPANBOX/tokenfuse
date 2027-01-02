@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 #![deny(
     clippy::arithmetic_side_effects,
+    clippy::as_conversions,
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,
@@ -44,18 +45,25 @@ pub struct Limits {
 pub struct Left {
     /// Bytes of parts that are unpacked and read.
     pub parts: usize,
+    /// Bytes of pictures and the like, which are unpacked to see that they are whole and
+    /// are not kept.
+    pub passed: usize,
     /// Bytes of text that is given back.
     pub texts: usize,
     /// Comparisons of names in the elements with those they are kept with and looked up in.
     pub names: usize,
+    /// Steps from one element or text to the next, over all readings.
+    pub steps: usize,
 }
 
 impl Default for Left {
     fn default() -> Self {
         Left {
             parts: 64 << 20,
+            passed: 256 << 20,
             texts: 32 << 20,
             names: 1 << 29,
+            steps: 32 << 20,
         }
     }
 }
@@ -74,7 +82,7 @@ impl Default for Limits {
             text: 8 << 20,
             entries: 4096,
             depth: 256,
-            nodes: 2_000_000,
+            nodes: 1_000_000,
         }
     }
 }
@@ -97,6 +105,8 @@ pub enum Why {
     Xml,
     /// A part that holds something else: a macro, an embedded file, an unknown kind.
     Part,
+    /// A style hides the text it is used for, and readers differ in whether they ask it.
+    Style,
     TooLarge,
     /// The reader failed. Said by who called it: it is not the fault of the file.
     Failed,
@@ -111,6 +121,7 @@ impl Why {
             Why::Archive => "is packed in a way that two readers may read differently",
             Why::Xml => "has a part that is not plain XML",
             Why::Part => "holds a macro, an embedded file or a part of an unknown kind",
+            Why::Style => "hides text through a style",
             Why::TooLarge => "is too large to be read",
             Why::Failed => "could not be read because the reader failed",
         }
@@ -148,6 +159,10 @@ pub fn is_candidate(begins: &[u8]) -> bool {
     begins.starts_with(WORD)
 }
 
+fn has(bytes: &[u8], mark: &[u8]) -> bool {
+    bytes.windows(mark.len()).any(|few| few == mark)
+}
+
 /// Read a file, and take what it costs from what is left.
 pub fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
     if !is_candidate(bytes) {
@@ -158,8 +173,12 @@ pub fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
     }
     // Readers of PDF look for its mark behind other bytes, and would read another file here.
     const PDF: &[u8] = b"%PDF-";
-    if bytes.windows(PDF.len()).any(|few| few == PDF) {
+    if has(bytes, PDF) {
         return Outcome::Unread(Why::Archive);
     }
-    package::read(bytes, limits, left).unwrap_or_else(Outcome::Unread)
+    package::read(bytes, limits, left).unwrap_or_else(|why| {
+        // An archive of some other kind, however it is packed.
+        let other = why == Why::Archive && !has(bytes, package::TYPES.as_bytes());
+        Outcome::Unread(if other { Why::Kind } else { why })
+    })
 }

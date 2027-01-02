@@ -3,7 +3,7 @@
 //! Readers of a zip go by the directory at its end or by the headers in front of each
 //! entry, and pass over what neither names. So here both must say the same, and nothing may
 //! stand between, before or after the entries.
-use crate::{Limits, Why};
+use crate::{take, Left, Limits, Why};
 
 pub(crate) const LOCAL: &[u8] = b"PK\x03\x04";
 const DIRECTORY: &[u8] = b"PK\x01\x02";
@@ -164,7 +164,7 @@ fn from_directory<'a>(
     must(directory.two()? == 0 && directory.two()? == 0)?;
     let _kind = directory.take(6)?;
     let at = directory.size()?;
-    let name = name(directory.take(usize::from(name_takes))?, says.flags)?;
+    let name = name(directory.take(usize::from(name_takes))?)?;
     extra(directory.take(usize::from(extra_takes))?)?;
     if says.flags & ENCRYPTED != 0 {
         return Err(Why::Encrypted);
@@ -212,6 +212,9 @@ fn follows_its_header(entry: &Entry<'_>, says: Says, whole: &[u8]) -> Result<(),
     if later {
         if whole.0.len() == 16 {
             whole.must(DESCRIPTOR)?;
+        } else {
+            // A sum that is the mark is the mark to a reader that looks for one.
+            must(says.crc.to_le_bytes() != *DESCRIPTOR)?;
         }
         must(whole.four()? == says.crc)?;
         must(whole.size()? == says.packed && whole.size()? == says.size)?;
@@ -219,12 +222,21 @@ fn follows_its_header(entry: &Entry<'_>, says: Says, whole: &[u8]) -> Result<(),
     must(whole.0.is_empty())
 }
 
-fn name(bytes: &[u8], flags: u16) -> Result<&str, Why> {
+fn name(bytes: &[u8]) -> Result<&str, Why> {
     let name = std::str::from_utf8(bytes).map_err(|_| Why::Archive)?;
-    must(name.is_ascii() || flags & UTF8 != 0)?;
+    // Office writes none that is not ASCII, and its readers differ in how they spell one.
+    must(name.is_ascii())?;
     must(!name.is_empty() && name.len() <= 512 && !name.starts_with('/'))?;
     must(!name.contains(|c: char| c == '\\' || c.is_control()))?;
-    must(name.split('/').all(|step| step != ".." && step != "."))?;
+    let of_folder = name.strip_suffix('/').unwrap_or(name);
+    must(
+        of_folder
+            .split('/')
+            .all(|step| !["", ".", ".."].contains(&step)),
+    )?;
+    // A piece of a part, which a reader that knows of them puts together with the others.
+    let last = name.rsplit('/').next().unwrap_or_default();
+    must(!(last.starts_with('[') && last.to_ascii_lowercase().ends_with(".piece")))?;
     Ok(name)
 }
 
@@ -262,7 +274,9 @@ impl Entry<'_> {
     /// All of its bytes, which are as many as it says.
     pub fn unpacked(&self) -> Result<Vec<u8>, Why> {
         let bytes = if self.deflated {
-            inflated(self.packed, self.size)?
+            let mut bytes = Vec::with_capacity(self.size);
+            inflate(self.packed, self.size, |piece| bytes.extend(piece))?;
+            bytes
         } else {
             self.packed.to_vec()
         };
@@ -270,41 +284,51 @@ impl Entry<'_> {
         Ok(bytes)
     }
 
-    /// Its first bytes, as many as a mark takes.
-    pub fn begins(&self) -> Vec<u8> {
+    /// Its first bytes, as many as a mark takes, once all of it was unpacked. Where its
+    /// bytes end is one thing for a reader that goes by the directory and may be another for
+    /// one that goes by the bytes, whatever they are.
+    pub fn begins(&self, left: &mut Left) -> Result<Vec<u8>, Why> {
         const MARK: usize = 72;
-        if !self.deflated {
-            return self.packed.iter().take(MARK).copied().collect();
+        take(&mut left.passed, self.size)?;
+        let mut sum = crc32fast::Hasher::new();
+        let mut begins = Vec::new();
+        let mut pass = |bytes: &[u8]| {
+            sum.update(bytes);
+            let room = MARK.saturating_sub(begins.len());
+            begins.extend(bytes.iter().take(room));
+        };
+        if self.deflated {
+            inflate(self.packed, self.size, pass)?;
+        } else {
+            pass(self.packed);
         }
-        let mut begins = vec![0; MARK];
-        let mut inflate = flate2::Decompress::new(false);
-        // What cannot be unpacked has no mark, which is for the caller to judge.
-        let _ = inflate.decompress(self.packed, &mut begins, flate2::FlushDecompress::None);
-        begins.truncate(usize::try_from(inflate.total_out()).unwrap_or(0));
-        begins
+        must(sum.finalize() == self.crc)?;
+        Ok(begins)
     }
 }
 
-/// Unpack what is `size` bytes long, all of it and nothing after it.
-fn inflated(packed: &[u8], size: usize) -> Result<Vec<u8>, Why> {
-    use flate2::{FlushDecompress, Status};
-    let mut inflate = flate2::Decompress::new(false);
-    // One byte more, so that a longer one is not taken for one that ends here.
-    let mut bytes = vec![0; size.checked_add(1).ok_or(Why::TooLarge)?];
+/// Unpack what is `size` bytes long, all of it and nothing after it, a piece at a time.
+fn inflate(packed: &[u8], size: usize, mut give: impl FnMut(&[u8])) -> Result<(), Why> {
+    use flate2::{Decompress, FlushDecompress, Status};
+    let place = |at: u64| usize::try_from(at).map_err(|_| Why::Archive);
+    let mut inflate = Decompress::new(false);
+    let mut piece = vec![0; 1 << 15];
     loop {
-        let place = |at: u64| usize::try_from(at).map_err(|_| Why::Archive);
         let (read, written) = (place(inflate.total_in())?, place(inflate.total_out())?);
         let from = packed.get(read..).ok_or(Why::Archive)?;
-        let to = bytes.get_mut(written..).ok_or(Why::Archive)?;
         let status = inflate
-            .decompress(from, to, FlushDecompress::Finish)
+            .decompress(from, &mut piece, FlushDecompress::None)
             .map_err(|_| Why::Archive)?;
         let (now_read, now_written) = (place(inflate.total_in())?, place(inflate.total_out())?);
+        must(now_written <= size)?;
+        give(
+            piece
+                .get(..now_written.saturating_sub(written))
+                .ok_or(Why::Archive)?,
+        );
         if status == Status::StreamEnd {
-            must(now_read == packed.len() && now_written == size)?;
-            bytes.truncate(size);
-            return Ok(bytes);
+            return must(now_read == packed.len() && now_written == size);
         }
-        must((now_read, now_written) != (read, written) && now_written <= size)?;
+        must((now_read, now_written) != (read, written))?;
     }
 }

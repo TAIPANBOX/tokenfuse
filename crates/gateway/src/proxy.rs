@@ -680,6 +680,11 @@ fn converse_error_response(e: &crate::converse::ConverseError) -> Response {
         .expect("valid response")
 }
 
+/// Whether an answer of a tool that the firewall is given no text of stops the call.
+fn unread_answers_stop(st: &AppState) -> bool {
+    st.firewall.mode == FirewallMode::Enforce && st.dlp_unread != crate::defaults::DlpUnread::Note
+}
+
 /// The Converse request, checked and read: the canonical model id, the
 /// canonical body (which replaces what the caller sent), the reading view the
 /// rules read, and the figures the reservation needs.
@@ -693,8 +698,8 @@ fn converse_admit(
         st.converse.upstream_region.as_deref(),
     )?;
     let rules = crate::converse::Rules {
-        unread_results_stop: st.firewall.mode == FirewallMode::Enforce
-            && st.dlp_unread != crate::defaults::DlpUnread::Note,
+        unread_results_stop: unread_answers_stop(st),
+        reads_files: st.dlp_files,
         scans: st.dlp != DlpMode::Off || st.dlp_pii != DlpMode::Off,
         default_max_tokens: st.converse.default_max_tokens,
     };
@@ -1726,11 +1731,15 @@ async fn handle_call(
         // What is found there is never masked: there is nowhere in the body to mask it.
         let mut beside = match conv.as_mut() {
             Some(call) => std::mem::take(&mut call.beside),
-            None => crate::wire::documents_of(&request),
+            None => {
+                let files = crate::wire::Files {
+                    off: !st.dlp_files,
+                    of_tools_stay: unread_answers_stop(&st),
+                };
+                crate::wire::documents_of(&request, files)
+            }
         };
-        if st.dlp_files {
-            crate::files::read_all(&mut beside).await;
-        }
+        crate::files::read_all(&mut beside).await;
         beside
             .texts
             .extend(crate::provider::forwarded_texts(&headers));

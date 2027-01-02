@@ -14,7 +14,12 @@ pub(crate) fn text(bytes: &[u8]) -> Result<&str, Why> {
             let named = named.trim_start().strip_prefix('=').ok_or(Why::Xml)?;
             let named = named.trim().trim_matches(['"', '\'']);
             let first = named.split(['"', '\'', ' ']).next().unwrap_or_default();
-            if !["utf-8", "us-ascii"].contains(&first.to_ascii_lowercase().as_str()) {
+            let is_it = match first.to_ascii_lowercase().as_str() {
+                "utf-8" => true,
+                "us-ascii" => text.is_ascii(),
+                _ => false,
+            };
+            if !is_it {
                 return Err(Why::Xml);
             }
         }

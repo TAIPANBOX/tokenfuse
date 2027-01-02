@@ -6,6 +6,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use tokenfuse_core::{DlpMode, Mode};
 use tokenfuse_gateway::defaults::DlpUnread;
+use tokenfuse_gateway::firewall::{FirewallConfig, FirewallMode};
 use tokenfuse_gateway::state::AppState;
 use tokenfuse_gateway::wire::Wire;
 
@@ -342,4 +343,75 @@ async fn a_file_in_several_readings_is_one() {
     );
     let said = by_default(Wire::Anthropic, DlpMode::Shadow, &body).await;
     assert_goes_on(&body, &body, &said, "not scanned: 1 document(s)");
+}
+
+/// A picture to the reader that takes all letters, and a clean file to the one that takes
+/// what follows the last comma. The file is read, and nobody read the picture.
+#[tokio::test]
+async fn a_picture_beside_a_file_in_one_address_is_counted() {
+    let mut picture = PNG.to_vec();
+    picture.resize(30, 7);
+    let (picture, file) = (encoded(&picture), encoded(&word(&["A letter."], None)));
+    let url = format!("data:image/png,{picture},{file}");
+    let body = asks(&json!([{ "type": "image_url", "image_url": { "url": url } }]));
+    for by in [DlpUnread::Pictures, DlpUnread::Note] {
+        let said = treated(Wire::OpenAi, DlpMode::Block, by, true, &body).await;
+        let note = "read 1 file(s); not scanned: 1 picture(s)";
+        assert_goes_on(&body, &body, &said, note);
+    }
+    let said = treated(Wire::OpenAi, DlpMode::Block, DlpUnread::Refuse, true, &body).await;
+    assert_refused(&body, &said);
+    assert!(reason(&said).contains("a picture"), "{}", said.body);
+}
+
+/// The firewall looks for instructions in the answers of tools and is given no text of a
+/// file. Where it stops calls, such a file stays one that nobody read for it, and what may
+/// not leave is found in it all the same.
+#[tokio::test]
+async fn a_file_that_a_tool_answers_with_stays_unread_for_the_firewall() {
+    let source = |bytes: &[u8]| json!({ "type": "document", "source": { "type": "base64", "data": encoded(bytes) } });
+    let file = |bytes: &[u8]| json!({ "type": "file", "file": { "file_data": encoded(bytes) } });
+    let answers = |bytes: &[u8]| {
+        let block =
+            json!({ "type": "tool_result", "tool_use_id": "t", "content": [source(bytes)] });
+        let by_role = json!({
+            "model": "gpt-4o", "max_tokens": 10,
+            "messages": [{ "role": "tool", "tool_call_id": "t", "content": [file(bytes)] }],
+        });
+        [
+            (Wire::Anthropic, asks(&json!([block]))),
+            (Wire::OpenAi, by_role.to_string()),
+        ]
+    };
+    let said = |wire, unread, body: String| async move {
+        let set = move |st: AppState| {
+            let firewall = FirewallConfig::defaults(FirewallMode::Enforce);
+            st.with_dlp(DlpMode::Off)
+                .with_dlp_pii(DlpMode::Block)
+                .with_dlp_unread(unread)
+                .with_firewall(std::sync::Arc::new(firewall))
+        };
+        let app = tokenfuse_gateway::app;
+        let run = Some("run-files");
+        through(app, wire, Mode::Shadow, &set, run, body.as_bytes()).await
+    };
+    for (wire, body) in answers(&word(&["A letter."], None)) {
+        let stopped = said(wire, DlpUnread::default(), body.clone()).await;
+        assert_refused(&body, &stopped);
+        let why = reason(&stopped);
+        assert!(why.contains("because it is the answer of a tool"), "{why}");
+        let goes = said(wire, DlpUnread::Note, body.clone()).await;
+        assert_goes_on(&body, &body, &goes, "read 1 file(s)");
+    }
+    for (wire, body) in answers(&word(&HALVES, None)) {
+        for unread in [DlpUnread::default(), DlpUnread::Note] {
+            let stopped = said(wire, unread, body.clone()).await;
+            assert_refused(&body, &stopped);
+            assert!(reason(&stopped).contains("pii_card"), "{}", stopped.body);
+        }
+    }
+    // What a person sends is read.
+    let asked = asks(&json!([source(&word(&["A letter."], None))]));
+    let goes = said(Wire::Anthropic, DlpUnread::default(), asked.clone()).await;
+    assert_goes_on(&asked, &asked, &goes, "read 1 file(s)");
 }

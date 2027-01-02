@@ -348,7 +348,6 @@ fn a_number_in_a_name_is_found() {
     assert!(holds(&texts(&doc.bytes()), CARD));
 }
 
-/// What is no text to read is what it is called, as far as its beginning says.
 /// Word on a Mac keeps the settings of a printer as XML behind their size.
 #[test]
 fn the_printer_of_a_mac_is_read() {
@@ -374,6 +373,7 @@ fn the_printer_of_a_mac_is_read() {
     assert_eq!(why(&settings(own, 0)), Some(Why::Xml));
 }
 
+/// What is no text to read is what it is called, as far as its beginning says.
 #[test]
 fn a_font_and_a_printer_are_what_they_are_called() {
     const FONT: &str = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
@@ -573,4 +573,319 @@ fn a_deep_or_wide_part_is_refused_without_a_crash() {
     };
     let small = std::thread::Builder::new().stack_size(2 << 20);
     small.spawn(read).unwrap().join().unwrap();
+}
+
+/// Many a reader opens the parts by their names and never asks for a kind.
+#[test]
+fn a_part_that_a_name_calls_xml_is_read_as_xml() {
+    const FONT: &str = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
+    const PRINTER: &str = "WORD.printerSettings";
+    let clean = || Doc::of(&paragraph(&run("clean")));
+    let said = |before: &str| {
+        format!(
+            "{before}<w:ftr xmlns:w=\"{W}\">{}</w:ftr>",
+            paragraph(&run(CARD))
+        )
+    };
+    let wide = |text: &str, little: bool| -> Vec<u8> {
+        let units = text.encode_utf16();
+        let bytes = |unit: u16| {
+            if little {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            }
+        };
+        units.flat_map(bytes).collect()
+    };
+    // Under its mark the 17th letter is the one of a font, and the 33rd and 35th are the
+    // version and the size of a printer's settings.
+    let marked = said("\u{feff}<!--aaaaaaaaaaaa\u{504c}-->");
+    let printed = said("\u{feff}<!--aaaaaaaaaaaaaaaaaaaaaaaaaaa\u{401}ad-->");
+    for (kind, end, text) in [(FONT, "odttf", &marked), (PRINTER, "bin", &printed)] {
+        for name in ["word/footer1.xml", "word/footer1.rels", "word/footer1.vml"] {
+            let doc = clean().with(name, kind, wide(text, true));
+            assert_eq!(why(&doc.bytes()), Some(Why::Part), "{name}, {kind}");
+        }
+        // Nor is it one under the name of its kind.
+        let plain = text.trim_start_matches('\u{feff}');
+        for bytes in [
+            wide(text, true),
+            wide(text, false),
+            wide(plain, true),
+            wide(plain, false),
+            plain
+                .chars()
+                .flat_map(|c| u32::from(c).to_le_bytes())
+                .collect(),
+            plain
+                .chars()
+                .flat_map(|c| u32::from(c).to_be_bytes())
+                .collect(),
+            wide(
+                "the card is 4111111111111111 and it is no font, whatever it is called",
+                true,
+            ),
+        ] {
+            let doc = clean().with(&format!("word/a.{end}"), kind, &bytes);
+            assert_eq!(why(&doc.bytes()), Some(Why::Part), "{end}, {bytes:?}");
+        }
+    }
+    for (name, kind) in [
+        ("word/media/a.txt", "image/png"),
+        ("word/media/a", "image/png"),
+    ] {
+        assert_eq!(
+            why(&clean().with(name, kind, PNG).bytes()),
+            Some(Why::Part),
+            "{name}"
+        );
+    }
+    let photo = b"II\xbc\x01 a photo";
+    let doc = clean().with("word/media/hdphoto1.wdp", "image/vnd.ms-photo", photo);
+    assert_eq!(why(&doc.bytes()), None);
+}
+
+/// What says what the parts are is read in one way too.
+#[test]
+fn a_package_that_two_readers_take_apart_differently_is_not_read() {
+    let types = |types: fn(String) -> String| {
+        let mut doc = Doc::of("").with("customXml/a.xml", "application/xml", "<a/>");
+        doc.types = types;
+        why(&doc.bytes())
+    };
+    assert_eq!(types(|t| t), None);
+    for (what, change) in [
+        (
+            "another vocabulary",
+            (|t| t.replace("<Default ", "<Default xmlns=\"urn:x\" ")) as fn(String) -> String,
+        ),
+        ("no step at first", |t| {
+            t.replace("\"/customXml", "\"customXml")
+        }),
+        ("a letter in percent", |t| {
+            t.replace("\"/customXml", "\"/custom%58ml")
+        }),
+        ("a percent of its own", |t| {
+            t.replace("\"/customXml", "\"/custom%Xml")
+        }),
+    ] {
+        assert_eq!(types(change), Some(Why::Part), "{what}");
+    }
+    let leads = |leads: fn(String) -> String| {
+        let mut doc = Doc::of("");
+        doc.leads = leads;
+        why(&doc.bytes())
+    };
+    assert_eq!(
+        leads(|l| l.replace("package/2006/rel", "package/2007/rel")),
+        Some(Why::Kind)
+    );
+    assert_eq!(
+        leads(|l| l.replace("<Relationship ", "<Relationship xmlns=\"urn:x\" ")),
+        Some(Why::Part)
+    );
+    assert_eq!(
+        why(&Doc::of("")
+            .with("a%41.xml", "application/xml", "<a/>")
+            .bytes()),
+        Some(Why::Part)
+    );
+    // A part that says it is ASCII and is not.
+    let said = |text: &str| {
+        let xml = format!("<?xml version='1.0' encoding='us-ascii'?><a>{text}</a>");
+        why(&Doc::of("")
+            .with("customXml/a.xml", "application/xml", xml)
+            .bytes())
+    };
+    assert_eq!((said("e"), said("\u{e9}")), (None, Some(Why::Xml)));
+}
+
+/// Readers put together a style, the one it is based on and the run each in their own way.
+#[test]
+fn a_text_that_a_style_hides_is_not_read() {
+    let style = |id: &str, more: &str| format!("<w:style w:styleId=\"{id}\"{more}</w:style>");
+    let hides = "><w:rPr><w:vanish/></w:rPr>";
+    let uses = |what: &str, id: &str| {
+        let style = format!("<w:{what} w:val=\"{id}\"/>");
+        match what {
+            "pStyle" => paragraph(&format!("<w:pPr>{style}</w:pPr>{}", run("a"))),
+            _ => paragraph(&format!("<w:r><w:rPr>{style}</w:rPr><w:t>a</w:t></w:r>")),
+        }
+    };
+    let with = |body: &str, styles: &str| {
+        let doc = Doc::of(body).with("word/styles.xml", "WORD.styles+xml", part("styles", styles));
+        why(&doc.bytes())
+    };
+    let hidden = style("h", hides);
+    for what in ["rStyle", "pStyle"] {
+        assert_eq!(with(&uses(what, "H"), &hidden), Some(Why::Style), "{what}");
+        assert_eq!(with(&uses(what, "other"), &hidden), None, "{what}");
+    }
+    let based = format!(
+        "{}{}{hidden}",
+        style("b", "><w:basedOn w:val=\"a\"/>"),
+        style("a", "><w:basedOn w:val=\"h\"/>"),
+    );
+    assert_eq!(with(&uses("rStyle", "b"), &based), Some(Why::Style));
+    assert_eq!(
+        with(
+            "",
+            &style("d", " w:default=\"1\"><w:rPr><w:specVanish/></w:rPr>")
+        ),
+        Some(Why::Style)
+    );
+    let defaults =
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:webHidden/></w:rPr></w:rPrDefault></w:docDefaults>";
+    assert_eq!(with("", defaults), Some(Why::Style));
+    let shown = style("h", "><w:rPr><w:vanish w:val=\"0\"/></w:rPr>");
+    assert_eq!(with(&uses("rStyle", "h"), &shown), None);
+    // Two that are based on each other end.
+    let round = format!(
+        "{}{}",
+        style("a", "><w:basedOn w:val=\"b\"/><w:rPr><w:vanish/></w:rPr>"),
+        style("b", "><w:basedOn w:val=\"a\"/>")
+    );
+    assert_eq!(with("", &round), None);
+}
+
+#[test]
+fn a_number_is_one_where_its_end_is_hidden() {
+    for hides in ["vanish", "specVanish", "webHidden"] {
+        let mark = format!(
+            "<w:pPr><w:rPr><w:{hides}/></w:rPr></w:pPr>{}",
+            run("41111111")
+        );
+        let body = format!("{}{}", paragraph(&mark), paragraph(&run("11111111")));
+        assert!(found_in_lines(&body, CARD), "{hides}");
+        assert!(found_in_lines(&body, "41111111"), "{hides}");
+        let note = format!("<w:r><w:rPr><w:{hides}/></w:rPr><w:t>, note, </w:t></w:r>");
+        let body = format!("{}{note}{}", run("41111111"), run("11111111"));
+        assert!(found_in_lines(&paragraph(&body), CARD), "{hides}");
+    }
+    // The paragraph that goes on goes on in the next one, and not in a box of it.
+    let mark = "<w:pPr><w:rPr><w:del w:id=\"3\"/></w:rPr></w:pPr>";
+    let inside = format!(
+        "<w:r><w:pict><w:txbxContent>{}</w:txbxContent></w:pict></w:r>",
+        paragraph(&run("a box"))
+    );
+    let body = format!(
+        "<w:p>{mark}{}</w:p><w:p>{inside}{}</w:p>",
+        run("41111111"),
+        run("11111111")
+    );
+    assert!(found_in_lines(&body, CARD));
+    // With nothing after it, it is there all the same.
+    assert!(found_in_lines(
+        &format!("<w:p>{mark}{}</w:p>", run(CARD)),
+        CARD
+    ));
+}
+
+/// Simple readers leave out what they do not know, and join what stands around it.
+#[test]
+fn a_number_is_one_for_a_reader_that_leaves_something_out() {
+    let m = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    for between in [
+        "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F04A\"/></w:r>".to_string(),
+        "<w:r><w:noBreakHyphen/></w:r>".to_string(),
+        format!("<m:oMath xmlns:m=\"{m}\"><m:r><m:t>x</m:t></m:r></m:oMath>"),
+        format!("<w:r><w:ruby><w:rt>{}</w:rt></w:ruby></w:r>", run("a")),
+        format!("<x:new xmlns:x=\"urn:x\">{}</x:new>", run("a")),
+        format!("<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>", run("a")),
+    ] {
+        let body = paragraph(&format!("{}{between}{}", run("41111111"), run("11111111")));
+        assert!(found_in_lines(&body, CARD), "{between}");
+    }
+    // Text outside of a paragraph is none of the next one.
+    let body = format!(
+        "<m:t xmlns:m=\"{m}\">41111111</m:t>{}",
+        paragraph(&run("11111111"))
+    );
+    assert!(!holds(&texts(&Doc::of(&body).bytes()), CARD));
+}
+
+#[test]
+fn a_text_with_a_comment_in_it_is_one() {
+    let a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    for cut in ["<!-- -->", "<?a b?>"] {
+        let chart = format!("<c><a:p xmlns:a=\"{a}\"/><v>41111111{cut}11111111</v><v>1</v></c>");
+        let doc = Doc::of("").with("word/charts/chart1.xml", "application/vnd.acme+xml", chart);
+        let lines = texts(&doc.bytes());
+        assert!(
+            lines.iter().any(|text| text.lines().any(|l| l == CARD)),
+            "{cut}"
+        );
+    }
+}
+
+/// The counts of a document stand one after the other, and each is a number of its own.
+#[test]
+fn what_is_said_of_a_document_is_not_one_number() {
+    let said = "<TotalTime>4111</TotalTime><Pages>11</Pages><Words>11111</Words><Characters>11111</Characters>";
+    for (kind, namespace) in [
+        (
+            "application/vnd.openxmlformats-officedocument.extended-properties+xml",
+            "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties",
+        ),
+        (
+            "application/vnd.openxmlformats-officedocument.custom-properties+xml",
+            "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties",
+        ),
+        (
+            "application/vnd.openxmlformats-package.core-properties+xml",
+            "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
+        ),
+    ] {
+        let xml = format!("<Properties xmlns=\"{namespace}\">{said}</Properties>");
+        let texts = texts(&Doc::of("").with("docProps/app.xml", kind, xml).bytes());
+        assert!(!holds(&texts, CARD), "{texts:?}");
+        assert!(holds(&texts, "4111"));
+    }
+}
+
+/// A scan has a page number, a field or a hidden note beside it and is a scan for all that.
+#[test]
+fn a_picture_with_no_word_shown_is_only_a_picture() {
+    let pictures = |doc: Doc| match outcome(&doc.bytes()) {
+        Outcome::Read { pictures, .. } => pictures,
+        Outcome::Unread(why) => panic!("not read: {why:?}"),
+    };
+    let footer = part(
+        "ftr",
+        &paragraph("<w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:t>1</w:t></w:r>"),
+    );
+    for more in [
+        "<w:r><w:instrText> PAGE </w:instrText></w:r>".to_string(),
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>a note</w:t></w:r>".to_string(),
+        "<w:del w:id=\"1\"><w:r><w:delText>a note</w:delText></w:r></w:del>".to_string(),
+    ] {
+        let scan = Doc::of(&paragraph(&format!("<w:r><w:drawing/></w:r>{more}")))
+            .with("word/footer1.xml", "WORD.footer+xml", &footer)
+            .with("word/media/image1.png", "image/png", PNG);
+        assert_eq!(pictures(scan), Pictures::Only, "{more}");
+    }
+    let v = "xmlns:v=\"urn:schemas-microsoft-com:vml\"";
+    for (drawn, is) in [
+        (format!("<v:shape {v} path=\"m0,0l9,9e\"/>"), Pictures::Some),
+        (format!("<v:curve {v}/>"), Pictures::Some),
+        (
+            format!("<v:polyline {v} points=\"0,0 9,9\"/>"),
+            Pictures::Some,
+        ),
+        (
+            format!("<v:shapetype {v} path=\"m@4@5l@4@11@9@11@9@5xe\"/>"),
+            Pictures::None,
+        ),
+        (format!("<v:shape {v}/>"), Pictures::None),
+    ] {
+        let doc = Doc::of(&paragraph(&format!(
+            "{}<w:r><w:pict>{drawn}</w:pict></w:r>",
+            run("a")
+        )));
+        assert_eq!(pictures(doc), is, "{drawn}");
+    }
+    let ink =
+        Doc::of(&paragraph(&run("a"))).with("word/ink/ink1.xml", "application/inkml+xml", "<ink/>");
+    assert_eq!(pictures(ink), Pictures::Some);
 }
