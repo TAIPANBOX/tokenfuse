@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The reader of files (invariant 203) against the files of other programs.
 #
-# Apache POI keeps some two hundred Word files that people sent it: old and new Word,
+# Apache POI keeps some 135 Word files that people sent it: old and new Word,
 # LibreOffice, Google Docs, broken and hostile ones. Each goes through our reader, and each
 # one it says it read goes through a second one, written here over the zip and XML modules
 # of Python. Every paragraph the second one finds has to stand in one of our texts, in one
@@ -15,7 +15,7 @@ set -euo pipefail
 CORPUS=https://github.com/apache/poi
 AT=7ad0ba02c52eeb9581c1e869c3820780df3e3357
 # How many of them were read when this was written. It may rise.
-AT_LEAST=${FILES_READ_AT_LEAST:-FLOOR}
+AT_LEAST=${FILES_READ_AT_LEAST:-108}
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
