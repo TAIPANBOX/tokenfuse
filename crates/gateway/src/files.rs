@@ -152,6 +152,25 @@ mod tests {
         assert_eq!(beside.files, 1);
     }
 
+    /// The threads that serve calls do not wait for a file to be read.
+    #[tokio::test]
+    async fn a_file_is_read_beside_the_calls_that_are_served() {
+        static SERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        fn waits(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
+            for _ in 0..1000 {
+                if SERVED.load(std::sync::atomic::Ordering::SeqCst) {
+                    return letters(bytes, limits, left);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Outcome::Unread(Why::Failed)
+        }
+        let mut beside = holding(&[A]);
+        let other = async { SERVED.store(true, std::sync::atomic::Ordering::SeqCst) };
+        tokio::join!(read_with(&mut beside, waits), other);
+        assert_eq!(beside.files, 1);
+    }
+
     /// Two alphabets give two files, and the stricter answer is the one of the document.
     #[tokio::test]
     async fn a_file_in_two_readings_is_read_when_both_are() {

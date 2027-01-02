@@ -831,7 +831,10 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
             let begins = after_a_few_bytes(bytes);
             if tokenfuse_filetext::is_candidate(bytes) {
-                out.saw_file(kind, Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()));
+                out.saw_file(
+                    kind,
+                    Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()),
+                );
                 return;
             }
             out.saw(
@@ -846,7 +849,10 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         out.saw(false, PDF);
     } else if !is_declared_text(kind) && tokenfuse_filetext::is_candidate(bytes) {
         // So may be what is in an archive whose every byte is a letter.
-        out.saw_file(kind, Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()));
+        out.saw_file(
+            kind,
+            Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()),
+        );
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts

@@ -233,7 +233,7 @@ fn put(to: &mut String, text: &str, limits: &Limits) -> Result<(), Why> {
 }
 
 /// Every text and every value of an attribute, each on a line of its own, whatever it is
-/// called.
+/// called. And each name once: whoever makes a file may write in those too.
 fn apart(part: &Document<'_>, limits: &Limits) -> Result<String, Why> {
     let mut all = String::new();
     let mut line = |text: &str| {
@@ -243,17 +243,26 @@ fn apart(part: &Document<'_>, limits: &Limits) -> Result<String, Why> {
         put(&mut all, text, limits)?;
         put(&mut all, "\n", limits)
     };
+    let mut names = std::collections::BTreeSet::new();
     for node in part.descendants() {
+        names.insert(node.tag_name().name());
         for attribute in node.attributes() {
+            names.insert(attribute.name());
             line(attribute.value())?;
         }
         if node.is_text() || node.is_comment() {
             line(node.text().unwrap_or_default())?;
         }
         if let Some(says) = node.pi() {
+            names.insert(says.target);
             line(says.value.unwrap_or_default())?;
         }
     }
+    for bound in part.input_text().split("xmlns").skip(1) {
+        let mut parts = bound.splitn(3, ['"', '\'']);
+        names.extend([parts.next(), parts.next()].into_iter().flatten());
+    }
+    names.into_iter().try_for_each(line)?;
     Ok(all)
 }
 

@@ -151,6 +151,13 @@ fn a_mistyped_dlp_unread_stops_the_gateway_before_it_serves() {
     );
 }
 
+/// Nor whether files are read.
+#[test]
+fn a_mistyped_dlp_files_stops_the_gateway_before_it_serves() {
+    let child = spawn(gateway(&[("TOKENFUSE_DLP_FILES", "on")]));
+    assert_refused(child, "TOKENFUSE_DLP_FILES", "on", "read|off");
+}
+
 #[test]
 fn an_empty_dlp_pii_still_starts_the_gateway() {
     let mut child = spawn(gateway(&[("TOKENFUSE_DLP_PII", "")]));

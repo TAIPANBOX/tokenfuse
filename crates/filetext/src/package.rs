@@ -84,6 +84,13 @@ fn is_picture(begins: &[u8]) -> bool {
         || (has_at(0, b"RIFF") && has_at(8, b"WEBP"))
 }
 
+/// Whether a part begins as a text, a picture or a file of its own.
+fn is_other(begins: &[u8]) -> bool {
+    let files: [&[u8]; 3] = [b"PK", b"\xd0\xcf\x11\xe0", b"%PDF-"];
+    let is_text = || !begins.contains(&0) && std::str::from_utf8(begins).is_ok();
+    files.iter().any(|mark| begins.starts_with(mark)) || is_picture(begins) || is_text()
+}
+
 /// Whether a part begins as a font does, as it stands or under one of these keys.
 fn is_font(begins: &[u8], keys: &[[u8; 16]]) -> bool {
     let has_mark = |begins: &[u8]| {
@@ -95,7 +102,7 @@ fn is_font(begins: &[u8], keys: &[[u8; 16]]) -> bool {
         let pairs = begins.iter().zip(key.iter().rev());
         pairs.map(|(byte, key)| byte ^ key).collect::<Vec<u8>>()
     };
-    has_mark(begins) || keys.iter().any(|key| has_mark(&opened(key)))
+    !is_other(begins) && (has_mark(begins) || keys.iter().any(|key| has_mark(&opened(key))))
 }
 
 /// The key under which a font is written: the number in braces, which its table gives.
@@ -113,7 +120,8 @@ fn is_printer(begins: &[u8]) -> bool {
         let bytes = begins.get(at..)?.first_chunk::<2>()?;
         Some(u16::from_le_bytes(*bytes))
     };
-    number(64).is_some_and(|version| (0x0400..=0x0406).contains(&version))
+    !is_other(begins)
+        && number(64).is_some_and(|version| (0x0400..=0x0406).contains(&version))
         && number(68).is_some_and(|size| (100..=300).contains(&size))
 }
 
@@ -240,7 +248,10 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
         }
     }
 
-    let mut texts = Vec::new();
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name).collect();
+    let names = names.join("\n");
+    take(&mut left.texts, names.len())?;
+    let mut texts = vec![names];
     let mut has_words = false;
     let mut keys = Vec::new();
     for (entry, of_words) in of_text {
