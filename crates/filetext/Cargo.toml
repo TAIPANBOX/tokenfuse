@@ -1,0 +1,16 @@
+[package]
+name = "tokenfuse-filetext"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The text of a file, when all of the file is understood, and nothing when it is not."
+
+# A pure function of bytes (CLAUDE.md invariant 203): no clock, no I/O, no environment.
+# flate2 and crc32fast are in the lockfile already. roxmltree is the one crate this adds:
+# it refuses XML that is not well formed and a DTD unless it is asked for one, forbids
+# unsafe code, and depends on memchr alone.
+[dependencies]
+crc32fast = "1.5"
+flate2 = "1.1"
+roxmltree = "0.21"
