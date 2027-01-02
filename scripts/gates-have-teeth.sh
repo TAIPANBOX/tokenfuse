@@ -5832,7 +5832,7 @@ run_case "beside the body: what is called a PDF and has no mark is a text" fail 
 
 run_case "beside the body: one PDF in two readings is two" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "out.unscanned.documents.min(one_more)", "out.unscanned.documents.max(one_more - 1)")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "documents.saturating_sub(one_more)", "documents.saturating_sub(one_more + 1)")')" \
 	"a_pdf_of_printable_bytes_is_a_pdf ... FAILED"
 
 run_case "beside the body: a text that begins as a PDF is one" fail \

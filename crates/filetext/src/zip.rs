@@ -272,7 +272,7 @@ impl Entry<'_> {
 
     /// Its first bytes, as many as a mark takes.
     pub fn begins(&self) -> Vec<u8> {
-        const MARK: usize = 64;
+        const MARK: usize = 72;
         if !self.deflated {
             return self.packed.iter().take(MARK).copied().collect();
         }

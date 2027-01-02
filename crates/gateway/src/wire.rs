@@ -326,6 +326,9 @@ pub(crate) struct Seen {
 /// and each keeps several texts, so without an end to it a large one takes many times its size.
 const MOST_TOLERANT: usize = 32 * 1024 * 1024;
 
+/// As much of a file as is kept for its reader: more than it reads, so that it says so.
+const MOST_OF_A_FILE: usize = tokenfuse_filetext::MOST + 1;
+
 impl Beside {
     /// Read what stands at `step` from here.
     fn within(&mut self, step: std::fmt::Arguments<'_>, read: impl FnOnce(&mut Beside)) {
@@ -351,7 +354,11 @@ impl Beside {
     }
 
     /// It saw a document that may be a file to read. `None` is one that cannot be decoded.
-    fn saw_file(&mut self, bytes: Option<Vec<u8>>) {
+    /// What is called a PDF goes to a reader of those, whatever is in it.
+    fn saw_file(&mut self, kind: &str, bytes: Option<Vec<u8>>) {
+        if is_called_pdf(kind) {
+            return self.saw(false, PDF);
+        }
         self.saw(false, tokenfuse_filetext::WORD);
         if let Some(seen) = self.seen.last_mut() {
             seen.bytes = bytes;
@@ -596,11 +603,14 @@ fn read_documents(of: &serde_json::Value, held: Option<bool>, out: &mut Beside) 
         };
         match *name {
             "file_data" => {
-                let documents = out.unscanned.documents;
+                let (documents, seen) = (out.unscanned.documents, out.seen.len());
                 read_base64("", held == Some(true), address, out);
                 // A provider may go by the name of a file and by nothing else.
                 let named = of.get("filename").and_then(|v| v.as_str());
                 let is_pdf = named.is_some_and(is_name_of_pdf);
+                if is_pdf {
+                    out.seen[seen..].iter_mut().for_each(|s| s.bytes = None);
+                }
                 if is_pdf && out.unscanned.documents == documents {
                     out.saw(false, PDF);
                 }
@@ -654,7 +664,10 @@ fn read_base64(kind: &str, picture: bool, written: &str, out: &mut Beside) {
 fn read_address(url: &str, base64: bool, picture: bool, out: &mut Beside) -> bool {
     let one_more = out.unscanned.documents + 1;
     let is_data = read_every_way(url, base64, picture, out);
-    out.unscanned.documents = out.unscanned.documents.min(one_more);
+    let twice = out.unscanned.documents.saturating_sub(one_more);
+    out.unscanned.documents -= twice;
+    let each = &mut out.unscanned.each;
+    each.truncate(each.len().saturating_sub(twice));
     is_data
 }
 
@@ -699,13 +712,16 @@ fn read_every_way(url: &str, base64: bool, picture: bool, out: &mut Beside) -> b
             continue;
         }
         let (texts, seen) = (all_the_same.texts.len(), all_the_same.unscanned.said());
+        let files = all_the_same.seen.len();
         read_document("", true, &data, &mut all_the_same);
         // What is called a text is read as one whatever its first bytes are.
         if is_declared_text(says) && all_the_same.unscanned.said() != seen {
             read_document(says, true, &data, &mut all_the_same);
         }
         let new = all_the_same.texts[texts..].iter().map(String::len);
-        out.tolerant += new.sum::<usize>();
+        let files = all_the_same.seen[files..].iter();
+        let files = files.filter_map(|seen| seen.bytes.as_ref()).map(Vec::len);
+        out.tolerant += new.chain(files).sum::<usize>();
         if out.tolerant > MOST_TOLERANT {
             out.unread = Some(UNREAD_DOCUMENT);
             break;
@@ -789,7 +805,7 @@ fn read_letters(kind: &str, picture: bool, data: &str, out: &mut Beside) {
     let known = !is_declared_text(kind) && is_known_format(&begins);
     if known && (!may_be_text(&begins) || a_part_is_no_text(data)) {
         if tokenfuse_filetext::is_candidate(&begins) {
-            out.saw_file(decoded(data, usize::MAX));
+            out.saw_file(kind, decoded(data, MOST_OF_A_FILE.div_ceil(3) * 4));
             return;
         }
         out.saw(
@@ -815,7 +831,7 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         if !is_declared_text(kind) && is_known_format(after_a_few_bytes(bytes)) {
             let begins = after_a_few_bytes(bytes);
             if tokenfuse_filetext::is_candidate(bytes) {
-                out.saw_file(Some(bytes.to_vec()));
+                out.saw_file(kind, Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()));
                 return;
             }
             out.saw(
@@ -830,7 +846,7 @@ fn read_bytes(kind: &str, picture: bool, bytes: &[u8], out: &mut Beside) {
         out.saw(false, PDF);
     } else if !is_declared_text(kind) && tokenfuse_filetext::is_candidate(bytes) {
         // So may be what is in an archive whose every byte is a letter.
-        out.saw_file(Some(bytes.to_vec()));
+        out.saw_file(kind, Some(bytes[..bytes.len().min(MOST_OF_A_FILE)].to_vec()));
     }
     // Bytes that are no UTF-8 may still have letters of it among them.
     out.texts
