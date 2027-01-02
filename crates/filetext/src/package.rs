@@ -108,6 +108,22 @@ fn is_font(begins: &[u8], keys: &[[u8; 16]]) -> bool {
     !is_other(begins) && (has_mark(begins) || keys.iter().any(|key| has_mark(&opened(key))))
 }
 
+/// How the settings of a printer begin where Word runs on a Mac: a one, before their size.
+const MAC: &[u8] = b"\x01\0\0\0";
+
+/// The settings of a printer as a Mac keeps them: their size and then XML, whose document
+/// type is always this one. It brings no entities, so the XML is the same without it.
+fn mac_settings(bytes: &[u8]) -> Result<String, Why> {
+    const TYPE: &str = "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+                        \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">";
+    let says = bytes.strip_prefix(MAC).and_then(|b| b.split_first_chunk());
+    let (size, settings) = says.ok_or(Why::Part)?;
+    if usize::try_from(u32::from_le_bytes(*size)) != Ok(settings.len()) {
+        return Err(Why::Part);
+    }
+    Ok(xml::text(settings)?.replacen(TYPE, "", 1))
+}
+
 /// The key under which a font is written: the number in braces, which its table gives.
 fn font_key(written: &str) -> Option<[u8; 16]> {
     let digits: String = written.chars().filter(char::is_ascii_hexdigit).collect();
@@ -219,6 +235,7 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
     // The roles and the sizes first: nothing is unpacked of a file that is not read.
     let mut of_text = Vec::new();
     let mut fonts = Vec::new();
+    let mut of_mac = Vec::new();
     let mut pictures = false;
     for entry in &entries {
         if entry.name.ends_with('/') && entry.size == 0 {
@@ -246,6 +263,13 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
             // The keys of the fonts are in a part that is not read yet.
             Role::Font => fonts.push(entry.begins()),
             Role::Printer if is_printer(&entry.begins()) => {}
+            Role::Printer if entry.begins().starts_with(MAC) => {
+                if entry.size > limits.part {
+                    return Err(Why::TooLarge);
+                }
+                take(&mut left.parts, entry.size)?;
+                of_mac.push(mac_settings(&entry.unpacked()?)?);
+            }
             Role::Printer => return Err(Why::Part),
         }
     }
@@ -269,6 +293,13 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, left: &mut Left) -> Result<Out
         has_words |= of_part.has_words;
         pictures |= of_part.has_drawings;
         for text in of_part.texts {
+            take(&mut left.texts, text.len())?;
+            texts.push(text);
+        }
+    }
+    for settings in of_mac {
+        let parsed = xml::parsed(&settings, limits, left)?;
+        for text in words::of(&parsed, false, limits)?.texts {
             take(&mut left.texts, text.len())?;
             texts.push(text);
         }

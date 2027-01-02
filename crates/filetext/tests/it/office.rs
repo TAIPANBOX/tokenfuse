@@ -349,6 +349,31 @@ fn a_number_in_a_name_is_found() {
 }
 
 /// What is no text to read is what it is called, as far as its beginning says.
+/// Word on a Mac keeps the settings of a printer as XML behind their size.
+#[test]
+fn the_printer_of_a_mac_is_read() {
+    let settings = |doctype: &str, more: u32| {
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{doctype}\n<plist version=\"1.0\"><dict>\
+             <key>com.apple.print.PageFormat.FormattingPrinter</key>\
+             <string>{CARD}</string></dict></plist>\n"
+        );
+        let mut bytes = vec![1, 0, 0, 0];
+        bytes.extend((xml.len() as u32 + more).to_le_bytes());
+        bytes.extend(xml.as_bytes());
+        let kind = "WORD.printerSettings";
+        Doc::of(&paragraph(&run("a")))
+            .with("word/printerSettings1.bin", kind, bytes)
+            .bytes()
+    };
+    let apple = "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+                 \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">";
+    assert!(holds(&texts(&settings(apple, 0)), CARD));
+    assert_eq!(why(&settings(apple, 1)), Some(Why::Part));
+    let own = "<!DOCTYPE plist [<!ENTITY a \"4111\">]>";
+    assert_eq!(why(&settings(own, 0)), Some(Why::Xml));
+}
+
 #[test]
 fn a_font_and_a_printer_are_what_they_are_called() {
     const FONT: &str = "application/vnd.openxmlformats-officedocument.obfuscatedFont";
