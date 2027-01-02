@@ -175,7 +175,7 @@ mod tests {
     #[tokio::test]
     async fn a_file_in_two_readings_is_read_when_both_are() {
         fn one_of_them(bytes: &[u8], limits: &Limits, left: &mut Left) -> Outcome {
-            if bytes.len() % 2 == 0 {
+            if bytes.len().is_multiple_of(2) {
                 return Outcome::Unread(Why::Archive);
             }
             letters(bytes, limits, left)
