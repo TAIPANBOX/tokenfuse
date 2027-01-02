@@ -816,7 +816,13 @@ async fn a_document_no_scanner_reads_is_refused_where_a_scanner_stops() {
                     let said = scanned(wire, mode, &body).await;
                     assert_refused(&what, &said);
                     let why = said.body["error"]["reason"].as_str().unwrap();
-                    assert!(why.contains("no scanner here reads"), "{what}: {why}");
+                    let word = bytes.starts_with(b"PK\x03\x04");
+                    let says = if word && kind != "application/pdf" {
+                        "not read whole here"
+                    } else {
+                        "no scanner here reads"
+                    };
+                    assert!(why.contains(says), "{what}: {why}");
                 }
             }
         }
