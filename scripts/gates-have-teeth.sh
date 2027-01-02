@@ -5252,7 +5252,7 @@ run_case "masking: a prompt that cannot be masked goes on" fail \
 
 run_case "masking: a PII block is not recorded" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact masking_works_on_values::a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret" \
-	"$(py 'edit("crates/gateway/src/proxy.rs", "                refused = Some(dlp::pii_summary(&acted));", "                return dlp_block(&run_id, &dlp::pii_summary(&acted));")')" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "refused = Some(format!(\"{summary}{}\", in_a_file(&pii)));", "return dlp_block(&run_id, &format!(\"{summary}{}\", in_a_file(&pii)));")')" \
 	"a_prompt_blocked_for_pii_is_recorded_as_one_blocked_for_a_secret ... FAILED"
 
 run_case "masking: a card behind an escape is not looked for" fail \
@@ -5815,6 +5815,121 @@ run_case "beside the body: a tool is described in two spellings" fail \
 	"$(py 'edit("crates/gateway/src/wire.rs", "    \"description\",\n    \"document_url\",", "    \"document_url\",")')" \
 	"a_tool_is_described_in_one_spelling ... FAILED"
 
+run_case "office: two versions of one thing are read as one" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_number_is_one_as_it_is_shown" \
+	"$(py 'edit("crates/filetext/src/words.rs", "Is::Newer => self.newer == Some(false)", "Is::Newer => false && self.newer == Some(false)")')" \
+	"a_number_is_one_as_it_is_shown ... FAILED"
+
+run_case "office: what is hidden stands between what is shown" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_number_is_one_as_it_is_shown" \
+	"$(py 'edit("crates/filetext/src/words.rs", "Is::Code | Is::Hidden => !self.hidden", "Is::Code | Is::Hidden => false && !self.hidden")')" \
+	"a_number_is_one_as_it_is_shown ... FAILED"
+
+run_case "office: the text before a change is not read" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_deleted_number_and_its_replacement_are_both_found" \
+	"$(py 'edit("crates/filetext/src/words.rs", "Is::Inserted => self.side == Side::Before", "Is::Inserted => false && self.side == Side::Before")')" \
+	"a_deleted_number_and_its_replacement_are_both_found ... FAILED"
+
+run_case "office: two paragraphs are one" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::two_neighbours_do_not_become_one" \
+	"$(py 'edit("crates/filetext/src/words.rs", "if !paragraph.goes_on {", "if !paragraph.goes_on && limits.text == 0 {")')" \
+	"two_neighbours_do_not_become_one ... FAILED"
+
+run_case "office: a name is not read" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_number_in_a_name_is_found" \
+	"$(py 'edit("crates/filetext/src/words.rs", "names.into_iter().try_for_each(line)?;", "names.into_iter().take(0).try_for_each(line)?;")')" \
+	"a_number_in_a_name_is_found ... FAILED"
+
+run_case "office: a part of an unknown kind is passed over" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_part_of_an_unknown_kind_is_not_read" \
+	"$(py 'edit("crates/filetext/src/package.rs", "types.of(name).and_then(role).ok_or(Why::Part)?", "types.of(name).and_then(role).unwrap_or(Role::Xml(false))")')" \
+	"a_part_of_an_unknown_kind_is_not_read ... FAILED"
+
+run_case "office: a picture is what it is called" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_picture_in_a_document_is_a_picture" \
+	"$(py 'edit("crates/filetext/src/package.rs", "Role::Picture if is_picture(&entry.begins()) =>", "Role::Picture if is_picture(&entry.begins()) || entry.size > 0 =>")')" \
+	"a_picture_in_a_document_is_a_picture ... FAILED"
+
+run_case "office: a font is what it is called" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_font_and_a_printer_are_what_they_are_called" \
+	"$(py 'edit("crates/filetext/src/package.rs", "if !fonts.iter().all(|begins| is_font(begins, &keys)) {", "if !fonts.iter().all(|begins| is_font(begins, &keys)) && keys.len() > MOST_KEYS {")')" \
+	"a_font_and_a_printer_are_what_they_are_called ... FAILED"
+
+run_case "office: a file that is a PDF too is read" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact office::a_file_that_is_a_pdf_too_is_not_read" \
+	"$(py 'edit("crates/filetext/src/lib.rs", ".any(|few| few == PDF) {", ".any(|few| few == PDF) && bytes.is_empty() {")')" \
+	"a_file_that_is_a_pdf_too_is_not_read ... FAILED"
+
+run_case "office: bytes after an entry are passed over" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact archive::bytes_that_belong_to_no_entry_are_not_read" \
+	"$(py 'edit("crates/filetext/src/zip.rs", "    must(whole.0.is_empty())\n}", "    must(whole.0.len() < usize::MAX)\n}")')" \
+	"bytes_that_belong_to_no_entry_are_not_read ... FAILED"
+
+run_case "office: an entry the directory does not name is passed over" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact archive::bytes_that_belong_to_no_entry_are_not_read" \
+	"$(py 'edit("crates/filetext/src/zip.rs", "must(entry.at == begins)?;", "must(entry.at == begins || begins == 0)?;")')" \
+	"bytes_that_belong_to_no_entry_are_not_read ... FAILED"
+
+run_case "office: the header in front of an entry says nothing" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact archive::a_local_header_that_differs_is_not_read" \
+	"$(py 'edit("crates/filetext/src/zip.rs", "must(here == says || (later && here == unknown))?;", "must(here == says || says.size < usize::MAX || (later && here == unknown))?;")')" \
+	"a_local_header_that_differs_is_not_read ... FAILED"
+
+run_case "office: two entries have one name" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact archive::two_entries_of_one_name_are_not_read" \
+	"$(py 'edit("crates/filetext/src/zip.rs", "must(names.len() == listed.len())?;", "must(names.len() <= listed.len())?;")')" \
+	"two_entries_of_one_name_are_not_read ... FAILED"
+
+run_case "office: the sum of the bytes is not asked for" fail \
+	"cargo test -p tokenfuse-filetext --test it -- --exact archive::an_entry_that_inflates_past_its_size_is_not_read" \
+	"$(py 'edit("crates/filetext/src/zip.rs", "crc32fast::hash(&bytes) == self.crc)?;", "(self.crc < u32::MAX || crc32fast::hash(&bytes) == self.crc))?;")')" \
+	"an_entry_that_inflates_past_its_size_is_not_read ... FAILED"
+
+run_case "files: a scan is a text" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::a_picture_in_a_file_follows_the_switch" \
+	"$(py 'edit("crates/gateway/src/files.rs", "Pictures::Only => AtPlace::Unread(Some(ONLY_PICTURES)),", "Pictures::Only => AtPlace::Read(!ONLY_PICTURES.is_empty()),")')" \
+	"a_picture_in_a_file_follows_the_switch ... FAILED"
+
+run_case "files: one reading of two is enough" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact files::tests::a_file_in_two_readings_is_read_when_both_are" \
+	"$(py 'edit("crates/gateway/src/files.rs", "*so_far = stricter(*so_far, this)", "*so_far = stricter(this, this)")')" \
+	"a_file_in_two_readings_is_read_when_both_are ... FAILED"
+
+run_case "files: a file sent twice is read twice" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact files::tests::a_file_sent_twice_is_read_once" \
+	"$(py 'edit("crates/gateway/src/files.rs", "match known.get(&bytes) {", "match known.get(&bytes).filter(|_| at.is_empty()) {")')" \
+	"a_file_sent_twice_is_read_once ... FAILED"
+
+run_case "files: what is called a PDF is read as a Word file" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::a_file_that_may_be_a_pdf_is_not_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if is_called_pdf(kind) {", "if is_called_pdf(kind) && bytes.is_none() {")')" \
+	"a_file_that_may_be_a_pdf_is_not_read ... FAILED"
+
+run_case "files: a file whose name is one of a PDF is read" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::a_file_that_may_be_a_pdf_is_not_read" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "                if is_pdf {\n", "                if is_pdf && out.seen.is_empty() {\n")')" \
+	"a_file_that_may_be_a_pdf_is_not_read ... FAILED"
+
+run_case "files: a file in two readings is counted twice" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::a_file_in_several_readings_is_one" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "each.truncate(each.len().saturating_sub(twice));", "each.truncate(each.len().saturating_sub(twice / 1000));")')" \
+	"a_file_in_several_readings_is_one ... FAILED"
+
+run_case "files: a refusal does not say where the file stands" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::a_file_with_a_number_is_refused_for_the_number" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "and_then(|text| beside.file_of(text));", "and_then(|text| beside.file_of(text).filter(|at| at.is_empty()));")')" \
+	"a_file_with_a_number_is_refused_for_the_number ... FAILED"
+
+run_case "files: the switch does not stop the reader" fail \
+	"cargo test -p tokenfuse-gateway --test it -- --exact files_are_read::with_files_off_no_file_is_read" \
+	"$(py 'edit("crates/gateway/src/proxy.rs", "if st.dlp_files {", "if st.dlp_files || beside.files == 0 {")')" \
+	"with_files_off_no_file_is_read ... FAILED"
+
+run_case "files: unset is off" fail \
+	"cargo test -p tokenfuse-gateway --lib -- --exact defaults::tests::a_misspelt_files_switch_stops_the_start" \
+	"$(py 'edit("crates/gateway/src/defaults.rs", "&[\"read\", \"off\"])? != Some(\"off\"))", "&[\"read\", \"off\"])? == Some(\"read\"))")')" \
+	"a_misspelt_files_switch_stops_the_start ... FAILED"
+
 run_case "beside the body: a PDF of printed bytes is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_pdf_of_printable_bytes_is_a_pdf" \
 	"$(py 'edit("crates/gateway/src/wire.rs", "else if is_printed_pdf(kind, bytes) {", "else if is_printed_pdf(kind, bytes) && bytes.is_empty() {")')" \
@@ -5947,7 +6062,7 @@ run_case "beside the body: a picture in the place of a document is one" fail \
 
 run_case "beside the body: a PDF without the word base64 is a text" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::an_address_is_read_as_every_reader_of_it_reads_it" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "if let Some(what) = seen.first_document {", "if let Some(what) = seen.first_document.filter(|_| says.len() > 4096) {")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "if let Some(first) = seen.each.first() {", "if let Some(first) = seen.each.first().filter(|_| says.len() > 4096) {")')" \
 	"an_address_is_read_as_every_reader_of_it_reads_it ... FAILED"
 
 run_case "beside the body: the letters of the other alphabet are not passed over" fail \
@@ -5962,7 +6077,7 @@ run_case "beside the body: a document in the other alphabet is not counted" fail
 
 run_case "beside the body: a refusal does not say where the file stands" fail \
 	"cargo test -p tokenfuse-gateway --test it -- --exact beside_the_body::a_file_in_a_conversation_is_named_at_every_turn" \
-	"$(py 'edit("crates/gateway/src/wire.rs", "first.get_or_insert_with(|| format!(\"{at}: {what}\"));", "first.get_or_insert_with(|| format!(\"{}: {what}\", &at[..0]));")')" \
+	"$(py 'edit("crates/gateway/src/wire.rs", "None => nobody(&format!(\"{at}: {what}\")),", "None => nobody(&format!(\"{}: {what}\", &at[..0])),")')" \
 	"a_file_in_a_conversation_is_named_at_every_turn ... FAILED"
 
 run_case "beside the body: a large address is read without an end" fail \

@@ -78,6 +78,21 @@ fn bytes_that_belong_to_no_entry_are_not_read() {
         assert_eq!(why(&bytes), Some(Why::Archive), "{what}");
     }
     assert_eq!(why(&[b"\0", &whole[..]].concat()), Some(Why::Kind));
+    // An entry that only its own header names, in front of the others.
+    let mut entries = plain();
+    entries.insert(0, Entry::packed("a.xml", CARD));
+    let mut hidden = archive(&entries);
+    let end = hidden.len() - 22;
+    let takes = u32::from_le_bytes(hidden[end + 12..end + 16].try_into().unwrap());
+    let directory = end - takes as usize;
+    let first = 46 + "a.xml".len();
+    hidden.drain(directory..directory + first);
+    let end = hidden.len() - 22;
+    let many = (entries.len() as u16 - 1).to_le_bytes();
+    hidden[end + 8..end + 10].copy_from_slice(&many);
+    hidden[end + 10..end + 12].copy_from_slice(&many);
+    hidden[end + 12..end + 16].copy_from_slice(&(takes - first as u32).to_le_bytes());
+    assert_eq!(why(&hidden), Some(Why::Archive));
     let mut entries = plain();
     entries[0].after = b"more".to_vec();
     assert_eq!(why(&archive(&entries)), Some(Why::Archive));
