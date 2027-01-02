@@ -67,29 +67,16 @@ impl Pages {
     pub fn add(&mut self, drawing: &Drawing, limits: &Limits) -> Result<(), Why> {
         let is_shown = |c: char| !c.is_whitespace() && c != char::REPLACEMENT_CHARACTER;
         self.has_words |= drawing.by_table.contains(is_shown);
-        let by_table = |run: &Run| drawing.by_table.get(run.by_table.clone());
-        let by_name = |run: &Run| drawing.by_name.get(run.by_name.clone());
-        let pieces = |of: &dyn Fn(&Run) -> Option<&'_ str>| -> Vec<Piece<'_>> {
-            let piece = |run: &Run| {
-                let letters = of(run).unwrap_or_default();
-                Piece {
-                    letters,
-                    run: run.clone(),
-                }
-            };
-            drawing.runs.iter().map(piece).collect()
-        };
-        let mut all = vec![pieces(&by_table)];
-        all.push(if drawing.by_name == drawing.by_table {
-            Vec::new()
-        } else {
-            pieces(&by_name)
-        });
-        all.push(if drawing.said.is_empty() {
-            Vec::new()
-        } else {
-            said(pieces(&by_table), &drawing.said)
-        });
+        let by_table = || pieces(drawing, &drawing.by_table, |run| &run.by_table);
+        let mut all = vec![by_table(), Vec::new(), Vec::new()];
+        if let [_, by_name, as_said] = all.as_mut_slice() {
+            if drawing.by_name != drawing.by_table {
+                *by_name = pieces(drawing, &drawing.by_name, |run| &run.by_name);
+            }
+            if !drawing.said.is_empty() {
+                *as_said = said(by_table(), &drawing.said);
+            }
+        }
         let mut before: Vec<String> = Vec::new();
         for (pieces, ways) in all.into_iter().zip(self.ways.chunks_mut(3)) {
             for (read, way) in [as_written, in_pieces, as_it_lies].iter().zip(ways) {
@@ -111,6 +98,19 @@ impl Pages {
     pub fn texts(self) -> impl Iterator<Item = String> {
         self.ways.into_iter().filter(|way| !way.is_empty())
     }
+}
+
+/// The runs of a page with their letters, from one of the two texts it has of them.
+fn pieces<'p>(
+    drawing: &'p Drawing,
+    letters: &'p str,
+    of: fn(&Run) -> &std::ops::Range<usize>,
+) -> Vec<Piece<'p>> {
+    let piece = |run: &Run| Piece {
+        letters: letters.get(of(run).clone()).unwrap_or_default(),
+        run: run.clone(),
+    };
+    drawing.runs.iter().map(piece).collect()
 }
 
 /// The pieces with what is said of some of them in their place.
